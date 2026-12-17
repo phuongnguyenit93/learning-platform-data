@@ -1,0 +1,39 @@
+roadmap:
+  - id: tac-dong-can-do
+    title: "Tác động cần đo"
+    purpose: "Xác định câu hỏi nhân quả trước khi chọn thiết kế."
+    objectives:
+      - "Mô tả đối tượng, can thiệp và kết quả đối chứng."
+      - "Tách tác động của phân bổ khỏi tiếp xúc thực tế."
+  - id: thu-nghiem-theo-cum
+    title: "Thử nghiệm theo cụm"
+    purpose: "Kiểm soát ảnh hưởng giữa các đối tượng."
+    objectives:
+      - "Chọn cụm phân bổ và đơn vị phân tích."
+      - "Đánh giá lan truyền và mức phụ thuộc trong cụm."
+      - "So tỷ lệ dương tính giả trong A/A với mức ý nghĩa đã chọn."
+  - id: luan-phien-va-chong-lan
+    title: "Luân phiên và chồng lấn"
+    purpose: "Tách các can thiệp cùng hoạt động theo thời gian."
+    objectives:
+      - "Chọn độ dài khung giờ và khoảng nghỉ."
+      - "Mô phỏng lực kiểm định ở mức tác động tối thiểu cần phát hiện."
+      - "Kiểm tra tương tác giữa thử nghiệm chạy đồng thời."
+  - id: trien-khai-theo-dot
+    title: "Triển khai theo đợt"
+    purpose: "Ước lượng thay đổi khi thời điểm áp dụng khác nhau."
+    objectives:
+      - "Xác định nhóm chưa triển khai phù hợp ở từng kỳ."
+      - "Kiểm tra xu hướng trước can thiệp và hiệu ứng theo lứa."
+  - id: doi-chung-tong-hop
+    title: "Đối chứng tổng hợp"
+    purpose: "Tạo đường so sánh cho đơn vị nhận can thiệp."
+    objectives:
+      - "Ước lượng trọng số các vùng đối chứng từ dữ liệu trước can thiệp."
+      - "Đánh giá độ khớp và độ nhạy khi loại từng vùng."
+  - id: kiem-chung-ket-luan
+    title: "Kiểm chứng kết luận"
+    purpose: "Đánh giá mức độ đáng tin của diễn giải nhân quả."
+    objectives:
+      - "Thử ngày giả hoặc kết quả không chịu tác động."
+      - "Nêu giả định còn yếu và phạm vi áp dụng."

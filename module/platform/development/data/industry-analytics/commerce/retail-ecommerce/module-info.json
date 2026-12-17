@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Nối dòng đơn với điểm bán, địa điểm thực hiện và nơi nhận hàng trả. Xây tập cửa hàng so sánh được, kiểm tra hàng thay thế, doanh số dịch chuyển giữa kênh và hoàn trả muộn. Đối chiếu biên đóng góp theo kỳ bán và kỳ nhận trả. Quy trình đơn hàng thuộc BUSINESS_DOMAIN_E_COMMERCE. Cân bằng cung cầu hai phía thuộc MARKETPLACE_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "RETAIL_ECOMMERCE_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích sức bán, giỏ hàng, khuyến mãi và lợi nhuận sau hoàn trả trên các kênh cửa hàng và thương mại điện tử."
+  }
+}

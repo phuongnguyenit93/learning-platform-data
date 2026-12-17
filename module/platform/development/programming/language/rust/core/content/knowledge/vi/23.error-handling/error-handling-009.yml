@@ -1,0 +1,3 @@
+menuLevel1: Xử lý lỗi
+menuLevel2: Chọn lỗi cụ thể, lỗi tổng hợp hoặc Box<dyn Error> cho ranh giới API
+status: ""

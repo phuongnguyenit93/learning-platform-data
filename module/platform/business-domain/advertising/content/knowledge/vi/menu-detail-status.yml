@@ -1,0 +1,3769 @@
+menu:
+- slug: advertising-ecosystem
+  title: Hệ sinh thái quảng cáo
+  childs:
+  - slug: advertising-ecosystem-001
+    title: Vai trò nhà quảng cáo, đại lý và đơn vị phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-ecosystem-002
+    title: Quan hệ giữa nền tảng bên mua, bên bán và sàn quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-ecosystem-003
+    title: Vòng đời một cơ hội quảng cáo từ yêu cầu đến chốt phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-ecosystem-004
+    title: Phân biệt yêu cầu quảng cáo, yêu cầu chào giá và giá thầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-ecosystem-005
+    title: Phân biệt thắng đấu giá, phân phối và hiển thị tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-ecosystem-006
+    title: Quan hệ giữa tương tác quảng cáo và kết quả kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-ecosystem-007
+    title: Dòng tiền và dòng dữ liệu qua các bên trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-ecosystem-008
+    title: Quảng cáo đặt mua trực tiếp và mua qua đấu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-ecosystem-009
+    title: Ranh giới số liệu giữa nền tảng quảng cáo và hệ thống bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: campaign-goals-and-metrics
+  title: Mục tiêu và chỉ số
+  childs:
+  - slug: campaign-goals-and-metrics-001
+    title: Chuyển mục tiêu nhận biết thành chỉ số độ phủ và tần suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-goals-and-metrics-002
+    title: Chọn chỉ số cho mục tiêu truy cập và tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-goals-and-metrics-003
+    title: Chọn chuyển đổi đích cho tạo khách hàng tiềm năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-goals-and-metrics-004
+    title: Chọn giá trị chuyển đổi cho chiến dịch bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-goals-and-metrics-005
+    title: Phân biệt mục tiêu tối ưu CPA với đơn vị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-goals-and-metrics-006
+    title: Phân biệt ROAS báo cáo với lợi nhuận thực thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-goals-and-metrics-007
+    title: Chỉ số dẫn dắt và chỉ số kết quả của chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-goals-and-metrics-008
+    title: Mẫu số hợp lệ của CTR, tỷ lệ chuyển đổi và tỷ lệ xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-goals-and-metrics-009
+    title: Đặt ngưỡng đánh giá khi lượng chuyển đổi còn ít
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-goals-and-metrics-010
+    title: Xác định kỳ đánh giá theo độ trễ của hành trình mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-accounts
+  title: Tài khoản quảng cáo
+  childs:
+  - slug: ad-accounts-001
+    title: Cấu trúc nhà quảng cáo, tài khoản và đơn vị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-accounts-002
+    title: Phân quyền tạo, duyệt và kích hoạt chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-accounts-003
+    title: Quyền chỉnh ngân sách và giới hạn theo vai trò vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-accounts-004
+    title: Ủy quyền đại lý quản lý nhiều nhà quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-accounts-005
+    title: Chuyển quyền sở hữu tài khoản và dữ liệu chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-accounts-006
+    title: Tiền tệ, múi giờ và ngày hiệu lực của tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-accounts-007
+    title: Giới hạn chi tiêu ở tài khoản và ở chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-accounts-008
+    title: Khóa tài khoản và ảnh hưởng đến quảng cáo đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-accounts-009
+    title: Dấu vết thay đổi cấu hình phục vụ truy nguyên chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: campaign-structure
+  title: Cấu trúc chiến dịch
+  childs:
+  - slug: campaign-structure-001
+    title: Quan hệ chiến dịch, nhóm quảng cáo và mẫu quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-structure-002
+    title: Tách nhóm quảng cáo theo mục tiêu và tập đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-structure-003
+    title: Kế thừa ngân sách, lịch chạy và cấu hình phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-structure-004
+    title: Trạng thái nháp, chờ duyệt, hoạt động và kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-structure-005
+    title: Ngày bắt đầu, ngày kết thúc và thời điểm hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-structure-006
+    title: Tạm dừng chiến dịch có sự kiện đang trên đường xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-structure-007
+    title: Nhân bản chiến dịch và phạm vi cấu hình được sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-structure-008
+    title: Đổi mục tiêu khi chiến dịch đã phát sinh chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-structure-009
+    title: Quản lý phiên bản cấu hình khi chỉnh sửa đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-structure-010
+    title: Liên kết chiến dịch với hợp đồng và mã theo dõi kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multichannel-media-planning
+  title: Kế hoạch đa kênh
+  childs:
+  - slug: multichannel-media-planning-001
+    title: Phân vai kênh theo giai đoạn nhận biết, cân nhắc và mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-media-planning-002
+    title: Tách nhu cầu tìm kiếm sẵn có và nhu cầu được tạo mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-media-planning-003
+    title: Chọn phạm vi địa lý và ngôn ngữ cho từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-media-planning-004
+    title: Lập lịch kênh theo mùa vụ và giờ phục vụ bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-media-planning-005
+    title: Đặt nguyên tắc phân bổ ngân sách ban đầu giữa các kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-media-planning-006
+    title: Tách chi phí mua vị trí và chi phí sản xuất nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-media-planning-007
+    title: Dự báo lưu lượng theo khoảng thay vì một số cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-media-planning-008
+    title: Xác định kênh dự phòng khi nguồn cung không đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-media-planning-009
+    title: Thống nhất đơn vị đo trước khi so sánh hiệu quả kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: audience-and-contextual-targeting
+  title: Đối tượng và ngữ cảnh
+  childs:
+  - slug: audience-and-contextual-targeting-001
+    title: Nhắm chọn theo ngữ cảnh trang và chủ đề nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-002
+    title: Nhắm chọn theo vị trí địa lý và độ chính xác tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-003
+    title: Nhắm chọn theo thiết bị, hệ điều hành và kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-004
+    title: Tập đối tượng từ dữ liệu khách hàng có quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-005
+    title: Tiếp thị lại theo hành vi và thời hạn thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-006
+    title: Loại trừ người đã mua theo trạng thái đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-007
+    title: Mở rộng đối tượng và ranh giới cấu hình được phép nới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-008
+    title: Giao, hợp và loại trừ giữa nhiều điều kiện nhắm chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-009
+    title: Đối tượng quá nhỏ và điều kiện không đủ để phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-010
+    title: Độ mới của phân khúc và thời điểm cập nhật thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audience-and-contextual-targeting-011
+    title: Xử lý người dùng thuộc nhiều nhóm chiến dịch cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-creatives
+  title: Mẫu quảng cáo
+  childs:
+  - slug: ad-creatives-001
+    title: Tài sản hình ảnh, văn bản, video và phiên bản mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-creatives-002
+    title: Ràng buộc kích thước, tỷ lệ khung hình và dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-creatives-003
+    title: Ghép thành phần linh hoạt và tổ hợp nội dung hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-creatives-004
+    title: Đích đến, tham số theo dõi và chuỗi chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-creatives-005
+    title: Quy trình duyệt mẫu trước khi đủ điều kiện phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-creatives-006
+    title: Từ chối một thành phần và ảnh hưởng tới toàn bộ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-creatives-007
+    title: Thay nội dung mẫu khi đang có phiên đấu giá chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-creatives-008
+    title: Mẫu theo sản phẩm và dữ liệu giá còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-creatives-009
+    title: Ngày hết hạn nội dung ưu đãi và cơ chế ngừng phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-creatives-010
+    title: Nhận diện mẫu gây giảm hiệu quả do lặp lại tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-inventory
+  title: Nguồn cung quảng cáo
+  childs:
+  - slug: ad-inventory-001
+    title: Đơn vị quảng cáo, vị trí và cơ hội hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-inventory-002
+    title: Dự báo số lượng vị trí có thể bán theo lịch chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-inventory-003
+    title: Nguồn cung website, ứng dụng và truyền hình kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-inventory-004
+    title: Người bán trực tiếp và người bán lại vị trí quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-inventory-005
+    title: Kiểm tra bên được ủy quyền bằng ads.txt và app-ads.txt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-inventory-006
+    title: Đối chiếu danh tính bên bán bằng sellers.json
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-inventory-007
+    title: Lần theo trung gian qua đối tượng SupplyChain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-inventory-008
+    title: Danh sách cho phép và danh sách chặn nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-inventory-009
+    title: Vị trí có lưu lượng nhưng không phù hợp mục tiêu chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-inventory-010
+    title: Đếm trùng một cơ hội được chào bán qua nhiều đường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-deals-and-pricing
+  title: Thỏa thuận và tính phí
+  childs:
+  - slug: ad-deals-and-pricing-001
+    title: Tính phí CPM trên nghìn lượt hiển thị hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-002
+    title: Tính phí vCPM theo điều kiện hiển thị có thể được nhìn thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-003
+    title: Tính phí CPC và định nghĩa lượt nhấp được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-004
+    title: Tính phí CPV và ngưỡng lượt xem theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-005
+    title: Tính phí CPA và hành động đủ điều kiện thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-006
+    title: Mua cố định theo thời gian và phạm vi vị trí cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-007
+    title: Tách giá thầu, giá trúng, giá thanh toán và phí dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-008
+    title: Quy định nguồn số liệu làm căn cứ tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-009
+    title: Ngưỡng sai lệch và cơ chế xử lý tranh chấp hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-010
+    title: Bù lượt phân phối thiếu và hoàn tiền theo điều kiện đã ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-deals-and-pricing-011
+    title: Ngày hiệu lực bảng giá và xử lý sự kiện đến sau khi đổi giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: campaign-budgets
+  title: Ngân sách chiến dịch
+  childs:
+  - slug: campaign-budgets-001
+    title: Ngân sách tổng kỳ và hạn mức theo ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-002
+    title: Ngân sách ngày trung bình và giới hạn cứng theo ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-003
+    title: Ngân sách chung cho nhiều chiến dịch và quyền ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-004
+    title: Phân bổ ngân sách xuống nhóm quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-005
+    title: Giữ chỗ chi phí cho cơ hội đang chờ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-006
+    title: Chuyển khoản giữ chỗ thành chi phí khi đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-007
+    title: Giải phóng giữ chỗ khi thua đấu giá hoặc quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-008
+    title: Ngăn hai lượt phân phối đồng thời tiêu cùng ngân sách còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-009
+    title: Tăng giảm ngân sách khi còn khoản chi phí chưa báo về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-010
+    title: Tách chi tiêu ghi nhận, khoản có thể bị tính phí và số dư khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-budgets-011
+    title: Ngân sách khác tiền tệ và quy tắc quy đổi để kiểm soát giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: budget-pacing
+  title: Tiến độ chi tiêu
+  childs:
+  - slug: budget-pacing-001
+    title: Phân phối chi tiêu đều theo ngày và theo giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-pacing-002
+    title: Tăng tốc chi tiêu và điều kiện được phép thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-pacing-003
+    title: Điều tiết theo lịch hoạt động và lượng nguồn cung thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-pacing-004
+    title: Bù tiến độ khi chiến dịch khởi chạy trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-pacing-005
+    title: Giảm tốc khi chi phí sự kiện đến chậm hơn phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-pacing-006
+    title: Điều chỉnh kế hoạch sau khi đổi ngân sách giữa ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-pacing-007
+    title: Phát hiện chi tiêu thấp do giá thầu và do thiếu nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-pacing-008
+    title: Giới hạn chi tiêu khi nhiều kênh dùng chung một ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-pacing-009
+    title: Cắt ngày và cắt tháng theo múi giờ ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-pacing-010
+    title: Dự báo hết ngân sách với chi phí đang chờ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bids-and-auctions
+  title: Giá thầu và đấu giá
+  childs:
+  - slug: bids-and-auctions-001
+    title: Điều kiện tham gia đấu giá của một quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-002
+    title: Giá thầu tối đa và mức sẵn sàng chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-003
+    title: Giá sàn nguồn cung và giá tối thiểu hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-004
+    title: Đấu giá theo giá thứ nhất và xác định khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-005
+    title: Đấu giá theo giá thứ hai trong phạm vi luật đấu giá đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-006
+    title: Điểm chất lượng và thứ hạng khi lựa chọn quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-007
+    title: Điều chỉnh giá thầu theo thiết bị, vị trí và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-008
+    title: Đặt giá thầu theo CPA mục tiêu và ROAS mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-009
+    title: Tách đấu giá không tham gia, không thắng và không có phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-010
+    title: Giá thầu đến sau hạn và phản hồi bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-011
+    title: Thông báo thắng, thua và thông báo tính phí trong OpenRTB
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bids-and-auctions-012
+    title: Truy nguyên một kết quả đấu giá từ giá thầu đến giá cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: programmatic-buying
+  title: Mua quảng cáo tự động
+  childs:
+  - slug: programmatic-buying-001
+    title: Luồng yêu cầu và phản hồi trong mua quảng cáo thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-buying-002
+    title: Đấu giá mở và phạm vi người mua được tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-buying-003
+    title: Đấu giá riêng và điều kiện của mã thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-buying-004
+    title: Thỏa thuận ưu tiên với mức giá định trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-buying-005
+    title: Mua lập trình có bảo đảm và nghĩa vụ phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-buying-006
+    title: Ưu tiên giữa hợp đồng trực tiếp và nhu cầu đấu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-buying-007
+    title: Dữ liệu bắt buộc để đánh giá một cơ hội chào bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-buying-008
+    title: Đơn vị giá CPM và tiền tệ trong phản hồi đấu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-buying-009
+    title: Đấu giá nhiều tầng và rủi ro sai khác thông tin nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-buying-010
+    title: Từ chối mẫu theo chính sách của từng đối tác sàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-serving-decisions
+  title: Quyết định phân phối
+  childs:
+  - slug: ad-serving-decisions-001
+    title: Lọc quảng cáo theo trạng thái, lịch chạy và điều kiện duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-serving-decisions-002
+    title: Kiểm tra ngân sách trước khi chọn ứng viên phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-serving-decisions-003
+    title: Kiểm tra đối tượng và điều kiện ngữ cảnh tại thời điểm yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-serving-decisions-004
+    title: Thứ tự áp dụng hạn mức và ưu tiên hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-serving-decisions-005
+    title: Xoay vòng mẫu đều và xoay vòng theo hiệu quả dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-serving-decisions-006
+    title: Không có quảng cáo phù hợp và xử lý vị trí trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-serving-decisions-007
+    title: Mẫu dự phòng khi nội dung được chọn tải thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-serving-decisions-008
+    title: Thời hạn phản hồi và trải nghiệm trang khi phân phối chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-serving-decisions-009
+    title: Bộ nhớ đệm cấu hình và độ trễ áp dụng lệnh tạm dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-serving-decisions-010
+    title: Mã lý do không phân phối phục vụ giải thích chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: frequency-and-reach
+  title: Tần suất và độ phủ
+  childs:
+  - slug: frequency-and-reach-001
+    title: Độ phủ duy nhất và tổng lượt hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-002
+    title: Tần suất trung bình và phân bố số lần tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-003
+    title: Giới hạn tần suất theo người, thiết bị hoặc trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-004
+    title: Phạm vi giới hạn theo mẫu, nhóm và toàn chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-005
+    title: Cửa sổ tần suất cố định và cửa sổ trượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-006
+    title: Sự kiện được dùng để tăng bộ đếm tần suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-007
+    title: Phân phối đồng thời sát ngưỡng tần suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-008
+    title: Giới hạn chung khi một mẫu xuất hiện ở nhiều chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-009
+    title: Mất định danh và mức chắc chắn của kiểm soát tần suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-010
+    title: Tần suất báo cáo vượt ngưỡng do khác cửa sổ tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frequency-and-reach-011
+    title: Độ phủ tăng thêm khi bổ sung kênh hoặc tăng ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-advertising
+  title: Quảng cáo tìm kiếm
+  childs:
+  - slug: search-advertising-001
+    title: Truy vấn tìm kiếm và từ khóa nhà quảng cáo đặt mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-002
+    title: Kiểu đối sánh và phạm vi truy vấn đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-003
+    title: Từ khóa phủ định và xung đột điều kiện đối sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-004
+    title: Nhóm quảng cáo theo ý định tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-005
+    title: Tách truy vấn thương hiệu và truy vấn không thương hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-006
+    title: Quan hệ mức liên quan, trang đích và chất lượng quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-007
+    title: Mẫu tìm kiếm linh hoạt và điều kiện ghép nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-008
+    title: Thành phần mở rộng và tương tác được tính là lượt nhấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-009
+    title: Tỷ lệ hiển thị bị mất do ngân sách và do thứ hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-010
+    title: Đối chiếu báo cáo cụm từ tìm kiếm với truy cập trang đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-advertising-011
+    title: CPC tính phí và đóng góp chuyển đổi sau nhấp theo cấu hình kênh tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: display-advertising
+  title: Quảng cáo hiển thị
+  childs:
+  - slug: display-advertising-001
+    title: Vị trí biểu ngữ và ràng buộc kích thước vùng hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-002
+    title: Quảng cáo theo ngữ cảnh và theo tập đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-003
+    title: Quảng cáo tự nhiên hòa vào nội dung và nhãn nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-004
+    title: Tải quảng cáo khi cuộn trang và cơ hội hiển thị thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-005
+    title: Làm mới vị trí quảng cáo và điều kiện phát sinh lượt mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-006
+    title: Vùng hiển thị bị che và nội dung nằm ngoài màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-007
+    title: Tiếp thị lại sản phẩm với nội dung cá nhân hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-008
+    title: Loại trừ ứng dụng hoặc tên miền có hiệu quả bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-009
+    title: Đánh giá hiệu quả theo vị trí và chất lượng truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-010
+    title: Chuyển đổi sau xem trong bối cảnh quảng cáo hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: display-advertising-011
+    title: CPM tính phí và cửa sổ đóng góp sau xem theo hợp đồng kênh hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: video-and-audio-ads
+  title: Video và âm thanh
+  childs:
+  - slug: video-and-audio-ads-001
+    title: Video trước, trong và sau nội dung chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-002
+    title: Video trong luồng và video ngoài luồng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-003
+    title: Quảng cáo được bỏ qua và không được bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-004
+    title: Sự kiện bắt đầu, mốc tiến độ và hoàn tất video
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-005
+    title: Lượt hiển thị video và lượt xem đủ điều kiện tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-006
+    title: Quảng cáo video qua VAST và chuỗi chuyển tiếp mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-007
+    title: Lỗi phát video và trách nhiệm giữa các bên phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-008
+    title: Cụm quảng cáo và thứ tự vị trí trong một phiên phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-009
+    title: Chèn quảng cáo phía máy chủ và khó khăn đo lường thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-010
+    title: Quảng cáo âm thanh và đo tiếp xúc khi màn hình không hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-011
+    title: Truyền hình kết nối và giới hạn suy luận người xem thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-ads-012
+    title: CPV tính phí và cửa sổ đóng góp sau tương tác video
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: social-media-ads
+  title: Quảng cáo mạng xã hội
+  childs:
+  - slug: social-media-ads-001
+    title: Vị trí bảng tin, nội dung ngắn và hộp thư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-ads-002
+    title: Mục tiêu tương tác, tin nhắn và chuyển đổi trên nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-ads-003
+    title: Quảng cáo bài có sẵn và mẫu tạo riêng cho chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-ads-004
+    title: Biểu mẫu thu khách hàng tiềm năng bên trong nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-ads-005
+    title: Tin nhắn mở mới, hội thoại và khách hàng đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-ads-006
+    title: Phạm vi mở rộng đối tượng trong phân phối tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-ads-007
+    title: Quyền dùng nội dung của nhà sáng tạo để chạy quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-ads-008
+    title: Tương tác tự nhiên phát sinh cùng nội dung quảng cáo trả phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-ads-009
+    title: Đối chiếu khách hàng từ nền tảng với hồ sơ tiếp nhận bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-ads-010
+    title: Tách CPM tính phí và đóng góp sau nhấp hoặc sau xem của mạng xã hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: app-advertising
+  title: Quảng cáo ứng dụng
+  childs:
+  - slug: app-advertising-001
+    title: Chiến dịch cài đặt ứng dụng và chiến dịch tái tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-002
+    title: Lượt nhấp cửa hàng, cài đặt và lần mở đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-003
+    title: Liên kết sâu và đích đến khi ứng dụng chưa được cài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-004
+    title: Sự kiện trong ứng dụng và giá trị mua hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-005
+    title: Phân biệt cài lại, cập nhật và người dùng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-006
+    title: Vai trò đối tác đo lường ứng dụng và dữ liệu nhà phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-007
+    title: Định danh quảng cáo thiết bị và trạng thái giới hạn theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-008
+    title: Tín hiệu phân bổ tổng hợp và độ trễ báo về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-009
+    title: Loại bỏ kết quả đếm trùng giữa nền tảng và đối tác đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-010
+    title: So sánh chi phí cài đặt với giá trị người dùng theo nhóm thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-advertising-011
+    title: CPI hoặc CPM tính phí và quy tắc đóng góp lượt cài đặt theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shopping-ads-and-retail-media
+  title: Quảng cáo thương mại
+  childs:
+  - slug: shopping-ads-and-retail-media-001
+    title: Danh mục sản phẩm và nguồn dữ liệu phục vụ quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-002
+    title: Mã sản phẩm, biến thể và nhóm sản phẩm quảng bá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-003
+    title: Giá, tồn kho và tính nhất quán với trang đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-004
+    title: Sản phẩm bị từ chối và phạm vi ảnh hưởng đến chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-005
+    title: Quảng cáo mua sắm theo ý định và thuộc tính sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-006
+    title: Vị trí tài trợ trong kết quả tìm kiếm của sàn bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-007
+    title: Quảng cáo trên kênh bán lẻ và dữ liệu giao dịch khép kín
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-008
+    title: Ưu đãi, phí giao hàng và giá trị đơn được báo về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-009
+    title: Tách doanh thu sản phẩm được quảng cáo và doanh thu bán kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-010
+    title: Đối chiếu hiệu quả quảng cáo với hàng hủy, trả và hết tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-ads-and-retail-media-011
+    title: CPC tính phí và đóng góp đơn hàng theo quy tắc của sàn bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-event-logs
+  title: Nhật ký sự kiện
+  childs:
+  - slug: ad-event-logs-001
+    title: Từ điển sự kiện yêu cầu, đấu giá, hiển thị, nhấp và chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-002
+    title: Khóa liên kết yêu cầu, cơ hội, lượt thắng và mẫu quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-003
+    title: Mã định danh duy nhất và phạm vi phát hiện sự kiện trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-004
+    title: Thời điểm xảy ra, gửi đi và tiếp nhận sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-005
+    title: Lưu phiên bản cấu hình áp dụng cho một sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-006
+    title: Tiền tệ, đơn vị giá và độ chính xác trong nhật ký chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-007
+    title: Sự kiện phía thiết bị và sự kiện phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-008
+    title: Sự kiện gửi lại do mất phản hồi xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-009
+    title: Sự kiện đến sai thứ tự và trạng thái tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-010
+    title: Sự kiện thiếu khóa liên kết và vùng dữ liệu cách ly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-011
+    title: Theo dõi tỷ lệ mất sự kiện trên từng chặng phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-event-logs-012
+    title: Phát lại nhật ký mà không cộng thêm lượt hoặc chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: impressions-and-viewability
+  title: Đo hiển thị và xem
+  childs:
+  - slug: impressions-and-viewability-001
+    title: Lượt phân phối, lượt tải và lượt quảng cáo được dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: impressions-and-viewability-002
+    title: Hiển thị có thể đo và hiển thị không đủ tín hiệu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: impressions-and-viewability-003
+    title: Khả năng được nhìn thấy và ngưỡng đo theo định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: impressions-and-viewability-004
+    title: Diện tích, thời lượng liên tục và trạng thái tab khi đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: impressions-and-viewability-005
+    title: Hiển thị hợp lệ theo hợp đồng và điều kiện được tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: impressions-and-viewability-006
+    title: Một cơ hội quảng cáo phát sinh nhiều tín hiệu hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: impressions-and-viewability-007
+    title: Bộ đếm thiết bị và bộ đếm máy chủ không cùng điểm ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: impressions-and-viewability-008
+    title: Đo trong khung nhúng và giới hạn quan sát vùng hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: impressions-and-viewability-009
+    title: Tỷ lệ xem video với mẫu số lượt bắt đầu hoặc lượt hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: impressions-and-viewability-010
+    title: Tách chỉ số chú ý khỏi bằng chứng người dùng đã nhìn quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: clicks-and-visits
+  title: Lượt nhấp và truy cập
+  childs:
+  - slug: clicks-and-visits-001
+    title: Lượt nhấp vào đích đến và tương tác với thành phần quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clicks-and-visits-002
+    title: Điều kiện loại lượt nhấp lặp để tránh tính phí hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clicks-and-visits-003
+    title: Mã lượt nhấp và liên kết với phiên truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clicks-and-visits-004
+    title: Chuỗi chuyển hướng làm mất tham số theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clicks-and-visits-005
+    title: Nhấp có ghi nhận nhưng trang đích không tải thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clicks-and-visits-006
+    title: Lượt nhấp, phiên truy cập và người truy cập duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clicks-and-visits-007
+    title: Trình duyệt trong ứng dụng và gián đoạn phiên theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clicks-and-visits-008
+    title: Nhấp vô tình và dấu hiệu tương tác chất lượng thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clicks-and-visits-009
+    title: Đánh giá trang đích bằng hành vi sau khi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clicks-and-visits-010
+    title: Tách lỗi đo lường khỏi suy giảm tỷ lệ nhấp thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: traffic-quality
+  title: Chất lượng lưu lượng
+  childs:
+  - slug: traffic-quality-001
+    title: Lưu lượng không hợp lệ và ảnh hưởng đến chi phí quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-quality-002
+    title: Phân biệt lưu lượng không hợp lệ phổ thông và tinh vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-quality-003
+    title: Tín hiệu tự động hóa từ trình duyệt và trung tâm dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-quality-004
+    title: Gian lận nhấp và chuỗi tương tác bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-quality-005
+    title: Giả mạo tên miền và khai sai vị trí quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-quality-006
+    title: Chồng quảng cáo và tạo hiển thị không có cơ hội được nhìn thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-quality-007
+    title: Phát hiện trước phân phối và loại trừ sau ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-quality-008
+    title: Độ trễ xác nhận lưu lượng không hợp lệ và điều chỉnh số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-quality-009
+    title: Dương tính giả và cơ chế xem xét lại lưu lượng bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-quality-010
+    title: Bằng chứng cần có khi yêu cầu hoàn phí lưu lượng không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: identity-and-consent
+  title: Định danh và đồng ý
+  childs:
+  - slug: identity-and-consent-001
+    title: Định danh tài khoản, trình duyệt, thiết bị và hộ gia đình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-002
+    title: Dữ liệu bên thứ nhất và quyền sử dụng cho mục đích quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-003
+    title: Trạng thái đồng ý cho nhắm chọn, đo lường và chia sẻ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-004
+    title: Thời điểm ghi nhận đồng ý so với thời điểm phát sinh sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-005
+    title: Rút đồng ý và tác động tới phân khúc đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-006
+    title: Phân phối theo ngữ cảnh khi thiếu quyền dùng định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-007
+    title: Ghép định danh xác định và ghép có tính suy đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-008
+    title: Giới hạn suy luận một người từ nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-009
+    title: Giảm thiểu dữ liệu cá nhân trong nhật ký và báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-010
+    title: Thời hạn lưu dữ liệu và xử lý yêu cầu xóa theo phạm vi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-consent-011
+    title: Lập ma trận quy tắc theo thị trường, sản phẩm và ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conversion-tracking
+  title: Chuyển đổi kinh doanh
+  childs:
+  - slug: conversion-tracking-001
+    title: Hành động chuyển đổi chính và hành động quan sát bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-002
+    title: Đơn hàng tạo mới, thanh toán thành công và doanh thu được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-003
+    title: Khách hàng tiềm năng mới và khách hàng đủ điều kiện bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-004
+    title: Đếm một lần hay nhiều lần cho mỗi tương tác quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-005
+    title: Mã giao dịch và phạm vi duy nhất của một chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-006
+    title: Nhận diện cùng một chuyển đổi gửi từ cả trình duyệt và máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-007
+    title: Chuyển đổi ngoại tuyến và đối sánh với tương tác trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-008
+    title: Giá trị chuyển đổi cố định và giá trị từ giao dịch thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-009
+    title: Giá trị trước giảm giá, sau giảm giá và sau hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-010
+    title: Tiền tệ đơn hàng và tiền tệ báo cáo chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-011
+    title: Chuyển đổi bị hủy và cập nhật lại giá trị kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-tracking-012
+    title: Chuyển đổi quan sát được và chuyển đổi được mô hình hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conversion-windows-and-latency
+  title: Cửa sổ và độ trễ
+  childs:
+  - slug: conversion-windows-and-latency-001
+    title: Cửa sổ chuyển đổi sau nhấp và mốc thời gian bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-windows-and-latency-002
+    title: Cửa sổ sau xem và sau tương tác video đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-windows-and-latency-003
+    title: Thời gian từ tương tác đến mua và thời gian trễ gửi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-windows-and-latency-004
+    title: Chuyển đổi xảy ra đúng ranh giới cửa sổ ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-windows-and-latency-005
+    title: Sự kiện xảy ra trong cửa sổ nhưng gửi lên sau hạn tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-windows-and-latency-006
+    title: Chuyển đổi phát sinh sau ngày kết thúc chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-windows-and-latency-007
+    title: Ngày tương tác và ngày chuyển đổi trong báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-windows-and-latency-008
+    title: Thay cửa sổ ghi nhận và phạm vi dữ liệu chịu ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-windows-and-latency-009
+    title: Bổ sung số liệu quá khứ và chính sách chốt kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-windows-and-latency-010
+    title: Đánh giá những ngày gần đây còn thiếu chuyển đổi đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attribution-models
+  title: Phân bổ đóng góp
+  childs:
+  - slug: attribution-models-001
+    title: Hành trình tương tác và tập điểm chạm đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-002
+    title: Quy tắc lượt nhấp cuối cùng và kênh nhận toàn bộ đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-003
+    title: Quy tắc điểm chạm đầu tiên trong mô hình phân tích nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-004
+    title: Chia đều và giảm dần theo thời gian trong mô hình nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-005
+    title: Phân bổ dựa trên dữ liệu và yêu cầu giải thích kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-006
+    title: Ưu tiên lượt nhấp so với lượt xem trong cùng hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-007
+    title: Kênh trả phí, kênh tự nhiên và truy cập trực tiếp trong phạm vi phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-008
+    title: Tách quy tắc phân bổ riêng cho tìm kiếm, hiển thị, video và mạng xã hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-009
+    title: Tổng phần đóng góp và quy tắc làm tròn chuyển đổi phân số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-010
+    title: Chuyển đổi không có điểm chạm đủ điều kiện nhận đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-011
+    title: Đổi mô hình và khả năng so sánh báo cáo trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-models-012
+    title: Phân biệt đóng góp được phân bổ với tác động tăng thêm thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-channel-measurement
+  title: Đo lường đa kênh
+  childs:
+  - slug: cross-channel-measurement-001
+    title: Chuẩn hóa tên kênh, nguồn, phương tiện và mã chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-measurement-002
+    title: Quy ước tham số đường dẫn cho liên kết quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-measurement-003
+    title: Ghép hành trình giữa tìm kiếm, mạng xã hội và hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-measurement-004
+    title: Một đơn hàng được nhiều nền tảng cùng nhận đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-measurement-005
+    title: Dùng mã giao dịch để tránh đếm một chuyển đổi trên nhiều kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-measurement-006
+    title: Độ phủ trùng lặp và giới hạn cộng số người giữa các kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-measurement-007
+    title: Hành trình thiếu điểm chạm do hạn chế định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-measurement-008
+    title: Môi trường dữ liệu khép kín và giới hạn dữ liệu xuất ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-measurement-009
+    title: Đối chiếu công cụ phân tích website với báo cáo tự quy nhận của kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-measurement-010
+    title: Bảng quy tắc tính phí và phân bổ đóng góp theo từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: campaign-reporting
+  title: Báo cáo chiến dịch
+  childs:
+  - slug: campaign-reporting-001
+    title: Mức tổng hợp theo tài khoản, chiến dịch, nhóm và mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-002
+    title: Chiều thời gian theo giờ, ngày và múi giờ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-003
+    title: Chiều phân tích theo kênh, thiết bị, địa lý và vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-004
+    title: Chỉ số cộng được và chỉ số phải tính lại từ dữ liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-005
+    title: Chi phí hiệu dụng eCPM, eCPC và eCPA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-006
+    title: Tách chi phí mua quảng cáo, phí nền tảng và tổng chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-007
+    title: Số liệu tạm tính, số liệu đã điều chỉnh và số liệu chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-008
+    title: Độ mới dữ liệu và cảnh báo kỳ báo cáo chưa đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-009
+    title: Dữ liệu lấy mẫu, ngưỡng riêng tư và hàng số liệu bị ẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-010
+    title: Lịch sử đổi tên chiến dịch và tính ổn định của khóa báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-reporting-011
+    title: Xuất báo cáo tái lập được với bộ lọc và phiên bản quy tắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-metric-reconciliation
+  title: Đối soát số liệu
+  childs:
+  - slug: ad-metric-reconciliation-001
+    title: Chọn nguồn chuẩn và mốc chốt cho từng loại chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-002
+    title: Đối soát phễu yêu cầu, thắng, hiển thị, nhấp và chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-003
+    title: Đối chiếu nhật ký sự kiện với báo cáo tổng hợp chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-004
+    title: Đối chiếu số lượt giữa bên mua và bên bán vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-005
+    title: Chênh lệch do thời điểm phát sinh và thời điểm tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-006
+    title: Chênh lệch do múi giờ, cắt kỳ và lịch chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-007
+    title: Chênh lệch do loại bỏ sự kiện trùng và lọc lưu lượng không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-008
+    title: Chênh lệch do cửa sổ chuyển đổi và mô hình đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-009
+    title: Chênh lệch do tỷ giá, đơn vị giá và làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-010
+    title: Chênh lệch chi phí do phí trung gian và phạm vi báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-011
+    title: Phân nhóm khoản lệch theo mã sự kiện và mức độ trọng yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-metric-reconciliation-012
+    title: Hồ sơ giải trình khoản lệch với bằng chứng và kết luận xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-billing-and-settlement
+  title: Công nợ quảng cáo
+  childs:
+  - slug: ad-billing-and-settlement-001
+    title: Số dư trả trước và hạn mức tín dụng trả sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-billing-and-settlement-002
+    title: Thời điểm phát sinh nghĩa vụ trả tiền quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-billing-and-settlement-003
+    title: Tổng hợp khoản tính phí theo hợp đồng và đơn vị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-billing-and-settlement-004
+    title: Phí dịch vụ, chiết khấu và thuế theo thị trường áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-billing-and-settlement-005
+    title: Chốt hóa đơn sau khi hết thời hạn điều chỉnh số lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-billing-and-settlement-006
+    title: Ghi có cho lượt không hợp lệ và chi phí vượt mức được bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-billing-and-settlement-007
+    title: Hoàn tiền ngân sách chưa dùng khi kết thúc hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-billing-and-settlement-008
+    title: Thanh toán thất bại và điều kiện ngừng phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-billing-and-settlement-009
+    title: Đối chiếu khoản thu nhà quảng cáo và khoản trả đơn vị phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-billing-and-settlement-010
+    title: Điều chỉnh công nợ sau kỳ đã chốt và dấu vết phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: campaign-optimization-and-experiments
+  title: Tối ưu và thử nghiệm
+  childs:
+  - slug: campaign-optimization-and-experiments-001
+    title: Chẩn đoán giảm chuyển đổi từ biến động từng chặng phễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-002
+    title: Tái phân bổ ngân sách theo hiệu quả và độ tin cậy dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-003
+    title: Đổi giá thầu khi chiến dịch thiếu phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-004
+    title: Điều chỉnh mục tiêu CPA hoặc ROAS với dữ liệu còn trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-005
+    title: Thử nghiệm mẫu quảng cáo trên nhóm đối tượng tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-006
+    title: Thử nghiệm trang đích mà không làm đứt chuỗi theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-007
+    title: Nhóm giữ lại để ước lượng chuyển đổi tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-008
+    title: Thử nghiệm theo khu vực khi không chia được người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-009
+    title: Kiểm soát chồng lấn chiến dịch và nhiễu giữa nhóm thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-010
+    title: Giai đoạn học của phân phối và tác động chỉnh sửa liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-optimization-and-experiments-011
+    title: Quy tắc dừng thử nghiệm khi vi phạm ngân sách hoặc chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-policy-and-brand-safety
+  title: Nội dung và an toàn
+  childs:
+  - slug: content-policy-and-brand-safety-001
+    title: Nội dung bị cấm và nội dung hạn chế theo chính sách kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-policy-and-brand-safety-002
+    title: Sản phẩm nhạy cảm và điều kiện tiếp cận theo thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-policy-and-brand-safety-003
+    title: Nhãn nội dung tài trợ và nhận diện nhà quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-policy-and-brand-safety-004
+    title: Bảo vệ thương hiệu và mức phù hợp của ngữ cảnh phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-policy-and-brand-safety-005
+    title: Danh mục nội dung loại trừ ở chiến dịch và toàn tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-policy-and-brand-safety-006
+    title: Trang đích thay đổi sau khi mẫu đã được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-policy-and-brand-safety-007
+    title: Tên miền độc hại, chuyển hướng bất thường và dừng phát khẩn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-policy-and-brand-safety-008
+    title: Nội dung ưu đãi gây hiểu nhầm và tính nhất quán với sản phẩm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-policy-and-brand-safety-009
+    title: Khiếu nại bản quyền mẫu và quyền sử dụng tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-policy-and-brand-safety-010
+    title: Khiếu nại quyết định từ chối và điều kiện chạy lại quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-operations-and-incidents
+  title: Vận hành và sự cố
+  childs:
+  - slug: ad-operations-and-incidents-001
+    title: Kiểm tra sẵn sàng trước giờ kích hoạt chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-002
+    title: Cảnh báo chiến dịch không phát dù trạng thái đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-003
+    title: Cảnh báo chi tiêu tăng đột biến theo thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-004
+    title: Cảnh báo sự kiện chuyển đổi đột ngột mất tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-005
+    title: Sự cố đối tác báo chi phí trễ và quyết định giảm phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-006
+    title: Mẫu lỗi hàng loạt và thay thế bằng mẫu dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-007
+    title: Dừng phát khẩn cấp trên nhiều điểm phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-008
+    title: Khôi phục phân phối sau gián đoạn mà không tăng chi tiêu mất kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-009
+    title: Giới hạn lưu lượng đối tác và tác động đến tốc độ cập nhật báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-010
+    title: Sửa lỗi quy tắc tính phí và khoanh vùng sự kiện bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-operations-and-incidents-011
+    title: Thông báo thay đổi số liệu đã công bố cho đội vận hành và đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ad-campaign-acceptance
+  title: Nghiệm thu nghiệp vụ
+  childs:
+  - slug: ad-campaign-acceptance-001
+    title: Bảng trạng thái đối chiếu yêu cầu, lượt thắng và lượt tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-002
+    title: Nghiệm thu không tính phí chỉ từ thông báo thắng đấu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-003
+    title: Nghiệm thu ngân sách còn lại nhỏ hơn chi phí một lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-004
+    title: Nghiệm thu lệnh dừng khi có chi phí đang chờ ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-005
+    title: Nghiệm thu giới hạn tần suất với hai yêu cầu đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-006
+    title: Nghiệm thu gửi lại sự kiện không làm tăng lượt và tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-007
+    title: Nghiệm thu chuyển đổi tại ranh giới cửa sổ và múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-008
+    title: Nghiệm thu đơn hủy sau khi đã phân bổ đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-009
+    title: Nghiệm thu tổng đóng góp đa kênh không vượt quy tắc đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-010
+    title: Nghiệm thu khoản loại trừ lưu lượng sau khi báo cáo đã xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ad-campaign-acceptance-011
+    title: Nghiệm thu số liệu chốt khớp hóa đơn trong sai số làm tròn cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: campaign-case-study
+  title: Thực hành xuyên suốt
+  childs:
+  - slug: campaign-case-study-001
+    title: Chiến dịch Hè Xanh 14 ngày với ngân sách chung 120 triệu đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-002
+    title: Mô hình nhà quảng cáo HX01, ba kênh và bộ mẫu S01, D01, V01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-003
+    title: Cấu hình tìm kiếm CPC, hiển thị CPM và video CPV theo hợp đồng giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-004
+    title: Phân bổ 50, 40, 30 triệu đồng và quy tắc chuyển ngân sách giữa kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-005
+    title: Thiết lập tần suất hiển thị ba lần mỗi thiết bị trong cửa sổ trượt 24 giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-006
+    title: Nhật ký kênh CPM gồm 200 yêu cầu, 120 lượt thắng và 100 hiển thị tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-007
+    title: Dựng chuỗi R017 thắng đấu giá nhưng mẫu không tải và không bị tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-008
+    title: Xử lý I042 gửi ba lần và C019 đến trước sự kiện hiển thị liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-009
+    title: Kiểm tra hai yêu cầu chi đồng thời, mỗi yêu cầu 500 đồng khi ngân sách chỉ còn 700 đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-010
+    title: Đối chiếu đơn O101 bị gửi trùng và đơn O102 bị hủy sau thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-011
+    title: Ghi nhận O103 phát sinh ngày thứ 16 từ lượt nhấp ngày thứ 13
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-012
+    title: Ưu tiên lượt nhấp cuối trong 7 ngày khi lượt xem trong 24 giờ cũng đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-013
+    title: Giải trình báo cáo bên bán lệch do múi giờ và hai lượt bị loại sau kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaign-case-study-014
+    title: Chốt báo cáo, khoản ghi có và bộ bằng chứng nghiệm thu chiến dịch Hè Xanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

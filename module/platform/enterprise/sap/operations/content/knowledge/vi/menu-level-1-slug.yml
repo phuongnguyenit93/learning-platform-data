@@ -1,0 +1,121 @@
+menu:
+  - title: "Phạm vi vận hành SAP"
+    slug: operations-scope
+    index: 0
+  - title: "Kiến trúc SAP Basis"
+    slug: basis-architecture
+    index: 1
+  - title: "Landscape và client"
+    slug: system-landscape-and-clients
+    index: 2
+  - title: "Cấp phát hệ thống"
+    slug: system-provisioning
+    index: 3
+  - title: "Khởi động và dừng"
+    slug: system-startup-and-shutdown
+    index: 4
+  - title: "Hệ điều hành và storage"
+    slug: operating-systems-and-storage
+    index: 5
+  - title: "Tham số và kernel"
+    slug: profiles-and-kernel
+    index: 6
+  - title: "Người dùng và vai trò"
+    slug: users-and-roles
+    index: 7
+  - title: "Phân quyền Public Edition"
+    slug: public-edition-authorizations
+    index: 8
+  - title: "Chẩn đoán phân quyền"
+    slug: authorization-troubleshooting
+    index: 9
+  - title: "Vận hành SAP Fiori"
+    slug: fiori-operations
+    index: 10
+  - title: "Transport và STMS"
+    slug: transports-and-stms
+    index: 11
+  - title: "Quản trị thay đổi"
+    slug: technical-change-management
+    index: 12
+  - title: "Background job"
+    slug: background-jobs
+    index: 13
+  - title: "Spool và thông báo"
+    slug: spool-and-notifications
+    index: 14
+  - title: "Kết nối và interface"
+    slug: connectivity-and-interfaces
+    index: 15
+  - title: "Tích hợp cloud"
+    slug: cloud-integration-monitoring
+    index: 16
+  - title: "Giám sát ứng dụng"
+    slug: application-monitoring
+    index: 17
+  - title: "Hiệu năng ABAP"
+    slug: abap-performance
+    index: 18
+  - title: "Kiến trúc SAP HANA"
+    slug: hana-architecture
+    index: 19
+  - title: "Quản trị HANA"
+    slug: hana-administration
+    index: 20
+  - title: "Bảo mật HANA"
+    slug: hana-security
+    index: 21
+  - title: "Hiệu năng HANA"
+    slug: hana-performance
+    index: 22
+  - title: "Chiến lược sao lưu"
+    slug: backup-strategy
+    index: 23
+  - title: "Khôi phục hệ thống"
+    slug: system-recovery
+    index: 24
+  - title: "HA và khôi phục thảm họa"
+    slug: high-availability-and-disaster-recovery
+    index: 25
+  - title: "System copy và refresh"
+    slug: system-copy-and-refresh
+    index: 26
+  - title: "Bảo trì và nâng cấp"
+    slug: maintenance-and-upgrades
+    index: 27
+  - title: "Baseline bảo mật"
+    slug: security-baseline
+    index: 28
+  - title: "Tổ chức dịch vụ vận hành"
+    slug: it-service-management
+    index: 29
+  - title: "SAP Activate"
+    slug: sap-activate
+    index: 30
+  - title: "Lộ trình SAP S/4HANA"
+    slug: s4hana-transition-paths
+    index: 31
+  - title: "Custom code và mở rộng"
+    slug: custom-code-and-extensions
+    index: 32
+  - title: "Thực hiện chuyển đổi"
+    slug: system-conversion
+    index: 33
+  - title: "Dữ liệu và đối soát"
+    slug: conversion-data-reconciliation
+    index: 34
+  - title: "Kiểm thử chuyển đổi"
+    slug: conversion-testing
+    index: 35
+  - title: "Cutover và go-live"
+    slug: cutover-and-go-live
+    index: 36
+  - title: "Hỗ trợ sau triển khai"
+    slug: post-go-live-support
+    index: 37
+  - title: "Tự động hóa vận hành"
+    slug: operations-automation
+    index: 38
+  - title: "Tình huống thực hành"
+    slug: operations-case-studies
+    index: 39

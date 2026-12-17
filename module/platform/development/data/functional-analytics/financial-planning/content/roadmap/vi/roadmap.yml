@@ -1,0 +1,37 @@
+roadmap:
+  - id: phien-ban-ke-hoach
+    title: "Phiên bản kế hoạch"
+    purpose: "Đưa ngân sách và thực tế về cùng kỳ, đơn vị và cơ cấu."
+    objectives:
+      - "Lập ánh xạ tài khoản và trung tâm chi phí."
+      - "Khóa phiên bản dùng làm mốc so sánh."
+  - id: dong-luc-kinh-doanh
+    title: "Động lực kinh doanh"
+    purpose: "Liên kết kế hoạch tài chính với hoạt động tạo doanh thu và chi phí."
+    objectives:
+      - "Tách sản lượng, đơn giá và cơ cấu."
+      - "Xác định phần chi phí biến đổi theo mức hoạt động."
+  - id: chenh-lech-thuc-te
+    title: "Chênh lệch thực tế"
+    purpose: "Giải thích đầy đủ phần vượt hoặc hụt kế hoạch."
+    objectives:
+      - "Tách ảnh hưởng tỷ giá và phân bổ lại."
+      - "Kiểm tra tổng các thành phần với số đã ghi sổ."
+  - id: von-luu-dong
+    title: "Vốn lưu động"
+    purpose: "Ước tính nhu cầu vốn trong chu kỳ kinh doanh."
+    objectives:
+      - "Lập lịch thu từ các lứa hóa đơn."
+      - "Đối chiếu tồn kho và lịch thanh toán nhà cung cấp."
+  - id: du-bao-dong-tien
+    title: "Dự báo dòng tiền"
+    purpose: "Cập nhật nguồn tiền theo thông tin mới nhất."
+    objectives:
+      - "Nối số dư đầu tuần, thu chi và số dư cuối tuần."
+      - "Xác định tuần đầu tiên xuống dưới ngưỡng dự trữ."
+  - id: kich-ban-dieu-hanh
+    title: "Kịch bản điều hành"
+    purpose: "So sánh phương án khi giả định thay đổi."
+    objectives:
+      - "Lượng hóa tác động của thu chậm hoặc giảm sản lượng."
+      - "Theo dõi sai lệch qua các lần cập nhật dự báo."

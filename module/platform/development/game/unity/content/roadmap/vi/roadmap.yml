@@ -1,0 +1,65 @@
+roadmap:
+- id: du-an-va-editor
+  title: Dự án và Editor
+  purpose: Chuẩn bị dự án Unity theo thể loại trò chơi và nền tảng phát hành.
+  objectives:
+  - Xác định hướng 2D hoặc 3D, thiết bị đích và yêu cầu trải nghiệm.
+  - Làm quen Scene view, Game view, Hierarchy, Inspector và Project.
+  - Chọn phiên bản, template, render pipeline và package phù hợp với dự án.
+- id: scene-gameobject-prefab
+  title: Scene và prefab
+  purpose: Tổ chức thế giới trò chơi từ các đối tượng và thành phần có thể tái sử dụng.
+  objectives:
+  - Lắp ghép scene bằng GameObject, component và hệ phân cấp Transform.
+  - Phân biệt prefab asset, instance, biến thể và phần cấu hình ghi đè.
+  - Quản lý tham chiếu giữa các đối tượng và tổ chức scene theo vai trò.
+- id: csharp-va-monobehaviour
+  title: C# và MonoBehaviour
+  purpose: Lập trình hành vi gắn với vòng đời đối tượng trong Unity.
+  objectives:
+  - Viết lớp, phương thức và sự kiện C# để điều khiển hành vi trò chơi.
+  - Sử dụng trường được tuần tự hóa và tham chiếu component qua Inspector hoặc mã.
+  - Giải thích vòng đời MonoBehaviour và lựa chọn thời điểm cập nhật phù hợp.
+  - Tách logic, dữ liệu và giao tiếp giữa component để dễ kiểm tra và thay đổi.
+- id: tuong-tac-va-vat-ly
+  title: Tương tác và vật lý
+  purpose: Biến điều khiển của người chơi thành tương tác và phản hồi trong thế giới trò chơi.
+  objectives:
+  - Ánh xạ thao tác nhập vào hành động và phản hồi giao diện.
+  - Kết hợp Rigidbody, Collider, va chạm và trigger theo hệ vật lý 2D hoặc 3D.
+  - Phối hợp cập nhật hành vi với bước mô phỏng vật lý và thời gian khung hình.
+- id: hinh-anh-va-am-thanh
+  title: Hình ảnh và âm thanh
+  purpose: Tạo phản hồi nghe nhìn nhất quán với trạng thái trò chơi.
+  objectives:
+  - Cấu hình camera, vật liệu và ánh sáng phù hợp với render pipeline.
+  - Liên kết hoạt ảnh với trạng thái và hành động của nhân vật.
+  - Tích hợp AudioSource, AudioListener và điều chỉnh âm lượng theo nhóm.
+- id: du-lieu-va-tai-nguyen
+  title: Dữ liệu và tài nguyên
+  purpose: Tổ chức nội dung và kiểm soát vòng đời tài nguyên khi trò chơi chạy.
+  objectives:
+  - Tách dữ liệu cấu hình khỏi mã hành vi bằng loại asset phù hợp.
+  - Quản lý nhập, tham chiếu, tải và giải phóng tài nguyên.
+  - Tổ chức chuyển scene và vòng đời đối tượng để tránh tham chiếu lỗi và tải dư thừa.
+- id: kiem-thu-va-hieu-nang
+  title: Kiểm thử và hiệu năng
+  purpose: Kiểm chứng hành vi và đo chi phí thực thi trên thiết bị đích.
+  objectives:
+  - Tái hiện lỗi bằng tình huống chơi cụ thể, log và công cụ gỡ lỗi.
+  - Dùng Profiler để đo thời gian khung hình, CPU, GPU, bộ nhớ và cấp phát.
+  - Tối ưu theo nút thắt đã đo rồi kiểm tra lại chất lượng hình ảnh và cảm giác điều khiển.
+- id: build-va-phat-hanh
+  title: Build và phát hành
+  purpose: Tạo bản dựng có thể kiểm tra, phân phối và cập nhật theo nền tảng.
+  objectives:
+  - Cấu hình Build Profiles, danh sách scene và thiết lập Player cho thiết bị đích.
+  - Kiểm tra bản dựng về điều khiển, màn hình, âm thanh và hiệu năng ngoài Editor.
+  - Quản lý phiên bản dự án, gói phụ thuộc và cấu hình để lặp lại quá trình phát hành.
+- id: ky-thuat-unity-tu-chon
+  title: "Kỹ thuật Unity tự chọn"
+  purpose: "Thử một thay đổi kỹ thuật và đo tác động trên bản dựng chạy ngoài Editor."
+  objectives:
+  - "Chọn huấn luyện một Agent, viết render pipeline hoặc tích hợp một plugin C++."
+  - "Đo kết quả và chi phí xử lý so với bản gốc trên cùng thiết bị."
+  - "Thử phương án dự phòng khi thiếu mô hình, shader hoặc thư viện theo nền tảng."

@@ -1,0 +1,184 @@
+menu:
+  - title: "Bản đồ phiên bản"
+    slug: version-map
+    index: 0
+  - title: "Phòng thử nâng cấp"
+    slug: upgrade-lab
+    index: 1
+  - title: "TypeScript 0.8"
+    slug: v0-8
+    index: 2
+  - title: "TypeScript 0.9"
+    slug: v0-9
+    index: 3
+  - title: "TypeScript 1.0"
+    slug: v1-0
+    index: 4
+  - title: "TypeScript 1.1"
+    slug: v1-1
+    index: 5
+  - title: "TypeScript 1.3"
+    slug: v1-3
+    index: 6
+  - title: "TypeScript 1.4"
+    slug: v1-4
+    index: 7
+  - title: "TypeScript 1.5"
+    slug: v1-5
+    index: 8
+  - title: "TypeScript 1.6"
+    slug: v1-6
+    index: 9
+  - title: "TypeScript 1.7"
+    slug: v1-7
+    index: 10
+  - title: "TypeScript 1.8"
+    slug: v1-8
+    index: 11
+  - title: "TypeScript 2.0"
+    slug: v2-0
+    index: 12
+  - title: "TypeScript 2.1"
+    slug: v2-1
+    index: 13
+  - title: "TypeScript 2.2"
+    slug: v2-2
+    index: 14
+  - title: "TypeScript 2.3"
+    slug: v2-3
+    index: 15
+  - title: "TypeScript 2.4"
+    slug: v2-4
+    index: 16
+  - title: "TypeScript 2.5"
+    slug: v2-5
+    index: 17
+  - title: "TypeScript 2.6"
+    slug: v2-6
+    index: 18
+  - title: "TypeScript 2.7"
+    slug: v2-7
+    index: 19
+  - title: "TypeScript 2.8"
+    slug: v2-8
+    index: 20
+  - title: "TypeScript 2.9"
+    slug: v2-9
+    index: 21
+  - title: "TypeScript 3.0"
+    slug: v3-0
+    index: 22
+  - title: "TypeScript 3.1"
+    slug: v3-1
+    index: 23
+  - title: "TypeScript 3.2"
+    slug: v3-2
+    index: 24
+  - title: "TypeScript 3.3"
+    slug: v3-3
+    index: 25
+  - title: "TypeScript 3.4"
+    slug: v3-4
+    index: 26
+  - title: "TypeScript 3.5"
+    slug: v3-5
+    index: 27
+  - title: "TypeScript 3.6"
+    slug: v3-6
+    index: 28
+  - title: "TypeScript 3.7"
+    slug: v3-7
+    index: 29
+  - title: "TypeScript 3.8"
+    slug: v3-8
+    index: 30
+  - title: "TypeScript 3.9"
+    slug: v3-9
+    index: 31
+  - title: "TypeScript 4.0"
+    slug: v4-0
+    index: 32
+  - title: "TypeScript 4.1"
+    slug: v4-1
+    index: 33
+  - title: "TypeScript 4.2"
+    slug: v4-2
+    index: 34
+  - title: "TypeScript 4.3"
+    slug: v4-3
+    index: 35
+  - title: "TypeScript 4.4"
+    slug: v4-4
+    index: 36
+  - title: "TypeScript 4.5"
+    slug: v4-5
+    index: 37
+  - title: "TypeScript 4.6"
+    slug: v4-6
+    index: 38
+  - title: "TypeScript 4.7"
+    slug: v4-7
+    index: 39
+  - title: "TypeScript 4.8"
+    slug: v4-8
+    index: 40
+  - title: "TypeScript 4.9"
+    slug: v4-9
+    index: 41
+  - title: "TypeScript 5.0"
+    slug: v5-0
+    index: 42
+  - title: "TypeScript 5.1"
+    slug: v5-1
+    index: 43
+  - title: "TypeScript 5.2"
+    slug: v5-2
+    index: 44
+  - title: "TypeScript 5.3"
+    slug: v5-3
+    index: 45
+  - title: "TypeScript 5.4"
+    slug: v5-4
+    index: 46
+  - title: "TypeScript 5.5"
+    slug: v5-5
+    index: 47
+  - title: "TypeScript 5.6"
+    slug: v5-6
+    index: 48
+  - title: "TypeScript 5.7"
+    slug: v5-7
+    index: 49
+  - title: "TypeScript 5.8"
+    slug: v5-8
+    index: 50
+  - title: "TypeScript 5.9"
+    slug: v5-9
+    index: 51
+  - title: "TypeScript 6.0"
+    slug: v6-0
+    index: 52
+  - title: "TypeScript 7.0"
+    slug: v7-0
+    index: 53
+  - title: "TypeScript 7.1 RC"
+    slug: v7-1-rc
+    index: 54
+  - title: "Theo dõi phát hành"
+    slug: release-tracking
+    index: 55
+  - title: "Ma trận tương thích"
+    slug: compatibility-matrix
+    index: 56
+  - title: "Kiểu và chẩn đoán"
+    slug: types-and-diagnostics
+    index: 57
+  - title: "JavaScript và khai báo"
+    slug: javascript-and-declarations
+    index: 58
+  - title: "Lộ trình chuyển đổi"
+    slug: migration-roadmap
+    index: 59
+  - title: "Kiểm chứng hồi quy"
+    slug: regression-verification
+    index: 60

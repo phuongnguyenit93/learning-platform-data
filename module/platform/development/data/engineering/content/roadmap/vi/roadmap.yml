@@ -1,0 +1,64 @@
+roadmap:
+  - id: nhu-cau-va-kien-truc
+    title: "Nhu cầu và kiến trúc"
+    purpose: "Chọn kiến trúc dữ liệu từ nhu cầu sử dụng và yêu cầu vận hành."
+    objectives:
+      - "Xác định nguồn, người dùng, khối lượng, độ trễ và yêu cầu lưu giữ dữ liệu."
+      - "Phân biệt kho dữ liệu, data lake và lakehouse theo cách lưu trữ, xử lý và quản trị."
+      - "Chọn xử lý theo lô hoặc luồng dựa trên nhu cầu cập nhật và chi phí."
+  - id: mo-hinh-va-luu-tru
+    title: "Mô hình và lưu trữ"
+    purpose: "Thiết kế dữ liệu có cấu trúc rõ ràng và phù hợp với cách truy vấn."
+    objectives:
+      - "Xác định mức chi tiết, bảng sự kiện, bảng chiều và cách lưu lịch sử thay đổi."
+      - "Tổ chức các lớp dữ liệu từ bản gốc đến dữ liệu sẵn sàng sử dụng."
+      - "Chọn định dạng, phân vùng và kích thước tệp phù hợp với khối lượng truy cập."
+      - "Hiểu giao dịch, phiên bản bảng và thay đổi schema trong lakehouse."
+  - id: thu-thap-du-lieu
+    title: "Thu thập dữ liệu"
+    purpose: "Đưa dữ liệu từ hệ thống nguồn vào nền tảng với khả năng đối soát và khôi phục."
+    objectives:
+      - "Thu thập từ tệp, API, cơ sở dữ liệu hoặc luồng sự kiện."
+      - "Phân biệt tải toàn bộ, tải tăng dần và thu nhận thay đổi dữ liệu bằng CDC."
+      - "Quản lý vị trí đọc, khóa bản ghi, bản ghi xóa và thay đổi schema nguồn."
+      - "Đối soát dữ liệu đầu vào và thiết kế chạy lại không tạo bản ghi trùng."
+  - id: bien-doi-theo-lo
+    title: "Biến đổi theo lô"
+    purpose: "Xây dựng các bước làm sạch và mô hình hóa dữ liệu có thể chạy lặp lại."
+    objectives:
+      - "Dùng Spark SQL hoặc DataFrame để lọc, kết hợp và tổng hợp dữ liệu phân tán."
+      - "Tổ chức mô hình dbt thành các bước biến đổi có phụ thuộc rõ ràng."
+      - "Xử lý dữ liệu tăng dần, dữ liệu đến muộn và nạp bù lịch sử."
+      - "Kiểm tra kế hoạch thực thi, phân vùng và hiện tượng lệch dữ liệu khi tối ưu."
+  - id: xu-ly-luong
+    title: "Xử lý luồng"
+    purpose: "Xử lý dữ liệu liên tục với yêu cầu rõ ràng về thời gian và độ tin cậy."
+    objectives:
+      - "Phân biệt thời gian sự kiện với thời gian xử lý khi xây dựng phép tính."
+      - "Dùng cửa sổ, trạng thái và watermark để xử lý tổng hợp và dữ liệu đến muộn."
+      - "Thiết lập checkpoint và kiểm tra khả năng khôi phục sau gián đoạn."
+      - "Đánh giá điều kiện bảo đảm xử lý không trùng trên toàn bộ nguồn, bộ xử lý và đích."
+  - id: dieu-phoi-tac-vu
+    title: "Điều phối tác vụ"
+    purpose: "Vận hành các bước xử lý theo phụ thuộc, lịch chạy và trạng thái dữ liệu."
+    objectives:
+      - "Mô tả luồng công việc bằng DAG với tác vụ và đầu vào, đầu ra rõ ràng."
+      - "Cấu hình lịch, khoảng dữ liệu, giới hạn đồng thời và thời gian chờ."
+      - "Thiết kế thử lại, nạp bù và xử lý lỗi từng phần theo tính chất tác vụ."
+      - "Kết hợp công cụ điều phối với dbt, Spark và các bước kiểm tra."
+  - id: chat-luong-va-nguon-goc
+    title: "Chất lượng và nguồn gốc"
+    purpose: "Kiểm chứng dữ liệu và truy vết tác động xuyên suốt các bước xử lý."
+    objectives:
+      - "Kiểm tra tính duy nhất, giá trị thiếu, quan hệ tham chiếu và quy tắc nghiệp vụ."
+      - "Theo dõi độ mới, số lượng và đối soát tổng giữa nguồn với đích."
+      - "Ghi metadata, chủ sở hữu và quan hệ nguồn gốc giữa tập dữ liệu, tác vụ, lần chạy."
+      - "Dùng lineage để xác định bên bị ảnh hưởng và điều tra lỗi dữ liệu."
+  - id: dataops-va-van-hanh
+    title: "DataOps và vận hành"
+    purpose: "Duy trì luồng dữ liệu đáng tin cậy khi mã, dữ liệu và nhu cầu thay đổi."
+    objectives:
+      - "Quản lý phiên bản và kiểm tra tự động trước khi triển khai thay đổi."
+      - "Tách môi trường, quản lý bí mật và cấp quyền theo nhu cầu truy cập."
+      - "Giám sát độ trễ, lỗi, tài nguyên, chi phí và mục tiêu dịch vụ dữ liệu."
+      - "Chuẩn bị cảnh báo, quy trình xử lý sự cố và phương án phục hồi."

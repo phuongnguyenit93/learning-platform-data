@@ -1,0 +1,7 @@
+references:
+  - title: "ArcGIS Pro – Make Service Area Analysis Layer"
+    url: "https://pro.arcgis.com/en/pro-app/3.6/tool-reference/network-analyst/make-service-area-analysis-layer.htm"
+    description: "Xác định vùng phục vụ theo chi phí di chuyển, hướng đi và ngưỡng thời gian."
+  - title: "ArcGIS Pro – Spatial Statistics toolbox"
+    url: "https://pro.arcgis.com/en/pro-app/3.6/tool-reference/spatial-statistics/an-overview-of-the-spatial-statistics-toolbox.htm"
+    description: "Chọn công cụ đo phân bố, tự tương quan và cụm không gian."

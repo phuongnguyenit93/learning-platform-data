@@ -1,0 +1,3616 @@
+menu:
+- slug: native-integration-overview
+  title: Tổng quan tích hợp gốc
+  childs:
+  - slug: native-integration-overview-001
+    title: Vai trò của mã JavaScript, mã gốc và hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-integration-overview-002
+    title: Khi nào sử dụng thư viện có sẵn hoặc tự viết phần tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-integration-overview-003
+    title: Phân biệt mô-đun chức năng với thành phần giao diện gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-integration-overview-004
+    title: Đặc điểm tích hợp Android và iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-integration-overview-005
+    title: Theo dõi một thao tác từ mã React đến giao diện gốc trong New Architecture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-integration-overview-006
+    title: Xác định hợp đồng giao tiếp và phạm vi trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-integration-overview-007
+    title: Chọn giữa dự án quản lý mã gốc trực tiếp và dự án Expo dùng Prebuild
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-integration-overview-008
+    title: Đánh giá rủi ro nền tảng, phiên bản và phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-environment
+  title: Môi trường phát triển
+  childs:
+  - slug: development-environment-001
+    title: Kiểm tra phiên bản Node.js, trình quản lý gói và React Native Community CLI của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-002
+    title: Chuẩn bị Android SDK, JDK và Android Studio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-003
+    title: Chuẩn bị Xcode và nhận diện dự án sử dụng Swift Package Manager hoặc CocoaPods
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-004
+    title: Thiết lập emulator, simulator và thiết bị thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-005
+    title: Đối chiếu JDK, Gradle và Xcode với yêu cầu của phiên bản React Native đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-006
+    title: Kiểm tra bộ phiên bản React, React Native và thư viện gốc khi dự án dùng Expo SDK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-007
+    title: Khởi tạo dự án mẫu bằng React Native Community CLI và chạy trên hai nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-008
+    title: Chạy bản debug và xác minh kết nối với công cụ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-009
+    title: Phân biệt bản debug, bản dùng để đo hiệu năng và bản release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: native-project-structure
+  title: Cấu trúc dự án gốc
+  childs:
+  - slug: native-project-structure-001
+    title: Xác định điểm khởi động trong thư mục android, ios và mã JavaScript dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-project-structure-002
+    title: Tệp cấu hình Gradle, project, module và biến thể Android
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-project-structure-003
+    title: Cấu trúc workspace, project, target và scheme của Xcode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-project-structure-004
+    title: AndroidManifest, tài nguyên Android và cấu hình ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-project-structure-005
+    title: Info.plist, entitlements và tài nguyên iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-project-structure-006
+    title: Quản lý phụ thuộc JavaScript và phụ thuộc gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-project-structure-007
+    title: Quy trình autolinking và trường hợp liên kết thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-project-structure-008
+    title: Chẩn đoán trường hợp cài được gói JavaScript nhưng bản dựng thiếu mô-đun gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-project-structure-009
+    title: Tổ chức mã tích hợp theo tính năng và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-project-structure-010
+    title: Phân biệt mã nguồn, mã sinh và đầu ra bản dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: react-native-architecture
+  title: Kiến trúc React Native
+  childs:
+  - slug: react-native-architecture-001
+    title: Xác định vai trò của Hermes khi chạy JavaScript và của JSI khi giao tiếp với mã gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: react-native-architecture-002
+    title: Luồng JavaScript, luồng giao diện và các hàng đợi gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: react-native-architecture-003
+    title: Theo dõi một lệnh từ JavaScript đến mã gốc và so sánh với bridge trước đây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: react-native-architecture-004
+    title: Trao đổi giá trị và hàm qua JSI trong vòng đời của một JavaScript runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: react-native-architecture-005
+    title: TurboModules và vòng đời mô-đun gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: react-native-architecture-006
+    title: Fabric và luồng dựng giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: react-native-architecture-007
+    title: Codegen và hợp đồng kiểu giữa các ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: react-native-architecture-008
+    title: React renderer, cây giao diện và bước gắn vào nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: react-native-architecture-009
+    title: Xác định thư viện dùng API cũ còn hoạt động qua lớp tương thích của New Architecture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: react-native-architecture-010
+    title: Đọc hướng dẫn nâng cấp khi React Native chỉ hỗ trợ New Architecture từ phiên bản 0.82
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interoperability-contracts
+  title: Hợp đồng giao tiếp
+  childs:
+  - slug: interoperability-contracts-001
+    title: Thiết kế API TypeScript cho chức năng gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-002
+    title: Lựa chọn kiểu dữ liệu có thể truyền qua ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-003
+    title: Phân biệt hàm đồng bộ, Promise, callback và sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-004
+    title: Biểu diễn giá trị tùy chọn, lỗi và kết quả có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-005
+    title: Quản lý quyền sở hữu dữ liệu và sao chép dữ liệu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-006
+    title: Thiết kế hủy tác vụ và phản hồi không còn được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-007
+    title: Kiểm tra đầu vào ở cả phía JavaScript và phía gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-008
+    title: Giữ tương thích API khi thay đổi module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-009
+    title: Tách khác biệt nền tảng khỏi hợp đồng dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-010
+    title: Thiết kế API dễ kiểm thử và không phụ thuộc giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interoperability-contracts-011
+    title: Khai báo Spec kế thừa TurboModule trong NativeBatteryMonitor.ts để đọc mức pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: codegen
+  title: Codegen
+  childs:
+  - slug: codegen-001
+    title: Lần theo đặc tả TypeScript từ tệp nguồn tới giao diện gốc do Codegen sinh ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: codegen-002
+    title: Đặt tên tệp đặc tả với tiền tố Native cho module và hậu tố NativeComponent cho giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: codegen-003
+    title: Khai báo codegenConfig trong package.json và xác định thư mục chứa đặc tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: codegen-004
+    title: Các kiểu dữ liệu, cấu trúc và giới hạn của lược đồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: codegen-005
+    title: Chạy generateCodegenArtifactsFromSchema bằng Gradle và kiểm tra mã Android được sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: codegen-006
+    title: Xác định bước chạy Codegen trong bản dựng iOS và tìm giao diện đã sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: codegen-007
+    title: Đối chiếu kiểu dữ liệu và chữ ký phương thức đã sinh trên Android và iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: codegen-008
+    title: Chẩn đoán lỗi lược đồ, mã sinh cũ và tệp bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: codegen-009
+    title: Quản lý thay đổi hợp đồng mà không chỉnh trực tiếp mã sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: codegen-010
+    title: Đảm bảo tái lập Codegen trong môi trường tích hợp liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: turbomodules
+  title: TurboModules
+  childs:
+  - slug: turbomodules-001
+    title: Kế thừa lớp do Codegen tạo và triển khai hợp đồng của NativeBatteryMonitor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turbomodules-002
+    title: Chọn get hoặc getEnforcing của TurboModuleRegistry cho mô-đun tùy chọn hoặc bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turbomodules-003
+    title: Đọc mức pin và xử lý trường hợp thiết bị không cung cấp số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turbomodules-004
+    title: Phân biệt API bất đồng bộ với API đồng bộ cần kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turbomodules-005
+    title: Tổ chức khởi tạo, sử dụng và hủy module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turbomodules-006
+    title: Trả lỗi gốc thành kết quả JavaScript có thể xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turbomodules-007
+    title: Khai báo thay đổi mức pin bằng CodegenTypes.EventEmitter và gỡ listener khi ngừng theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turbomodules-008
+    title: Kiểm soát công việc nặng và tránh chặn runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turbomodules-009
+    title: Đối chiếu tên đăng ký mô-đun ở mã gốc với tên tra cứu trong TurboModuleRegistry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turbomodules-010
+    title: Dùng bản triển khai giả để kiểm thử khi không tìm thấy mô-đun hoặc không đọc được mức pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: android-integration
+  title: Tích hợp Android
+  childs:
+  - slug: android-integration-001
+    title: Viết lớp tích hợp bằng Kotlin hoặc Java
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-integration-002
+    title: Truy cập Application, Activity và Context đúng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-integration-003
+    title: Đăng ký NativeBatteryMonitor qua BaseReactPackage và kiểm tra tên mô-đun trên Android
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-integration-004
+    title: Gọi API Android và chuyển đổi dữ liệu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-integration-005
+    title: Xử lý kết quả Activity và tương tác với thành phần hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-integration-006
+    title: Quản lý listener theo vòng đời React Native và Activity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-integration-007
+    title: Phân phối công việc qua executor hoặc coroutine phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-integration-008
+    title: Xử lý ngoại lệ và chuyển lỗi qua hợp đồng module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-integration-009
+    title: Tránh giữ tham chiếu Activity gây rò rỉ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-integration-010
+    title: Kiểm thử khi Activity bị tạo lại hoặc không còn tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ios-integration
+  title: Tích hợp iOS
+  childs:
+  - slug: ios-integration-001
+    title: Viết phần tích hợp bằng Objective-C, Objective-C++ hoặc Swift
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-integration-002
+    title: Kết nối Swift qua lớp tương thích Objective-C khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-integration-003
+    title: Ánh xạ tên TurboModule tới lớp triển khai iOS qua modulesProvider trong cấu hình Codegen
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-integration-004
+    title: Truy cập UIViewController và trình bày giao diện đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-integration-005
+    title: Gọi API iOS và chuyển đổi kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-integration-006
+    title: Điều phối công việc với hàng đợi và cơ chế bất đồng bộ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-integration-007
+    title: Chuyển lỗi nền tảng thành kết quả rõ ràng cho JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-integration-008
+    title: Quản lý ARC, closure và tham chiếu vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-integration-009
+    title: Theo dõi thông báo vòng đời và dọn dẹp observer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-integration-010
+    title: Đối chiếu kết quả đọc pin trên simulator và iPhone thật với cùng hợp đồng TypeScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expo-modules-api
+  title: Expo Modules API
+  childs:
+  - slug: expo-modules-api-001
+    title: Chọn Expo Modules API hoặc TurboModule theo dự án và yêu cầu tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-modules-api-002
+    title: Kiểm tra gói expo và Expo Autolinking trước khi thêm mô-đun vào dự án mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-modules-api-003
+    title: Tạo mô-đun cục bộ bằng create-expo-module và đọc cấu hình expo-module.config.json
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-modules-api-004
+    title: Khai báo cùng một API trong mô-đun Kotlin và Swift bằng Expo Modules API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-modules-api-005
+    title: Khai báo thao tác đồng bộ bằng Function và trả kết quả bất đồng bộ qua AsyncFunction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-modules-api-006
+    title: Khai báo Events và quản lý nguồn phát khi bắt đầu hoặc ngừng nhận sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-modules-api-007
+    title: Viết lớp TypeScript gọi requireNativeModule và chuẩn hóa lỗi từ hai nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-modules-api-008
+    title: Tạo lại development build và kiểm thử mô-đun trên Android và iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-modules-api-009
+    title: Đóng gói mô-đun thành thư viện dùng chung và xác minh bằng ứng dụng mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expo-config-plugins
+  title: Config plugin cho Expo
+  childs:
+  - slug: expo-config-plugins-001
+    title: Tách cấu hình cần áp dụng lúc Prebuild khỏi mã chạy khi người dùng mở ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-config-plugins-002
+    title: Truyền tùy chọn từ app.config.ts vào config plugin có kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-config-plugins-003
+    title: Thêm khai báo cần thiết vào AndroidManifest.xml bằng withAndroidManifest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-config-plugins-004
+    title: Đặt nội dung giải thích quyền trong Info.plist bằng withInfoPlist
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-config-plugins-005
+    title: Giữ lại cấu hình hiện có và tránh thêm mục trùng khi plugin chạy nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-config-plugins-006
+    title: Kiểm tra đầu ra sau hai lần Prebuild trên bản sao dự án và so sánh thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expo-config-plugins-007
+    title: Chẩn đoán xung đột giữa các plugin khi thứ tự áp dụng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: jsi-and-cpp
+  title: JSI và C++
+  childs:
+  - slug: jsi-and-cpp-001
+    title: Vai trò của JSI trong tích hợp hiệu năng cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jsi-and-cpp-002
+    title: Khái niệm runtime, value và đối tượng phía gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jsi-and-cpp-003
+    title: Thiết kế lớp C++ dùng chung khi có nhu cầu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jsi-and-cpp-004
+    title: Quản lý quyền sở hữu, thời gian sống và tài nguyên gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jsi-and-cpp-005
+    title: Giữ đúng luồng khi truy cập JavaScript runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jsi-and-cpp-006
+    title: Chuyển dữ liệu nhị phân và đánh giá chi phí sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jsi-and-cpp-007
+    title: Phối hợp C++ với Kotlin, Java, Objective-C++ và Swift
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jsi-and-cpp-008
+    title: Chẩn đoán lỗi ABI, liên kết thư viện và crash bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jsi-and-cpp-009
+    title: Đo chi phí gọi qua JSI trước khi chuyển một tác vụ từ TypeScript sang C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: native-ui-components
+  title: Giao diện gốc
+  childs:
+  - slug: native-ui-components-001
+    title: Phân biệt module chức năng với native UI component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-ui-components-002
+    title: Thiết kế thuộc tính đầu vào và sự kiện đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-ui-components-003
+    title: Tạo và quản lý Android View hoặc iOS UIView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-ui-components-004
+    title: Ánh xạ thuộc tính React sang thuộc tính nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-ui-components-005
+    title: Đo kích thước và phối hợp với hệ thống bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-ui-components-006
+    title: Thực thi lệnh giao diện từ JavaScript theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-ui-components-007
+    title: Quản lý listener, tài nguyên và vòng đời view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-ui-components-008
+    title: Xác định vai trò của ViewManager khi Fabric gắn và cập nhật Android View
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-ui-components-009
+    title: Kiểm tra tương tác, khả năng tiếp cận và tái sử dụng view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fabric-components
+  title: Fabric Components
+  childs:
+  - slug: fabric-components-001
+    title: Khai báo NativeProps và dùng codegenNativeComponent để tạo giao diện cho Fabric
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fabric-components-002
+    title: Kết nối ViewManager của Android với giao diện và lớp delegate do Codegen sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fabric-components-003
+    title: Bọc UIView trên iOS bằng RCTViewComponentView và đăng ký thành phần Fabric
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fabric-components-004
+    title: Ánh xạ props và xử lý cập nhật thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fabric-components-005
+    title: Phát sự kiện có kiểu từ view gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fabric-components-006
+    title: Khai báo lệnh bằng codegenNativeCommands và gọi qua ref khi view đã được gắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fabric-components-007
+    title: Phối hợp đo bố cục, trạng thái và bước gắn view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fabric-components-008
+    title: Hiểu việc tái sử dụng view và yêu cầu đặt lại trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fabric-components-009
+    title: Tích hợp component vào cây React và kiểm soát tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fabric-components-010
+    title: Kiểm thử thay đổi props, mount, unmount và cập nhật nhanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: threading-and-synchronization
+  title: Luồng và đồng bộ
+  childs:
+  - slug: threading-and-synchronization-001
+    title: Xác định luồng bắt buộc cho từng API nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threading-and-synchronization-002
+    title: Đưa thao tác giao diện về luồng chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threading-and-synchronization-003
+    title: Chạy công việc I/O và tính toán ngoài luồng giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threading-and-synchronization-004
+    title: Phân biệt callback được gọi một lần với sự kiện nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threading-and-synchronization-005
+    title: Ngăn deadlock và thao tác đồng bộ kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threading-and-synchronization-006
+    title: Quản lý trạng thái dùng chung và truy cập đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threading-and-synchronization-007
+    title: Hủy công việc khi module, view hoặc phiên làm việc kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threading-and-synchronization-008
+    title: Xử lý kết quả đến muộn và gọi lại sau khi runtime bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threading-and-synchronization-009
+    title: Đo chi phí chuyển luồng và qua ranh giới ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: events-and-data
+  title: Sự kiện và dữ liệu
+  childs:
+  - slug: events-and-data-001
+    title: Thiết kế tên sự kiện, payload và phiên bản dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-data-002
+    title: Đăng ký và gỡ listener theo vòng đời phía JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-data-003
+    title: Theo dõi số người nghe và bật tắt nguồn sự kiện gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-data-004
+    title: Điều tiết sự kiện tần suất cao bằng gom lô hoặc giảm tần suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-data-005
+    title: Phân biệt dữ liệu trạng thái mới nhất với chuỗi sự kiện không được mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-data-006
+    title: Xử lý thứ tự, sự kiện trùng và giai đoạn chưa có người nghe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-data-007
+    title: Truyền dữ liệu nhị phân hoặc lớn bằng cơ chế phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-data-008
+    title: Giới hạn bộ đệm và dọn dẹp dữ liệu không còn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-data-009
+    title: Kiểm thử mất kết nối và thay đổi trạng thái ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-lifecycle
+  title: Vòng đời ứng dụng
+  childs:
+  - slug: application-lifecycle-001
+    title: Phân biệt vòng đời React component với vòng đời ứng dụng gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-002
+    title: Đối chiếu active và background của AppState với trạng thái inactive riêng trên iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-003
+    title: Vòng đời Activity và tái tạo giao diện trên Android
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-004
+    title: Vòng đời ứng dụng, scene và view controller trên iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-005
+    title: Khởi tạo runtime và tài nguyên theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-006
+    title: Xử lý mất tiến trình và khôi phục trạng thái cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-007
+    title: Tạm dừng, tiếp tục và dừng tác vụ theo trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-008
+    title: Đối chiếu focus và blur trên Android với AppState khi người dùng kéo khay thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-009
+    title: Giải phóng camera, cảm biến, kết nối và observer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-010
+    title: Kiểm thử chuyển ứng dụng, khóa màn hình và thay đổi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: permissions-and-platform-capabilities
+  title: Quyền và năng lực nền tảng
+  childs:
+  - slug: permissions-and-platform-capabilities-001
+    title: Phân biệt khai báo quyền với xin quyền lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permissions-and-platform-capabilities-002
+    title: Thiết kế thời điểm xin quyền theo nhu cầu người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permissions-and-platform-capabilities-003
+    title: Xử lý trạng thái chưa hỏi, cho phép, từ chối và bị hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permissions-and-platform-capabilities-004
+    title: Khai báo quyền trong AndroidManifest.xml và xử lý kết quả của PermissionsAndroid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permissions-and-platform-capabilities-005
+    title: Khai báo lý do sử dụng trong Info.plist và gọi API xin quyền tương ứng trên iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permissions-and-platform-capabilities-006
+    title: Xử lý quyền bị thu hồi trong khi ứng dụng tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permissions-and-platform-capabilities-007
+    title: Thiết kế điều hướng đến cài đặt hệ thống khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permissions-and-platform-capabilities-008
+    title: Phân biệt quyền, capability và entitlement
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permissions-and-platform-capabilities-009
+    title: Cung cấp trải nghiệm thay thế khi không được cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permissions-and-platform-capabilities-010
+    title: Kiểm thử theo phiên bản hệ điều hành và thiết bị mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-apis
+  title: API hệ thống
+  childs:
+  - slug: system-apis-001
+    title: Mở URL, ứng dụng khác và trang cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-apis-002
+    title: Gọi giao diện chọn tệp, chia sẻ và chọn nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-apis-003
+    title: Truy cập camera, ảnh, vị trí hoặc cảm biến qua lớp tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-apis-004
+    title: Xử lý kết quả người dùng hủy hoặc chọn dữ liệu không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-apis-005
+    title: Quản lý URI, đường dẫn tệp và quyền truy cập tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-apis-006
+    title: Tách khác biệt nền tảng thành API có hợp đồng rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-apis-007
+    title: Phát hiện khả năng thiết bị và chức năng không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-apis-008
+    title: Kiểm soát dữ liệu cá nhân do API hệ thống trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-apis-009
+    title: Kiểm thử API chỉ hoạt động đầy đủ trên thiết bị thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: android-background-tasks
+  title: Tác vụ nền Android
+  childs:
+  - slug: android-background-tasks-001
+    title: Phân biệt trì hoãn công việc với thực thi liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-002
+    title: Chọn WorkManager để lên lịch đồng bộ có thể trì hoãn sau khi người dùng rời ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-003
+    title: Tạo OneTimeWorkRequest với điều kiện mạng và khoảng chờ tăng dần khi thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-004
+    title: Đánh giá foreground service và yêu cầu hiển thị thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-005
+    title: Xác định khi nào tác vụ Android cần Headless JS và khi nào có thể chạy hoàn toàn bằng Kotlin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-006
+    title: Xử lý giới hạn pin, chế độ tiết kiệm và trạng thái chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-007
+    title: Thiết kế công việc có thể tiếp tục sau khi tiến trình kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-008
+    title: Đặt tên công việc và chọn chính sách khi trùng tên với enqueueUniqueWork
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-009
+    title: Hủy công việc bằng cancelUniqueWork và kiểm tra cách Worker giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-010
+    title: Đọc WorkInfo để cập nhật tiến độ khi màn hình React Native mở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-background-tasks-011
+    title: Kiểm thử khi ứng dụng vào nền, thiết bị mất mạng hoặc bật chế độ tiết kiệm pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ios-background-tasks
+  title: Tác vụ nền iOS
+  childs:
+  - slug: ios-background-tasks-001
+    title: Hiểu giới hạn thời gian chạy khi ứng dụng vào nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-002
+    title: Phân biệt thời gian hoàn tất tác vụ đang chạy với công việc được iOS lập lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-003
+    title: Chọn BGAppRefreshTask hoặc BGProcessingTask theo khối lượng và yêu cầu của công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-004
+    title: Đăng ký tác vụ với BGTaskScheduler và xử lý lần chạy do iOS cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-005
+    title: Chuyển tệp bằng URLSession nền và nhận kết quả khi ứng dụng được đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-006
+    title: Đánh giá background modes theo chức năng được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-007
+    title: Dừng công việc trong expirationHandler và báo kết quả hoàn thành cho hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-008
+    title: Lưu tiến độ và tiếp tục công việc ở lần kích hoạt sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-009
+    title: Phối hợp mã gốc với JavaScript theo trạng thái runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-010
+    title: Tránh giả định thời gian chạy nền được bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-background-tasks-011
+    title: Kiểm thử trên thiết bị với các tình huống hệ thống thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: notifications
+  title: Thông báo
+  childs:
+  - slug: notifications-001
+    title: Phân biệt thông báo cục bộ và thông báo từ xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-002
+    title: Cấu hình APNs trên iOS và FCM trên Android, tách quyền hiển thị khỏi đăng ký thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-003
+    title: Đăng ký thiết bị, quản lý token và cập nhật token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-004
+    title: Phân biệt Expo push token với token của APNs hoặc FCM khi chọn dịch vụ gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-005
+    title: Xử lý thông báo khi ứng dụng mở, chạy nền hoặc chưa khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-006
+    title: Xử lý thao tác mở thông báo khi liên kết đích cần phiên đăng nhập hoặc dữ liệu chưa tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-007
+    title: Quản lý kênh, danh mục và nội dung theo khả năng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-008
+    title: Ngăn xử lý thông báo trùng và kiểm tra payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-009
+    title: Giới hạn dữ liệu nhạy cảm hiển thị ngoài màn hình ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-010
+    title: Kiểm thử giao nhận và tương tác trên thiết bị thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deep-linking
+  title: Liên kết sâu
+  childs:
+  - slug: deep-linking-001
+    title: Thiết kế hợp đồng URL cho nội dung trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-linking-002
+    title: Cấu hình intent filter với autoVerify và đối chiếu chứng thư ký với assetlinks.json
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-linking-003
+    title: Đăng ký URL scheme riêng và xử lý khi nhiều ứng dụng cùng nhận một scheme
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-linking-004
+    title: Thiết lập Universal Links trên iOS với Associated Domains và tệp apple-app-site-association
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-linking-005
+    title: Chẩn đoán liên kết mở trong trình duyệt khi thiết bị chưa xác minh tên miền của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-linking-006
+    title: Phân biệt khởi động lạnh với nhận liên kết khi đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-linking-007
+    title: Đọc URL khởi động bằng Linking.getInitialURL() và nhận sự kiện url khi ứng dụng đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-linking-008
+    title: Chờ runtime, phiên đăng nhập và dữ liệu cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-linking-009
+    title: Kiểm tra tham số URL và ngăn chuyển hướng không an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-linking-010
+    title: Kiểm thử liên kết từ trình duyệt, thông báo và ứng dụng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: native-storage-and-data
+  title: Lưu trữ và dữ liệu gốc
+  childs:
+  - slug: native-storage-and-data-001
+    title: Chọn vị trí lưu tệp, cache và dữ liệu bền theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-storage-and-data-002
+    title: Dùng iOS Keychain cho dữ liệu xác thực và Android Keystore để bảo vệ khóa mã hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-storage-and-data-003
+    title: Thiết kế trao đổi dữ liệu giữa mã JavaScript và kho gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-storage-and-data-004
+    title: Quản lý mã hóa, quyền truy cập và phạm vi sao lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-storage-and-data-005
+    title: Xử lý khi thông tin xác thực không còn đọc được sau khôi phục thiết bị hoặc thay đổi bảo mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-storage-and-data-006
+    title: Đọc ghi tệp lớn theo luồng và tránh giữ toàn bộ trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-storage-and-data-007
+    title: Xử lý thiếu dung lượng, lỗi I/O và tệp không còn tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-storage-and-data-008
+    title: Quản lý dữ liệu tạm và dọn dẹp khi không còn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-storage-and-data-009
+    title: Nâng cấp định dạng dữ liệu giữa các phiên bản ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-storage-and-data-010
+    title: Giảm dữ liệu cá nhân trong log, cache và báo cáo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: native-library-integration
+  title: Thư viện tích hợp
+  childs:
+  - slug: native-library-integration-001
+    title: Đánh giá mức hỗ trợ Android, iOS và kiến trúc React Native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-library-integration-002
+    title: Kiểm tra hợp đồng API, chất lượng bảo trì và giấy phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-library-integration-003
+    title: Quản lý autolinking và cấu hình nền tảng bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-library-integration-004
+    title: Đóng gói module cùng đặc tả và mã gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-library-integration-005
+    title: Khai báo phụ thuộc Gradle trên Android và phụ thuộc SwiftPM hoặc CocoaPods trên iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-library-integration-006
+    title: Tổ chức ví dụ dùng thư viện để kiểm tra tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-library-integration-007
+    title: Kiểm tra phiên bản tương thích và xung đột phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-library-integration-008
+    title: Giới hạn thay đổi bằng lớp adapter trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-library-integration-009
+    title: Tài liệu hóa yêu cầu quyền, build và chức năng không hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bluetooth-le-devices
+  title: Thiết bị Bluetooth LE
+  childs:
+  - slug: bluetooth-le-devices-001
+    title: Mô hình hóa trạng thái quét, kết nối và ngắt kết nối của một thiết bị BLE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-le-devices-002
+    title: Đối chiếu quyền Bluetooth trên Android với trạng thái của Core Bluetooth trên iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-le-devices-003
+    title: Quét có thời hạn, lọc kết quả và dừng quét khi người dùng rời màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-le-devices-004
+    title: Khám phá GATT service và characteristic rồi tuần tự hóa thao tác đọc và ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-le-devices-005
+    title: Đăng ký nhận thay đổi từ thiết bị và gỡ listener khi mô-đun ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-le-devices-006
+    title: Khôi phục kết nối, tìm lại dịch vụ và tránh đăng ký cùng một sự kiện hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-le-devices-007
+    title: Kiểm thử với thiết bị thật khi bị thu hồi quyền, tắt Bluetooth hoặc đưa ứng dụng vào nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: widgets-and-live-activities
+  title: Widget và Live Activity
+  childs:
+  - slug: widgets-and-live-activities-001
+    title: Cập nhật App Widget trên Android bằng AppWidgetProvider khi dữ liệu đơn hàng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widgets-and-live-activities-002
+    title: Tạo phần mở rộng WidgetKit bằng SwiftUI chạy độc lập với JavaScript của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widgets-and-live-activities-003
+    title: Chia sẻ dữ liệu có phiên bản qua App Groups và xử lý khi chưa có dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widgets-and-live-activities-004
+    title: Lập timeline của widget và yêu cầu làm mới theo giới hạn của iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widgets-and-live-activities-005
+    title: Dùng ActivityKit để bắt đầu, cập nhật và kết thúc Live Activity theo tiến độ đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widgets-and-live-activities-006
+    title: Mở chi tiết đơn hàng từ widget hoặc Live Activity sau khi ứng dụng bị đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widgets-and-live-activities-007
+    title: Kiểm thử dữ liệu cũ, đổi tài khoản và trạng thái hoạt động đã kết thúc trên thiết bị thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-app-purchases
+  title: Mua hàng trong ứng dụng
+  childs:
+  - slug: in-app-purchases-001
+    title: Thiết kế hợp đồng TypeScript chung cho Google Play Billing và StoreKit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-app-purchases-002
+    title: Nạp danh sách sản phẩm và hiển thị giá theo thông tin cửa hàng trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-app-purchases-003
+    title: Phân biệt giao dịch đang chờ, bị hủy, thành công và không xác định được kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-app-purchases-004
+    title: Gửi bằng chứng giao dịch tới máy chủ và chỉ cấp quyền sử dụng sau khi xác minh thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-app-purchases-005
+    title: Chọn acknowledge hoặc consume theo loại sản phẩm đã giao trên Google Play
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-app-purchases-006
+    title: Gọi finish() trên giao dịch StoreKit sau khi đã cung cấp nội dung hoặc kích hoạt dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-app-purchases-007
+    title: Khôi phục giao dịch chưa xử lý khi JavaScript khởi động lại và tránh cấp quyền trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-app-purchases-008
+    title: Đối chiếu giao dịch đã khôi phục với tài khoản đang đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-app-purchases-009
+    title: Đồng bộ quyền sử dụng khi gói đăng ký gia hạn, hết hạn hoặc bị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-app-purchases-010
+    title: Kiểm thử giao dịch bị gián đoạn và khôi phục quyền trong môi trường thử nghiệm của hai cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: existing-app-integration
+  title: Tích hợp vào ứng dụng có sẵn
+  childs:
+  - slug: existing-app-integration-001
+    title: Lựa chọn màn hình và ranh giới chức năng dùng React Native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: existing-app-integration-002
+    title: Dùng ReactActivity để hiển thị màn hình React Native trong ứng dụng Android có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: existing-app-integration-003
+    title: Dùng RCTReactNativeFactory để mở giao diện React Native trong ứng dụng iOS có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: existing-app-integration-004
+    title: Quản lý khởi tạo và tái sử dụng runtime theo kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: existing-app-integration-005
+    title: Trao đổi dữ liệu với lớp điều hướng và phiên của ứng dụng gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: existing-app-integration-006
+    title: Phối hợp vòng đời khi chuyển giữa màn hình gốc và React Native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: existing-app-integration-007
+    title: Đóng gói JavaScript bundle cùng quy trình build hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: existing-app-integration-008
+    title: Kiểm tra khởi động, tài nguyên và khôi phục khi tích hợp thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: on-device-diagnostics
+  title: Chẩn đoán trên thiết bị
+  childs:
+  - slug: on-device-diagnostics-001
+    title: Phân biệt lỗi JavaScript, lỗi gốc và lỗi quá trình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-device-diagnostics-002
+    title: Dùng Logcat và Android Studio để lần theo lỗi từ lời gọi JavaScript đến mã Kotlin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-device-diagnostics-003
+    title: Đặt điểm dừng trong Xcode và đối chiếu log của thiết bị với lời gọi từ React Native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-device-diagnostics-004
+    title: Ánh xạ stack JavaScript bằng source map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-device-diagnostics-005
+    title: Khôi phục tên hàm với dSYM của iOS, tệp mapping của R8 và symbol của thư viện C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-device-diagnostics-006
+    title: Điều tra crash, ứng dụng không phản hồi và treo giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-device-diagnostics-007
+    title: Tái lập lỗi chỉ xuất hiện trong bản release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-device-diagnostics-008
+    title: Thu thập bước tái lập và cấu hình thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-device-diagnostics-009
+    title: Giảm lộ dữ liệu cá nhân khi thu thập bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-performance
+  title: Hiệu năng tích hợp
+  childs:
+  - slug: integration-performance-001
+    title: Đo thời gian khởi động lạnh, khởi động lại và mở màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-002
+    title: Phân biệt điểm nghẽn JavaScript với điểm nghẽn luồng giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-003
+    title: Đọc bản ghi hiệu năng của React Native DevTools để tìm tác vụ JavaScript kéo dài trên Hermes
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-004
+    title: Đọc System Trace trong Android Studio Profiler để tìm khung hình bị trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-005
+    title: Dùng Time Profiler để tìm tác vụ chậm và Allocations để theo dõi cấp phát trong Instruments
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-006
+    title: Đối chiếu thời điểm gọi mô-đun trên luồng JavaScript với lúc giao diện gốc phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-007
+    title: So sánh bộ nhớ JavaScript và bộ nhớ gốc sau nhiều lần mở và đóng cùng một màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-008
+    title: Phát hiện rò rỉ Activity, view, listener và đối tượng C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-009
+    title: Đo chi phí gọi module, chuyển đổi kiểu và sao chép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-010
+    title: Tối ưu sự kiện tần suất cao và xử lý dữ liệu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-011
+    title: Đánh giá CPU, pin, nhiệt và tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-012
+    title: Đo trên thiết bị thật với cấu hình gần bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-performance-013
+    title: Kiểm chứng cải thiện mà không làm sai hành vi nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-testing
+  title: Kiểm thử tích hợp
+  childs:
+  - slug: integration-testing-001
+    title: Kiểm thử logic hợp đồng phía JavaScript bằng module giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-002
+    title: Kiểm thử đơn vị cho mã Kotlin, Java, Swift hoặc Objective-C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-003
+    title: Đối chiếu mã triển khai thủ công với giao diện do Codegen sinh trong bản dựng thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-004
+    title: Kiểm thử mô-đun đọc pin trên thiết bị thật với cả bản debug và bản release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-005
+    title: Kiểm tra component gốc với props, command và sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-006
+    title: Kiểm tra hợp đồng giữa TypeScript và mã gốc khi cập nhật thư viện hoặc nâng phiên bản ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-007
+    title: Kiểm thử quyền bị từ chối và quyền bị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-008
+    title: Kiểm thử vòng đời, mất tiến trình và kết quả đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-009
+    title: Kiểm thử tác vụ nền và đường dẫn khởi động từ thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-010
+    title: Chạy kiểm thử hành trình cho bản debug và release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-011
+    title: Lập ma trận hệ điều hành, kiến trúc và cấu hình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: android-builds
+  title: Bản dựng Android
+  childs:
+  - slug: android-builds-001
+    title: Quản lý Gradle, plugin Android và phiên bản công cụ tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-builds-002
+    title: Cấu hình SDK mục tiêu, SDK tối thiểu và manifest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-builds-003
+    title: Thiết kế build type, product flavor và định danh ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-builds-004
+    title: Quản lý JavaScript bundle và tài nguyên trong bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-builds-005
+    title: Cấu hình NDK, CMake và ABI khi có mã C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-builds-006
+    title: Xử lý xung đột dependency và lỗi đóng gói tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-builds-007
+    title: Cấu hình R8 và kiểm tra các lớp được truy cập động sau khi rút gọn mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-builds-008
+    title: Ký ứng dụng và bảo vệ khóa ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-builds-009
+    title: Tạo Android App Bundle (AAB) và kiểm tra kích thước gói cài đặt theo thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-builds-010
+    title: Thử cài mới và nâng cấp qua kênh kiểm thử của Google Play trên các thiết bị Android mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ios-builds
+  title: Bản dựng iOS
+  childs:
+  - slug: ios-builds-001
+    title: Quản lý project, workspace, target và scheme
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-002
+    title: Cấu hình phiên bản hệ điều hành tối thiểu và chế độ build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-003
+    title: Xác định phiên bản thư viện qua Package.resolved của SwiftPM hoặc Podfile.lock của CocoaPods
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-004
+    title: Kiểm tra thư viện hỗ trợ SwiftPM trước khi chuyển một dự án đang dùng CocoaPods
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-005
+    title: Chẩn đoán lỗi liên kết trùng khi hai trình quản lý cùng đưa một thư viện vào ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-006
+    title: Cấu hình header, module và mã Objective-C++ khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-007
+    title: Đóng gói JavaScript bundle, assets và mã gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-008
+    title: Quản lý bundle identifier, capability và entitlement
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-009
+    title: Cấu hình chứng chỉ, provisioning profile và ký ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-010
+    title: Xử lý khác biệt kiến trúc simulator với thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-011
+    title: Tạo archive và kiểm tra đầu ra phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-builds-012
+    title: Thử nâng cấp qua TestFlight và kiểm tra dữ liệu, quyền và cấu hình trên iPhone thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: environments-and-ci
+  title: Môi trường và CI
+  childs:
+  - slug: environments-and-ci-001
+    title: Tách môi trường phát triển, kiểm thử và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-ci-002
+    title: Quản lý cấu hình dùng chung với cấu hình riêng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-ci-003
+    title: Giữ bí mật ngoài mã nguồn và log bản dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-ci-004
+    title: Tự động hóa cài phụ thuộc, Codegen và build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-ci-005
+    title: Thiết kế cache công cụ và dependency có thể vô hiệu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-ci-006
+    title: Quản lý chứng chỉ và khóa ký trong hệ thống CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-ci-007
+    title: Đảm bảo tệp khóa và cấu hình tạo bản có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-ci-008
+    title: Lưu artifact, source map, symbol và thông tin phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-ci-009
+    title: Chạy kiểm thử cùng kiểm tra chất lượng trước phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: app-release
+  title: Phát hành ứng dụng
+  childs:
+  - slug: app-release-001
+    title: Quản lý số bản dựng và phiên bản hiển thị cho người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-release-002
+    title: Phân phối bản thử qua Google Play Closed Testing và TestFlight cho đúng nhóm kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-release-003
+    title: Đối chiếu dữ liệu SDK thu thập với khai báo Google Play Data safety và App Privacy của Apple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-release-004
+    title: Rà soát privacy manifest của ứng dụng và các SDK iOS trước khi gửi bản dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-release-005
+    title: Kiểm tra yêu cầu phân phối của nền tảng mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-release-006
+    title: Dùng EAS Submit chuyển bản dựng tới cửa hàng và phân biệt gửi bản dựng với phát hành chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-release-007
+    title: Phát hành theo nhóm người dùng và theo dõi sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-release-008
+    title: Chuẩn bị kế hoạch xử lý bản phát hành lỗi khi người dùng đã cài ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: eas-update
+  title: Cập nhật qua EAS Update
+  childs:
+  - slug: eas-update-001
+    title: Xác định thay đổi JavaScript và tài nguyên nào có thể gửi từ xa, khi nào cần bản dựng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eas-update-002
+    title: Chọn runtimeVersion phù hợp với mã gốc và thử trường hợp bản cập nhật không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eas-update-003
+    title: Ánh xạ channel của bản dựng tới branch chứa các bản cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eas-update-004
+    title: Phát hành lên kênh nội bộ và kiểm tra thời điểm tải, áp dụng và khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eas-update-005
+    title: Kiểm thử khởi động khi mất mạng, thiếu tài nguyên hoặc tải bản cập nhật bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eas-update-006
+    title: Theo dõi lỗi theo mã bản cập nhật khi mở rộng phạm vi phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eas-update-007
+    title: Thử quay về bản cập nhật tương thích trước đó hoặc bản nhúng khi ứng dụng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eas-update-008
+    title: Kiểm tra khả năng đọc dữ liệu cục bộ sau khi quay về bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-release-monitoring
+  title: Theo dõi sau phát hành
+  childs:
+  - slug: post-release-monitoring-001
+    title: Gắn báo cáo lỗi với phiên bản ứng dụng, số bản dựng, hệ điều hành và mã bản cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-monitoring-002
+    title: Đối chiếu source map, dSYM và tệp mapping với đúng phiên bản đang gặp sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-monitoring-003
+    title: Phân biệt ngoại lệ JavaScript, crash trong mã gốc, ANR trên Android và treo ứng dụng trên iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-monitoring-004
+    title: So sánh tỷ lệ phiên không gặp crash, thời gian khởi động và khung hình chậm giữa các bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-monitoring-005
+    title: Khoanh vùng lỗi theo dòng thiết bị, hệ điều hành và nhóm nhận bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-monitoring-006
+    title: Kiểm tra báo cáo đã loại bỏ thông tin xác thực và dữ liệu cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-monitoring-007
+    title: Chọn dừng phân phối, tắt tính năng, cập nhật JavaScript hoặc gửi bản sửa lên cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-monitoring-008
+    title: Xác nhận tỷ lệ lỗi giảm sau xử lý và bổ sung ca kiểm thử tái hiện sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: legacy-bridge-maintenance
+  title: Bảo trì mô-đun bridge cũ
+  childs:
+  - slug: legacy-bridge-maintenance-001
+    title: Nhận diện thư viện dùng API bridge và xác định phiên bản React Native mà dự án hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-bridge-maintenance-002
+    title: Lần theo cách dự án cũ đăng ký mô-đun và xuất phương thức trên Android
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-bridge-maintenance-003
+    title: Đọc phần khai báo phương thức và đăng ký mô-đun bridge trong mã iOS hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-bridge-maintenance-004
+    title: Ghi lại hợp đồng hằng số, callback, Promise và lỗi mà ứng dụng đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-bridge-maintenance-005
+    title: Kiểm tra nơi bắt đầu phát sự kiện, gỡ listener và giải phóng tài nguyên khi runtime bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-bridge-maintenance-006
+    title: Phát hiện thao tác giao diện sai luồng và kết quả bất đồng bộ trả về sau khi rời màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-bridge-maintenance-007
+    title: Đánh giá lớp tương thích và chọn nâng cấp thư viện, thay thế hoặc chuyển sang TurboModule
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-bridge-maintenance-008
+    title: Viết kiểm thử hành vi cho mô-đun cũ để đối chiếu với bản chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: architecture-upgrades
+  title: Nâng cấp kiến trúc
+  childs:
+  - slug: architecture-upgrades-001
+    title: Kiểm kê phiên bản React Native và thư viện tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-upgrades-002
+    title: Đọc thay đổi toolchain, API và yêu cầu nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-upgrades-003
+    title: Đánh giá hỗ trợ TurboModules và Fabric của từng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-upgrades-004
+    title: Chuyển một mô-đun bridge sang TurboModule và đối chiếu kết quả, lỗi cùng thứ tự sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-upgrades-005
+    title: Chuyển thành phần giao diện sang cơ chế Fabric phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-upgrades-006
+    title: Rà soát mã sinh, đăng ký module và cấu hình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-upgrades-007
+    title: Kiểm tra thay đổi vòng đời, luồng và quản lý tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-upgrades-008
+    title: Chạy kiểm thử hồi quy trên hai nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-upgrades-009
+    title: Lập kế hoạch nâng cấp từng phần và giữ khả năng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-projects
+  title: Dự án thực hành
+  childs:
+  - slug: integration-projects-001
+    title: Xây dựng mô-đun Expo đọc thông tin bản dựng bằng Kotlin và Swift qua cùng một API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-002
+    title: Tạo TurboModule theo dõi pin và kiểm thử đăng ký sự kiện khi màn hình được mở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-003
+    title: Tạo thanh tiến độ Fabric có prop giá trị, lệnh đặt lại và sự kiện khi hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-004
+    title: Tích hợp chức năng cần quyền với luồng từ chối và cấp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-005
+    title: Đồng bộ tệp bằng WorkManager trên Android và URLSession nền trên iOS khi người dùng rời ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-006
+    title: Mở đơn hàng từ thông báo khi ứng dụng đã đóng và phiên đăng nhập hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-007
+    title: Nhúng một màn React Native vào ứng dụng gốc mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-008
+    title: Chẩn đoán rò rỉ bộ nhớ hoặc giật khung hình trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-009
+    title: Tự động hóa build ký và phân phối bản thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-010
+    title: Tái hiện lỗi sau EAS Update, tìm đúng source map và kiểm chứng phương án khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-projects-011
+    title: Hoàn thiện bộ kiểm thử cùng tài liệu tương thích nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

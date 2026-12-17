@@ -1,0 +1,2864 @@
+menu:
+- slug: workforce-decisions
+  title: Quyết định nhân lực
+  childs:
+  - slug: workforce-decisions-001
+    title: Chuyển mục tiêu vận hành thành câu hỏi về số người, thời lượng lao động và kỹ năng cần có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-decisions-002
+    title: Phân biệt chỉ tiêu biên chế, vị trí được duyệt và năng lực lao động thực sự sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-decisions-003
+    title: Xác định đơn vị phân tích cho quyết định tuyển mới, luân chuyển và phát triển năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-decisions-004
+    title: Liên kết biến động nhân sự với khối lượng công việc và mức dịch vụ cần duy trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-decisions-005
+    title: Chọn cửa sổ ra quyết định theo thời gian tuyển, thời gian thích nghi và chu kỳ kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-decisions-006
+    title: Đặt chỉ số bảo vệ khi giảm chi phí có thể làm tăng quá tải hoặc thiếu kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-decisions-007
+    title: Phân biệt phân tích phục vụ kế hoạch nhóm với đánh giá và xếp hạng từng cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-decisions-008
+    title: Lập giả định, ngưỡng hành động và trách nhiệm kiểm chứng cho từng đề xuất nhân lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workers-and-contracts
+  title: Người và hợp đồng
+  childs:
+  - slug: workers-and-contracts-001
+    title: Nối một người qua nhiều mã nhân sự khi chuyển đơn vị hoặc được tuyển lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-contracts-002
+    title: Phân biệt hồ sơ người, quan hệ lao động, hợp đồng và phân công công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-contracts-003
+    title: Gộp nhiều hợp đồng của một người theo khoảng hiệu lực mà không nhân đôi số người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-contracts-004
+    title: Xử lý hợp đồng chồng lấn, gia hạn và thay thế hợp đồng cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-contracts-005
+    title: Theo dõi nhân viên đồng thời làm việc cho nhiều pháp nhân trong cùng tập đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-contracts-006
+    title: Phân biệt lao động trực tiếp, thời vụ, cộng tác và nhân lực từ nhà cung cấp trong phạm vi báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-contracts-007
+    title: Xác định trạng thái làm việc khi nghỉ dài hạn, tạm hoãn hoặc chờ nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-contracts-008
+    title: Giữ liên kết lịch sử khi đổi mã nhân viên nhưng bảo vệ thông tin định danh gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-contracts-009
+    title: Kiểm tra sai ghép và bỏ sót người qua các tình huống tuyển lại và chuyển nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-contracts-010
+    title: Xác định tập người thuộc phạm vi mỗi chỉ số trước khi đối chiếu giữa các hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: effective-dated-history
+  title: Lịch sử hiệu lực
+  childs:
+  - slug: effective-dated-history-001
+    title: Dựng khoảng hiệu lực cho hợp đồng, phân công, cấp bậc và đơn vị công tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-dated-history-002
+    title: Phân biệt ngày thay đổi có hiệu lực với ngày thay đổi được nhập vào hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-dated-history-003
+    title: Xử lý sự kiện nhận việc, chuyển vị trí và nghỉ việc cùng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-dated-history-004
+    title: Phát hiện khoảng trống và chồng lấn không hợp lệ trong lịch sử một người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-dated-history-005
+    title: Áp dụng quy tắc ngày bắt đầu và ngày kết thúc nhất quán khi chốt số theo ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-dated-history-006
+    title: Khôi phục trạng thái tại ngày báo cáo từ lịch sử có nhiều lần sửa hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-dated-history-007
+    title: Lưu phiên bản số liệu đã công bố khi dữ liệu quá khứ được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-dated-history-008
+    title: Nối lịch sử người lao động với cơ cấu tổ chức đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-dated-history-009
+    title: Xử lý thông tin tương lai đã được nhập nhưng chưa có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-dated-history-010
+    title: Kiểm chứng bảng khoảng hiệu lực bằng các dòng thời gian biên có thể đối chiếu thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: positions-and-structure
+  title: Vị trí và cơ cấu
+  childs:
+  - slug: positions-and-structure-001
+    title: Phân biệt chức danh, nhóm nghề, vị trí biên chế và phân công của người đang đảm nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positions-and-structure-002
+    title: Theo dõi một vị trí có nhiều người cùng đảm nhiệm hoặc một người giữ nhiều vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positions-and-structure-003
+    title: Xác định vị trí trống toàn phần và vị trí còn thiếu một phần thời lượng lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positions-and-structure-004
+    title: Giữ lịch sử vị trí được mở mới, đóng, tách hoặc hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positions-and-structure-005
+    title: Biểu diễn tuyến quản lý và đơn vị phân bổ chi phí khi hai cơ cấu không trùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positions-and-structure-006
+    title: Đối chiếu cơ cấu tổ chức tại thời điểm phát sinh với cơ cấu được quy đổi để so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positions-and-structure-007
+    title: Ngăn đếm lại nhân lực khi đổi tên phòng ban hoặc thay mã đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positions-and-structure-008
+    title: Đo phạm vi quản lý theo nhóm vai trò và mô hình làm việc thay vì một chuẩn chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positions-and-structure-009
+    title: Kiểm tra cơ cấu có vòng lặp quản lý, đơn vị mồ côi hoặc vị trí không rõ chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: headcount-and-fte
+  title: Số người và FTE
+  childs:
+  - slug: headcount-and-fte-001
+    title: Đối chiếu số người duy nhất, số hợp đồng và số phân công đang có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-002
+    title: Quy đổi giờ theo hợp đồng thành nhân lực toàn thời gian tương đương với chuẩn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-003
+    title: Phân bổ FTE của người kiêm nhiệm giữa các đơn vị mà không làm tăng tổng đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-004
+    title: Phân biệt FTE theo hợp đồng, FTE được bố trí và thời lượng thực tế có thể làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-005
+    title: Xử lý chuẩn toàn thời gian khác nhau giữa nhóm nghề, địa điểm hoặc giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-006
+    title: Đối chiếu số cuối tháng với bình quân theo ngày và bình quân theo lịch làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-007
+    title: Tính đóng góp trong kỳ khi nhận việc, nghỉ việc hoặc đổi tỷ lệ làm việc giữa tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-008
+    title: Kiểm tra số người cấp phòng ban không cộng được khi có nhân sự kiêm nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-009
+    title: Phân biệt giờ làm thêm với tăng FTE theo hợp đồng trong báo cáo nhân lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-010
+    title: Đối chiếu kế hoạch chỗ làm, số người đang làm và FTE còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headcount-and-fte-011
+    title: Bài đối chiếu ba người có thời lượng khác nhau và một người chia việc giữa hai bộ phận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-movements
+  title: Biến động nhân sự
+  childs:
+  - slug: workforce-movements-001
+    title: Dựng bảng số đầu kỳ, nhận mới, rời đi, chuyển vào và chuyển ra theo đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-movements-002
+    title: Đối chiếu biến động số người với biến động FTE khi tỷ lệ làm việc thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-movements-003
+    title: Tách tuyển ngoài, tuyển lại và tiếp nhận do mua bán hoặc chuyển giao đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-movements-004
+    title: Phân biệt chuyển nội bộ với rời công ty khi người lao động đổi pháp nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-movements-005
+    title: Xử lý người vào và ra trong cùng kỳ để không bị mất khỏi bảng biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-movements-006
+    title: Tách thay đổi do tái cơ cấu khỏi luồng dịch chuyển thực tế của người lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-movements-007
+    title: Đối chiếu luồng giữa các đơn vị để chuyển vào và chuyển ra cân bằng toàn công ty
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-movements-008
+    title: Phân rã chênh lệch FTE thành thay đổi số người, thời lượng hợp đồng và phân bổ công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-movements-009
+    title: Giải thích phần chênh còn lại do sửa hồi tố hoặc đổi phạm vi báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-movements-010
+    title: Thiết kế cầu nối biến động để người dùng báo cáo kiểm tra lại từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-reconciliation
+  title: Đối chiếu dữ liệu
+  childs:
+  - slug: data-reconciliation-001
+    title: Xác định nguồn ưu tiên cho ngày hiệu lực, trạng thái hợp đồng và phân bổ tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-002
+    title: Đối chiếu hồ sơ nhân sự với chấm công, danh sách chi trả và dữ liệu vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-003
+    title: Phát hiện người còn trong danh sách chi trả nhưng không thuộc tập đang làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-004
+    title: Kiểm tra phân công không có hợp đồng phù hợp và hợp đồng không có phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-005
+    title: Xử lý dữ liệu giờ làm việc thiếu, sai đơn vị hoặc vượt giới hạn phân bổ hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-006
+    title: Theo dõi độ trễ cập nhật của nhận việc, nghỉ việc và chuyển đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-007
+    title: Đánh giá mức thiếu dữ liệu theo nhóm lao động trước khi so sánh cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-008
+    title: Phân biệt biến động nhân lực thật với lỗi đồng bộ và thay đổi mã danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-009
+    title: Thiết lập quy tắc chốt kỳ, sửa số và công bố mức độ hoàn thiện dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: working-time-and-shifts
+  title: Thời gian và ca làm
+  childs:
+  - slug: working-time-and-shifts-001
+    title: Quy đổi lịch ca thành thời lượng được bố trí theo ngày, tuần và địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-time-and-shifts-002
+    title: Xử lý ca qua nửa đêm và công việc kéo dài qua hai kỳ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-time-and-shifts-003
+    title: Phân biệt đổi ca, đổi tỷ lệ làm việc và đổi đơn vị phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-time-and-shifts-004
+    title: Đối chiếu giờ theo lịch, giờ ghi nhận và thời gian thực sự có thể phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-time-and-shifts-005
+    title: Tách nghỉ phép, nghỉ dài hạn và thời gian không có nhu cầu bố trí lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-time-and-shifts-006
+    title: Đo làm thêm và bù ca ở cấp nhóm để nhận diện thiếu hụt kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-time-and-shifts-007
+    title: Đánh giá khả năng bao phủ ca khi một người đáp ứng nhiều kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-time-and-shifts-008
+    title: Xử lý lịch làm việc linh hoạt mà không suy diễn năng suất từ thời gian trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-time-and-shifts-009
+    title: Đối chiếu thay đổi FTE và độ phủ ca sau khi sắp xếp lại lịch làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: available-workforce-capacity
+  title: Năng lực sẵn có
+  childs:
+  - slug: available-workforce-capacity-001
+    title: Chuyển FTE được duyệt thành thời lượng có thể đáp ứng công việc sau các khoản không sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-workforce-capacity-002
+    title: Phân biệt nhân lực hiện diện với nhân lực có đủ kỹ năng thực hiện từng loại việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-workforce-capacity-003
+    title: Tính thời gian thích nghi của người mới và thời gian bàn giao của người sắp rời đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-workforce-capacity-004
+    title: Đo mức thiếu hụt khi nghỉ dài hạn tập trung trong cùng nhóm kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-workforce-capacity-005
+    title: Đối chiếu năng lực theo giờ với yêu cầu đồng thời có mặt trong từng khung thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-workforce-capacity-006
+    title: Phân tích quá tải ở cấp đội sau khi điều chỉnh khối lượng và độ khó công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-workforce-capacity-007
+    title: Tránh cộng trùng năng lực của người đa kỹ năng vào nhiều nhu cầu xảy ra cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-workforce-capacity-008
+    title: Đánh giá nguồn lực dự phòng khi người giữ kỹ năng hiếm vắng mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-workforce-capacity-009
+    title: Ước lượng khoảng năng lực khả dụng khi dữ liệu phân bổ thời gian chưa đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-composition
+  title: Cơ cấu nhân lực
+  childs:
+  - slug: workforce-composition-001
+    title: So sánh cơ cấu nghề, cấp bậc và hình thức làm việc theo số người và theo FTE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-composition-002
+    title: Phân tích thâm niên công ty, thâm niên vai trò và thời gian trong đơn vị riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-composition-003
+    title: Đối chiếu thay đổi cơ cấu do tuyển mới, dịch chuyển và nghỉ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-composition-004
+    title: Nhận diện độ tập trung nhân lực vào một địa điểm hoặc một nhóm kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-composition-005
+    title: Đánh giá tỷ lệ quản lý và chuyên môn trong bối cảnh mô hình tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-composition-006
+    title: Tách biến động trong từng nhóm khỏi biến động do tỷ trọng các nhóm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-composition-007
+    title: Phân tích cơ cấu lao động trực tiếp và nguồn lực bên ngoài trên cùng phạm vi công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-composition-008
+    title: Nhận diện rủi ro mất đồng thời nhiều người có kinh nghiệm mà không xếp hạng cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-composition-009
+    title: Công bố cơ cấu giao thoa giữa các đặc điểm với quy tắc bảo vệ nhóm nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: internal-mobility
+  title: Dịch chuyển nội bộ
+  childs:
+  - slug: internal-mobility-001
+    title: Dựng ma trận chuyển giữa phòng ban, nghề, địa điểm và cấp bậc theo khoảng hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-mobility-002
+    title: Phân biệt chuyển ngang, thăng tiến, điều động tạm thời và bổ sung kiêm nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-mobility-003
+    title: Chọn tập người có cơ hội dịch chuyển và cửa sổ theo dõi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-mobility-004
+    title: Đối chiếu dòng dịch chuyển hai chiều với thay đổi ròng của từng đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-mobility-005
+    title: Đo thời gian từ phát sinh nhu cầu đến người chuyển sang thực sự có thể đảm nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-mobility-006
+    title: Theo dõi chỗ trống dây chuyền khi chuyển một người tạo nhu cầu thay thế ở đơn vị cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-mobility-007
+    title: Đánh giá kết quả sau chuyển theo mức đáp ứng vai trò và khả năng tiếp tục quan hệ lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-mobility-008
+    title: Tách khác biệt sẵn có của người được chọn khỏi tác động của luân chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-mobility-009
+    title: Phân tích khả năng tiếp cận cơ hội nội bộ giữa các nhóm đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-mobility-010
+    title: Kiểm tra quy đổi luồng chuyển khi cơ cấu tổ chức thay đổi giữa hai kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: career-progression-and-succession
+  title: Phát triển vai trò
+  childs:
+  - slug: career-progression-and-succession-001
+    title: Đo thời gian đến thay đổi cấp bậc trên các lộ trình chuyên môn và quản lý khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: career-progression-and-succession-002
+    title: Phân biệt đổi tên chức danh với thay đổi thực chất về phạm vi vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: career-progression-and-succession-003
+    title: Chọn tập đủ điều kiện khi so sánh cơ hội phát triển giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: career-progression-and-succession-004
+    title: Phân tích nút thắt cơ hội theo số vị trí có thể mở và nguồn ứng viên nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: career-progression-and-succession-005
+    title: Đánh giá độ phủ kế nhiệm của nhóm vai trò quan trọng bằng mức sẵn sàng tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: career-progression-and-succession-006
+    title: Tránh cộng một nguồn kế nhiệm duy nhất vào nhiều vị trí có thể trống đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: career-progression-and-succession-007
+    title: Đối chiếu phát triển nội bộ với tuyển ngoài theo thời gian đáp ứng và chi phí thích nghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: career-progression-and-succession-008
+    title: Đánh giá kết quả phát triển vai trò ở cấp nhóm mà không tạo bảng xếp hạng cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: employee-turnover
+  title: Nghỉ việc
+  childs:
+  - slug: employee-turnover-001
+    title: Định nghĩa rời công ty, kết thúc hợp đồng và rời đơn vị theo mục tiêu phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-002
+    title: Phân biệt nghỉ tự nguyện, chấm dứt từ tổ chức và kết thúc công việc có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-003
+    title: Chọn mẫu số số người hoặc thời gian có nguy cơ khi nhân lực biến động trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-004
+    title: Đối chiếu tỷ lệ nghỉ việc theo số cuối kỳ với tỷ lệ dùng nhân lực bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-005
+    title: Phân tích nghỉ việc theo thâm niên mà không trộn lứa tuyển có thời gian quan sát khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-006
+    title: Xử lý rời rồi tuyển lại và chuyển pháp nhân để không tăng giả số người nghỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-007
+    title: Đối chiếu lý do ghi trong hệ thống với tính đầy đủ và nhất quán của cách phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-008
+    title: Tách ảnh hưởng cơ cấu nghề và loại hợp đồng khi so sánh đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-009
+    title: Phân tích nghỉ việc tập trung theo thời điểm và nhóm vai trò thay vì gắn nhãn từng cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-010
+    title: Kiểm tra kết quả khi gộp nhóm ít người và khi thay đổi cửa sổ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-turnover-011
+    title: Đặt ngưỡng cần tìm hiểu thêm dựa trên độ bất định và tác động đến năng lực lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: employment-duration
+  title: Thời gian ở lại
+  childs:
+  - slug: employment-duration-001
+    title: Dựng thời gian có nguy cơ từ ngày bắt đầu quan hệ lao động và lịch sử gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-duration-002
+    title: Xử lý người còn làm việc ở cuối kỳ và người gia nhập trước thời gian dữ liệu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-duration-003
+    title: Phân biệt thời gian đến nghỉ tự nguyện, hết hạn hợp đồng và chuyển nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-duration-004
+    title: So sánh đường duy trì nhân sự theo lứa tuyển và bối cảnh nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-duration-005
+    title: Nhận diện giai đoạn nguy cơ cao quanh thử việc, đổi vai trò và tái cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-duration-006
+    title: Đưa thay đổi vai trò và tỷ lệ làm việc theo thời gian vào phân tích nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-duration-007
+    title: Kiểm tra giả định khi so sánh rủi ro nghỉ việc giữa các nhóm thâm niên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-duration-008
+    title: Đánh giá khả năng dự báo số người rời đi theo tháng trên các kỳ chưa dùng để xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-duration-009
+    title: Trình bày kết quả duy trì nhân sự với khoảng bất định và giới hạn suy luận nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: restructuring-evaluation
+  title: Đánh giá tái cơ cấu
+  childs:
+  - slug: restructuring-evaluation-001
+    title: Lập bản đồ đơn vị và vị trí trước sau thay đổi để giữ phạm vi so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-evaluation-002
+    title: Phân biệt thay đổi mã tổ chức với chuyển công việc và thay đổi quan hệ lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-evaluation-003
+    title: Đối chiếu số người, FTE và năng lực kỹ năng trước sau tái cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-evaluation-004
+    title: Tách nghỉ việc đã được lên kế hoạch khỏi rời đi sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-evaluation-005
+    title: Chọn thời điểm tác động khi quyết định được thông báo trước ngày có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-evaluation-006
+    title: Xác định nhóm so sánh có xu hướng phù hợp và kiểm tra ảnh hưởng lan truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-evaluation-007
+    title: Phân tích kết quả khi cơ cấu thâm niên, nghề và địa điểm cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-evaluation-008
+    title: Theo dõi khối lượng việc, làm thêm và vị trí trống cùng với tiết kiệm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-evaluation-009
+    title: Kiểm tra độ bền kết luận khi gộp đơn vị nhỏ hoặc đổi cách quy đổi cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-evaluation-010
+    title: Đặt giới hạn kết luận khi không tách được tác động của tái cơ cấu và biến động kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: applicant-cohorts
+  title: Lứa ứng viên
+  childs:
+  - slug: applicant-cohorts-001
+    title: Phân biệt người ứng tuyển, hồ sơ ứng tuyển, lần tiếp xúc và vị trí cần tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-cohorts-002
+    title: Nối một ứng viên nộp nhiều vị trí mà vẫn giữ lịch sử từng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-cohorts-003
+    title: Dựng lịch sử trạng thái ứng tuyển khi có quay lại bước cũ hoặc chuyển sang vị trí khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-cohorts-004
+    title: Chọn lứa theo ngày nộp, ngày đủ điều kiện hoặc ngày mở nhu cầu tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-cohorts-005
+    title: Tách hồ sơ đang xử lý khỏi hồ sơ đã có kết quả khi so sánh các lứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-cohorts-006
+    title: Xử lý ứng viên rút hồ sơ, không phản hồi và vị trí bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-cohorts-007
+    title: Theo dõi ứng viên nội bộ và bên ngoài với phạm vi kết quả phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-cohorts-008
+    title: Đối chiếu đề nghị được chấp nhận với ngày thực sự nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-cohorts-009
+    title: Nối hồ sơ tuyển với quan hệ lao động mới mà không mở rộng quyền xem dữ liệu cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-cohorts-010
+    title: Kiểm tra độ đầy đủ lịch sử khi thay đổi hệ thống quản lý ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recruitment-funnels
+  title: Phễu tuyển dụng
+  childs:
+  - slug: recruitment-funnels-001
+    title: Đo chuyển đổi từng bước bằng tập hồ sơ thực sự có cơ hội đi tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-funnels-002
+    title: Đối chiếu phễu theo hồ sơ với phễu theo người ứng tuyển duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-funnels-003
+    title: Xử lý bước được bỏ qua, các nhánh đánh giá song song và hồ sơ được mở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-funnels-004
+    title: Đo thời gian chờ giữa các trạng thái mà không dùng trạng thái cuối để viết lại lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-funnels-005
+    title: Phân biệt độ chậm do lịch ứng viên, năng lực xử lý và thay đổi nhu cầu tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-funnels-006
+    title: So sánh tỷ lệ đề nghị và nhận việc trên cùng cơ cấu nghề, cấp bậc và địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-funnels-007
+    title: Ước tính số hồ sơ cần bổ sung để đáp ứng mục tiêu người thực sự nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-funnels-008
+    title: Kiểm tra chênh lệch chuyển đổi giữa các nhóm có đủ điều kiện quan sát và bảo vệ nhóm nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-funnels-009
+    title: Đánh giá cải thiện một bước cùng ảnh hưởng đến thời gian tổng thể và kết quả sau tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: position-vacancies
+  title: Vị trí trống
+  childs:
+  - slug: position-vacancies-001
+    title: Phân biệt yêu cầu tuyển, số chỗ cần lấp và khoảng FTE còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: position-vacancies-002
+    title: Chọn mốc bắt đầu từ nhu cầu được duyệt, mở tuyển hoặc vị trí thực sự bị trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: position-vacancies-003
+    title: Đo thời gian đến chấp nhận đề nghị, nhận việc và đạt năng lực yêu cầu riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: position-vacancies-004
+    title: Xử lý một yêu cầu tuyển nhiều người với các ngày nhận việc khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: position-vacancies-005
+    title: Tách thời gian tạm dừng, chờ ngân sách và tuyển lại sau khi ứng viên không nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: position-vacancies-006
+    title: Đưa vị trí chưa lấp vào phân tích thay vì chỉ lấy trung bình các vị trí đã tuyển xong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: position-vacancies-007
+    title: Theo dõi vị trí tuyển thường xuyên mà không có một ngày đóng cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: position-vacancies-008
+    title: Đối chiếu ngày trống vị trí với thời gian năng lực lao động thực tế bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: position-vacancies-009
+    title: Ước lượng tổn thất do chỗ trống bằng mức thiếu kỹ năng và công việc chưa đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: position-vacancies-010
+    title: Xếp ưu tiên nhu cầu tuyển theo ảnh hưởng vận hành thay vì chỉ theo tuổi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recruitment-sources-and-outcomes
+  title: Nguồn tuyển và kết quả
+  childs:
+  - slug: recruitment-sources-and-outcomes-001
+    title: Đối chiếu nguồn ghi nhận hồ sơ với nguồn thực sự tạo ứng viên đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-sources-and-outcomes-002
+    title: Xử lý một ứng viên tiếp xúc nhiều nguồn mà không cộng trùng kết quả tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-sources-and-outcomes-003
+    title: So sánh chi phí theo hồ sơ phù hợp, người nhận việc và người duy trì qua giai đoạn thích nghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-sources-and-outcomes-004
+    title: Đánh giá kết quả sau tuyển theo nhóm vai trò và điều kiện triển khai công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-sources-and-outcomes-005
+    title: Phân biệt chất lượng nguồn tuyển với khác biệt mức khó của vị trí được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-sources-and-outcomes-006
+    title: Theo dõi chi phí nhà cung cấp và chi phí nội bộ trên cùng phạm vi nhu cầu tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-sources-and-outcomes-007
+    title: Kiểm tra sai lệch khi chỉ đo kết quả của người được chọn và bỏ qua các hồ sơ không nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-sources-and-outcomes-008
+    title: Đánh giá thay đổi nguồn tuyển qua các lứa đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-sources-and-outcomes-009
+    title: Đề xuất phân bổ nguồn tuyển dựa trên năng lực đáp ứng và độ bất định của kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: skills-gaps
+  title: Kỹ năng và khoảng thiếu
+  childs:
+  - slug: skills-gaps-001
+    title: Chuẩn hóa danh mục kỹ năng theo công việc cần làm thay vì chỉ theo chức danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-gaps-002
+    title: Phân biệt kỹ năng tự khai, có bằng chứng thực hành và đủ điều kiện đảm nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-gaps-003
+    title: Giữ lịch sử trình độ, thời hạn chứng nhận và lần xác minh kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-gaps-004
+    title: Đo độ phủ kỹ năng theo FTE có thể bố trí thay vì số người từng khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-gaps-005
+    title: Xác định mức thiếu khi công việc cần kết hợp nhiều kỹ năng trên cùng một người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-gaps-006
+    title: Tránh cộng trùng nguồn lực đa kỹ năng khi các nhu cầu xảy ra đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-gaps-007
+    title: Phân tích khoảng thiếu theo địa điểm, ca và thời điểm cần sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-gaps-008
+    title: Đánh giá mức phụ thuộc vào một nhóm nhỏ giữ kỹ năng hiếm bằng báo cáo tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-gaps-009
+    title: Đối chiếu khoảng thiếu với dữ liệu chưa được đánh giá để không coi thiếu thông tin là thiếu kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-gaps-010
+    title: Ưu tiên bổ sung kỹ năng theo ảnh hưởng vận hành và thời gian có thể đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: training-and-development
+  title: Đào tạo và phát triển
+  childs:
+  - slug: training-and-development-001
+    title: Nối chương trình đào tạo với khoảng thiếu kỹ năng và nhóm công việc cần đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-and-development-002
+    title: Tách được mời học, tham gia, hoàn tất và có bằng chứng áp dụng trong công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-and-development-003
+    title: Đo thời gian từ hoàn thành học đến có thể bố trí vào nhiệm vụ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-and-development-004
+    title: So sánh cơ hội tiếp cận đào tạo giữa các nhóm đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-and-development-005
+    title: Kiểm tra sai lệch khi người chủ động học vốn có động lực hoặc cơ hội tốt hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-and-development-006
+    title: Đánh giá chương trình bằng độ phủ kỹ năng và năng lực lao động tăng thêm ở cấp nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-and-development-007
+    title: Tính chi phí học cùng thời gian công việc được dành cho đào tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-and-development-008
+    title: Đối chiếu đào tạo, luân chuyển và tuyển ngoài cho cùng một nhu cầu kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-and-development-009
+    title: Theo dõi khả năng duy trì kỹ năng và mức áp dụng sau khi chương trình kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compensation-mix
+  title: Cơ cấu đãi ngộ
+  childs:
+  - slug: compensation-mix-001
+    title: Xác định các cấu phần đãi ngộ được đưa vào phân tích và phạm vi thời gian tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-mix-002
+    title: Phân biệt mức đãi ngộ theo hợp đồng, cơ hội thưởng và khoản thực nhận để so sánh đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-mix-003
+    title: Quy đổi đãi ngộ về cùng thời lượng lao động và kỳ tính mà không tái dựng quy trình tính lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-mix-004
+    title: Xử lý thay đổi mức đãi ngộ giữa kỳ, làm bán thời gian và nghỉ dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-mix-005
+    title: Đối chiếu tiền tệ, thời điểm quy đổi và chênh lệch cơ cấu địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-mix-006
+    title: Phân tích tỷ trọng cố định, biến đổi và phúc lợi theo nhóm nghề và cấp bậc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-mix-007
+    title: Đo phân bố đãi ngộ theo nhóm thay vì chỉ so sánh mức bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-mix-008
+    title: Nhận diện chồng lấn dải đãi ngộ giữa cấp bậc và nhóm nghề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-mix-009
+    title: Tách tăng tổng quỹ do thay đổi cơ cấu nhân lực khỏi thay đổi mức đãi ngộ trong nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-mix-010
+    title: Kiểm tra các khoản bất thường và dữ liệu thiếu trước khi công bố kết quả tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compensation-comparisons
+  title: So sánh đãi ngộ
+  childs:
+  - slug: compensation-comparisons-001
+    title: Chọn nhóm công việc có thể so sánh về phạm vi vai trò, kỹ năng và thời lượng lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-comparisons-002
+    title: Đối chiếu chênh lệch thô với chênh lệch sau điều chỉnh cơ cấu nghề và địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-comparisons-003
+    title: Phân biệt biến điều chỉnh phù hợp với yếu tố có thể phản ánh bất bình đẳng tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-comparisons-004
+    title: Kiểm tra khả năng so sánh khi một số nhóm hầu như không hiện diện trong cùng loại vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-comparisons-005
+    title: Đánh giá độ nhạy của chênh lệch với cách ghép nhóm và xử lý các khoản biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-comparisons-006
+    title: So sánh các lứa nhận việc và các đợt điều chỉnh đãi ngộ trên cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-comparisons-007
+    title: Bảo vệ nhóm nhỏ và ngăn suy ra mức đãi ngộ cá nhân từ các bảng giao nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-comparisons-008
+    title: Trình bày chênh lệch cùng độ bất định mà không kết luận nguyên nhân chỉ từ tương quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-comparisons-009
+    title: Chuyển phát hiện thành câu hỏi kiểm tra chính sách ở cấp nhóm thay vì xếp hạng người lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-costs
+  title: Chi phí nhân lực
+  childs:
+  - slug: workforce-costs-001
+    title: Đối chiếu chi phí theo người, theo vị trí và theo FTE trên cùng phạm vi kỳ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-002
+    title: Phân biệt chi phí được cam kết, phát sinh và ghi nhận cho kế hoạch nhân lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-003
+    title: Phân bổ chi phí của người kiêm nhiệm theo nguyên tắc nhất quán với phân bổ năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-004
+    title: Phân rã biến động chi phí thành số lượng, thời lượng, cơ cấu vai trò và mức đãi ngộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-005
+    title: Đưa tuyển dụng, thích nghi, đào tạo và thay thế vào chi phí đáp ứng một nhu cầu lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-006
+    title: So sánh nguồn lực nội bộ và thuê ngoài trên cùng kết quả công việc cần đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-007
+    title: Đánh giá tiết kiệm do vị trí trống cùng chi phí làm thêm và công việc bị chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-008
+    title: Lập cầu nối chênh lệch ngân sách theo thời điểm nhận việc và thời điểm dịch chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-009
+    title: Kiểm tra độ nhạy của phương án nhân lực với thời gian tuyển và tốc độ đạt năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: labor-demand
+  title: Nhu cầu lao động
+  childs:
+  - slug: labor-demand-001
+    title: Chuyển dự báo khối lượng công việc thành nhu cầu theo loại kỹ năng và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: labor-demand-002
+    title: Ước lượng thời lượng xử lý chuẩn có xét cơ cấu độ khó thay vì dùng một mức bình quân chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: labor-demand-003
+    title: Phân biệt nhu cầu theo tổng giờ với nhu cầu có mặt đồng thời để giữ mức dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: labor-demand-004
+    title: Đưa mùa vụ, lịch vận hành và sự kiện mở rộng vào dự báo theo tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: labor-demand-005
+    title: Xử lý công việc tồn đọng và nhu cầu bị mất khi năng lực hiện tại không đủ phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: labor-demand-006
+    title: Đánh giá khả năng cải thiện quy trình trước khi quy toàn bộ tăng khối lượng thành tăng người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: labor-demand-007
+    title: Tính thời lượng không trực tiếp tạo đầu ra nhưng cần thiết để duy trì hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: labor-demand-008
+    title: Tránh suy rộng năng suất ở nhóm quá tải thành mức có thể duy trì lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: labor-demand-009
+    title: Kiểm tra dự báo nhu cầu trên các kỳ chưa dùng để ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: labor-demand-010
+    title: Trình bày khoảng nhu cầu nhân lực và các giả định làm thay đổi quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-supply-demand
+  title: Cân đối cung cầu
+  childs:
+  - slug: workforce-supply-demand-001
+    title: Dựng nguồn cung theo tháng từ nhân lực hiện hữu, nhận mới, dịch chuyển và rời đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-supply-demand-002
+    title: Khấu trừ thời gian nghỉ, thích nghi và đào tạo khỏi năng lực có thể bố trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-supply-demand-003
+    title: Đối chiếu cung cầu theo kỹ năng, địa điểm và ca thay vì chỉ theo tổng FTE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-supply-demand-004
+    title: Tính ảnh hưởng dây chuyền khi điều chuyển người để lấp khoảng thiếu ở đơn vị khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-supply-demand-005
+    title: Xác định nhu cầu tuyển còn lại sau luân chuyển, phát triển kỹ năng và thay đổi thời lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-supply-demand-006
+    title: Đưa xác suất chậm nhận việc và nghỉ sớm vào nguồn cung dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-supply-demand-007
+    title: Ưu tiên khoảng thiếu theo rủi ro vận hành và thời gian cần để khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-supply-demand-008
+    title: Kiểm tra khả năng thực hiện khi cùng một nguồn lực được nhiều đơn vị dự kiến sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-supply-demand-009
+    title: Đối chiếu kế hoạch được duyệt với mức thiếu năng lực còn lại từng tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-scenarios
+  title: Kịch bản nhân lực
+  childs:
+  - slug: workforce-scenarios-001
+    title: Xây dựng kịch bản nhu cầu thay đổi cùng tốc độ tuyển và tỷ lệ rời đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-scenarios-002
+    title: So sánh tuyển mới, luân chuyển, đào tạo và thuê ngoài cho cùng khoảng thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-scenarios-003
+    title: Mô phỏng thời điểm tác động khi người nhận việc chưa lập tức đạt năng lực đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-scenarios-004
+    title: Đánh giá phương án đóng băng tuyển dụng theo loại công việc và mức thiếu kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-scenarios-005
+    title: Kiểm tra khả năng chống chịu khi mất đồng thời nhiều nguồn lực trong cùng nhóm nghề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-scenarios-006
+    title: Đánh giá tăng năng suất giả định cùng giới hạn chất lượng, quá tải và chi phí phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-scenarios-007
+    title: Phân tích độ nhạy để xác định giả định cần thu thập thêm bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-scenarios-008
+    title: Lựa chọn phương án theo chi phí, mức đáp ứng và khả năng điều chỉnh khi nhu cầu đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-scenarios-009
+    title: Đặt tín hiệu chuyển kịch bản khi khối lượng việc hoặc nguồn cung lệch khỏi kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-scenarios-010
+    title: Đối chiếu kết quả thực tế với kịch bản để cập nhật giả định cho kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-data-protection
+  title: Bảo vệ người lao động
+  childs:
+  - slug: workforce-data-protection-001
+    title: Giới hạn trường dữ liệu theo mục đích lập kế hoạch và câu hỏi phân tích đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-data-protection-002
+    title: Tách khóa nối định danh khỏi bộ dữ liệu dùng cho phân tích tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-data-protection-003
+    title: Phân quyền xem dữ liệu nghỉ việc, đãi ngộ và thông tin nhạy cảm theo nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-data-protection-004
+    title: Đặt quy tắc gộp nhóm khi số người ít hoặc kết quả dễ nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-data-protection-005
+    title: Ngăn suy ra nhóm bị ẩn qua tổng hàng, tổng cột và các bộ lọc giao nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-data-protection-006
+    title: Kiểm tra rò rỉ khi so sánh nhiều kỳ hoặc nhiều phiên bản cơ cấu tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-data-protection-007
+    title: Chọn cách hiển thị độ bất định khi biến động của một người làm tỷ lệ thay đổi mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-data-protection-008
+    title: Đánh giá sai lệch do dữ liệu thiếu hoặc mức ghi nhận khác nhau giữa các nhóm lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-data-protection-009
+    title: Loại bỏ cách dùng chỉ số tổng hợp để gán nhãn nguy cơ hoặc xếp hạng từng người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-data-protection-010
+    title: Thiết lập dấu vết truy cập và khả năng giải thích mục đích sử dụng kết quả phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-monitoring
+  title: Điều hành nhân lực
+  childs:
+  - slug: workforce-monitoring-001
+    title: Thiết kế bảng điều hành nối số người, vị trí, FTE và năng lực kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-monitoring-002
+    title: Hiển thị đồng thời số tại ngày chốt, bình quân kỳ và luồng biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-monitoring-003
+    title: Cho phép đối chiếu cơ cấu lịch sử mà không làm lộ các nhóm ít người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-monitoring-004
+    title: Cảnh báo khoảng thiếu nhân lực theo tác động vận hành và thời gian còn có thể xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-monitoring-005
+    title: Phân biệt cảnh báo biến động thật với dữ liệu đến muộn hoặc sửa hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-monitoring-006
+    title: Thiết kế bản giải trình chênh lệch kế hoạch cho quản lý đơn vị và tài chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-monitoring-007
+    title: Theo dõi hành động tuyển, chuyển và đào tạo bằng mốc tăng năng lực thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-monitoring-008
+    title: Duy trì định nghĩa chỉ số và phiên bản quy đổi cơ cấu để số liệu có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-monitoring-009
+    title: Đánh giá quyết định sau triển khai theo mức đáp ứng, chi phí và chỉ số bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-reconciliation-project
+  title: Dự án đối chiếu nhân lực
+  childs:
+  - slug: workforce-reconciliation-project-001
+    title: Đề bài đối chiếu số người, số vị trí và FTE khi có kiêm nhiệm và thay đổi ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-reconciliation-project-002
+    title: Thiết kế dữ liệu người, hợp đồng, phân công và lịch hiệu lực có tình huống biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-reconciliation-project-003
+    title: Dựng lịch sử hợp nhất người có nhiều hợp đồng và người được tuyển lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-reconciliation-project-004
+    title: Lập bảng phân bổ FTE theo ngày với tổng đóng góp của người kiêm nhiệm có thể kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-reconciliation-project-005
+    title: Đối chiếu bài toán ba người có thời lượng khác nhau trên cùng chuẩn toàn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-reconciliation-project-006
+    title: Giải thích chênh lệch giữa số cuối tháng, nhân lực bình quân và năng lực sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-reconciliation-project-007
+    title: Cân bằng bảng vào, ra và chuyển giữa các đơn vị với tổng toàn tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-reconciliation-project-008
+    title: Nộp bộ đối chiếu tái lập được và danh sách sai lệch dữ liệu cần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: restructuring-project
+  title: Dự án tái cơ cấu
+  childs:
+  - slug: restructuring-project-001
+    title: Đề bài phân tích biến động nghỉ việc trước sau tái cơ cấu với yêu cầu bảo vệ nhóm nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-project-002
+    title: Dựng bản đồ cơ cấu và lịch sử người để tách đổi mã khỏi dịch chuyển thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-project-003
+    title: Lập tập có nguy cơ theo thâm niên, nhóm nghề và thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-project-004
+    title: Chọn nhóm so sánh cùng các giả định cần kiểm tra trước khi đánh giá tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-project-005
+    title: Đối chiếu kết quả khi thay đổi cửa sổ thời gian và cách phân loại rời đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-project-006
+    title: Kiểm tra độ bền khi gộp nhóm ít người và ngăn suy ngược từ bảng tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-project-007
+    title: Đánh giá đồng thời FTE, vị trí trống, làm thêm và chi phí sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: restructuring-project-008
+    title: Nộp khuyến nghị ở cấp nhóm kèm độ bất định và giới hạn kết luận nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: skills-planning-project
+  title: Dự án kế hoạch kỹ năng
+  childs:
+  - slug: skills-planning-project-001
+    title: Đề bài đối chiếu kế hoạch tuyển với năng lực lao động còn thiếu sau luân chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-planning-project-002
+    title: Dựng nhu cầu công việc theo tháng, địa điểm và tổ hợp kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-planning-project-003
+    title: Ước lượng nguồn cung từ nhân lực hiện hữu cùng lịch nghỉ, rời đi và thời gian thích nghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-planning-project-004
+    title: Tính luồng dịch chuyển nội bộ và khoảng trống dây chuyền giữa các đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-planning-project-005
+    title: So sánh tuyển, đào tạo và thuê ngoài trên cùng mức đáp ứng cần đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-planning-project-006
+    title: Kiểm tra phân bổ nguồn lực đa kỹ năng để không hứa cùng một năng lực cho nhiều nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-planning-project-007
+    title: Đánh giá các kịch bản chậm nhận việc, nhu cầu tăng và tỷ lệ rời đi cao hơn dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skills-planning-project-008
+    title: Nộp bảng thiếu hụt FTE theo tháng và kỹ năng sau điều chuyển, kèm đối soát tổng FTE bộ phận với toàn công ty và
+      ngân sách phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recruitment-effectiveness-project
+  title: Dự án hiệu quả tuyển
+  childs:
+  - slug: recruitment-effectiveness-project-001
+    title: Đề bài tìm nguyên nhân vị trí thiếu người kéo dài dù số hồ sơ ứng tuyển tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-effectiveness-project-002
+    title: Thiết kế dữ liệu lứa ứng viên, lịch trạng thái, số chỗ cần tuyển và ngày nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-effectiveness-project-003
+    title: Đối chiếu phễu theo hồ sơ với phễu theo người khi ứng viên nộp nhiều vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-effectiveness-project-004
+    title: Đưa yêu cầu đang mở và thời gian tạm dừng vào phân tích thời gian lấp vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-effectiveness-project-005
+    title: Phân rã chậm đáp ứng thành thiếu hồ sơ phù hợp, chờ xử lý và chậm nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-effectiveness-project-006
+    title: So sánh nguồn tuyển trên cùng cơ cấu nghề và thời gian quan sát kết quả sau tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-effectiveness-project-007
+    title: Kiểm tra kết quả theo nhóm tổng hợp với quy tắc bảo vệ nhóm nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recruitment-effectiveness-project-008
+    title: Nộp đề xuất phân bổ nguồn tuyển kèm phép đối chiếu và kế hoạch kiểm chứng năng lực tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

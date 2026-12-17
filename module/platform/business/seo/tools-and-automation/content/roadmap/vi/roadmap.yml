@@ -1,0 +1,59 @@
+roadmap:
+  - id: chon-nguon
+    title: "Chọn nguồn dữ liệu"
+    purpose: "Chọn công cụ theo câu hỏi SEO và quyền truy cập hiện có."
+    objectives:
+      - "Xác định đơn vị đo và phạm vi website."
+      - "Phân biệt dữ liệu trực tiếp với ước lượng của nhà cung cấp."
+      - "Chuẩn bị bộ URL mẫu và quyền tối thiểu để kiểm tra."
+  - id: nghien-cuu-nhu-cau
+    title: "Nghiên cứu nhu cầu"
+    purpose: "Tạo bộ từ khóa có nguồn gốc và phạm vi thị trường rõ ràng."
+    objectives:
+      - "Đọc xu hướng theo thời gian và địa phương."
+      - "Kết hợp dữ liệu truy vấn với công cụ nghiên cứu đối thủ."
+      - "Gom nhóm truy vấn và chọn trang đích để kiểm chứng."
+  - id: kiem-tra-website
+    title: "Kiểm tra website"
+    purpose: "Tái hiện một lỗi từ tín hiệu trong báo cáo tới URL cụ thể."
+    objectives:
+      - "Cấu hình trình thu thập và so với sitemap, log và chỉ mục."
+      - "Kiểm tra nội dung sau kết xuất, hiệu năng và dữ liệu có cấu trúc."
+      - "Đối chiếu hồ sơ địa phương và nguồn cấp sản phẩm với trang đích."
+      - "Truy nguyên lỗi URL và metadata trong CMS hoặc nền tảng bán hàng."
+  - id: xac-minh-do-luong
+    title: "Xác minh đo lường"
+    purpose: "Theo dấu một lượt truy cập từ kết quả tìm kiếm đến sự kiện chính."
+    objectives:
+      - "Kiểm tra thẻ và sự kiện GA4 bằng dữ liệu thử."
+      - "Liên kết Search Console với GA4 và đối soát báo cáo tìm kiếm AI theo đúng phạm vi."
+      - "Đối chiếu lượt nhấp, phiên và chuyển đổi theo trang đích."
+      - "Phát hiện sự kiện thiếu, trùng hoặc sai nguồn."
+  - id: xu-ly-du-lieu
+    title: "Xử lý dữ liệu"
+    purpose: "Tạo bảng tổng hợp có thể kiểm tra lại từ nguồn thô."
+    objectives:
+      - "Làm sạch URL bằng bảng tính và biểu thức chính quy."
+      - "Xác định khóa nối và mức tổng hợp trước khi dùng SQL."
+      - "Kiểm tra số dòng, giá trị thiếu và tổng chỉ số sau khi ghép bảng."
+  - id: ket-noi-api
+    title: "Kết nối API"
+    purpose: "Thu thập dữ liệu định kỳ trong phạm vi được cấp quyền."
+    objectives:
+      - "Gọi Search Console API và đọc đúng giới hạn từng báo cáo."
+      - "Dùng Python để lưu dữ liệu theo ngày và xử lý lần chạy bị gián đoạn."
+      - "Chọn xuất hàng loạt sang BigQuery khi phù hợp với quy mô."
+  - id: tu-dong-hoa
+    title: "Tự động hóa có kiểm soát"
+    purpose: "Giảm thao tác lặp mà vẫn truy được bằng chứng cho mỗi quyết định."
+    objectives:
+      - "Tự động kiểm tra chuyển hướng, chỉ thị lập chỉ mục và nội dung trang."
+      - "Đánh giá gợi ý của AI trên tập mẫu đã được người làm SEO xác nhận."
+      - "Đặt ngưỡng cảnh báo, bước duyệt và phương án hoàn tác."
+  - id: bao-cao-va-ban-giao
+    title: "Báo cáo và bàn giao"
+    purpose: "Bàn giao quy trình đo lường và xử lý bất thường có thể chạy lại."
+    objectives:
+      - "Thiết kế bảng điều khiển theo quyết định của người sử dụng."
+      - "Diễn tập một sự cố dữ liệu và xác minh kết quả khôi phục."
+      - "Ghi nguồn dữ liệu, lịch chạy, quyền sở hữu và cách kiểm tra."

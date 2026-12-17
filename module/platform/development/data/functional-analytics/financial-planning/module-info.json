@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Theo dõi phiên bản kế hoạch theo kỳ và trung tâm chi phí. Quy đổi tài khoản về cùng cơ cấu trước khi tách ảnh hưởng của sản lượng, đơn giá, tỷ giá và thay đổi phân bổ. Nối dự báo cuốn chiếu với lịch thu tiền và thanh toán trong từng kịch bản. Dùng số liệu đã ghi sổ từ BUSINESS_DOMAIN_ACCOUNTING_FINANCE. Hiệu quả danh mục đầu tư thuộc PORTFOLIO_PERFORMANCE_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "FINANCIAL_PLANNING_AND_ANALYSIS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích chênh lệch giữa ngân sách, dự báo và kết quả thực tế để lập kế hoạch lợi nhuận, vốn lưu động và dòng tiền."
+  }
+}

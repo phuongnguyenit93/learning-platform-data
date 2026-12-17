@@ -1,0 +1,100 @@
+menu:
+  - title: "Kiến trúc SQLAlchemy"
+    slug: core-and-orm-architecture
+    index: 0
+  - title: "Engine và cấu hình"
+    slug: engine-configuration
+    index: 1
+  - title: "Connection và giao dịch Core"
+    slug: core-connections-and-transactions
+    index: 2
+  - title: "Pool kết nối"
+    slug: connection-pooling
+    index: 3
+  - title: "Metadata và lược đồ"
+    slug: metadata-and-schema
+    index: 4
+  - title: "Kiểu dữ liệu và giá trị"
+    slug: data-types-and-values
+    index: 5
+  - title: "SELECT với Core"
+    slug: core-select-queries
+    index: 6
+  - title: "Truy vấn Core nâng cao"
+    slug: advanced-core-queries
+    index: 7
+  - title: "DML và kết quả Core"
+    slug: core-dml-and-results
+    index: 8
+  - title: "ORM có kiểu"
+    slug: typed-orm-models
+    index: 9
+  - title: "Quan hệ ORM"
+    slug: orm-relationships
+    index: 10
+  - title: "Ánh xạ nâng cao"
+    slug: advanced-mapping
+    index: 11
+  - title: "Truy vấn ORM"
+    slug: orm-queries
+    index: 12
+  - title: "Session và Unit of Work"
+    slug: session-and-unit-of-work
+    index: 13
+  - title: "Vòng đời đối tượng"
+    slug: orm-object-lifecycle
+    index: 14
+  - title: "Giao dịch nghiệp vụ"
+    slug: business-transactions
+    index: 15
+  - title: "Chiến lược tải quan hệ"
+    slug: relationship-loading
+    index: 16
+  - title: "DML và dữ liệu lớn"
+    slug: bulk-dml-and-large-datasets
+    index: 17
+  - title: "AsyncEngine và AsyncSession"
+    slug: async-engine-and-session
+    index: 18
+  - title: "Đồng thời bất đồng bộ"
+    slug: async-session-concurrency
+    index: 19
+  - title: "Khác biệt dialect"
+    slug: dialect-differences
+    index: 20
+  - title: "Hiệu năng truy vấn"
+    slug: query-performance
+    index: 21
+  - title: "Quan sát và chẩn đoán"
+    slug: observability-and-diagnostics
+    index: 22
+  - title: "Thiết kế tầng lưu trữ"
+    slug: persistence-layer-design
+    index: 23
+  - title: "Kiểm thử với DB thật"
+    slug: database-integration-testing
+    index: 24
+  - title: "Nền tảng Alembic"
+    slug: alembic-fundamentals
+    index: 25
+  - title: "Autogenerate và duyệt"
+    slug: autogenerate-and-review
+    index: 26
+  - title: "Nhánh và hợp nhất migration"
+    slug: migration-branches-and-merges
+    index: 27
+  - title: "Migration khi vận hành"
+    slug: production-migrations
+    index: 28
+  - title: "Backfill dữ liệu"
+    slug: data-backfills
+    index: 29
+  - title: "Kiểm thử migration"
+    slug: migration-testing
+    index: 30
+  - title: "Tích hợp CLI và web"
+    slug: cli-and-web-integration
+    index: 31
+  - title: "Dự án tầng dữ liệu"
+    slug: persistence-layer-project
+    index: 32

@@ -1,0 +1,64 @@
+roadmap:
+  - id: to-chuc-ma-theo-tinh-nang
+    title: "Tổ chức mã theo tính năng"
+    purpose: "Cấu trúc mã nguồn ứng dụng React theo từng tính năng nghiệp vụ để dễ mở rộng và bảo trì."
+    objectives:
+      - "Phân biệt cách tổ chức mã theo loại tệp với kiến trúc theo tính năng (feature-based)."
+      - "Cô lập thành phần, hook, kiểu dữ liệu và tầng gọi API trong phạm vi từng tính năng."
+      - "Thiết lập ranh giới phụ thuộc rõ ràng giữa phần dùng chung và từng tính năng."
+
+  - id: dieu-huong-va-bo-cuc
+    title: "Điều hướng và bố cục"
+    purpose: "Xây dựng luồng điều hướng đa màn hình, bố cục lồng nhau và đồng bộ trạng thái trên URL."
+    objectives:
+      - "Thiết kế tuyến đường lồng nhau (nested routes) với bố cục dùng chung."
+      - "Đọc và cập nhật tham số đường dẫn, tham số truy vấn và điều hướng có điều kiện."
+      - "Xử lý tuyến đường được bảo vệ, chuyển hướng và màn hình lỗi không tìm thấy trang."
+
+  - id: bieu-mau-va-xac-thuc
+    title: "Biểu mẫu và xác thực"
+    purpose: "Triển khai biểu mẫu tương tác ổn định với kiểm tra hợp lệ và phản hồi lỗi nhất quán."
+    objectives:
+      - "Phân biệt biểu mẫu có kiểm soát (controlled) và không kiểm soát (uncontrolled) theo bài toán."
+      - "Tích hợp kiểm tra dữ liệu theo schema và hiển thị thông báo lỗi gắn với từng trường."
+      - "Quản lý trạng thái đang gửi, vô hiệu hóa thao tác trùng lặp và khôi phục giá trị mặc định."
+
+  - id: trang-thai-dung-chung
+    title: "Trạng thái dùng chung"
+    purpose: "Quản lý trạng thái giao diện chia sẻ giữa nhiều thành phần mà không gây rối luồng dữ liệu."
+    objectives:
+      - "Phân biệt trạng thái cục bộ, trạng thái dẫn xuất, trạng thái dùng chung và trạng thái máy chủ."
+      - "Chọn giải pháp phù hợp giữa nâng trạng thái, Context kết hợp reducer và thư viện trạng thái client."
+      - "Tránh tái kết xuất dư thừa bằng cách tách phạm vi ngữ cảnh và bộ chọn trạng thái."
+
+  - id: du-lieu-tu-may-chu
+    title: "Dữ liệu từ máy chủ"
+    purpose: "Đồng bộ dữ liệu bất đồng bộ từ API máy chủ với cơ chế lưu đệm và cập nhật tin cậy."
+    objectives:
+      - "Quản lý vòng đời truy vấn dữ liệu gồm tải ban đầu, làm mới nền, phân trang và hủy yêu cầu."
+      - "Thực hiện ghi dữ liệu (mutation), làm mất hiệu lực bộ đệm và cập nhật lạc quan."
+      - "Xử lý lỗi mạng, thử lại có kiểm soát và đồng nhất trạng thái hiển thị khi dữ liệu thay đổi."
+
+  - id: thanh-phan-de-tiep-can
+    title: "Thành phần dễ tiếp cận"
+    purpose: "Thiết kế thư viện thành phần giao diện tái sử dụng đáp ứng tiêu chuẩn trợ năng."
+    objectives:
+      - "Sử dụng HTML ngữ nghĩa, thuộc tính ARIA và quản lý tiêu điểm bàn phím đúng chuẩn."
+      - "Thiết kế thành phần ghép nối linh hoạt hỗ trợ điều hướng bằng bàn phím và trình đọc màn hình."
+      - "Đảm bảo thông báo lỗi, hộp thoại và trạng thái động được công bố rõ ràng cho công nghệ hỗ trợ."
+
+  - id: kiem-thu-tuong-tac
+    title: "Kiểm thử tương tác"
+    purpose: "Kiểm chứng hành vi thực tế của ứng dụng thông qua các bài kiểm thử hướng người dùng."
+    objectives:
+      - "Viết bài kiểm thử thành phần và luồng tương tác dựa trên vai trò và văn bản hiển thị."
+      - "Giả lập phản hồi API và kiểm thử biểu mẫu, điều hướng cùng trạng thái bất đồng bộ."
+      - "Cân bằng giữa kiểm thử đơn vị, kiểm thử tích hợp giao diện và kiểm thử đầu-cuối."
+
+  - id: do-hieu-nang-va-phat-hanh
+    title: "Đo hiệu năng và phát hành"
+    purpose: "Đo lường điểm nghẽn kết xuất, tối ưu gói mã và phát hành ứng dụng React an toàn."
+    objectives:
+      - "Sử dụng React Profiler và chỉ số Web Vitals để phát hiện nguyên nhân chậm và giật giao diện."
+      - "Áp dụng chia nhỏ mã theo tuyến đường (code splitting) và tối ưu tài nguyên tĩnh."
+      - "Cấu hình biến môi trường, tạo bản dựng sản xuất, kiểm thử bản xem trước và theo dõi lỗi sau phát hành."

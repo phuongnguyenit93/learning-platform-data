@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Nối đơn hàng, lần thử, khoản thu, hoàn và đợt chi trả. Giữ ba nhánh giao dịch, hiệu quả nhóm người bán và chất lượng đối soát trong cùng module. Chuẩn hóa cơ cấu phương thức khi so sánh nhà xử lý, đo giá trị tăng thêm của thử lại và kiểm tra kết quả đến muộn. BUSINESS_DOMAIN_PAYMENT phụ trách quy trình và quy tắc ghi nhận. FRAUD_ANALYTICS đánh giá chất lượng cảnh báo."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "PAYMENT_PERFORMANCE_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đo hiệu quả thanh toán từ lần thử giao dịch đến số tiền thực nhận của người bán sau phí, hoàn tiền và điều chỉnh đối soát."
+  }
+}

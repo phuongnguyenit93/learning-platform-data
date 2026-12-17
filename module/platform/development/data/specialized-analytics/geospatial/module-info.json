@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiểm tra hệ tọa độ và độ chính xác vị trí trước khi nối điểm với vùng. Xử lý điểm trên biên, phân bổ dân số qua các phiên bản địa giới, so sánh vùng đi lại theo mạng đường với bán kính thẳng. Đo tự tương quan không gian và kiểm tra độ nhạy khi gộp vùng. Trình bày bản đồ thuộc BUSINESS_INTELLIGENCE."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "GEOSPATIAL_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích phân bố không gian, khả năng tiếp cận dịch vụ và chênh lệch giữa các vùng khi thay đổi ranh giới hoặc cách đo khoảng cách."
+  }
+}

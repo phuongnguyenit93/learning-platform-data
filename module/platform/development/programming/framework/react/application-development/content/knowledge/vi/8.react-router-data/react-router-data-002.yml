@@ -1,0 +1,3 @@
+menuLevel1: Dữ liệu React Router
+menuLevel2: Tải dữ liệu bằng loader, truyền request.signal để hủy truy vấn và đọc kết quả qua useLoaderData
+status: ""

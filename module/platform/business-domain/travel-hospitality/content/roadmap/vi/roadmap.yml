@@ -1,0 +1,57 @@
+roadmap:
+  - id: san-pham-va-don-vi-ban
+    title: "Sản phẩm và đơn vị bán"
+    purpose: "Nhận diện đúng đối tượng kinh doanh của cơ sở lưu trú và doanh nghiệp lữ hành."
+    objectives:
+      - "Phân biệt loại phòng, phòng thực tế, đêm phòng và suất dịch vụ."
+      - "Xác định thành phần gói du lịch, đối tác cung ứng và trách nhiệm phục vụ."
+      - "Liên kết hồ sơ khách với người đặt, người ở và bên thanh toán."
+  - id: gia-va-dieu-kien-ban
+    title: "Giá và điều kiện bán"
+    purpose: "Diễn giải báo giá thành các điều kiện có thể tính và kiểm chứng."
+    objectives:
+      - "Tính giá theo ngày, số người, số đêm và thành phần gói."
+      - "Làm rõ phụ thu, ưu đãi, tiền cọc và hạn hủy theo phiên bản chính sách."
+      - "Phân biệt giá khách trả, giá mua và cơ sở tính hoa hồng."
+  - id: lich-phong-va-cong-suat
+    title: "Lịch phòng và công suất"
+    purpose: "Kiểm soát khả năng bán theo từng ngày và từng nguồn cung."
+    objectives:
+      - "Đối chiếu phòng vật lý, phòng ngừng khai thác, giữ chỗ và đặt đã xác nhận."
+      - "Kiểm chứng giữ chỗ hết hạn và hoàn trả quỹ phòng đoàn."
+      - "Xác định giới hạn bán vượt công suất theo loại phòng và toàn cơ sở."
+  - id: dat-cho-da-kenh
+    title: "Đặt chỗ đa kênh"
+    purpose: "Theo dõi cam kết đặt chỗ nhất quán giữa khách, cơ sở và đại lý."
+    objectives:
+      - "Đối chiếu mã nội bộ với mã đặt chỗ và mã phòng đặt của từng kênh."
+      - "Phân biệt yêu cầu đặt, giữ chỗ, xác nhận và bảo đảm thanh toán."
+      - "Xử lý nhận lặp, xác nhận chậm và lệch giá hoặc phòng trống."
+  - id: thay-doi-va-ngoai-le
+    title: "Thay đổi và ngoại lệ"
+    purpose: "Bảo toàn công suất và nghĩa vụ tài chính khi hành trình thay đổi."
+    objectives:
+      - "Kiểm chứng đổi ngày, đổi loại phòng và hủy một phần đơn nhiều phòng."
+      - "Tách phí hủy, khoản hoàn và nghĩa vụ với nhà cung cấp."
+      - "Xử lý khách không đến, nhà cung cấp hủy và chuyển cơ sở."
+  - id: van-hanh-ky-luu-tru
+    title: "Vận hành kỳ lưu trú"
+    purpose: "Liên kết đặt chỗ với phòng được bàn giao và dịch vụ thực tế sử dụng."
+    objectives:
+      - "Kiểm tra điều kiện nhận phòng và phân phòng theo tình trạng sẵn sàng."
+      - "Theo dõi đổi phòng, gia hạn, suất ăn và dịch vụ phát sinh."
+      - "Kiểm chứng trả phòng, bàn giao buồng và chốt các khoản phải thu."
+  - id: thanh-toan-va-doi-soat
+    title: "Thanh toán và đối soát"
+    purpose: "Giải thích được dòng tiền từ khách đến cơ sở và các đối tác."
+    objectives:
+      - "Phân bổ cọc, khoản thu, hoàn tiền và công nợ theo bên chịu phí."
+      - "Đối soát tiền đại lý chuyển và hoa hồng theo hồ sơ đặt chỗ thực tế."
+      - "Phát hiện chênh lệch do hủy, khách không đến, tỷ giá và phí thanh toán."
+  - id: thuc-hanh-kiem-chung
+    title: "Thực hành kiểm chứng"
+    purpose: "Áp dụng kiến thức ngành vào một chuỗi đặt chỗ và phục vụ có ngoại lệ."
+    objectives:
+      - "Lập bộ dữ liệu lịch phòng, chính sách giá, hồ sơ đặt và bảng kê đại lý."
+      - "Đối chiếu công suất, trạng thái đặt chỗ và số tiền sau từng biến cố."
+      - "Nghiệm thu luồng xuyên suốt và giải thích các chênh lệch còn lại."

@@ -1,0 +1,7 @@
+# Thu thập dữ liệu web bằng Python
+
+Thu thập dữ liệu web biến nội dung từ nguồn được phép thành các bản ghi có cấu trúc và nguồn gốc rõ ràng. Module này dành cho người đã biết Python cơ bản, thao tác tệp và xử lý ngoại lệ. Người học bắt đầu bằng việc xác định phạm vi, ưu tiên API hoặc bản xuất dữ liệu sẵn có, đọc robots.txt, đặt hạn mức và dừng khi nguồn từ chối truy cập. Bài thực hành chỉ dùng website mẫu, dữ liệu cục bộ hoặc nguồn có sự cho phép phù hợp.
+
+Nội dung đi từ HTTPX và kiểm soát kết nối đến BeautifulSoup, lxml, CSS và XPath cho trang tĩnh. Scrapy giúp tổ chức spider, luồng request và response, Item Pipeline, Feed Exports, middleware, AutoThrottle cùng tiến độ JOBDIR. Với trang động, người học dùng Playwright để quản lý context, locator, điều kiện chờ và download, đồng thời xem xét Selenium khi cần tương thích WebDriver. Mọi cách triển khai đều cần xử lý charset, HTML lỗi, URL tương đối, khóa ổn định, chống trùng và cập nhật tăng dần. Chạy tiếp crawl sau dừng sạch và tải tiếp một tệp dở bằng HTTP Range là hai bài toán có trạng thái khác nhau.
+
+Kết quả cuối cùng là bộ thu thập danh mục sách mẫu gồm nguồn tĩnh và trang động cục bộ, có thể chạy lại để kiểm chứng. HTML fixtures và snapshots giúp phát hiện schema drift, phân biệt trang rỗng hợp lệ với lỗi trích xuất, đối chiếu bản ghi giữa các trang và duyệt dữ liệu bị cách ly. Người học biết giới hạn tải, lưu tiến độ, đánh giá khả năng phục hồi sau lỗi đột ngột, ghi nhật ký đã lược bỏ dữ liệu nhạy cảm và bàn giao báo cáo chất lượng có thể truy vết.

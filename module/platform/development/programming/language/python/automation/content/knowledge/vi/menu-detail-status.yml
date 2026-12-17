@@ -1,0 +1,2725 @@
+menu:
+- slug: workflow-design
+  title: Thiết kế quy trình
+  childs:
+  - slug: workflow-design-001
+    title: Chọn công việc lặp lại phù hợp để tự động hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-design-002
+    title: Mô tả đầu vào, đầu ra và tiêu chí hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-design-003
+    title: Vẽ luồng thu thập, kiểm tra, xử lý và bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-design-004
+    title: Tách thao tác tự động khỏi bước cần người duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-design-005
+    title: Ước lượng khối lượng dữ liệu và thời gian chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-design-006
+    title: Xác định quyền truy cập và phạm vi được phép thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-design-007
+    title: Tạo dữ liệu mẫu đại diện cho trường hợp bình thường và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-design-008
+    title: Đặt tiêu chí nghiệm thu cho độ chính xác và khả năng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-environment
+  title: Môi trường Python
+  childs:
+  - slug: python-environment-001
+    title: Tạo môi trường ảo và cài đúng trình thông dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environment-002
+    title: Cài thư viện và lưu phiên bản phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environment-003
+    title: Tổ chức thư mục mã nguồn, cấu hình, dữ liệu và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environment-004
+    title: Chạy module bằng python -m và kiểm soát thư mục làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environment-005
+    title: Xử lý đường dẫn trên Windows, macOS và Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environment-006
+    title: Làm việc với Unicode, bảng mã và tên tệp tiếng Việt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environment-007
+    title: Tạo bộ dữ liệu thực hành tách khỏi tài liệu đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environment-008
+    title: Kiểm tra thư viện và chương trình bên ngoài trước khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: processing-core-and-configuration
+  title: Lõi xử lý và cấu hình
+  childs:
+  - slug: processing-core-and-configuration-001
+    title: Tách hàm xử lý dữ liệu khỏi thao tác đọc và ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-core-and-configuration-002
+    title: Biểu diễn cấu hình và kết quả bằng dataclass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-core-and-configuration-003
+    title: Đọc cấu hình từ TOML hoặc JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-core-and-configuration-004
+    title: Quy định thứ tự ưu tiên tham số, biến môi trường và tệp cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-core-and-configuration-005
+    title: Kiểm tra kiểu, giá trị mặc định và trường bắt buộc của cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-core-and-configuration-006
+    title: Quản lý khóa API và mật khẩu ngoài mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-core-and-configuration-007
+    title: Thiết kế ngoại lệ và kết quả thành công một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-core-and-configuration-008
+    title: Tạo mã lần chạy và truyền ngữ cảnh xuyên suốt quy trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: argparse-cli
+  title: CLI với argparse
+  childs:
+  - slug: argparse-cli-001
+    title: Khai báo đối số vị trí và lựa chọn trong argparse
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: argparse-cli-002
+    title: Kiểm tra đường dẫn, số nguyên và tập giá trị được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: argparse-cli-003
+    title: Tạo nhóm lệnh con cho xem trước, thực thi và kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: argparse-cli-004
+    title: Thiết kế cờ dry-run, output và overwrite có mặc định an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: argparse-cli-005
+    title: Đọc danh sách tệp từ tham số, stdin hoặc tệp đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: argparse-cli-006
+    title: Viết trợ giúp và ví dụ lệnh có thể chạy ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: argparse-cli-007
+    title: Tách stdout chứa dữ liệu khỏi stderr chứa thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: argparse-cli-008
+    title: Quy định mã thoát cho lỗi tham số, lỗi dữ liệu và lỗi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typer-and-click-cli
+  title: CLI với Typer và Click
+  childs:
+  - slug: typer-and-click-cli-001
+    title: Chọn argparse, Typer hoặc Click theo nhu cầu công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typer-and-click-cli-002
+    title: Khai báo tham số Typer từ kiểu dữ liệu Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typer-and-click-cli-003
+    title: Tạo nhóm lệnh Typer và cấu hình dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typer-and-click-cli-004
+    title: Dùng kiểu Path, Enum và giá trị lặp trong Typer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typer-and-click-cli-005
+    title: Tạo command, option và argument với Click
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typer-and-click-cli-006
+    title: Dùng group và context để chia sẻ cấu hình trong Click
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typer-and-click-cli-007
+    title: Thêm lời nhắc và xác nhận cho thao tác có ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typer-and-click-cli-008
+    title: Kết nối nhóm lệnh với lớp trình bày và mã thoát dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typer-and-click-cli-009
+    title: Chuyển một lõi xử lý sang CLI mà không sao chép nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rich-cli-output
+  title: Đầu ra CLI với Rich
+  childs:
+  - slug: rich-cli-output-001
+    title: Dùng bảng Rich để xem trước kế hoạch và đối chiếu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rich-cli-output-002
+    title: Hiển thị tiến độ theo tệp, bản ghi và giai đoạn bằng Progress
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rich-cli-output-003
+    title: Giới hạn tần suất cập nhật tiến độ khi xử lý lô lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rich-cli-output-004
+    title: Hiển thị lỗi và tóm tắt kèm mã lần chạy để tra cứu nhật ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rich-cli-output-005
+    title: Phát hiện terminal và tắt màu, hiệu ứng khi xuất qua pipe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rich-cli-output-006
+    title: Xuất JSON hoặc JSON Lines trên stdout cho chế độ máy đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rich-cli-output-007
+    title: Đưa bảng và tiến độ sang stderr khi stdout chứa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rich-cli-output-008
+    title: Cung cấp đầu ra văn bản thuần và bỏ lời nhắc khi chạy không tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: optional-textual-tui
+  title: TUI tùy chọn với Textual
+  childs:
+  - slug: optional-textual-tui-001
+    title: Chọn Textual khi cần giao diện terminal để xem trước và duyệt lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-textual-tui-002
+    title: Hiển thị danh sách thao tác, bộ lọc và chi tiết lỗi trước khi xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-textual-tui-003
+    title: Dùng cùng lõi lập kế hoạch và thực thi với CLI không tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-textual-tui-004
+    title: Chạy xử lý dài ngoài vòng lặp giao diện và cập nhật tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-textual-tui-005
+    title: Cho phép hủy hoặc quay lại trước khi ghi thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-textual-tui-006
+    title: Xác nhận kế hoạch theo manifest và phát hiện nguồn đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-textual-tui-007
+    title: Giữ đường chạy CLI đầy đủ khi không có terminal tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interactive-and-batch-execution
+  title: Tương tác và chạy lô
+  childs:
+  - slug: interactive-and-batch-execution-001
+    title: Thiết kế câu hỏi nhập liệu có kiểm tra và khả năng hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-and-batch-execution-002
+    title: Chỉ hỏi xác nhận khi có terminal tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-and-batch-execution-003
+    title: Cung cấp cấu hình đầy đủ cho chế độ không tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-and-batch-execution-004
+    title: Hiển thị kế hoạch và số đối tượng bị ảnh hưởng trước khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-and-batch-execution-005
+    title: Tách quyết định dừng cả lô khỏi bỏ qua một mục lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-and-batch-execution-006
+    title: Xử lý Ctrl+C và lưu trạng thái trước khi thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-and-batch-execution-007
+    title: Xuất tóm tắt số mục thành công, bỏ qua và thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-and-batch-execution-008
+    title: Giới hạn số tệp hoặc số bản ghi cho lần chạy thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-discovery-and-identification
+  title: Duyệt và nhận diện tệp
+  childs:
+  - slug: file-discovery-and-identification-001
+    title: Dùng pathlib để duyệt cây thư mục và lọc theo mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-discovery-and-identification-002
+    title: Lọc tệp theo phần mở rộng, kích thước và thời gian sửa đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-discovery-and-identification-003
+    title: Xác định đường dẫn chuẩn và kiểm tra ranh giới thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-discovery-and-identification-004
+    title: Xử lý symlink, junction và đường dẫn thoát khỏi phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-discovery-and-identification-005
+    title: Nhận diện tệp tạm, tệp đang ghi và tệp bị khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-discovery-and-identification-006
+    title: Sắp xếp danh sách đầu vào để kết quả có thứ tự ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-discovery-and-identification-007
+    title: Tính hash để nhận diện nội dung và phát hiện tệp trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-discovery-and-identification-008
+    title: Lập danh sách kiểm kê trước khi áp dụng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: safe-file-operations
+  title: Thay đổi tệp an toàn
+  childs:
+  - slug: safe-file-operations-001
+    title: Đặt quy tắc đổi tên có xử lý ký tự cấm và tên dành riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-file-operations-002
+    title: Phát hiện tên trùng trên hệ thống phân biệt hoặc không phân biệt hoa thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-file-operations-003
+    title: Giải quyết chu trình đổi tên bằng tên tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-file-operations-004
+    title: Sao chép và di chuyển bằng shutil với kiểm tra kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-file-operations-005
+    title: Phân biệt đổi tên cùng ổ đĩa và di chuyển qua ổ đĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-file-operations-006
+    title: Ghi ra tệp tạm rồi thay thế nguyên tử khi hệ thống hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-file-operations-007
+    title: Kiểm tra dung lượng và quyền ghi trước khi thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-file-operations-008
+    title: Sao lưu hoặc đưa vào vùng cách ly thay cho xóa ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-file-operations-009
+    title: Chặn tệp nguồn thay đổi giữa bước xem trước và thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: manifests-and-rollback
+  title: Manifest và hoàn tác
+  childs:
+  - slug: manifests-and-rollback-001
+    title: Thiết kế manifest ghi nguồn, đích, hash và thao tác dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manifests-and-rollback-002
+    title: Tạo dry run dùng cùng kế hoạch với bước thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manifests-and-rollback-003
+    title: Lưu trạng thái pending, running, done và failed cho từng tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manifests-and-rollback-004
+    title: Ghi checkpoint bền vững sau từng thao tác đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manifests-and-rollback-005
+    title: Phát hiện thao tác dở dang sau khi tiến trình bị dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manifests-and-rollback-006
+    title: Tiếp tục từ manifest và bỏ qua kết quả đã xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manifests-and-rollback-007
+    title: Hoàn tác theo thứ tự ngược khi còn đủ bản sao và dấu vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manifests-and-rollback-008
+    title: Từ chối hoàn tác khi tệp đích đã bị người khác sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manifests-and-rollback-009
+    title: Đối chiếu trạng thái cuối với manifest và xuất danh sách cần xử lý tay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csv-import-contracts
+  title: Nhập CSV theo hợp đồng
+  childs:
+  - slug: csv-import-contracts-001
+    title: Tiếp nhận CSV từ nhiều nguồn theo hợp đồng cột và quy ước xuất đã thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-import-contracts-002
+    title: Kiểm tra UTF-8 BOM, bảng mã và sai lệch cấu trúc trước khi nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-import-contracts-003
+    title: Ánh xạ tên cột nguồn sang trường chuẩn và giữ định danh bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-import-contracts-004
+    title: Nhập đúng trường chứa dấu nháy, dấu phân cách và xuống dòng trong cùng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-import-contracts-005
+    title: Đọc theo luồng và lưu vị trí bản ghi nhiều dòng để truy vết lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-import-contracts-006
+    title: Cách ly bản ghi sai kèm dữ liệu nguồn, vị trí và lý do từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-import-contracts-007
+    title: Dừng nhập khi dấu nháy lỗi làm ranh giới bản ghi không còn tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-import-contracts-008
+    title: Đối soát số bản ghi được nhận, bị cách ly và tổng kiểm soát với nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-import-contracts-009
+    title: Nhập lại bản ghi đã sửa theo khóa nghiệp vụ để không tạo dữ liệu trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-import-contracts-010
+    title: Ngăn công thức ngoài ý muốn khi xuất CSV để mở bằng Excel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: json-and-xml-processing
+  title: JSON và XML
+  childs:
+  - slug: json-and-xml-processing-001
+    title: Đọc JSON và phân biệt giá trị rỗng, thiếu và sai kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-xml-processing-002
+    title: Truy cập dữ liệu JSON lồng nhau bằng ánh xạ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-xml-processing-003
+    title: Ghi JSON giữ tiếng Việt và thứ tự trường ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-xml-processing-004
+    title: Xử lý JSON Lines từng bản ghi và giữ vị trí lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-xml-processing-005
+    title: Đọc phần tử và thuộc tính XML bằng ElementTree
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-xml-processing-006
+    title: Xử lý namespace khi ánh xạ XML sang bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-xml-processing-007
+    title: Dùng iterparse cho XML lớn và giải phóng phần tử đã xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-xml-processing-008
+    title: Giới hạn kích thước và dùng bộ phân tích an toàn với XML không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-xml-processing-009
+    title: Chuyển CSV, JSON và XML về cùng mô hình dữ liệu nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-validation-and-reconciliation
+  title: Kiểm tra và đối soát
+  childs:
+  - slug: data-validation-and-reconciliation-001
+    title: Định nghĩa hợp đồng dữ liệu với trường và quy tắc kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-and-reconciliation-002
+    title: Chuẩn hóa khoảng trắng, Unicode và mã định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-and-reconciliation-003
+    title: Phân tích ngày tháng theo định dạng và múi giờ đã thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-and-reconciliation-004
+    title: Dùng Decimal cho số tiền và quy tắc làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-and-reconciliation-005
+    title: Phát hiện khóa trùng và lựa chọn bản ghi được giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-and-reconciliation-006
+    title: Đối chiếu hai nguồn theo khóa nghiệp vụ và ghi sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-and-reconciliation-007
+    title: Kiểm tra tổng kiểm soát, số dòng và cân bằng số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-and-reconciliation-008
+    title: Xuất bảng lỗi có dữ liệu nguồn để người dùng sửa và nhập lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logging-and-diagnostics
+  title: Nhật ký và chẩn đoán
+  childs:
+  - slug: logging-and-diagnostics-001
+    title: Cấu hình logging theo mức độ và nơi nhận nhật ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-diagnostics-002
+    title: Gắn mã lần chạy, mã tệp và giai đoạn vào từng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-diagnostics-003
+    title: Ghi JSON Lines cho nhật ký cần lọc và tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-diagnostics-004
+    title: Ghi ngoại lệ có stack trace cùng ngữ cảnh vừa đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-diagnostics-005
+    title: Ẩn thông tin cá nhân, token và mật khẩu trong nhật ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-diagnostics-006
+    title: Xoay vòng nhật ký và đặt thời gian lưu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-diagnostics-007
+    title: Đo thời lượng, số lượng và tốc độ xử lý từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-diagnostics-008
+    title: Tạo báo cáo lỗi có thể đối chiếu với manifest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: midterm-file-organizer
+  title: Giữa kỳ tổ chức tệp
+  childs:
+  - slug: midterm-file-organizer-001
+    title: Đặc tả công cụ phân loại và đổi tên tài liệu theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: midterm-file-organizer-002
+    title: Tạo dữ liệu thử có tệp trùng tên, thư mục lồng và tên tiếng Việt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: midterm-file-organizer-003
+    title: Lập kế hoạch phân loại theo loại tệp và ngày tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: midterm-file-organizer-004
+    title: Xây CLI xem trước cùng manifest nguồn và đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: midterm-file-organizer-005
+    title: Thực thi kế hoạch có sao lưu và cô lập từng tệp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: midterm-file-organizer-006
+    title: Chạy tiếp sau gián đoạn mà không di chuyển lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: midterm-file-organizer-007
+    title: Hoàn tác các thay đổi còn đủ điều kiện khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: midterm-file-organizer-008
+    title: Nghiệm thu bằng kiểm kê trước sau và hướng dẫn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reading-excel-with-openpyxl
+  title: Đọc Excel với openpyxl
+  childs:
+  - slug: reading-excel-with-openpyxl-001
+    title: Mở workbook và chọn worksheet đúng tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-excel-with-openpyxl-002
+    title: Đọc ô, hàng và vùng dữ liệu bằng iter_rows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-excel-with-openpyxl-003
+    title: Phân biệt giá trị ô, công thức và giá trị tính toán được lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-excel-with-openpyxl-004
+    title: Kiểm tra ngày tháng, kiểu số và ô rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-excel-with-openpyxl-005
+    title: Xử lý tiêu đề nhiều dòng và ô gộp khi nhập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-excel-with-openpyxl-006
+    title: Đọc nhiều workbook theo cùng hợp đồng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-excel-with-openpyxl-007
+    title: Dùng read_only và đóng workbook để giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-excel-with-openpyxl-008
+    title: Phát hiện workbook lỗi, định dạng không hỗ trợ và tệp bị khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: safe-excel-updates
+  title: Cập nhật Excel an toàn
+  childs:
+  - slug: safe-excel-updates-001
+    title: Chọn openpyxl cho cập nhật và XlsxWriter cho tạo mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-excel-updates-002
+    title: Cập nhật ô theo khóa nghiệp vụ thay vì vị trí cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-excel-updates-003
+    title: Áp dụng number format, font, border và căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-excel-updates-004
+    title: Thêm bảng, bộ lọc và cố định hàng tiêu đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-excel-updates-005
+    title: Tạo công thức và hiểu giới hạn tính toán của openpyxl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-excel-updates-006
+    title: Đánh giá khả năng giữ macro, biểu đồ và thành phần có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-excel-updates-007
+    title: Lưu workbook thành bản mới và kiểm tra trước khi thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safe-excel-updates-008
+    title: Bảo vệ dữ liệu nguồn và tránh ghi đè công thức ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: excel-reports-with-xlsxwriter
+  title: Tạo Excel với XlsxWriter
+  childs:
+  - slug: excel-reports-with-xlsxwriter-001
+    title: Tạo workbook nhiều sheet từ dữ liệu đã kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-reports-with-xlsxwriter-002
+    title: Ghi số, ngày, chuỗi và công thức bằng kiểu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-reports-with-xlsxwriter-003
+    title: Ngăn chuỗi đầu vào bị diễn giải thành công thức hoặc liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-reports-with-xlsxwriter-004
+    title: Dùng format dùng chung cho số tiền và tiêu đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-reports-with-xlsxwriter-005
+    title: Tạo bảng chi tiết cùng bộ lọc và định dạng có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-reports-with-xlsxwriter-006
+    title: Tạo sheet tổng hợp và biểu đồ theo chi nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-reports-with-xlsxwriter-007
+    title: Thiết lập khổ giấy, vùng in và tiêu đề lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-reports-with-xlsxwriter-008
+    title: Ghi báo cáo lớn với giới hạn bộ nhớ và số hàng Excel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-reports-with-xlsxwriter-009
+    title: Đóng workbook, kiểm tra đầu ra và công bố bản báo cáo hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: word-reports
+  title: Báo cáo Word
+  childs:
+  - slug: word-reports-001
+    title: Tạo tài liệu bằng python-docx và sử dụng mẫu đã duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: word-reports-002
+    title: Thiết kế style cho tiêu đề, đoạn văn và bảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: word-reports-003
+    title: Thay nội dung trong đoạn văn có nhiều run mà giữ định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: word-reports-004
+    title: Đổ bảng kết quả và định dạng cột số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: word-reports-005
+    title: Chèn biểu đồ hoặc hình ảnh với kích thước phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: word-reports-006
+    title: Thiết lập section, lề trang, đầu trang và chân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: word-reports-007
+    title: Xử lý ngắt trang và kiểm tra giới hạn bố cục tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: word-reports-008
+    title: Lưu bản mới và kiểm tra số liệu Word khớp báo cáo Excel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-based-pdf-processing
+  title: PDF có văn bản
+  childs:
+  - slug: text-based-pdf-processing-001
+    title: Phân biệt PDF có văn bản, PDF quét và tài liệu hỗn hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-based-pdf-processing-002
+    title: Đọc số trang, thuộc tính và trạng thái mã hóa bằng pypdf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-based-pdf-processing-003
+    title: Trích xuất văn bản theo trang và giữ dấu vết nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-based-pdf-processing-004
+    title: Xử lý thứ tự đọc, xuống dòng và ký tự lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-based-pdf-processing-005
+    title: Trích trường theo mẫu với kiểm tra độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-based-pdf-processing-006
+    title: Nhận diện giới hạn trích bảng từ nội dung PDF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-based-pdf-processing-007
+    title: Tách và ghép trang thành bộ tài liệu theo manifest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-based-pdf-processing-008
+    title: Cô lập PDF hỏng, thiếu mật khẩu hoặc vượt giới hạn xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scanned-pdfs-and-ocr
+  title: PDF quét và OCR
+  childs:
+  - slug: scanned-pdfs-and-ocr-001
+    title: Nhận diện trang thiếu văn bản cần chuyển sang OCR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanned-pdfs-and-ocr-002
+    title: Chuẩn bị Tesseract và dữ liệu ngôn ngữ tiếng Việt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanned-pdfs-and-ocr-003
+    title: Thêm lớp văn bản cho PDF quét bằng OCRmyPDF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanned-pdfs-and-ocr-004
+    title: Chọn ngôn ngữ, xoay trang và chỉnh nghiêng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanned-pdfs-and-ocr-005
+    title: Giới hạn thời gian, số trang và dung lượng tệp tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanned-pdfs-and-ocr-006
+    title: Giữ bản gốc và lưu phiên bản sau OCR riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanned-pdfs-and-ocr-007
+    title: Kiểm tra lỗi nhận dạng ở mã chứng từ, ngày và số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanned-pdfs-and-ocr-008
+    title: Đưa trang không đạt tiêu chí sang hàng chờ kiểm tra thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-api-requests
+  title: Gọi API bằng HTTP
+  childs:
+  - slug: http-api-requests-001
+    title: Đọc hợp đồng API và xác định endpoint được cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-requests-002
+    title: Gửi GET và POST với Requests
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-requests-003
+    title: Truyền query parameter, header và JSON đúng hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-requests-004
+    title: Nạp thông tin xác thực từ cấu hình bảo mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-requests-005
+    title: Đặt timeout kết nối và timeout đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-requests-006
+    title: Kiểm tra mã trạng thái, Content-Type và nội dung phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-requests-007
+    title: Tái sử dụng kết nối bằng Session và đóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-requests-008
+    title: Tải tệp theo luồng với giới hạn kích thước và kiểm tra hash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-requests-009
+    title: Kiểm tra dữ liệu API trước khi đưa vào báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resilient-api-integration
+  title: Tích hợp API bền vững
+  childs:
+  - slug: resilient-api-integration-001
+    title: Xử lý phân trang theo số trang, cursor và liên kết tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-api-integration-002
+    title: Tôn trọng giới hạn tốc độ và Retry-After
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-api-integration-003
+    title: Thử lại lỗi tạm thời với backoff, jitter và số lần tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-api-integration-004
+    title: Phân biệt thao tác an toàn để thử lại và thao tác cần khóa chống trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-api-integration-005
+    title: Dùng idempotency key khi API hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-api-integration-006
+    title: Lưu cursor và watermark để tiếp tục lấy dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-api-integration-007
+    title: Đối soát dữ liệu nhận được khi cửa sổ thời gian chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-api-integration-008
+    title: Giả lập API và xác minh luồng lỗi trước khi tích hợp thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playwright-report-downloads
+  title: Tải báo cáo bằng Playwright
+  childs:
+  - slug: playwright-report-downloads-001
+    title: Xác định thao tác tải báo cáo được phép và ưu tiên API sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-report-downloads-002
+    title: Khởi tạo browser, context và trang tải báo cáo riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-report-downloads-003
+    title: Đăng nhập theo luồng được cấp quyền và xử lý bước cần người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-report-downloads-004
+    title: Bảo vệ phiên đăng nhập và tệp storage state
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-report-downloads-005
+    title: Chọn locator ổn định cho bộ lọc và nút tải báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-report-downloads-006
+    title: Điền bộ lọc báo cáo và chờ trạng thái sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-report-downloads-007
+    title: Chờ sự kiện download, lưu tên tạm và chỉ công bố khi tải hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-report-downloads-008
+    title: Kiểm tra định dạng, kích thước, hash và kỳ báo cáo của tệp nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-report-downloads-009
+    title: Bàn giao tệp đã xác minh cho bước nhập dữ liệu và đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-report-downloads-010
+    title: Ghi dấu vết lỗi có che dữ liệu nhạy cảm và đóng trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: email-notifications
+  title: Email thông báo
+  childs:
+  - slug: email-notifications-001
+    title: Thiết kế thông báo thành công, thất bại và cần can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-notifications-002
+    title: Tạo email văn bản và HTML bằng EmailMessage
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-notifications-003
+    title: Đính kèm báo cáo với đúng MIME type và giới hạn dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-notifications-004
+    title: Cấu hình SMTP, TLS và thông tin xác thực an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-notifications-005
+    title: Dùng máy chủ thử nghiệm hoặc mock để kiểm tra email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-notifications-006
+    title: Chặn gửi thật bằng chế độ preview và danh sách người nhận thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-notifications-007
+    title: Lưu trạng thái thông báo và xử lý lỗi gửi tách khỏi lỗi báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-notifications-008
+    title: Ngăn gửi lặp khi chạy lại và xử lý kết quả gửi chưa xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-tools
+  title: Công cụ hệ thống
+  childs:
+  - slug: system-tools-001
+    title: Gọi công cụ ngoài bằng subprocess với danh sách đối số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tools-002
+    title: Tránh shell injection và giới hạn lệnh được phép gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tools-003
+    title: Đặt cwd, biến môi trường và đường dẫn chương trình rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tools-004
+    title: Thu stdout, stderr và kiểm tra mã thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tools-005
+    title: Đặt timeout và thu dọn tiến trình con khi bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tools-006
+    title: Tạo và giải nén ZIP với kiểm tra đường dẫn đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tools-007
+    title: Dọn tệp tạm bằng context manager trong phạm vi đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tools-008
+    title: Tự động hóa kiểm tra dự án và gom kết quả thành báo cáo phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tools-009
+    title: Sinh cấu trúc tệp từ mẫu có xem trước và kiểm tra xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tools-010
+    title: Tạo bản nháp changelog từ thay đổi đã chọn để người phụ trách duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-scheduling
+  title: Lịch chạy
+  childs:
+  - slug: task-scheduling-001
+    title: Chọn lịch trong tiến trình hay bộ lập lịch của hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-002
+    title: Dùng schedule cho tác vụ định kỳ khi tiến trình đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-003
+    title: Phân biệt APScheduler trong tiến trình với Celery Beat phát lịch cho hệ worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-004
+    title: Thiết lập Task Scheduler cho CLI trên Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-005
+    title: Thiết lập cron cho tác vụ người dùng trên Linux hoặc macOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-006
+    title: Chỉ định trình thông dịch, thư mục làm việc và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-007
+    title: Xử lý múi giờ, ngày nghỉ và thời điểm chuyển ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-008
+    title: Quy định chính sách chạy bù khi máy tắt hoặc bỏ lỡ lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-009
+    title: Kiểm tra lịch bằng lần chạy thử và ghi nhận mã thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: apscheduler-3x
+  title: APScheduler 3.x
+  childs:
+  - slug: apscheduler-3x-001
+    title: Khóa phụ thuộc APScheduler>=3,<4 và dùng tài liệu đúng nhánh 3.x
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apscheduler-3x-002
+    title: Chọn BlockingScheduler hoặc BackgroundScheduler theo vòng đời tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apscheduler-3x-003
+    title: Đặt trigger date, interval hoặc cron và múi giờ cho từng công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apscheduler-3x-004
+    title: Đăng ký job ID ổn định và dựng lại lịch từ cấu hình sau khi khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apscheduler-3x-005
+    title: Đặt misfire_grace_time cho lịch trễ và coalesce cho nhiều lượt bị bỏ lỡ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apscheduler-3x-006
+    title: Giới hạn max_instances và ghi nhận lượt bị bỏ qua khi job chạy chồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apscheduler-3x-007
+    title: Dùng khóa ngoài scheduler khi nhiều tiến trình có thể chạy cùng kỳ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apscheduler-3x-008
+    title: Lưu kỳ hoàn thành vào manifest và chạy bù có đối soát sau khi tiến trình dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apscheduler-3x-009
+    title: Theo dõi sự kiện hoàn thành, lỗi và bỏ lỡ lịch để gửi thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apscheduler-3x-010
+    title: Đóng scheduler có kiểm soát và phục hồi job dở dang từ checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resilient-execution-and-retries
+  title: Chạy bền và xử lý lại
+  childs:
+  - slug: resilient-execution-and-retries-001
+    title: Ngăn hai lần chạy đồng thời bằng khóa tệp hoặc khóa hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-execution-and-retries-002
+    title: Phân biệt khóa đang dùng và khóa cũ trước khi phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-execution-and-retries-003
+    title: Đặt giới hạn thời gian, bộ nhớ và dung lượng cho một lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-execution-and-retries-004
+    title: Chia lô nhỏ và chỉ tăng mức song song trong giới hạn kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-execution-and-retries-005
+    title: Lưu trạng thái riêng từng tệp để lỗi không làm mất tiến độ cả lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-execution-and-retries-006
+    title: Thiết kế khóa chống trùng từ nguồn, kỳ dữ liệu và hash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-execution-and-retries-007
+    title: Xử lý khoảng trống giữa ghi kết quả và cập nhật checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-execution-and-retries-008
+    title: Chạy lại có chọn lọc với lỗi tạm thời và dữ liệu đã sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-execution-and-retries-009
+    title: Khôi phục sau gián đoạn rồi đối chiếu kết quả với nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workflow-testing
+  title: Kiểm thử quy trình
+  childs:
+  - slug: workflow-testing-001
+    title: Chọn các rủi ro cần kiểm thử cho tác vụ tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-testing-002
+    title: Dùng pytest và tmp_path để kiểm thử thao tác tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-testing-003
+    title: Tham số hóa ca lỗi bảng mã, tên trùng và dữ liệu thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-testing-004
+    title: Kiểm tra dry run không thay đổi dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-testing-005
+    title: Giả lập timeout, lỗi API, email và công cụ ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-testing-006
+    title: Mô phỏng dừng giữa chừng để kiểm tra chạy tiếp và hoàn tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-testing-007
+    title: Chạy cùng đầu vào nhiều lần để kiểm tra không tạo kết quả trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-testing-008
+    title: Đối chiếu nội dung Excel, Word và PDF thay vì chỉ kiểm tra tệp tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-testing-009
+    title: Kiểm thử CLI, mã thoát và lần chạy theo lịch trong môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cli-packaging
+  title: Đóng gói CLI
+  childs:
+  - slug: cli-packaging-001
+    title: Khai báo pyproject.toml và điểm vào lệnh console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-packaging-002
+    title: Tạo wheel từ CLI đã xây dựng và kiểm tra gói trước khi cài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cli-installation-and-upgrades
+  title: Cài và nâng cấp CLI
+  childs:
+  - slug: cli-installation-and-upgrades-001
+    title: Chọn uv tool hoặc pipx để cô lập phụ thuộc của công cụ khỏi dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-installation-and-upgrades-002
+    title: Cài CLI từ wheel đã tạo bằng uv tool install hoặc pipx install
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-installation-and-upgrades-003
+    title: Xác minh bản cài của CLI dùng đúng phiên bản và điểm vào console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-installation-and-upgrades-004
+    title: Chạy lệnh đã cài từ terminal và chỉ định đường dẫn rõ trong lịch chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-installation-and-upgrades-005
+    title: Kiểm tra PATH, trình thông dịch và tệp cấu hình bằng lệnh tự chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-installation-and-upgrades-006
+    title: Chạy công cụ tạm bằng uvx, uv tool run hoặc pipx run
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-installation-and-upgrades-007
+    title: Phân biệt môi trường công cụ đã cài với lần chạy tạm và kiểm tra phiên bản thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-installation-and-upgrades-008
+    title: Nâng cấp CLI bằng wheel phiên bản mới và kiểm tra khả năng quay về bản trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-installation-and-upgrades-009
+    title: Gỡ CLI bằng uv tool uninstall hoặc pipx uninstall
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distribution-and-handover
+  title: Phân phối và bàn giao
+  childs:
+  - slug: distribution-and-handover-001
+    title: Đóng gói chương trình thực thi khi người dùng không có Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-handover-002
+    title: Kèm cấu hình mẫu, dữ liệu mẫu và danh sách phụ thuộc ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-handover-003
+    title: Viết hướng dẫn cài đặt, xem trước và chạy thường ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-handover-004
+    title: Viết quy trình xử lý lỗi, chạy tiếp và khôi phục từ bản sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-handover-005
+    title: Quản lý phiên bản, thay đổi cấu hình và nâng cấp có đường lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-handover-006
+    title: Bàn giao quyền truy cập, vị trí nhật ký và tiêu chí kiểm tra đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: final-revenue-reconciliation-project
+  title: Cuối kỳ đối soát doanh thu
+  childs:
+  - slug: final-revenue-reconciliation-project-001
+    title: Đặc tả quy trình đối soát doanh thu nhiều chi nhánh theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-revenue-reconciliation-project-002
+    title: Thu nhận CSV, Excel và dữ liệu API vào vùng dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-revenue-reconciliation-project-003
+    title: Chuẩn hóa mã chi nhánh, ngày giao dịch, tiền tệ và khóa chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-revenue-reconciliation-project-004
+    title: Phát hiện giao dịch trùng, thiếu chứng từ và sai tổng kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-revenue-reconciliation-project-005
+    title: Tổng hợp doanh thu cùng danh sách chênh lệch cần xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-revenue-reconciliation-project-006
+    title: Xuất Excel chi tiết, tổng hợp và biểu đồ bằng XlsxWriter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-revenue-reconciliation-project-007
+    title: Tạo Word trình bày kết quả và số liệu từ cùng nguồn tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-revenue-reconciliation-project-008
+    title: Lưu manifest, checkpoint và phiên bản báo cáo cho từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-revenue-reconciliation-project-009
+    title: Xử lý lại dữ liệu bổ sung hoặc tệp lỗi mà không cộng trùng doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-revenue-reconciliation-project-010
+    title: Nghiệm thu lịch chạy, email thử nghiệm và tài liệu bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,3 @@
+menuLevel1: Chuỗi
+menuLevel2: Sử dụng string_view khi được hỗ trợ và kiểm soát vòng đời dữ liệu gốc
+status: ""

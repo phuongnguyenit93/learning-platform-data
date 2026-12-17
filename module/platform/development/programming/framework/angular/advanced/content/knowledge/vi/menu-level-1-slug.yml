@@ -1,0 +1,85 @@
+menu:
+  - title: "Kiến trúc ứng dụng lớn"
+    slug: large-application-architecture
+    index: 0
+  - title: "Runtime và view"
+    slug: runtime-and-views
+    index: 1
+  - title: "Biên dịch template"
+    slug: template-compilation
+    index: 2
+  - title: "Dependency injection"
+    slug: dependency-injection
+    index: 3
+  - title: "Phát hiện thay đổi"
+    slug: change-detection
+    index: 4
+  - title: "Signals nâng cao"
+    slug: advanced-signals
+    index: 5
+  - title: "RxJS nâng cao"
+    slug: advanced-rxjs
+    index: 6
+  - title: "Thành phần động"
+    slug: dynamic-components
+    index: 7
+  - title: "Tối ưu kết xuất"
+    slug: rendering-optimization
+    index: 8
+  - title: "Router nâng cao"
+    slug: advanced-router
+    index: 9
+  - title: "Tải trì hoãn"
+    slug: lazy-loading
+    index: 10
+  - title: "SSR nâng cao"
+    slug: advanced-ssr
+    index: 11
+  - title: "Hydration"
+    slug: hydration
+    index: 12
+  - title: "Dữ liệu và cache"
+    slug: data-and-caching
+    index: 13
+  - title: "Đo hiệu năng"
+    slug: performance-measurement
+    index: 14
+  - title: "Tối ưu JavaScript"
+    slug: javascript-optimization
+    index: 15
+  - title: "Tác vụ nền"
+    slug: background-tasks
+    index: 16
+  - title: "Bộ nhớ và vòng đời"
+    slug: memory-and-lifecycle
+    index: 17
+  - title: "Thiết kế thư viện"
+    slug: library-design
+    index: 18
+  - title: "Đóng gói thư viện"
+    slug: library-packaging
+    index: 19
+  - title: "Phát hành thư viện"
+    slug: library-publishing
+    index: 20
+  - title: "Monorepo và build"
+    slug: monorepos-and-builds
+    index: 21
+  - title: "Kiểm thử runtime"
+    slug: runtime-testing
+    index: 22
+  - title: "Kiểm thử SSR"
+    slug: ssr-testing
+    index: 23
+  - title: "Nâng cấp Angular"
+    slug: angular-upgrades
+    index: 24
+  - title: "Di chuyển kiến trúc"
+    slug: architecture-migration
+    index: 25
+  - title: "Bảo mật nâng cao"
+    slug: advanced-security
+    index: 26
+  - title: "Vận hành production"
+    slug: production-operations
+    index: 27

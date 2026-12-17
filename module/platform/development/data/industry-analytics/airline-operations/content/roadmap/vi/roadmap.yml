@@ -1,0 +1,31 @@
+roadmap:
+  - id: lich-va-ngay-khai-thac
+    title: "Lịch và ngày khai thác"
+    purpose: "Xác định phiên bản lịch dùng để so sánh."
+    objectives:
+      - "Ghép số hiệu chuyến với ngày và chặng."
+      - "Quy đổi giờ địa phương sang cùng trục thời gian."
+  - id: vong-quay-tau-bay
+    title: "Vòng quay tàu bay"
+    purpose: "Tái hiện chuỗi chuyến đến và đi thực tế."
+    objectives:
+      - "Nối theo tàu bay sau khi đổi tàu."
+      - "Đo thời gian quay đầu và khoảng đệm sẵn có."
+  - id: tre-day-chuyen
+    title: "Trễ dây chuyền"
+    purpose: "Phân rã nguyên nhân trễ ở từng lượt khởi hành."
+    objectives:
+      - "Đo phần trễ được hấp thụ khi quay đầu."
+      - "Xác định trễ mới và trễ truyền từ chặng trước."
+  - id: do-tin-cay-cua-lich
+    title: "Độ tin cậy của lịch"
+    purpose: "Đánh giá kết quả kể cả khi hủy hoặc chuyển hướng."
+    objectives:
+      - "So tỷ lệ hoàn thành với tỷ lệ đúng giờ."
+      - "Đối chiếu số lượt khách lỡ nối chuyến."
+  - id: phuc-hoi-khai-thac
+    title: "Phục hồi khai thác"
+    purpose: "So sánh cách phân bổ thời gian đệm."
+    objectives:
+      - "Mô phỏng lại chuỗi chuyến trên cùng tình huống trễ."
+      - "Đánh giá tác động lên cả lịch bay và hành trình khách."

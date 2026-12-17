@@ -1,0 +1,3 @@
+menuLevel1: Thực hành Airflow
+menuLevel2: Cấu hình retry, backoff và timeout cho từng task rồi kiểm tra tác dụng phụ trước khi thực thi lại
+status: WRITTEN

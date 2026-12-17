@@ -1,0 +1,29 @@
+roadmap:
+- id: toolchain
+  title: Mức hỗ trợ thực tế
+  purpose: Xác định điều kiện build trên mỗi máy đích.
+  objectives:
+  - Đọc cờ chuẩn và macro tính năng.
+  - Biên dịch thử cú pháp và API thư viện riêng biệt.
+  - Ghi lại tổ hợp trình biên dịch và thư viện nhỏ nhất chạy được ví dụ.
+- id: modernize
+  title: Hiện đại hóa mã cũ
+  purpose: Chuyển dần quyền sở hữu và cách biểu diễn dữ liệu.
+  objectives:
+  - Phát hiện nhánh thoát sớm làm mất tài nguyên trong mã cũ.
+  - Bảo toàn hành vi với kiểm thử hồi quy.
+  - Kiểm tra từng điểm chuyển quyền sở hữu khi thay auto_ptr bằng unique_ptr.
+- id: standards
+  title: C++17 đến C++23
+  purpose: Chọn thay đổi có lợi cho giao diện thư viện.
+  objectives:
+  - Đối chiếu optional, variant và expected.
+  - Kiểm tra vòng đời khi áp dụng ranges và span.
+  - Chuyển một ràng buộc template sang requires và so sánh thông báo lỗi.
+- id: compatibility
+  title: Kiểm tra nâng chuẩn
+  purpose: Đưa thư viện vào ma trận build có thể lặp lại.
+  objectives:
+  - Thử tính năng C++26 trong cấu hình độc lập.
+  - Phân biệt tương thích mã nguồn với tương thích nhị phân.
+  - Dựng lại ứng dụng dùng thư viện và ghi rõ trường hợp phải biên dịch lại.

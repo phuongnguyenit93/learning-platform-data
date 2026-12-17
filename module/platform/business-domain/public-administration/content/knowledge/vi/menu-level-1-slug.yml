@@ -1,0 +1,115 @@
+menu:
+  - title: "Bối cảnh hành chính công"
+    slug: public-service-delivery
+    index: 0
+  - title: "Công bố thủ tục"
+    slug: procedure-publication
+    index: 1
+  - title: "Căn cứ và phiên bản"
+    slug: legal-basis-and-versioning
+    index: 2
+  - title: "Thẩm quyền và địa bàn"
+    slug: authority-and-jurisdiction
+    index: 3
+  - title: "Chủ thể và ủy quyền"
+    slug: applicants-and-representatives
+    index: 4
+  - title: "Thành phần hồ sơ"
+    slug: application-document-requirements
+    index: 5
+  - title: "Biểu mẫu và kê khai"
+    slug: forms-and-declarations
+    index: 6
+  - title: "Giấy tờ và số hóa"
+    slug: document-digitization
+    index: 7
+  - title: "Khai thác dữ liệu có sẵn"
+    slug: reuse-of-government-data
+    index: 8
+  - title: "Hướng dẫn và hỗ trợ"
+    slug: applicant-guidance-and-support
+    index: 9
+  - title: "Nộp hồ sơ đa kênh"
+    slug: multichannel-submission
+    index: 10
+  - title: "Kiểm tra tiếp nhận"
+    slug: application-intake-checks
+    index: 11
+  - title: "Nhận diện nộp trùng"
+    slug: duplicate-submissions
+    index: 12
+  - title: "Phân công và luân chuyển"
+    slug: case-assignment-and-routing
+    index: 13
+  - title: "Thẩm định chuyên môn"
+    slug: technical-case-review
+    index: 14
+  - title: "Xác minh và thực địa"
+    slug: verification-and-site-inspections
+    index: 15
+  - title: "Bổ sung hồ sơ"
+    slug: supplementary-documents
+    index: 16
+  - title: "Phối hợp liên cơ quan"
+    slug: interagency-coordination
+    index: 17
+  - title: "Gói thủ tục liên thông"
+    slug: integrated-service-bundles
+    index: 18
+  - title: "Tính thời hạn"
+    slug: processing-deadlines
+    index: 19
+  - title: "Theo dõi quá hạn"
+    slug: overdue-case-monitoring
+    index: 20
+  - title: "Rút và dừng giải quyết"
+    slug: withdrawal-and-suspension
+    index: 21
+  - title: "Từ chối và không chấp thuận"
+    slug: intake-refusal-and-application-denial
+    index: 22
+  - title: "Trình ký và phê duyệt"
+    slug: signatures-and-approvals
+    index: 23
+  - title: "Phí và lệ phí"
+    slug: administrative-fees
+    index: 24
+  - title: "Thu và đối soát"
+    slug: fee-collection-and-reconciliation
+    index: 25
+  - title: "Hoàn trả và điều chỉnh thu"
+    slug: fee-refunds-and-adjustments
+    index: 26
+  - title: "Kết quả hành chính"
+    slug: administrative-decisions
+    index: 27
+  - title: "Giao nhận kết quả"
+    slug: delivery-of-results
+    index: 28
+  - title: "Tra cứu và thông báo"
+    slug: case-tracking-and-notifications
+    index: 29
+  - title: "Phản ánh và kiến nghị"
+    slug: public-feedback-and-petitions
+    index: 30
+  - title: "Lưu trữ hồ sơ"
+    slug: case-file-archiving
+    index: 31
+  - title: "Quyền truy cập và dữ liệu"
+    slug: public-records-access-and-privacy
+    index: 32
+  - title: "Đồng bộ và gián đoạn"
+    slug: data-synchronization-and-outages
+    index: 33
+  - title: "Báo cáo chất lượng"
+    slug: public-service-quality-reports
+    index: 34
+  - title: "Thay đổi và chuyển tiếp"
+    slug: procedure-changes-and-transition
+    index: 35
+  - title: "Nghiệm thu vận hành"
+    slug: public-service-acceptance-testing
+    index: 36
+  - title: "Thực hành xuyên suốt"
+    slug: one-stop-service-case-study
+    index: 37

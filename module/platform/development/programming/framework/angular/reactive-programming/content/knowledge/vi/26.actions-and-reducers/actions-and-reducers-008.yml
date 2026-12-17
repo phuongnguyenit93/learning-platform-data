@@ -1,0 +1,3 @@
+menuLevel1: Action và reducer
+menuLevel2: Tránh dispatch nhiều action chỉ để sao chép một thao tác nội bộ
+status: WRITTEN

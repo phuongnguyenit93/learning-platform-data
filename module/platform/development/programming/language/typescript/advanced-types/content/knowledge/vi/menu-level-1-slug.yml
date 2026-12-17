@@ -1,0 +1,103 @@
+menu:
+  - title: "Tư duy thiết kế kiểu"
+    slug: type-design
+    index: 0
+  - title: "Nền tảng quan hệ kiểu"
+    slug: type-relations
+    index: 1
+  - title: "any, unknown và never"
+    slug: any-unknown-never
+    index: 2
+  - title: "Generic và ràng buộc"
+    slug: generic-constraints
+    index: 3
+  - title: "Suy luận và giữ literal"
+    slug: literal-inference
+    index: 4
+  - title: "Khóa và truy cập kiểu"
+    slug: keys-and-indexed-access
+    index: 5
+  - title: "Mapped type"
+    slug: mapped-types
+    index: 6
+  - title: "Conditional type"
+    slug: conditional-types
+    index: 7
+  - title: "Phân phối trên union"
+    slug: union-distribution
+    index: 8
+  - title: "infer"
+    slug: infer
+    index: 9
+  - title: "Tuple nâng cao"
+    slug: advanced-tuples
+    index: 10
+  - title: "Kiểu hàm nâng cao"
+    slug: advanced-function-types
+    index: 11
+  - title: "Variance"
+    slug: variance
+    index: 12
+  - title: "Template literal type"
+    slug: template-literal-types
+    index: 13
+  - title: "Lọc và đổi tên khóa"
+    slug: key-filtering-and-remapping
+    index: 14
+  - title: "Phân tích chuỗi ở mức kiểu"
+    slug: type-level-string-parsing
+    index: 15
+  - title: "Kiểu đệ quy"
+    slug: recursive-types
+    index: 16
+  - title: "Biến đổi dữ liệu sâu"
+    slug: deep-transformations
+    index: 17
+  - title: "Utility type"
+    slug: utility-types
+    index: 18
+  - title: "Discriminated union"
+    slug: discriminated-unions
+    index: 19
+  - title: "Ràng buộc đối tượng"
+    slug: object-constraints
+    index: 20
+  - title: "API cấu hình có kiểu"
+    slug: typed-configuration
+    index: 21
+  - title: "Sự kiện và định tuyến"
+    slug: events-and-routing
+    index: 22
+  - title: "Builder và máy trạng thái"
+    slug: builders-and-state-machines
+    index: 23
+  - title: "Schema và hợp đồng dữ liệu"
+    slug: schemas-and-contracts
+    index: 24
+  - title: "Đường dẫn và truy vấn có kiểu"
+    slug: typed-paths-and-queries
+    index: 25
+  - title: "Kiểm thử phép biến đổi kiểu"
+    slug: type-tests
+    index: 26
+  - title: "Ma trận trường hợp biên"
+    slug: edge-cases
+    index: 27
+  - title: "Cấu hình kiểm tra kiểu"
+    slug: type-checking-options
+    index: 28
+  - title: "Đo hiệu năng type checker"
+    slug: checker-performance
+    index: 29
+  - title: "Tối ưu phép biến đổi kiểu"
+    slug: type-optimization
+    index: 30
+  - title: "Thiết kế thư viện kiểu"
+    slug: type-library-design
+    index: 31
+  - title: "Chẩn đoán lỗi kiểu"
+    slug: type-diagnostics
+    index: 32
+  - title: "Bài tập thiết kế kiểu"
+    slug: type-design-exercises
+    index: 33

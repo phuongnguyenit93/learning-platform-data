@@ -1,0 +1,10 @@
+references:
+  - title: "Microsoft Learn – Safety stock fulfillment for items"
+    url: "https://learn.microsoft.com/en-us/dynamics365/supply-chain/master-planning/safety-stock-replenishment"
+    description: "Kiểm tra mối liên hệ giữa mức tồn tối thiểu, thời điểm cung ứng và kế hoạch bổ sung."
+  - title: "MITx – Supply Chain Management MicroMasters"
+    url: "https://micromasters.mit.edu/scm/mitx-micromasters-scm-business/"
+    description: "Định vị bài toán tồn kho trong thiết kế và vận hành mạng lưới cung ứng."
+  - title: "Peter L. King – Understanding safety stock and mastering its equations"
+    url: "https://web.mit.edu/2.810/www/files/readings/King_SafetyStock.pdf"
+    description: "Phân biệt tỷ lệ chu kỳ không thiếu hàng với tỷ lệ đáp ứng theo số lượng khi nhu cầu hoặc thời gian cung ứng biến động."

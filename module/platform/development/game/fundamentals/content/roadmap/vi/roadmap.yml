@@ -1,0 +1,70 @@
+roadmap:
+  - id: thiet-ke-luat-choi
+    title: "Thiết kế luật chơi"
+    purpose: "Biến ý tưởng thành hệ thống luật và trải nghiệm có thể thử nghiệm."
+    objectives:
+      - "Xác định người chơi, mục tiêu, hành động, thử thách và điều kiện kết thúc."
+      - "Mô tả vòng lặp trải nghiệm và quan hệ giữa luật chơi với lựa chọn của người chơi."
+      - "Giới hạn phạm vi nguyên mẫu và chọn công cụ phù hợp với nền tảng đích."
+  - id: vong-lap-va-dieu-khien
+    title: "Vòng lặp và điều khiển"
+    purpose: "Xây dựng nguyên mẫu phản hồi liên tục với hành động của người chơi."
+    objectives:
+      - "Hiểu chu trình nhận đầu vào, cập nhật trạng thái và dựng hình."
+      - "Phân biệt thời gian khung hình với bước cập nhật vật lý cố định."
+      - "Ánh xạ bàn phím, chuột, tay cầm hoặc cảm ứng thành hành động trong trò chơi."
+      - "Tổ chức trạng thái bắt đầu, đang chơi, tạm dừng và kết thúc."
+  - id: chuyen-dong-va-vat-ly
+    title: "Chuyển động và vật lý"
+    purpose: "Tạo tương tác nhất quán giữa nhân vật, vật thể và môi trường."
+    objectives:
+      - "Dùng tọa độ, vector, vận tốc và gia tốc để mô tả chuyển động."
+      - "Chọn cách điều khiển nhân vật hoặc mô phỏng vật thể phù hợp."
+      - "Thiết lập vùng va chạm, lớp tương tác và phản ứng khi tiếp xúc."
+      - "Kiểm tra hành vi ở tốc độ khung hình và tình huống va chạm khác nhau."
+  - id: hinh-anh-va-am-thanh
+    title: "Hình ảnh và âm thanh"
+    purpose: "Truyền đạt trạng thái và phản hồi của trò chơi bằng hình ảnh, âm thanh rõ ràng."
+    objectives:
+      - "Kết hợp tài nguyên hình ảnh, hoạt ảnh, camera và thứ tự hiển thị."
+      - "Thiết kế giao diện để người chơi nhận biết mục tiêu, điểm số và trạng thái."
+      - "Phát hiệu ứng, nhạc và điều chỉnh các nhóm âm lượng phù hợp."
+      - "Đồng bộ phản hồi nghe nhìn với sự kiện và kiểm tra quyền sử dụng tài nguyên."
+  - id: trai-nghiem-choi-don
+    title: "Trải nghiệm chơi đơn"
+    purpose: "Hoàn thiện một lượt chơi có mục tiêu, tiến trình và phản hồi dễ hiểu."
+    objectives:
+      - "Kết hợp luật chơi, tương tác và màn chơi thành nguyên mẫu có thể chơi trọn vẹn."
+      - "Xây dựng hành vi đối tượng hoặc đối thủ bằng trạng thái và quy tắc đơn giản."
+      - "Điều chỉnh nhịp thử thách, hướng dẫn ban đầu và cách khởi động lại."
+  - id: nhieu-nguoi-choi
+    title: "Nhiều người chơi"
+    purpose: "Thử nghiệm tương tác giữa nhiều người và tính nhất quán của trạng thái trò chơi."
+    objectives:
+      - "Phân biệt chơi cùng thiết bị với chơi qua mạng và chọn mô hình kết nối."
+      - "Xác định bên có quyền quyết định trạng thái, sự kiện cần gửi và dữ liệu cần đồng bộ."
+      - "Quan sát tác động của độ trễ, mất gói, ngắt kết nối và kết nối lại."
+      - "Kiểm tra dữ liệu nhận từ người chơi và quy tắc bảo đảm công bằng."
+  - id: thu-nghiem-va-can-bang
+    title: "Thử nghiệm và cân bằng"
+    purpose: "Cải thiện trải nghiệm bằng quan sát và dữ liệu từ các lượt chơi."
+    objectives:
+      - "Đặt câu hỏi thử nghiệm và quan sát người chơi có mức kinh nghiệm khác nhau."
+      - "Ghi nhận chỗ khó hiểu, tỷ lệ hoàn thành, thời gian chơi và chiến thuật nổi trội."
+      - "Điều chỉnh thông số, phần thưởng và độ khó theo mục tiêu trải nghiệm."
+      - "So sánh trước, sau thay đổi và kiểm tra tác động trong chơi đơn, nhiều người."
+  - id: hieu-nang-va-nen-tang
+    title: "Hiệu năng và nền tảng"
+    purpose: "Đưa nguyên mẫu chạy ổn định trên các thiết bị và nền tảng mục tiêu."
+    objectives:
+      - "Dùng profiler để đo thời gian khung hình, CPU, GPU và bộ nhớ."
+      - "Tối ưu điểm nghẽn của mã, vật lý, tài nguyên và dựng hình dựa trên số đo."
+      - "Kiểm tra điều khiển, tỷ lệ màn hình, âm thanh và giới hạn riêng của nền tảng."
+      - "Đóng gói bản chơi thử và xác minh trên thiết bị đích ngoài trình biên tập."
+  - id: chuyen-de-tu-chon
+    title: "Chuyên đề tự chọn"
+    purpose: "Chọn một hướng chuyên sâu để bổ sung bằng chứng kỹ thuật cho dự án cá nhân."
+    objectives:
+      - "Dựng cảnh WebGPU hoặc tạo bộ ảnh 2D hay mô hình 3D có thể dùng trong game."
+      - "Nếu chọn tự xây engine, kiểm tra phát lại cùng ván ở hai tốc độ hiển thị."
+      - "Nếu chọn học máy, so sánh bot học được với bot theo luật trên màn chưa gặp."

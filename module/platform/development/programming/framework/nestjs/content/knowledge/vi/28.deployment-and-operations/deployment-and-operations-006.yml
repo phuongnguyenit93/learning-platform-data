@@ -1,0 +1,3 @@
+menuLevel1: Triển khai và vận hành
+menuLevel2: Tách bootstrap worker BullMQ khỏi dịch vụ HTTP NestJS để cấp tài nguyên và dừng độc lập
+status: ""

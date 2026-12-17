@@ -1,0 +1,109 @@
+menu:
+  - title: "Tổng quan ngoại vi"
+    slug: peripheral-overview
+    index: 0
+  - title: "Tài liệu và công cụ"
+    slug: documentation-and-tools
+    index: 1
+  - title: "Thanh ghi và driver"
+    slug: registers-and-drivers
+    index: 2
+  - title: "Clock và reset"
+    slug: clocks-and-resets
+    index: 3
+  - title: "Chân và đặc tính điện"
+    slug: pins-and-electrical-characteristics
+    index: 4
+  - title: "GPIO"
+    slug: gpio
+    index: 5
+  - title: "Ngắt"
+    slug: interrupts
+    index: 6
+  - title: "Timer cơ bản"
+    slug: timer-basics
+    index: 7
+  - title: "Đo thời gian"
+    slug: time-measurement
+    index: 8
+  - title: "PWM"
+    slug: pwm
+    index: 9
+  - title: "ADC"
+    slug: adc
+    index: 10
+  - title: "DAC"
+    slug: dac
+    index: 11
+  - title: "Khối analog"
+    slug: analog-blocks
+    index: 12
+  - title: "DMA"
+    slug: dma
+    index: 13
+  - title: "UART và USART"
+    slug: uart-and-usart
+    index: 14
+  - title: "RS-485 và LIN"
+    slug: rs485-and-lin
+    index: 15
+  - title: "SPI"
+    slug: spi
+    index: 16
+  - title: "Bộ nhớ nối tiếp"
+    slug: serial-memory
+    index: 17
+  - title: "I2C"
+    slug: i2c
+    index: 18
+  - title: "I3C và 1-Wire"
+    slug: i3c-and-one-wire
+    index: 19
+  - title: "CAN và CAN FD"
+    slug: can-and-can-fd
+    index: 20
+  - title: "USB"
+    slug: usb
+    index: 21
+  - title: "Ethernet"
+    slug: ethernet
+    index: 22
+  - title: "I2S và SAI"
+    slug: i2s-and-sai
+    index: 23
+  - title: "SDMMC và SDIO"
+    slug: sdmmc-and-sdio
+    index: 24
+  - title: "RTC và watchdog"
+    slug: rtc-and-watchdogs
+    index: 25
+  - title: "Cảm biến"
+    slug: sensors
+    index: 26
+  - title: "Thu thập dữ liệu"
+    slug: data-acquisition
+    index: 27
+  - title: "Hiệu chuẩn và sai số"
+    slug: calibration-and-measurement-error
+    index: 28
+  - title: "Lập lịch và RTOS"
+    slug: scheduling-and-rtos
+    index: 29
+  - title: "Tiết kiệm năng lượng"
+    slug: power-saving
+    index: 30
+  - title: "Độ tin cậy"
+    slug: peripheral-reliability
+    index: 31
+  - title: "Kiểm thử và gỡ lỗi"
+    slug: testing-and-debugging
+    index: 32
+  - title: "Tối ưu hiệu năng"
+    slug: performance-optimization
+    index: 33
+  - title: "Thiết kế driver"
+    slug: driver-design
+    index: 34
+  - title: "Bài tập thực hành"
+    slug: hands-on-exercises
+    index: 35

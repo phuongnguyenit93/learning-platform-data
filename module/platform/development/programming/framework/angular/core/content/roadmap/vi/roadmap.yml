@@ -1,0 +1,57 @@
+roadmap:
+  - id: cau-truc-component
+    title: "Cấu trúc component"
+    purpose: "Xây dựng giao diện từ các component có trách nhiệm rõ ràng."
+    objectives:
+      - "Nhận diện vai trò của lớp TypeScript, metadata, selector, template và style."
+      - "Tạo dự án bằng Angular CLI và lần theo bootstrapApplication đến component gốc."
+      - "Tạo component và khai báo những thành phần cần dùng trong template."
+      - "Tổ chức cây component và chia giao diện theo trách nhiệm."
+  - id: template-va-lien-ket
+    title: "Template và liên kết"
+    purpose: "Kết nối trạng thái của component với nội dung và tương tác trên giao diện."
+    objectives:
+      - "Hiển thị dữ liệu bằng nội suy và liên kết thuộc tính, thuộc tính HTML phù hợp."
+      - "Xử lý sự kiện và cập nhật trạng thái theo thao tác của người dùng."
+      - "Dùng @if, @switch và @for với khóa track ổn định và xử lý danh sách rỗng bằng @empty."
+      - "Phân biệt liên kết một chiều với liên kết hai chiều."
+  - id: directive-va-pipe
+    title: "Directive và pipe"
+    purpose: "Tái sử dụng hành vi giao diện và cách chuyển đổi dữ liệu hiển thị."
+    objectives:
+      - "Phân biệt component, directive thuộc tính và directive cấu trúc."
+      - "Dùng directive có sẵn và tạo directive đơn giản cho hành vi lặp lại."
+      - "Dùng pipe để định dạng dữ liệu và tạo pipe cho phép biến đổi phù hợp."
+      - "Hiểu ảnh hưởng của dữ liệu đầu vào và tính thuần khi dùng pipe."
+  - id: giao-tiep-component
+    title: "Giao tiếp component"
+    purpose: "Thiết lập hợp đồng dữ liệu và sự kiện giữa các phần giao diện."
+    objectives:
+      - "Truyền dữ liệu từ component cha xuống component con qua input."
+      - "Phát sự kiện qua output để component cha quyết định cách cập nhật."
+      - "Chọn nơi sở hữu trạng thái và giữ luồng trao đổi dữ liệu rõ ràng."
+      - "Dùng ng-content để tạo component có vùng nội dung linh hoạt."
+  - id: dich-vu-va-tiem-phu-thuoc
+    title: "Dịch vụ và tiêm phụ thuộc"
+    purpose: "Tách logic dùng chung khỏi giao diện và quản lý các đối tượng phụ thuộc."
+    objectives:
+      - "Đưa logic nghiệp vụ hoặc truy cập dữ liệu dùng chung vào service."
+      - "Hiểu vai trò của token, provider và injector khi lấy phụ thuộc."
+      - "Lựa chọn phạm vi cung cấp service theo nhu cầu chia sẻ trạng thái."
+      - "Thay thế phụ thuộc bằng đối tượng kiểm thử khi cần kiểm tra riêng hành vi."
+  - id: vong-doi-component
+    title: "Vòng đời component"
+    purpose: "Đặt công việc khởi tạo, phản ứng thay đổi và dọn dẹp đúng thời điểm."
+    objectives:
+      - "Phân biệt thời điểm dựng đối tượng, nhận input, khởi tạo và hủy component."
+      - "Chọn hook vòng đời hoặc afterNextRender để truy cập view và đo DOM đúng thời điểm."
+      - "Dọn subscription, bộ hẹn giờ và tài nguyên khi component kết thúc."
+      - "Nhận diện thay đổi trạng thái sai thời điểm trong quá trình Angular kiểm tra view."
+  - id: kiem-thu-tuong-tac
+    title: "Kiểm thử tương tác"
+    purpose: "Xác minh hành vi giao diện và sự phối hợp giữa component với các phụ thuộc."
+    objectives:
+      - "Tạo fixture bằng TestBed, cung cấp input và chạy kiểm thử component với Vitest."
+      - "Kiểm tra DOM, sự kiện người dùng và dữ liệu phát ra từ component."
+      - "Dùng component cha thử nghiệm để xác minh hợp đồng input, output."
+      - "Kiểm soát tác vụ bất đồng bộ và kiểm tra phản hồi khi service thành công hoặc lỗi."

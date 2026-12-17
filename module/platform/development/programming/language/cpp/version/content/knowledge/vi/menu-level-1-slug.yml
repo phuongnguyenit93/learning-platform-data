@@ -1,0 +1,91 @@
+menu:
+  - title: "Các thế hệ chuẩn C++"
+    slug: standards-evolution
+    index: 0
+  - title: "Kiểm chứng bộ công cụ"
+    slug: toolchain-verification
+    index: 1
+  - title: "Ngôn ngữ C++98 và C++03"
+    slug: cpp98-cpp03-language
+    index: 2
+  - title: "Thư viện C++98 và C++03"
+    slug: cpp98-cpp03-library
+    index: 3
+  - title: "Ngôn ngữ C++11"
+    slug: cpp11-language
+    index: 4
+  - title: "Move và quyền sở hữu C++11"
+    slug: cpp11-move-ownership
+    index: 5
+  - title: "Generic và lambda C++11"
+    slug: cpp11-generics-lambdas
+    index: 6
+  - title: "Thư viện C++11"
+    slug: cpp11-library
+    index: 7
+  - title: "Mô hình đồng thời C++11"
+    slug: cpp11-concurrency-model
+    index: 8
+  - title: "Hoàn thiện với C++14"
+    slug: cpp14-improvements
+    index: 9
+  - title: "Ngôn ngữ C++17"
+    slug: cpp17-language
+    index: 10
+  - title: "Thư viện C++17"
+    slug: cpp17-library
+    index: 11
+  - title: "Ngôn ngữ C++20"
+    slug: cpp20-language
+    index: 12
+  - title: "Concepts C++20"
+    slug: cpp20-concepts
+    index: 13
+  - title: "Ranges C++20"
+    slug: cpp20-ranges
+    index: 14
+  - title: "Modules C++20"
+    slug: cpp20-modules
+    index: 15
+  - title: "Coroutines C++20"
+    slug: cpp20-coroutines
+    index: 16
+  - title: "Thư viện C++20"
+    slug: cpp20-library
+    index: 17
+  - title: "Đồng thời từ C++14 đến C++20"
+    slug: cpp14-to-cpp20-concurrency
+    index: 18
+  - title: "Ngôn ngữ C++23"
+    slug: cpp23-language
+    index: 19
+  - title: "Thư viện C++23"
+    slug: cpp23-library
+    index: 20
+  - title: "Ranges và generator C++23"
+    slug: cpp23-ranges-generators
+    index: 21
+  - title: "Thử nghiệm C++26"
+    slug: cpp26-experiments
+    index: 22
+  - title: "Di trú qua các chuẩn"
+    slug: standards-migration
+    index: 23
+  - title: "Tương thích API và ABI"
+    slug: api-abi-compatibility
+    index: 24
+  - title: "Build thư viện nhiều chuẩn"
+    slug: multi-standard-library-builds
+    index: 25
+  - title: "Kiểm thử và CI nhiều chuẩn"
+    slug: multi-standard-testing-and-ci
+    index: 26
+  - title: "Dự án nâng thư viện"
+    slug: library-upgrade-project
+    index: 27
+  - title: "Ứng dụng dòng lệnh"
+    slug: command-line-application
+    index: 28
+  - title: "Ứng dụng xử lý nền"
+    slug: background-processing-application
+    index: 29

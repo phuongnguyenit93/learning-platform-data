@@ -1,0 +1,3 @@
+menuLevel1: Django Tasks
+menuLevel2: Đưa tác vụ vào hàng đợi bằng enqueue và theo dõi trạng thái cùng kết quả qua TaskResult
+status: ""

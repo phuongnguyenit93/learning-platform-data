@@ -1,0 +1,3 @@
+menuLevel1: 'ES2025: RegExp và Float16'
+menuLevel2: 'DataView.getFloat16 và setFloat16: Đọc ghi half precision với endianness rõ ràng'
+status: ""

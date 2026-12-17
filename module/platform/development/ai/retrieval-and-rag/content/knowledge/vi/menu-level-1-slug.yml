@@ -1,0 +1,100 @@
+menu:
+  - title: "Nền tảng RAG"
+    slug: rag-foundations
+    index: 0
+  - title: "Yêu cầu và kiến trúc"
+    slug: requirements-and-architecture
+    index: 1
+  - title: "Nguồn dữ liệu"
+    slug: data-sources
+    index: 2
+  - title: "Nạp và chuẩn hóa"
+    slug: ingestion-and-normalization
+    index: 3
+  - title: "Cấu trúc tài liệu"
+    slug: document-structure
+    index: 4
+  - title: "Chia đoạn"
+    slug: chunking
+    index: 5
+  - title: "Metadata và định danh"
+    slug: metadata-and-identifiers
+    index: 6
+  - title: "Embedding"
+    slug: embeddings
+    index: 7
+  - title: "Kho vector và chỉ mục"
+    slug: vector-stores-and-indexes
+    index: 8
+  - title: "Tìm kiếm từ khóa"
+    slug: keyword-search
+    index: 9
+  - title: "Tìm kiếm ngữ nghĩa"
+    slug: semantic-search
+    index: 10
+  - title: "Tìm kiếm kết hợp"
+    slug: hybrid-search
+    index: 11
+  - title: "Xử lý truy vấn"
+    slug: query-processing
+    index: 12
+  - title: "Lọc và định tuyến"
+    slug: filtering-and-routing
+    index: 13
+  - title: "Tái xếp hạng"
+    slug: reranking
+    index: 14
+  - title: "Lắp ghép ngữ cảnh"
+    slug: context-assembly
+    index: 15
+  - title: "Sinh câu trả lời"
+    slug: answer-generation
+    index: 16
+  - title: "Trích dẫn và truy vết"
+    slug: citations-and-traceability
+    index: 17
+  - title: "RAG hội thoại"
+    slug: conversational-rag
+    index: 18
+  - title: "Truy xuất nâng cao"
+    slug: advanced-retrieval
+    index: 19
+  - title: "Dữ liệu đặc thù"
+    slug: specialized-data
+    index: 20
+  - title: "Bộ dữ liệu đánh giá"
+    slug: evaluation-datasets
+    index: 21
+  - title: "Đánh giá truy xuất"
+    slug: retrieval-evaluation
+    index: 22
+  - title: "Đánh giá câu trả lời"
+    slug: answer-evaluation
+    index: 23
+  - title: "Đánh giá trích dẫn"
+    slug: citation-evaluation
+    index: 24
+  - title: "Thử nghiệm và tối ưu"
+    slug: experimentation-and-optimization
+    index: 25
+  - title: "An toàn và phân quyền"
+    slug: security-and-access-control
+    index: 26
+  - title: "Hiệu năng và chi phí"
+    slug: performance-and-cost
+    index: 27
+  - title: "Vòng đời tri thức"
+    slug: knowledge-lifecycle
+    index: 28
+  - title: "Triển khai và quan sát"
+    slug: deployment-and-observability
+    index: 29
+  - title: "Chẩn đoán lỗi"
+    slug: error-diagnosis
+    index: 30
+  - title: "Thực hành pipeline"
+    slug: pipeline-practice
+    index: 31
+  - title: "Dự án tổng hợp"
+    slug: capstone-project
+    index: 32

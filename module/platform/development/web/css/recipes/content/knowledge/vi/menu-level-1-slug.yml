@@ -1,0 +1,103 @@
+menu:
+- title: Bố cục linh hoạt
+  slug: flexible-layouts
+  index: 0
+- title: Khung trang
+  slug: page-shells
+  index: 1
+- title: Hero và landing page
+  slug: heroes-and-landing-pages
+  index: 2
+- title: Trang nội dung
+  slug: content-pages
+  index: 3
+- title: Dashboard
+  slug: dashboards
+  index: 4
+- title: Phong cách giao diện
+  slug: visual-styles
+  index: 5
+- title: Kiểu chữ
+  slug: typography
+  index: 6
+- title: Hiệu ứng chữ
+  slug: text-effects
+  index: 7
+- title: Nền và họa tiết
+  slug: backgrounds-and-patterns
+  index: 8
+- title: Hình khối và mặt nạ
+  slug: shapes-and-masks
+  index: 9
+- title: Viền, nhãn và vé
+  slug: borders-labels-and-tickets
+  index: 10
+- title: Nút và hành động
+  slug: buttons-and-actions
+  index: 11
+- title: Lựa chọn và công tắc
+  slug: choices-and-switches
+  index: 12
+- title: Thẻ và danh sách
+  slug: cards-and-lists
+  index: 13
+- title: Điều hướng
+  slug: navigation
+  index: 14
+- title: Biểu mẫu
+  slug: forms
+  index: 15
+- title: Đăng nhập và hồ sơ
+  slug: sign-in-and-profiles
+  index: 16
+- title: Thông báo và trạng thái
+  slug: notifications-and-states
+  index: 17
+- title: Hộp thoại và lớp nổi
+  slug: dialogs-and-overlays
+  index: 18
+- title: Bảng và dữ liệu
+  slug: tables-and-data
+  index: 19
+- title: Tiến độ và chỉ số
+  slug: progress-and-metrics
+  index: 20
+- title: Tải và chờ
+  slug: loading-states
+  index: 21
+- title: Avatar và cộng đồng
+  slug: avatars-and-community
+  index: 22
+- title: Chat và hội thoại
+  slug: chat-and-messaging
+  index: 23
+- title: Dòng thời gian
+  slug: timelines
+  index: 24
+- title: Ảnh và thư viện
+  slug: images-and-galleries
+  index: 25
+- title: Video và âm thanh
+  slug: video-and-audio
+  index: 26
+- title: Đồ họa CSS và SVG
+  slug: css-and-svg-graphics
+  index: 27
+- title: Hover và phối cảnh
+  slug: hover-and-perspective
+  index: 28
+- title: Chuyển động
+  slug: motion
+  index: 29
+- title: Cuộn và chuyển trang
+  slug: scrolling-and-page-transitions
+  index: 30
+- title: Thương mại điện tử
+  slug: ecommerce
+  index: 31
+- title: Tình huống hiển thị khó
+  slug: layout-edge-cases
+  index: 32
+- title: In và xuất bản
+  slug: print-and-publishing
+  index: 33

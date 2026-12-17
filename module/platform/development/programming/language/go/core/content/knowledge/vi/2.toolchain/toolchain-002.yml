@@ -1,0 +1,3 @@
+menuLevel1: Toolchain
+menuLevel2: GOROOT, GOPATH, GOBIN và các biến môi trường qua go env
+status: ""

@@ -1,0 +1,2230 @@
+menu:
+- slug: background-services-overview
+  title: Tổng quan dịch vụ nền
+  childs:
+  - slug: background-services-overview-001
+    title: Vai trò của Generic Host và mô hình Worker Service trong ứng dụng .NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-services-overview-002
+    title: Phân biệt dịch vụ nền, tiến trình độc lập và tác vụ chạy trong ứng dụng web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-services-overview-003
+    title: Lựa chọn tác vụ chạy liên tục, xử lý theo lịch và tiêu thụ hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-services-overview-004
+    title: Thành phần Host, hosted service, cấu hình, DI và logging
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-services-overview-005
+    title: Giới hạn của bộ nhớ tiến trình đối với độ bền và bảo đảm thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-services-overview-006
+    title: Xác định yêu cầu thông lượng, độ trễ, tài nguyên và thời gian dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-services-overview-007
+    title: Phân chia trách nhiệm giữa hạ tầng hosting và nghiệp vụ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-services-overview-008
+    title: Đọc tài liệu theo phiên bản .NET và nhận diện khác biệt hành vi hosting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generic-host-setup
+  title: Khởi tạo Generic Host
+  childs:
+  - slug: generic-host-setup-001
+    title: Tạo dự án Worker Service và nhận diện cấu trúc chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-host-setup-002
+    title: Thiết lập Host.CreateApplicationBuilder và quy trình Build, Run, RunAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-host-setup-003
+    title: Đọc mô hình Host.CreateDefaultBuilder trong dự án sử dụng IHostBuilder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-host-setup-004
+    title: Hiểu các thiết lập mặc định về cấu hình, logging và service provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-host-setup-005
+    title: Sử dụng môi trường Development, Staging và Production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-host-setup-006
+    title: Thiết lập content root và xử lý đường dẫn độc lập với thư mục làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-host-setup-007
+    title: Đăng ký hosted services cùng các thành phần hạ tầng của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-host-setup-008
+    title: Phân biệt RunAsync, StartAsync, WaitForShutdownAsync và quyền sở hữu Host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-lifecycle
+  title: Vòng đời ứng dụng
+  childs:
+  - slug: application-lifecycle-001
+    title: Theo dõi quá trình khởi tạo Host, khởi động dịch vụ và dừng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-002
+    title: Sử dụng IHostApplicationLifetime và các tín hiệu started, stopping, stopped
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-003
+    title: Tìm hiểu IHostedLifecycleService và các mốc trước, sau StartAsync và StopAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-004
+    title: Hiểu thứ tự đăng ký hosted services và giới hạn của phụ thuộc ngầm theo thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-005
+    title: Cấu hình khởi động và dừng đồng thời bằng HostOptions khi phiên bản hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-006
+    title: Tách khởi tạo thiết yếu khỏi công việc dài để tránh chặn startup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-007
+    title: Phát tín hiệu sẵn sàng sau khi hoàn tất khởi tạo nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-008
+    title: Gọi StopApplication khi dịch vụ hoàn thành hoặc gặp điều kiện phải dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hosted-services
+  title: Hosted services
+  childs:
+  - slug: hosted-services-001
+    title: Triển khai IHostedService với StartAsync và StopAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosted-services-002
+    title: Triển khai BackgroundService và hợp đồng của ExecuteAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosted-services-003
+    title: Quản lý Task đại diện cho toàn bộ thời gian chạy của dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosted-services-004
+    title: Hiểu hành vi ExecuteAsync trước và sau .NET 10 khi đánh giá mã khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosted-services-005
+    title: Sử dụng AddHostedService và hiểu lifetime singleton của hosted service
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosted-services-006
+    title: Tổ chức nhiều hosted services trong cùng tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosted-services-007
+    title: Xây dựng tác vụ chạy một lần và xác định khi nào cần dừng Host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosted-services-008
+    title: Tránh async void, công việc không được theo dõi và task tách khỏi vòng đời Host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosted-services-009
+    title: Đảo thứ tự đăng ký hai hosted service để phát hiện phụ thuộc ngầm khi khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosted-services-010
+    title: Thiết kế tín hiệu sẵn sàng giữa bộ nạp dữ liệu và bộ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-injection
+  title: Dependency injection
+  childs:
+  - slug: dependency-injection-001
+    title: Đăng ký dịch vụ theo lifetime singleton, scoped và transient
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-002
+    title: Thiết kế dependency graph phù hợp với hosted service singleton
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-003
+    title: Tránh captive dependency khi singleton giữ dịch vụ scoped
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-004
+    title: Sử dụng constructor injection và tách abstraction của nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-005
+    title: Quản lý tính an toàn luồng của các dependency dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-006
+    title: Đăng ký implementation dùng chung cho hosted service và giao diện nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-007
+    title: Sử dụng factory và keyed services khi có nhiều bộ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-008
+    title: Bật kiểm tra scope, kiểm tra dependency và phát hiện lỗi khi khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scopes-and-resources
+  title: Scope và tài nguyên
+  childs:
+  - slug: scopes-and-resources-001
+    title: Tạo IServiceScope hoặc AsyncServiceScope cho mỗi đơn vị công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-resources-002
+    title: Resolve dịch vụ scoped bên trong scope thay vì từ root provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-resources-003
+    title: Quản lý DbContext theo công việc và tránh dùng chung giữa các tác vụ song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-resources-004
+    title: Giới hạn thời gian sống scope khi xử lý batch hoặc vòng lặp dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-resources-005
+    title: Giải phóng IDisposable và IAsyncDisposable đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-resources-006
+    title: Tránh giữ tham chiếu dependency sau khi scope đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-resources-007
+    title: Sử dụng IHttpClientFactory và quản lý kết nối cho tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-resources-008
+    title: Đặt quyền sở hữu và trách nhiệm giải phóng tài nguyên rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-sources
+  title: Nguồn cấu hình
+  childs:
+  - slug: configuration-sources-001
+    title: Đọc cấu hình từ appsettings.json và tệp theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-sources-002
+    title: Hiểu thứ tự ưu tiên giữa JSON, biến môi trường và đối số dòng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-sources-003
+    title: Ánh xạ cấu hình phân cấp qua biến môi trường với dấu gạch dưới kép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-sources-004
+    title: Phân biệt cấu hình Host với cấu hình ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-sources-005
+    title: Sử dụng user secrets trong phát triển và nguồn bí mật khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-sources-006
+    title: Xử lý đường dẫn, quyền truy cập và tệp cấu hình tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-sources-007
+    title: Bật tải lại cấu hình và nhận diện giới hạn theo cấu hình provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-sources-008
+    title: Chẩn đoán nguồn giá trị cấu hình mà không làm lộ thông tin nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: options-and-validation
+  title: Options và kiểm định
+  childs:
+  - slug: options-and-validation-001
+    title: Bind cấu hình vào lớp options có kiểu dữ liệu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: options-and-validation-002
+    title: Lựa chọn IOptions, IOptionsSnapshot và IOptionsMonitor theo lifetime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: options-and-validation-003
+    title: Dùng IOptionsMonitor trong singleton và tránh inject IOptionsSnapshot vào worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: options-and-validation-004
+    title: Kiểm định options bằng DataAnnotations và điều kiện nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: options-and-validation-005
+    title: Sử dụng ValidateOnStart để phát hiện cấu hình sai khi khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: options-and-validation-006
+    title: Tách cấu hình cho nhiều worker bằng named options
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: options-and-validation-007
+    title: Áp dụng thay đổi cấu hình an toàn giữa các đơn vị công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: options-and-validation-008
+    title: Quản lý đăng ký OnChange và xử lý cấu hình mới không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structured-logging
+  title: Logging có cấu trúc
+  childs:
+  - slug: structured-logging-001
+    title: Sử dụng ILogger và category phù hợp cho từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-002
+    title: Viết message template với thuộc tính truy vấn được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-003
+    title: Thiết kế log level, EventId và chính sách lọc theo category
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-004
+    title: Gắn scope với mã công việc, batch, tenant và lần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-005
+    title: Ghi ngoại lệ kèm ngữ cảnh và tránh ghi lặp ở nhiều tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-006
+    title: Chọn logging provider phù hợp cho console, dịch vụ hệ điều hành và container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-007
+    title: Tối ưu logging trong vòng lặp nóng bằng source generator và kiểm tra level
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-008
+    title: Loại bỏ bí mật, dữ liệu cá nhân và hạn chế log gây quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: processing-loops
+  title: Vòng lặp xử lý
+  childs:
+  - slug: processing-loops-001
+    title: Thiết kế vòng lặp ExecuteAsync có điểm chờ bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-loops-002
+    title: Tách nhận công việc, xử lý, ghi nhận kết quả và chờ vòng tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-loops-003
+    title: Xử lý dữ liệu theo lô với giới hạn kích thước và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-loops-004
+    title: Tránh busy loop khi nguồn không có công việc hoặc bị lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-loops-005
+    title: Phân biệt tác vụ CPU-bound và I/O-bound khi tổ chức xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-loops-006
+    title: Tránh chặn luồng bằng Wait, Result và thao tác đồng bộ kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-loops-007
+    title: Giữ công việc đang chạy trong tập task có thể theo dõi và chờ hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-loops-008
+    title: Xử lý hoàn thành nguồn công việc và điều kiện kết thúc worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-scheduling
+  title: Lập lịch tác vụ
+  childs:
+  - slug: task-scheduling-001
+    title: So sánh Task.Delay, PeriodicTimer và callback của Timer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-002
+    title: Dùng PeriodicTimer cho vòng lặp không chồng lấn theo thiết kế tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-003
+    title: Phân biệt khoảng cách giữa các lần bắt đầu và thời gian chờ sau xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-004
+    title: Xử lý lần chạy đầu tiên và tác vụ kéo dài vượt chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-005
+    title: Quản lý độ trễ lịch, jitter và tránh nhiều instance chạy cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-006
+    title: Xử lý múi giờ, giờ mùa hè và thay đổi đồng hồ hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-007
+    title: Sử dụng TimeProvider để kiểm soát thời gian và hỗ trợ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-008
+    title: Xác định khi cần bộ lập lịch bền vững thay cho lịch trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bounded-queues
+  title: Hàng đợi có giới hạn
+  childs:
+  - slug: bounded-queues-001
+    title: Xây dựng mô hình producer-consumer bằng System.Threading.Channels
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-queues-002
+    title: Chọn bounded channel và định nghĩa dung lượng theo ngân sách tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-queues-003
+    title: Áp dụng áp lực ngược với Wait và hiểu các chế độ loại bỏ phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-queues-004
+    title: Lựa chọn số lượng reader, writer và yêu cầu về thứ tự xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-queues-005
+    title: Chờ đọc, chờ ghi và truyền CancellationToken vào thao tác channel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-queues-006
+    title: Truyền lỗi và hoàn tất channel từ producer sang consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-queues-007
+    title: Dừng nhận công việc mới rồi xử lý hết phần đã được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-queues-008
+    title: Phân biệt channel trong bộ nhớ với hàng đợi bền vững bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-limits
+  title: Giới hạn đồng thời
+  childs:
+  - slug: concurrency-limits-001
+    title: Đặt ngân sách đồng thời theo CPU, bộ nhớ và năng lực hệ thống phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-002
+    title: Dùng SemaphoreSlim để giới hạn công việc và giải phóng permit trong finally
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-003
+    title: Sử dụng Parallel.ForEachAsync với MaxDegreeOfParallelism phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-004
+    title: Tránh tạo Task.WhenAll không giới hạn trên tập dữ liệu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-005
+    title: Kết hợp số consumer, dung lượng hàng đợi và giới hạn kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-006
+    title: Giới hạn tốc độ bằng rate limiter và phân biệt với giới hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-007
+    title: Chia hạn mức theo loại tác vụ, tenant hoặc hệ thống đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-008
+    title: Bảo vệ trạng thái dùng chung và xử lý yêu cầu giữ thứ tự theo khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cancellation-and-deadlines
+  title: Hủy và thời hạn
+  childs:
+  - slug: cancellation-and-deadlines-001
+    title: Truyền stoppingToken xuyên suốt các lớp nghiệp vụ và I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-deadlines-002
+    title: Phân biệt tín hiệu dừng Host, hủy công việc và hết thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-deadlines-003
+    title: Tạo linked CancellationTokenSource cho thời hạn từng công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-deadlines-004
+    title: Đặt điểm kiểm tra hủy trong vòng lặp CPU và xử lý dữ liệu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-deadlines-005
+    title: Nhận diện OperationCanceledException do hủy hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-deadlines-006
+    title: Phân biệt hủy thao tác đang chạy với chỉ ngừng chờ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-deadlines-007
+    title: Giải phóng CancellationTokenSource và các đăng ký callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-deadlines-008
+    title: Thiết kế thao tác không hỗ trợ hủy trong giới hạn thời gian dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling
+  title: Xử lý lỗi
+  childs:
+  - slug: error-handling-001
+    title: Phân loại lỗi cấu hình, dữ liệu, phụ thuộc tạm thời và lỗi lập trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-002
+    title: Chọn ranh giới bắt ngoại lệ cho từng công việc, batch và toàn worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-003
+    title: Hiểu BackgroundServiceExceptionBehavior và tác động của StopHost, Ignore
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-004
+    title: Nhận diện worker đã chết khi Host vẫn còn chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-005
+    title: Quyết định tiếp tục, bỏ qua, cách ly hay dừng ứng dụng theo loại lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-006
+    title: Thu thập lỗi của các tác vụ con và xử lý khi một consumer thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-007
+    title: Tránh nuốt ngoại lệ và giữ đầy đủ stack trace khi truyền lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-008
+    title: Ánh xạ kết quả dừng sang exit code phục vụ vận hành và giám sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resilience
+  title: Khả năng phục hồi
+  childs:
+  - slug: resilience-001
+    title: Retry có giới hạn cho lỗi tạm thời và xác định lỗi không nên thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-002
+    title: Thiết kế exponential backoff, jitter và ngân sách thời gian thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-003
+    title: Kết hợp timeout, retry, circuit breaker và giới hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-004
+    title: Tránh retry lồng nhau và khuếch đại tải lên hệ thống phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-005
+    title: Xây dựng tính lũy đẳng để xử lý lại công việc an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-006
+    title: Lưu checkpoint, tiến độ và trạng thái công việc trước khả năng tiến trình dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-007
+    title: Lưu checkpoint theo con trỏ, số thứ tự hoặc khóa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-008
+    title: Chọn ranh giới giao dịch giữa kết quả xử lý và checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-009
+    title: Chọn kích thước lô từ chi phí ghi và khối lượng phải làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-010
+    title: Thiết kế phiên bản checkpoint để nâng cấp Worker an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-011
+    title: Đưa công việc lỗi kéo dài vào khu vực cách ly hoặc dead-letter queue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-012
+    title: Khôi phục công việc dang dở và giới hạn bảo đảm thực thi đúng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: graceful-shutdown
+  title: Dừng có kiểm soát
+  childs:
+  - slug: graceful-shutdown-001
+    title: Tiếp nhận Ctrl+C, tín hiệu hệ điều hành và yêu cầu StopApplication
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-002
+    title: Ngừng producer và đóng đầu vào trước khi dừng consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-003
+    title: Lựa chọn xử lý hết hàng đợi, hủy ngay hoặc lưu công việc để tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-004
+    title: Triển khai StopAsync và gọi base.StopAsync khi kế thừa BackgroundService
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-005
+    title: Cấu hình HostOptions.ShutdownTimeout theo thời gian dừng cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-006
+    title: Phân biệt stoppingToken của worker với token thời hạn của StopAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-007
+    title: Chờ tác vụ đang chạy, giải phóng tài nguyên và hoàn tất telemetry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-008
+    title: Xử lý dừng cưỡng bức và hiểu vì sao StopAsync có thể không được gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-and-integration
+  title: Dữ liệu và tích hợp
+  childs:
+  - slug: data-and-integration-001
+    title: Quản lý transaction trong phạm vi một đơn vị công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-002
+    title: Xử lý commit, acknowledgement và cửa sổ lỗi giữa các hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-003
+    title: Áp dụng inbox, outbox và khóa chống xử lý trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-004
+    title: Xác định ngữ nghĩa at-most-once và at-least-once cho từng nguồn việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-005
+    title: Truyền khóa idempotency tới API có tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-006
+    title: Xử lý kết quả không xác định khi mất kết nối sau khi gửi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-007
+    title: Quy định thời gian lưu dấu chống trùng và chính sách phát lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-008
+    title: Bù trừ tác dụng phụ khi một chuỗi xử lý chỉ hoàn tất một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-009
+    title: Sử dụng lease và distributed lock khi nhiều instance cùng nhận công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-010
+    title: Gia hạn quyền sở hữu công việc và xử lý trường hợp lease hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-011
+    title: Cân bằng polling, streaming và long polling theo nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-012
+    title: Xử lý phân trang, checkpoint và công việc tồn đọng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-integration-013
+    title: Giữ worker độc lập với giao thức lưu trữ bằng interface nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-worker-coordination
+  title: Phối hợp nhiều worker
+  childs:
+  - slug: multi-worker-coordination-001
+    title: Chia vùng công việc giữa các tiến trình theo khóa nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-worker-coordination-002
+    title: So sánh phân vùng cố định với competing consumers trên cùng một hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-worker-coordination-003
+    title: Chọn cơ chế bầu tiến trình chủ cho tác vụ bảo trì chỉ được chạy ở một nơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-worker-coordination-004
+    title: Dùng fencing token tại kho dữ liệu để từ chối lượt ghi của worker đã mất quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-worker-coordination-005
+    title: Tái phân phối công việc khi thêm, bớt hoặc mất worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-worker-coordination-006
+    title: Giới hạn thông lượng tổng khi mỗi tiến trình có bộ giới hạn riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-worker-coordination-007
+    title: Lập kế hoạch triển khai cuốn chiếu dựa trên lease và khả năng xử lý lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-worker-coordination-008
+    title: Điều chỉnh hợp đồng dữ liệu khi nhiều phiên bản worker cùng chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observability-and-health
+  title: Quan sát và sức khỏe
+  childs:
+  - slug: observability-and-health-001
+    title: Định nghĩa liveness, readiness và trạng thái degraded cho worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-health-002
+    title: Công bố health checks khi Worker Service không có HTTP server mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-health-003
+    title: Theo dõi heartbeat, thời điểm thành công gần nhất và tiến độ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-health-004
+    title: Đo độ sâu hàng đợi, thời gian chờ, throughput và số công việc đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-health-005
+    title: Đo thời gian xử lý, tỷ lệ lỗi, retry và số công việc bị loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-health-006
+    title: Truyền correlation và trace context qua hàng đợi bằng Activity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-health-007
+    title: Xuất metrics và traces bằng OpenTelemetry với nhãn có cardinality phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-health-008
+    title: Thiết kế cảnh báo cho worker treo, nguồn cạn và backlog tăng kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: worker-testing
+  title: Kiểm thử worker
+  childs:
+  - slug: worker-testing-001
+    title: Kiểm thử nghiệp vụ độc lập với Host và vòng lặp nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-testing-002
+    title: Dùng dependency giả để điều khiển nguồn công việc và kết quả xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-testing-003
+    title: Kiểm thử vòng đời StartAsync, ExecuteAsync và StopAsync với Host thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-testing-004
+    title: Kiểm thử lịch bằng TimeProvider thay cho chờ theo thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-testing-005
+    title: Kiểm thử hủy, timeout, ngoại lệ không xử lý và hành vi dừng Host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-testing-006
+    title: Kiểm thử bounded channel và chứng minh giới hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-testing-007
+    title: Kiểm thử validation options và thay đổi cấu hình lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-testing-008
+    title: Kiểm thử dừng khi có công việc dang dở bằng tín hiệu đồng bộ xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interruption-testing
+  title: Kiểm thử gián đoạn
+  childs:
+  - slug: interruption-testing-001
+    title: Dùng FakeTimeProvider để thử nhiều kỳ chạy và một lần đổi ngày trong cùng bài kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interruption-testing-002
+    title: Kiểm chứng backoff và jitter với thời gian và nguồn ngẫu nhiên kiểm soát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interruption-testing-003
+    title: Kiểm thử hủy trước, trong và sau thao tác I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interruption-testing-004
+    title: Kiểm thử Channel đầy, consumer chậm và producer bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interruption-testing-005
+    title: Mô phỏng gián đoạn giữa ghi kết quả và cập nhật checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interruption-testing-006
+    title: Kiểm chứng chống trùng khi giao lại và chạy đồng thời cùng một công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interruption-testing-007
+    title: Kiểm thử dừng êm và khôi phục tiến độ qua lần chạy tiến trình mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operating-system-deployment
+  title: Triển khai hệ điều hành
+  childs:
+  - slug: operating-system-deployment-001
+    title: Chạy worker dưới dạng console và lựa chọn mô hình publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-deployment-002
+    title: Tích hợp Windows Service và thiết lập tài khoản chạy dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-deployment-003
+    title: Tích hợp systemd và cấu hình tín hiệu dừng cho dịch vụ Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-deployment-004
+    title: Thiết lập thư mục làm việc, content root và quyền đọc ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-deployment-005
+    title: Chuyển cấu hình và bí mật vào môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-deployment-006
+    title: Đồng bộ chính sách restart của trình quản lý dịch vụ với exit code
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-deployment-007
+    title: Cấu hình đích log và thu thập log theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-deployment-008
+    title: Thực hiện nâng cấp, dừng và khởi động lại dịch vụ có công việc tồn đọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: windows-service-practice
+  title: Thực hành Windows Service
+  childs:
+  - slug: windows-service-practice-001
+    title: Tích hợp Host với Windows Service bằng AddWindowsService
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-service-practice-002
+    title: Đăng ký tiến trình Worker với Service Control Manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-service-practice-003
+    title: So sánh cách phân giải cùng một đường dẫn tương đối khi chạy ở console và dưới dạng Windows Service
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-service-practice-004
+    title: Lần theo lỗi khởi động của một phiên dịch vụ trong Windows Event Log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-service-practice-005
+    title: Đo thời gian từ lúc yêu cầu dừng dịch vụ đến khi Host giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-service-practice-006
+    title: Thử chính sách khôi phục với hai ca thoát bình thường và thoát do lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: systemd-practice
+  title: Thực hành systemd
+  childs:
+  - slug: systemd-practice-001
+    title: Khai báo unit với ExecStart, WorkingDirectory và tài khoản chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-practice-002
+    title: Kết hợp AddSystemd với Type=notify và kiểm tra thời điểm dịch vụ báo sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-practice-003
+    title: Chuyển log console vào journald và truy vết theo lần khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-practice-004
+    title: Đồng bộ TimeoutStopSec với ngân sách dừng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-practice-005
+    title: Thiết lập Restart và giới hạn khởi động lại khi tiến trình lỗi liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-practice-006
+    title: Triển khai phiên bản mới và kiểm tra trạng thái bằng systemctl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: containers-and-scaling
+  title: Container và mở rộng
+  childs:
+  - slug: containers-and-scaling-001
+    title: Đóng gói Worker Service trong container và truyền tín hiệu tới tiến trình .NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-scaling-002
+    title: Cân chỉnh thời gian dừng container với ShutdownTimeout và thời gian drain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-scaling-003
+    title: Thiết kế readiness và liveness probe phù hợp với tiến trình nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-scaling-004
+    title: Đặt requests, limits và giới hạn đồng thời theo tài nguyên container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-scaling-005
+    title: Phân phối công việc giữa nhiều replica và tránh chạy trùng lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-scaling-006
+    title: Mở rộng theo backlog, tuổi công việc và thông lượng tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-scaling-007
+    title: Dừng theo lượt khi rollout và bảo vệ công việc đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-scaling-008
+    title: Giữ trạng thái cần phục hồi bên ngoài filesystem tạm thời của container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-operations
+  title: Hiệu năng và vận hành
+  childs:
+  - slug: performance-and-operations-001
+    title: Đo tải thực tế trước khi tăng số consumer hoặc kích thước batch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-operations-002
+    title: Phát hiện ThreadPool starvation, blocking I/O và tranh chấp khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-operations-003
+    title: Theo dõi bộ nhớ, GC, cấp phát và dữ liệu bị giữ trong hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-operations-004
+    title: Điều chỉnh connection pool và timeout theo tải lên hệ thống phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-operations-005
+    title: Hạn chế log và telemetry trong đường xử lý tần suất cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-operations-006
+    title: Chẩn đoán worker không khởi động, dừng bất ngờ hoặc không nhận công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-operations-007
+    title: Chẩn đoán shutdown treo, rò rỉ scope và task không được theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-operations-008
+    title: Thu thập counters, traces và dump theo tình huống sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-practice
+  title: Thực hành tổng hợp
+  childs:
+  - slug: integrated-practice-001
+    title: Xây dựng worker polling với options, scope và logging theo công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-002
+    title: Xây dựng hàng đợi bounded channel với nhiều consumer có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-003
+    title: Tích hợp HTTP client có timeout, retry và circuit breaker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-004
+    title: Bổ sung lũy đẳng, checkpoint và phục hồi sau khi tiến trình bị dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-005
+    title: Thay đổi cấu hình số consumer và chu kỳ chạy trong giới hạn cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-006
+    title: Thiết kế drain khi shutdown và kiểm chứng thời gian dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-007
+    title: Bổ sung metrics, tracing, health signal và cảnh báo theo tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-008
+    title: Triển khai worker hoàn chỉnh và đánh giá qua các kịch bản lỗi vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-synchronization-project
+  title: Dự án đồng bộ dữ liệu
+  childs:
+  - slug: data-synchronization-project-001
+    title: Đặt tiêu chí đồng bộ đủ bản ghi khi nguồn phân trang và kết nối có thể gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-project-002
+    title: Chọn con trỏ phân trang và khóa lũy đẳng cho từng bản ghi gửi tới API đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-project-003
+    title: Nối bộ đọc trang với các worker qua Channel có giới hạn và theo dõi trang đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-project-004
+    title: Giới hạn số yêu cầu tới API đích và theo dõi các bản ghi đã hết lượt thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-project-005
+    title: Chỉ cập nhật con trỏ đến bản ghi cuối của dãy đã xác nhận liên tiếp khi kết quả về sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-project-006
+    title: Dừng giữa trang rồi khởi động lại để đối chiếu bản ghi thiếu, trùng và bị cách ly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-project-007
+    title: Mô phỏng mất phản hồi và dùng FakeTimeProvider để kiểm tra lịch thử lại sau khi khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-project-008
+    title: Bàn giao cấu hình dịch vụ cùng biểu đồ tiến độ và quy trình xử lý lô bị kẹt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

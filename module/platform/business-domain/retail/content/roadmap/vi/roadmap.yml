@@ -1,0 +1,57 @@
+roadmap:
+  - id: cua-hang-va-ca-ban
+    title: "Cửa hàng và ca bán"
+    purpose: "Nắm dòng hàng, dòng tiền và trách nhiệm trong một ca vận hành cửa hàng."
+    objectives:
+      - "Phân biệt cửa hàng, quầy, thiết bị bán hàng, két tiền và ca làm việc."
+      - "Lần theo một giao dịch từ phục vụ khách đến đối soát cuối ca."
+      - "Xác định dữ liệu phải gắn với ca, quầy và nhân viên."
+  - id: hang-hoa-gia-uu-dai
+    title: "Hàng hóa, giá và ưu đãi"
+    purpose: "Làm rõ dữ liệu hàng hóa và cách xác định số tiền khách phải trả."
+    objectives:
+      - "Phân biệt mã hàng, biến thể, mã vạch và đơn vị bán."
+      - "Xác định giá có hiệu lực theo cửa hàng, thời điểm và đối tượng khách."
+      - "Giải thích điều kiện ưu đãi, thứ tự áp dụng và phân bổ giảm giá."
+  - id: ban-hang-tai-quay
+    title: "Bán hàng tại quầy"
+    purpose: "Kiểm soát giỏ hàng, thanh toán và chứng từ khi hoàn tất giao dịch."
+    objectives:
+      - "Theo dõi thêm hàng, sửa số lượng, treo đơn và hủy dòng bán."
+      - "Phân biệt trạng thái bán hàng với trạng thái thanh toán và in chứng từ."
+      - "Kiểm chứng quét mã hai lần, thanh toán chưa rõ kết quả và thao tác lặp."
+  - id: ton-hang-tai-cua-hang
+    title: "Tồn hàng tại cửa hàng"
+    purpose: "Theo dõi hàng có thể bán từ lúc nhận vào đến lúc xuất, trả hoặc kiểm kê."
+    objectives:
+      - "Phân biệt tồn thực tế, tồn hệ thống, hàng giữ chỗ và hàng không được bán."
+      - "Đối chiếu nhận hàng, chuyển quầy, bán hàng, hao hụt và điều chỉnh tồn."
+      - "Xử lý thiếu hàng khi soạn đơn trực tuyến tại cửa hàng."
+  - id: doi-tra-va-khach-than-thiet
+    title: "Đổi trả và điểm thưởng"
+    purpose: "Bảo toàn liên kết giữa hàng trả, tiền hoàn và quyền lợi khách hàng."
+    objectives:
+      - "Xác định lượng và tiền còn được trả theo giao dịch gốc."
+      - "Phân tích đổi trả khác cửa hàng và phân loại hàng nhập lại."
+      - "Đối chiếu tích điểm, dùng điểm và thu hồi điểm khi trả hàng."
+  - id: mat-mang-va-dong-bo
+    title: "Mất mạng và đồng bộ"
+    purpose: "Duy trì bán hàng trong giới hạn đã định và phục hồi giao dịch nhất quán."
+    objectives:
+      - "Xác định dữ liệu, quyền và phương thức thanh toán được dùng khi mất mạng."
+      - "Theo dõi giao dịch chờ đồng bộ, gửi lại và xung đột sau kết nối."
+      - "Ngăn ghi nhận trùng doanh thu, trừ tồn và cộng điểm."
+  - id: doi-soat-va-ban-giao
+    title: "Đối soát và bàn giao"
+    purpose: "Giải thích chênh lệch tiền, hàng và giao dịch trước khi khóa ca."
+    objectives:
+      - "Tính tiền kỳ vọng trong két từ tiền đầu ca và từng biến động."
+      - "Đối chiếu hóa đơn, thanh toán, tồn kho tại quầy và điểm thưởng theo ca, nhân viên."
+      - "Phân định kiểm đếm, xác nhận chênh lệch và trách nhiệm bàn giao."
+  - id: nghiem-thu-van-hanh
+    title: "Nghiệm thu vận hành"
+    purpose: "Dùng dữ liệu một chuỗi cửa hàng để kiểm chứng cả tình huống thường và ngoại lệ."
+    objectives:
+      - "Thiết kế bộ dữ liệu có hai cửa hàng, nhiều ca và nhiều phương thức thanh toán."
+      - "Kiểm chứng giao dịch mất mạng, đổi trả liên cửa hàng và lệch két cuối ca."
+      - "Chốt kết quả mong đợi đồng thời trên chứng từ, hàng, điểm và tiền."

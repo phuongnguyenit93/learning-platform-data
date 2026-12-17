@@ -1,0 +1,60 @@
+roadmap:
+  - id: yeu-cau-va-cong-nghe
+    title: "Yêu cầu và công nghệ"
+    purpose: "Chọn hướng xây dựng ứng dụng phù hợp với sản phẩm và năng lực đội ngũ."
+    objectives:
+      - "Xác định luồng sử dụng, thiết bị đích, nhu cầu phần cứng và yêu cầu ngoại tuyến."
+      - "So sánh SDK gốc với giải pháp đa nền tảng về trải nghiệm, hiệu năng và bảo trì."
+      - "Dùng nguyên mẫu để kiểm chứng tích hợp nền tảng và mức độ chia sẻ mã."
+  - id: giao-dien-va-sdk-goc
+    title: "Giao diện và SDK gốc"
+    purpose: "Xây dựng màn hình và cấu trúc ứng dụng trên Android và iOS."
+    objectives:
+      - "Thiết lập SDK và dựng màn hình bằng Kotlin trên Android, Swift trên iOS."
+      - "Thiết kế điều hướng, bố cục thích ứng và khả năng tiếp cận."
+      - "Tách giao diện, trạng thái, nghiệp vụ và lớp dữ liệu để dễ kiểm thử."
+      - "Thể hiện rõ trạng thái đang tải, trống, thành công và lỗi."
+  - id: vong-doi-va-trang-thai
+    title: "Vòng đời và trạng thái"
+    purpose: "Giữ trải nghiệm nhất quán khi ứng dụng bị gián đoạn hoặc được tạo lại."
+    objectives:
+      - "Đối chiếu trạng thái hoạt động, chạy nền và bị tạm dừng trên hai nền tảng."
+      - "Lưu và khôi phục trạng thái phù hợp khi đổi cấu hình hoặc tiến trình bị kết thúc."
+      - "Gắn công việc và tài nguyên với vòng đời để tránh rò rỉ hoặc chạy thừa."
+  - id: quyen-va-du-lieu-nhay-cam
+    title: "Quyền và dữ liệu nhạy cảm"
+    purpose: "Tích hợp khả năng thiết bị với quyền kiểm soát rõ ràng cho người dùng."
+    objectives:
+      - "Chỉ yêu cầu quyền cần thiết vào thời điểm tính năng cần sử dụng."
+      - "Xử lý quyền bị từ chối, giới hạn hoặc thu hồi mà giữ luồng sử dụng hợp lý."
+      - "Khai báo mục đích truy cập và bảo vệ thông tin nhạy cảm bằng cơ chế nền tảng."
+  - id: ngoai-tuyen-va-dong-bo
+    title: "Ngoại tuyến và đồng bộ"
+    purpose: "Duy trì chức năng cần thiết khi mạng yếu hoặc mất kết nối."
+    objectives:
+      - "Chọn cơ sở dữ liệu, tệp hoặc bộ nhớ đệm cho từng loại dữ liệu."
+      - "Xác định nguồn dữ liệu chuẩn và trạng thái chưa được đồng bộ."
+      - "Thiết kế hàng đợi ghi, thử lại và giải quyết xung đột khi có kết nối."
+  - id: tac-vu-nen-va-tai-nguyen
+    title: "Tác vụ nền và tài nguyên"
+    purpose: "Thực hiện công việc cần thiết trong các giới hạn của hệ điều hành di động."
+    objectives:
+      - "Chọn cơ chế lập lịch nền của Android và iOS theo tính chất công việc."
+      - "Xử lý hủy, hết thời gian và chạy lại mà tránh lặp tác dụng phụ."
+      - "Tránh chặn giao diện và cân đối thời gian xử lý, mạng, pin cùng bộ nhớ."
+  - id: kiem-thu-va-chat-luong
+    title: "Kiểm thử và chất lượng"
+    purpose: "Xác minh hành vi và hiệu năng ứng dụng trong điều kiện sử dụng thực tế."
+    objectives:
+      - "Kết hợp kiểm thử đơn vị, tích hợp và giao diện cho luồng quan trọng."
+      - "Chạy trên trình giả lập và thiết bị thật với nhiều phiên bản hệ điều hành."
+      - "Kiểm tra mất mạng, thay đổi quyền, chuyển nền và khôi phục trạng thái."
+      - "Đo khởi động, độ mượt, bộ nhớ, pin và kiểm tra khả năng tiếp cận."
+  - id: phat-hanh-va-theo-doi
+    title: "Phát hành và theo dõi"
+    purpose: "Đưa bản dựng đã xác minh đến người dùng và duy trì chất lượng sau phát hành."
+    objectives:
+      - "Quản lý định danh, phiên bản, ký ứng dụng và cấu hình bản phát hành."
+      - "Phân phối bản thử nghiệm, chuẩn bị thông tin cửa hàng và khai báo quyền riêng tư."
+      - "Kiểm tra nâng cấp dữ liệu, khả năng tương thích và yêu cầu xét duyệt của từng nền tảng."
+      - "Theo dõi sự cố, phản hồi và chuẩn bị dừng mở rộng hoặc phát hành bản sửa lỗi."

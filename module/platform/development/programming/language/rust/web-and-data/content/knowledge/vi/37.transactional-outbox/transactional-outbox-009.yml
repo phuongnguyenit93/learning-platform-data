@@ -1,0 +1,3 @@
+menuLevel1: Transactional outbox
+menuLevel2: Xử lý sự kiện lỗi mà không chặn toàn bộ outbox
+status: ""

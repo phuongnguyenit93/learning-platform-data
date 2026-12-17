@@ -1,0 +1,3 @@
+menuLevel1: Quản lý tiến trình
+menuLevel2: Đọc đồng thời stdout, stderr để tránh deadlock do đầy pipe
+status: ""

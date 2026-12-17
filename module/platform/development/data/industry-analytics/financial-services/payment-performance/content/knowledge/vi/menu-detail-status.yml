@@ -1,0 +1,3052 @@
+menu:
+- slug: decision-framework
+  title: Khung quyết định
+  childs:
+  - slug: decision-framework-001
+    title: Nối hiệu quả giao dịch, kết quả người bán và chất lượng đối soát trong cùng khung đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-002
+    title: Chuyển mục tiêu tăng thanh toán thành số đơn tăng thêm và tiền người bán thực giữ sau chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-003
+    title: Phân biệt giá trị đơn hàng, tiền đã thu, nghĩa vụ phải trả và tiền đã vào ngân hàng người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-004
+    title: Chọn đơn vị phân tích đơn hàng, lần thử, khoản thu và đợt chi trả theo câu hỏi quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-005
+    title: Đặt kỳ quan sát đủ dài cho phản hồi muộn, hoàn tiền và các điều chỉnh sau đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-006
+    title: Tách cải thiện tỷ lệ thành công khỏi thay đổi cơ cấu phương thức và nhóm người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-007
+    title: Đánh giá đánh đổi giữa tỷ lệ thành công, chi phí, thời gian chờ và mức thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-008
+    title: Chốt bằng chứng cần có trước khi đổi nhà xử lý, chính sách thử lại hoặc lịch chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: identity-and-record-linkage
+  title: Định danh liên kết
+  childs:
+  - slug: identity-and-record-linkage-001
+    title: Thiết kế quan hệ từ đơn hàng tới nhiều lần thử và nhiều khoản thu có thể phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-record-linkage-002
+    title: Nối mã thanh toán giữa hệ người bán, cổng thanh toán và nhà xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-record-linkage-003
+    title: Phân biệt khóa chống xử lý lặp với mã lần thử để không gộp sai các yêu cầu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-record-linkage-004
+    title: Giữ liên kết khoản hoàn và điều chỉnh về đúng khoản thu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-record-linkage-005
+    title: Nối khoản thu qua các dòng đối soát tới đợt chi trả và khoản có trên sao kê người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-record-linkage-006
+    title: Xử lý một mã người bán có nhiều cửa hàng, tài khoản nhận tiền và mã tại nhà xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-record-linkage-007
+    title: Giữ lịch sử đổi mã, chuyển nhà xử lý và đổi tài khoản chi trả theo ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-record-linkage-008
+    title: Phát hiện phép ghép nhiều nhiều làm nhân bản giá trị thu, phí và tiền chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-record-linkage-009
+    title: Gắn mức tin cậy cho liên kết thiếu tham chiếu thay vì ép mọi dòng vào một giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-history
+  title: Dòng sự kiện
+  childs:
+  - slug: event-history-001
+    title: Sắp xếp yêu cầu, phản hồi và thông báo bổ sung theo thời điểm phát sinh cùng thời điểm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-history-002
+    title: Tách sự kiện gửi lại khỏi lần thử mới khi một thông báo được chuyển nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-history-003
+    title: Xử lý thông báo đến sai thứ tự để trạng thái cũ không ghi đè kết quả cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-history-004
+    title: Giữ lịch sử chuyển trạng thái thay vì chỉ lưu một kết quả hiện tại của giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-history-005
+    title: Phân biệt không có phản hồi với phản hồi từ chối khi hệ thống hết thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-history-006
+    title: Dựng ảnh chụp kết quả tại ngày chốt và ảnh kết quả sau khi đã nhận đủ thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-history-007
+    title: Xử lý sửa số tiền và trạng thái từ nhà cung cấp mà vẫn tái lập được báo cáo cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-history-008
+    title: Kiểm tra đồng hồ hệ thống, múi giờ và mã tham chiếu khi độ trễ xuất hiện giá trị âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-history-009
+    title: Dùng SQL kiểm tra tính duy nhất và thứ tự sự kiện trước khi tính tỷ lệ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: outcomes-and-denominators
+  title: Kết quả và mẫu số
+  childs:
+  - slug: outcomes-and-denominators-001
+    title: Phân biệt tỷ lệ thành công theo lần thử và theo đơn hàng duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outcomes-and-denominators-002
+    title: Chốt tập đơn đủ điều kiện thanh toán để đơn bỏ dở không biến mất khỏi mẫu số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outcomes-and-denominators-003
+    title: Tách được chấp thuận, đã thu tiền và đơn đã thanh toán đủ trong các chỉ tiêu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outcomes-and-denominators-004
+    title: Đếm một đơn một lần khi khách đổi phương thức hoặc chuyển sang nhà xử lý khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outcomes-and-denominators-005
+    title: Xử lý đơn thanh toán bằng nhiều phương thức khi từng phần có kết quả khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outcomes-and-denominators-006
+    title: Tách thành công ghi nhận ban đầu với kết quả ròng sau hoàn và điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outcomes-and-denominators-007
+    title: Đánh giá theo số lượng và theo giá trị khi đơn lớn có tỷ lệ thất bại khác đơn nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outcomes-and-denominators-008
+    title: Giữ riêng kết quả chưa xác định để không mặc định mọi giao dịch đang chờ đều thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outcomes-and-denominators-009
+    title: Phân biệt tỷ lệ trên đơn phát sinh trong kỳ và trên giao dịch được xử lý xong trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outcomes-and-denominators-010
+    title: Đối chiếu tổng đơn thành công duy nhất với tổng khoản thu để phát hiện thu thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delayed-responses
+  title: Phản hồi đến muộn
+  childs:
+  - slug: delayed-responses-001
+    title: Đo thời gian từ lần thử tới xác nhận cuối cùng theo phương thức và nhà xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-responses-002
+    title: Dựng tam giác cập nhật để thấy kết quả một ngày giao dịch thay đổi sau ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-responses-003
+    title: Tách thời gian chờ phản hồi khỏi thời gian chờ thu tiền và thời gian chờ chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-responses-004
+    title: Nhận diện lần thử được báo thất bại tại quầy nhưng về sau xác nhận thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-responses-005
+    title: Theo dõi hai lần thử cùng thành công khi khách thử lại trước khi kết quả đầu về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-responses-006
+    title: Chọn tuổi dữ liệu tối thiểu để so sánh tỷ lệ thành công giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-responses-007
+    title: Ước lượng khoảng kết quả còn mở mà không sử dụng phản hồi tương lai trong báo cáo tức thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-responses-008
+    title: Đánh giá độ nhạy kết luận khi thay cửa sổ chờ xác nhận cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-responses-009
+    title: Đối chiếu kết quả tại ngày quyết định với kết quả trưởng thành để đo sai lệch báo cáo sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-declines
+  title: Lỗi và từ chối
+  childs:
+  - slug: errors-and-declines-001
+    title: Chuẩn hóa mã lỗi nhiều nhà xử lý theo nguyên nhân và khả năng phục hồi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-declines-002
+    title: Phân biệt lỗi kết nối, lỗi dữ liệu đầu vào và từ chối thanh toán trong phân tích thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-declines-003
+    title: Tách từ chối cuối cùng với tình huống còn có thể chờ hoặc thử theo phương thức khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-declines-004
+    title: Đo phần thất bại do thay đổi cơ cấu ngân hàng phát hành, phương thức và mức tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-declines-005
+    title: Phân tầng quyết định kiểm soát rủi ro đã có để đánh giá ảnh hưởng lên luồng thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-declines-006
+    title: Nhận diện mã lỗi chung che nhiều nguyên nhân qua đối chiếu phản hồi và kết quả cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-declines-007
+    title: Ưu tiên xử lý lỗi theo số đơn có thể phục hồi cùng giá trị sau chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-declines-008
+    title: Kiểm tra thay đổi bảng mã lỗi làm tỷ lệ theo nguyên nhân biến động dù kết quả thực không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payment-latency
+  title: Độ trễ thanh toán
+  childs:
+  - slug: payment-latency-001
+    title: Tách thời gian chờ của người mua khỏi thời gian xử lý nền sau khi họ rời màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-latency-002
+    title: Đọc phân vị thời gian phản hồi để thấy đuôi chậm bị che bởi giá trị trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-latency-003
+    title: So sánh độ trễ trên toàn bộ lần thử thay vì chỉ những giao dịch thành công nhanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-latency-004
+    title: Xử lý giao dịch hết thời gian chờ khi chưa biết thời lượng hoàn tất thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-latency-005
+    title: Đánh giá quan hệ giữa thời gian chờ và bỏ thanh toán sau điều chỉnh loại giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-latency-006
+    title: Đo phần thời gian tăng thêm do xác thực, chuyển hướng và thử lại trong một hành trình đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-latency-007
+    title: Tách độ trễ mạng, nhà xử lý và cập nhật kết quả khi chỉ có dấu thời gian một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-latency-008
+    title: Chọn ngưỡng chờ theo đơn tăng thêm, nguy cơ thu trùng và trải nghiệm người mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transaction-mix
+  title: Cơ cấu giao dịch
+  childs:
+  - slug: transaction-mix-001
+    title: Lập bảng giao dịch theo phương thức, người bán, thị trường và dải giá trị đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-mix-002
+    title: Chuẩn hóa tỷ trọng phương thức trước khi so tỷ lệ thành công giữa hai nhà xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-mix-003
+    title: Giữ cùng cơ cấu đơn vị bán để thay đổi nhóm người bán không tạo cải thiện giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-mix-004
+    title: Tách thay đổi kết quả trong từng nhóm với thay đổi trọng số giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-mix-005
+    title: Nhận diện nghịch lý khi nhà xử lý tốt hơn ở từng nhóm nhưng kém hơn ở tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-mix-006
+    title: Chọn cơ cấu tham chiếu cố định và kiểm tra độ nhạy khi đổi kỳ chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-mix-007
+    title: Xử lý ô ít giao dịch và nhóm không có vùng giao nhau khi chuẩn hóa kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-mix-008
+    title: Tách giao dịch lặp định kỳ và giao dịch người mua chủ động khi điều kiện chấp thuận khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-mix-009
+    title: Giữ chỉ tiêu gốc cạnh chỉ tiêu đã chuẩn hóa để giải thích biến động thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: processor-comparison
+  title: So sánh nhà xử lý
+  childs:
+  - slug: processor-comparison-001
+    title: Xác định tập giao dịch hai nhà xử lý đều có thể phục vụ trước khi xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-002
+    title: Điều chỉnh lựa chọn tuyến khi nhà xử lý dự phòng chỉ nhận giao dịch khó sau thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-003
+    title: So sánh kết quả theo đơn, chi phí và thực nhận trên cùng tuổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-004
+    title: Tách khác biệt vùng phủ phương thức khỏi hiệu quả xử lý trong nhóm tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-005
+    title: Kiểm tra giờ cao điểm, ngày sự cố và thay đổi cấu hình làm thứ hạng biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-006
+    title: Ước lượng khoảng chênh lệch khi số giao dịch hoặc số người bán giữa hai bên rất khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-007
+    title: Đánh giá độ ổn định thứ hạng theo người bán thay vì chỉ tổng lưu lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-008
+    title: Phân biệt so sánh mô tả đã chuẩn hóa với tác động nhân quả của việc đổi nhà xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-009
+    title: Chọn tiêu chí chuyển lưu lượng khi tăng thành công đi kèm phí cao hoặc chi trả chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payment-routing
+  title: Định tuyến giao dịch
+  childs:
+  - slug: payment-routing-001
+    title: Đánh giá tuyến đầu và tuyến dự phòng trong cùng hành trình thanh toán của đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-routing-002
+    title: Ghi nhận quyết định tuyến cùng tập lựa chọn khả dụng tại thời điểm gửi giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-routing-003
+    title: Tính lợi ích định tuyến theo giá trị thực nhận tăng thêm sau mọi phí phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-routing-004
+    title: Đưa giới hạn phương thức, thị trường và cấu hình người bán vào phương án phân lưu lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-routing-005
+    title: Giữ chi phí chuyển tuyến và độ trễ bổ sung khi so sánh với một tuyến cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-routing-006
+    title: Đánh giá tuyến thích nghi khi lưu lượng tự thay đổi theo kết quả quan sát gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-routing-007
+    title: Kiểm tra ngưỡng ngắt tuyến trong sự cố mà không kết luận từ vài phút lưu lượng thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-routing-008
+    title: Mô phỏng phân lưu lượng bằng dữ liệu quá khứ với giới hạn về kết quả chưa quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-routing-009
+    title: Thiết kế thử nghiệm phân tuyến để xác nhận cải thiện trước khi mở rộng toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incremental-retry-value
+  title: Thử lại có ích
+  childs:
+  - slug: incremental-retry-value-001
+    title: Phân biệt đơn phục hồi với đơn tăng thêm và giải thích vì sao 6 đơn phục hồi chưa chứng minh 6 đơn tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-retry-value-002
+    title: Đếm toàn bộ lần thử và chi phí của đơn kể cả những lần không có phản hồi cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-retry-value-003
+    title: Tách thử lại tự động, khách tự thử lại và chuyển sang phương thức khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-retry-value-004
+    title: Đánh giá thiên lệch khi chỉ giao dịch có khả năng thành công cao mới được chọn thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-retry-value-005
+    title: Chọn số lần và khoảng chờ bằng đơn tăng thêm sau phí, độ trễ và thu trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-retry-value-006
+    title: Giữ kết quả trả muộn của lần đầu khi quy công thành công cho lần thử sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-retry-value-007
+    title: Đánh giá thử lại theo nhóm lỗi và tuổi giao dịch mà không dùng thông tin xuất hiện sau quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-retry-value-008
+    title: Tính giá trị ròng khi đơn phục hồi về sau bị hoàn hoặc chịu điều chỉnh tài chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-retry-value-009
+    title: So sánh chính sách thử lại bằng nhóm đối chứng cùng cửa sổ hoàn tất đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-retry-value-010
+    title: Tự kiểm tra đơn thành công, tổng lần thử và số thực nhận khi có thử lại cùng hoàn đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-and-experience
+  title: Xác thực và trải nghiệm
+  childs:
+  - slug: authentication-and-experience-001
+    title: Đo điểm rơi từ bắt đầu thanh toán tới hoàn tất xác thực và thu tiền theo đơn duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-experience-002
+    title: Phân biệt bỏ dở của người mua với lỗi chuyển hướng hoặc thông báo kết quả bị mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-experience-003
+    title: So sánh trải nghiệm có xác thực bổ sung sau điều chỉnh nhóm giao dịch được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-experience-004
+    title: Theo dõi người mua quay lại bằng thiết bị hoặc phương thức khác trong cùng cửa sổ đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-experience-005
+    title: Đánh giá phương thức mới theo đơn tăng thêm thay vì số giao dịch chuyển từ phương thức cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-experience-006
+    title: Đo ảnh hưởng thay đổi màn hình thanh toán lên chi phí và tiền thực giữ sau hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-experience-007
+    title: Kiểm tra đơn hàng hết hạn trong khi giao dịch vẫn tiếp tục xử lý ở nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-experience-008
+    title: Chọn cải tiến trải nghiệm theo phần mất đơn có thể khắc phục và độ chắc chắn của bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partial-captures
+  title: Thu tiền từng phần
+  childs:
+  - slug: partial-captures-001
+    title: Ghép nhiều khoản thu về một đơn và kiểm tra tổng thu so với số tiền khách cần trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-captures-002
+    title: Tách chấp thuận chưa thu với khoản đã thu khi tính tiền đủ điều kiện chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-captures-003
+    title: Xử lý thu một phần khi đơn chia giao hàng hoặc một phương thức chỉ trả được một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-captures-004
+    title: Đếm đơn thanh toán đủ theo ngưỡng chênh lệch được xác định trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-captures-005
+    title: Nhận diện thu vượt do nhiều lần thử cùng thành công và theo dõi phần phải xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-captures-006
+    title: Phân biệt đảo khoản chấp thuận với hoàn khoản đã thu trong cầu nối kết quả tài chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-captures-007
+    title: Theo dõi khoản thu bị hủy hoặc điều chỉnh sau khi đơn đã được báo thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-captures-008
+    title: Đối chiếu số tiền thu gộp với dòng đối soát trước khi tính doanh số người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-captures-009
+    title: Giữ nguyên cấu trúc khoản thu khi phí và hoàn được tính riêng theo từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: refunds
+  title: Hoàn tiền
+  childs:
+  - slug: refunds-001
+    title: Nối hoàn đủ và hoàn từng phần với khoản thu cùng đơn hàng gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-002
+    title: Tách yêu cầu hoàn, hoàn đã xử lý và hoàn đã phản ánh vào số tiền người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-003
+    title: Đo thời gian từ yêu cầu tới kết quả cuối của khoản hoàn theo nhà xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-004
+    title: Xử lý hoàn nhiều lần để tổng hoàn không vượt khoản thu mà không được giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-005
+    title: Tách phí được trả lại và phí không được trả khi tính giá trị ròng sau hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-006
+    title: Gắn khoản hoàn phát sinh sau kỳ chốt về đoàn hệ giao dịch ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-007
+    title: Phân biệt tỷ lệ hoàn theo số đơn và theo tiền khi đơn chỉ được hoàn một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-008
+    title: Đối chiếu nghĩa vụ hoàn với phần bị trừ trong các đợt chi trả sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-009
+    title: Đánh giá cải thiện thành công thanh toán có còn lợi ích sau khi đủ thời gian phát sinh hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: disputes-and-adjustments
+  title: Tranh chấp và điều chỉnh
+  childs:
+  - slug: disputes-and-adjustments-001
+    title: Nối khoản tranh chấp và điều chỉnh tài chính đã ghi nhận với giao dịch gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disputes-and-adjustments-002
+    title: Tách khoản đang chờ xử lý với tổn thất đã chốt và khoản được hoàn trả về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disputes-and-adjustments-003
+    title: Đo ảnh hưởng của khoản bị giữ hoặc khấu trừ tới thực nhận theo đoàn hệ người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disputes-and-adjustments-004
+    title: Giữ phí xử lý riêng với số tiền gốc điều chỉnh để không cộng lặp thiệt hại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disputes-and-adjustments-005
+    title: Xử lý điều chỉnh xuất hiện nhiều kỳ sau khi giao dịch đã được chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disputes-and-adjustments-006
+    title: Đánh giá kết quả thanh toán ròng theo tuổi dữ liệu khi nhóm người bán có độ trễ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disputes-and-adjustments-007
+    title: Đối chiếu số tiền điều chỉnh với dòng trừ trên chi trả và sao kê thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disputes-and-adjustments-008
+    title: Báo phần rủi ro tài chính còn mở mà không coi mọi khoản tranh chấp là mất tiền chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fees-and-transaction-economics
+  title: Phí và kinh tế giao dịch
+  childs:
+  - slug: fees-and-transaction-economics-001
+    title: Tách phí mỗi lần thử, phí theo khoản thu và phí theo đợt chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-transaction-economics-002
+    title: Tính chi phí trên đơn thành công duy nhất sau khi tính mọi lần thử thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-transaction-economics-003
+    title: Phân biệt phí cố định, phí tỷ lệ và mức phí tối thiểu theo cơ cấu giá trị đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-transaction-economics-004
+    title: Đối chiếu phí biểu giá với phí thực bị trừ và điều chỉnh bù trong kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-transaction-economics-005
+    title: Tính hiệu quả thay đổi nhà xử lý khi phí tốt hơn chỉ áp dụng sau ngưỡng lưu lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-transaction-economics-006
+    title: Đưa hoàn, điều chỉnh và chi phí thu trùng vào giá trị ròng của đơn phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-transaction-economics-007
+    title: Phân bổ phí chung về nhóm người bán với quy tắc có thể cộng lại đúng tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-transaction-economics-008
+    title: Phân biệt tiền dự trữ bị giữ tạm với phí làm giảm giá trị kinh tế vĩnh viễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-transaction-economics-009
+    title: So sánh phương án theo chi phí tăng thêm và số tiền ròng tăng thêm thay vì chỉ tỷ lệ phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: merchant-profiles
+  title: Hồ sơ người bán
+  childs:
+  - slug: merchant-profiles-001
+    title: Nối người bán, pháp nhân, cửa hàng và mã xử lý để không đếm tăng quy mô do mở thêm mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-profiles-002
+    title: Giữ lịch sử ngành, thị trường và trạng thái hoạt động tại ngày giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-profiles-003
+    title: Tách người bán đăng ký với người bán đã có lần thử, đã thu tiền và đã nhận chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-profiles-004
+    title: Xử lý người bán chuyển tài khoản nhận tiền mà chuỗi đối soát vẫn cần liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-profiles-005
+    title: Theo dõi nhóm người bán con khi khoản thu và khoản chi trả được tổng hợp ở đơn vị mẹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-profiles-006
+    title: Giữ dấu vết đổi nhà xử lý hoặc cấu hình để xác định đúng thời điểm tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-profiles-007
+    title: Phân biệt không có giao dịch với thiếu dữ liệu từ một người bán đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-profiles-008
+    title: Đối chiếu tổng người bán và giá trị giao dịch qua các cấp phân nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: merchant-group-performance
+  title: Hiệu quả nhóm người bán
+  childs:
+  - slug: merchant-group-performance-001
+    title: Lập thẻ hiệu quả người bán từ đơn đủ điều kiện tới tiền thực nhận sau các khoản điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-group-performance-002
+    title: So sánh tỷ lệ bình quân theo người bán và tỷ lệ gộp theo giao dịch để thấy vai trò quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-group-performance-003
+    title: Giữ cùng tập người bán khi đánh giá cải thiện theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-group-performance-004
+    title: Tách thay đổi cơ cấu phương thức, giá trị đơn và ngành khỏi thay đổi hiệu quả trong nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-group-performance-005
+    title: Đo người bán có tỷ lệ thành công cao nhưng chi phí trên đơn hoặc độ trễ nhận tiền lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-group-performance-006
+    title: Đánh giá chênh lệch hiệu quả giữa cửa hàng trong cùng người bán khi cấu hình thanh toán khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-group-performance-007
+    title: Báo khoảng bất định cho người bán ít giao dịch thay vì xếp hạng bằng điểm ước lượng đơn lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-group-performance-008
+    title: Ưu tiên hỗ trợ theo giá trị thực nhận có thể cải thiện và số người bán bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-group-performance-009
+    title: Đối chiếu cải thiện chỉ tiêu giao dịch với lợi ích kinh tế thực của nhóm người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: merchant-lifecycle
+  title: Vòng đời người bán
+  childs:
+  - slug: merchant-lifecycle-001
+    title: Lập đoàn hệ theo giao dịch đầu tiên và theo lần chi trả đầu tiên cho các câu hỏi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-lifecycle-002
+    title: Đo thời gian từ kích hoạt tới thu tiền và nhận tiền để phát hiện điểm nghẽn ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-lifecycle-003
+    title: So sánh người bán mới và lâu năm tại cùng tuổi hoạt động cùng cơ cấu giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-lifecycle-004
+    title: Nhận diện hiệu quả thấp do cấu hình chưa hoàn tất thay vì kết luận nhà xử lý kém
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-lifecycle-005
+    title: Tách người bán ngừng giao dịch với người bán chuyển mã hoặc chuyển đơn vị quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-lifecycle-006
+    title: Đánh giá biến động thực nhận trước khi người bán giảm sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-lifecycle-007
+    title: Theo dõi toàn bộ đoàn hệ để người bán rời đi không làm kết quả còn lại đẹp giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-lifecycle-008
+    title: Chọn chương trình hỗ trợ người bán theo tiền giữ tăng thêm sau chi phí phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: industries-and-markets
+  title: Ngành và thị trường
+  childs:
+  - slug: industries-and-markets-001
+    title: So sánh hiệu quả theo ngành khi tỷ trọng đơn lớn, hoàn và trả chậm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industries-and-markets-002
+    title: Tách giao dịch nội địa và xuyên biên giới theo các trường dữ liệu quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industries-and-markets-003
+    title: Phân tích phương thức địa phương mà không coi thiếu vùng phủ là thất bại xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industries-and-markets-004
+    title: Đo thời gian chi trả theo lịch làm việc của từng thị trường thay vì chỉ số ngày lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industries-and-markets-005
+    title: Giữ cơ cấu ngành cố định khi so hiệu quả nhà xử lý trên nhiều thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industries-and-markets-006
+    title: Đánh giá mức tập trung giá trị vào một số người bán lớn và ảnh hưởng tới kết quả toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industries-and-markets-007
+    title: Kiểm tra thay đổi giá trị đơn và mùa mua sắm làm biến động tỷ lệ hoàn cùng phí bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industries-and-markets-008
+    title: Giới hạn suy rộng khi người bán mới có cơ cấu phương thức ngoài phạm vi dữ liệu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payout-schedules
+  title: Lịch chi trả
+  childs:
+  - slug: payout-schedules-001
+    title: Tách tiền đã thu, tiền đủ điều kiện, tiền đã lên lịch và tiền thực được người bán nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-schedules-002
+    title: Lập lịch dự kiến theo dữ liệu điều kiện chi trả đã được hệ nghiệp vụ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-schedules-003
+    title: Đo độ trễ từ thu tiền tới nhận tiền bằng phân vị theo người bán và phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-schedules-004
+    title: Xử lý ngưỡng chi trả tối thiểu khiến tiền hợp lệ phải chờ gộp nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-schedules-005
+    title: Theo dõi tiền dự trữ bị giữ, thời điểm giải phóng và phần dùng bù nghĩa vụ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-schedules-006
+    title: Tách chi trả thất bại, bị trả về và đang chờ ngân hàng ghi có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-schedules-007
+    title: Đánh giá nhiều lần chuyển ngân hàng cho một đợt chi trả hoặc một lần chuyển gộp nhiều đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-schedules-008
+    title: Giữ ngày nghỉ, giờ chốt và lịch ngân hàng khi đo đúng hẹn chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-schedules-009
+    title: Đối chiếu lịch dự kiến với ngày thực nhận để xác định điểm chậm có thể khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-source-reconciliation
+  title: Đối soát nhiều nguồn
+  childs:
+  - slug: cross-source-reconciliation-001
+    title: Lập ma trận đối chiếu giữa hệ đơn hàng, cổng thanh toán, báo cáo xử lý và sao kê ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-source-reconciliation-002
+    title: Chọn hạt đối soát cho lần thử, khoản thu, dòng phí và đợt chi trả trước khi ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-source-reconciliation-003
+    title: Chuẩn hóa số tiền, chiều giao dịch và tiền tệ mà vẫn giữ giá trị nguyên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-source-reconciliation-004
+    title: Đối chiếu tổng khoản thu gộp với tổng dòng quyết toán theo cùng ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-source-reconciliation-005
+    title: Lập cầu nối từ thu gộp qua hoàn, phí, dự trữ và điều chỉnh tới khoản phải chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-source-reconciliation-006
+    title: Đối chiếu khoản phải chi với lệnh chuyển và số tiền đã vào tài khoản người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-source-reconciliation-007
+    title: Tách thiếu nguồn dữ liệu với chênh lệch tài chính thật khi một tệp đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-source-reconciliation-008
+    title: Kiểm tra tổng chi tiết theo người bán bằng tổng đợt và tổng toàn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-source-reconciliation-009
+    title: Giữ phiên bản báo cáo bổ sung để phát hiện sửa dòng hoặc thêm điều chỉnh sau chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-source-reconciliation-010
+    title: Đặt thời điểm đủ dữ liệu trước khi phân loại chênh lệch thành ngoại lệ cần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transaction-to-payout-matching
+  title: Ghép khoản và đợt
+  childs:
+  - slug: transaction-to-payout-matching-001
+    title: Ghép nhiều khoản thu, hoàn và phí vào một đợt chi trả theo tham chiếu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-to-payout-matching-002
+    title: Xử lý một khoản thu được chia qua nhiều đợt vì giữ dự trữ hoặc giới hạn chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-to-payout-matching-003
+    title: Nối một khoản điều chỉnh bù trừ vào đợt sau khi giao dịch gốc thuộc kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-to-payout-matching-004
+    title: Ghép nhiều nhiều bằng ràng buộc bảo toàn số tiền thay vì nhân bản các dòng chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-to-payout-matching-005
+    title: Tách phần ghép chắc chắn và phần cần giả định khi nhà cung cấp chỉ cung cấp số ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-to-payout-matching-006
+    title: Dùng ngày, số tiền và người bán để tạo ứng viên khi thiếu mã tham chiếu trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-to-payout-matching-007
+    title: Giải quyết nhiều ứng viên trùng số tiền mà không ép một kết quả ghép tùy ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-to-payout-matching-008
+    title: Giữ phần chưa phân bổ khi phí tổng hợp không thể xác định chính xác tới từng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-to-payout-matching-009
+    title: Ngăn một dòng nguồn được dùng cho nhiều kết quả ghép vượt giá trị của nó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-to-payout-matching-010
+    title: Đối chiếu cầu nối giá trị từ giao dịch tới đợt và từ đợt tới sao kê sau mỗi lần ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reconciliation-exceptions
+  title: Ngoại lệ đối soát
+  childs:
+  - slug: reconciliation-exceptions-001
+    title: Phân biệt khoản đang chờ theo lịch với khoản lệch sau ngày nguồn đã đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-exceptions-002
+    title: Phân loại thiếu khoản thu, thiếu khoản chi, sai phí và trùng giao dịch theo bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-exceptions-003
+    title: Đo tuổi ngoại lệ từ thời điểm đáng ra có thể ghép thay vì từ ngày phát sinh đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-exceptions-004
+    title: Tách chênh lệch do thời điểm, làm tròn và tỷ giá khỏi thiếu tiền không giải thích được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-exceptions-005
+    title: Ưu tiên ngoại lệ theo giá trị, tuổi tồn và ảnh hưởng tới người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-exceptions-006
+    title: Theo dõi ngoại lệ mở lại khi kết quả ghép trước bị phản hồi muộn làm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-exceptions-007
+    title: Đối chiếu số ngoại lệ mới, đã đóng và còn mở để tránh mất dòng khi chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-exceptions-008
+    title: Đo thời gian xử lý bằng các đoàn hệ ngoại lệ để khoản chưa xong không bị loại khỏi báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-exceptions-009
+    title: Kiểm tra sửa quy tắc có giảm ngoại lệ thật hay chỉ chuyển chúng sang nhóm được bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: matching-quality
+  title: Chất lượng ghép
+  childs:
+  - slug: matching-quality-001
+    title: Đánh giá tỷ lệ ghép đúng theo số dòng và theo giá trị tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-quality-002
+    title: Tách bao phủ ghép cao khỏi độ chính xác khi một phép ghép sai có thể che chênh lệch lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-quality-003
+    title: Lập mẫu kiểm tra có phân tầng theo giá trị, độ khó và loại quan hệ nhiều nhiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-quality-004
+    title: Ước lượng tỷ lệ ghép sai cùng bỏ sót từ mẫu đã được xác minh độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-quality-005
+    title: Kiểm tra độ nhạy của ngưỡng sai lệch tiền và cửa sổ ngày ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-quality-006
+    title: Đo mức thay đổi số thực nhận người bán khi điều chỉnh quy tắc ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-quality-007
+    title: Giữ nhóm chưa xác định để độ chính xác không bị làm đẹp bằng giả định ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-quality-008
+    title: Dùng bộ tình huống thu từng phần, hoàn trễ và chi trả gộp để kiểm tra quy tắc mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-quality-009
+    title: So sánh tự động hóa và kiểm tra thủ công theo sai lệch tài chính còn lại sau xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: merchant-net-receipts
+  title: Thực nhận người bán
+  childs:
+  - slug: merchant-net-receipts-001
+    title: Tính tiền ròng từ thu gộp sau hoàn, phí và các điều chỉnh đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-net-receipts-002
+    title: Phân biệt giá trị kinh tế ròng của giao dịch với dòng tiền thực vào ngân hàng trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-net-receipts-003
+    title: Tách tiền bị giữ tạm, tiền được giải phóng và tiền bị khấu trừ vĩnh viễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-net-receipts-004
+    title: Xử lý đợt chi trả âm và nghĩa vụ được chuyển sang kỳ tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-net-receipts-005
+    title: Phân bổ tiền thực nhận về đoàn hệ giao dịch khi một đợt bao gồm nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-net-receipts-006
+    title: Đo tỷ lệ thu chuyển thành thực nhận theo số tiền và theo nhóm người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-net-receipts-007
+    title: Tính thời gian lưu tiền từ lúc thu tới lúc người bán có thể sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-net-receipts-008
+    title: Đối chiếu số thực nhận báo cáo với sao kê nhận tiền sau khi xử lý chuyển trả và phí riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: merchant-net-receipts-009
+    title: Đánh giá phương án thanh toán bằng cả giá trị thực nhận và độ trễ dòng tiền của người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: currencies-and-rounding
+  title: Ngoại tệ và làm tròn
+  childs:
+  - slug: currencies-and-rounding-001
+    title: Giữ tiền tệ đơn hàng, tiền thu và tiền chi trả trong các trường riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currencies-and-rounding-002
+    title: Nối khoản quy đổi theo tỷ giá thực áp dụng thay vì tỷ giá tham chiếu dùng báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currencies-and-rounding-003
+    title: Tách phí đổi tiền khỏi chênh lệch giá trị do thời điểm quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currencies-and-rounding-004
+    title: Đối chiếu tổng tiền nguyên tệ trước khi quy đổi kết quả để so sánh nhà xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currencies-and-rounding-005
+    title: Xử lý số chữ số thập phân và đơn vị tiền nhỏ nhất trong ghép khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currencies-and-rounding-006
+    title: Phân bổ chênh lệch làm tròn ở cấp dòng mà vẫn bảo toàn tổng đợt chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currencies-and-rounding-007
+    title: Đánh giá kết quả ròng khi hoàn tiền dùng tỷ giá khác với giao dịch thu ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currencies-and-rounding-008
+    title: Đặt ngưỡng chênh lệch theo tiền tệ để dung sai không che mất lỗi có giá trị lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reporting-cutoffs-and-maturity
+  title: Chốt kỳ và trưởng thành
+  childs:
+  - slug: reporting-cutoffs-and-maturity-001
+    title: Phân biệt kỳ phát sinh giao dịch, kỳ quyết toán và kỳ tiền được người bán nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-cutoffs-and-maturity-002
+    title: Lập đường trưởng thành của xác nhận, hoàn và điều chỉnh theo tuổi giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-cutoffs-and-maturity-003
+    title: Chọn ngày chốt riêng cho tỷ lệ thành công và kết quả tài chính ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-cutoffs-and-maturity-004
+    title: Giữ khoản còn mở trong báo cáo thay vì gán ngay về thành công hoặc mất tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-cutoffs-and-maturity-005
+    title: Báo kết quả hiện biết và khoảng có thể thay đổi khi các khoản đến muộn chưa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-cutoffs-and-maturity-006
+    title: Gắn hoàn sau chốt về đoàn hệ cũ đồng thời đối chiếu ảnh hưởng dòng tiền ở kỳ hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-cutoffs-and-maturity-007
+    title: Kiểm tra độ nhạy thứ hạng người bán và nhà xử lý theo tuổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-cutoffs-and-maturity-008
+    title: Tách thay đổi do phát sinh kinh doanh mới với sửa lại kết quả của các kỳ cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-cutoffs-and-maturity-009
+    title: Lưu báo cáo tại thời điểm ra quyết định để đo sai lệch so với kết quả trưởng thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payment-experiments
+  title: Thử nghiệm thanh toán
+  childs:
+  - slug: payment-experiments-001
+    title: Chọn chỉ tiêu chính là đơn tăng thêm hoặc tiền thực nhận tăng thêm sau toàn bộ chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-experiments-002
+    title: Ngẫu nhiên hóa đổi nhà xử lý trên tập giao dịch cùng đủ điều kiện phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-experiments-003
+    title: Phân nhóm theo đơn hoặc khách để các lần thử của cùng hành trình không rơi vào hai chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-experiments-004
+    title: Phân tầng theo phương thức và người bán trước khi chia lưu lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-experiments-005
+    title: Chọn cỡ thử nghiệm khi giá trị đơn và lưu lượng người bán phân bố lệch mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-experiments-006
+    title: Thiết kế đối chứng cho thử lại để tách phục hồi quan sát được khỏi tác động tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-experiments-007
+    title: Đặt chỉ tiêu bảo vệ về độ trễ, thu trùng, hoàn và chi trả chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-experiments-008
+    title: Chốt cửa sổ đo đủ cho phản hồi cuối và phần kết quả tài chính đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-experiments-009
+    title: Đo theo phân nhóm ban đầu khi tuyến dự phòng hoặc thao tác vận hành làm chính sách thực khác đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-experiments-010
+    title: Đối chiếu kết quả giao dịch, hiệu quả nhóm người bán và chất lượng đối soát trước khi mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: treatment-effects-and-uncertainty
+  title: Tác động và bất định
+  childs:
+  - slug: treatment-effects-and-uncertainty-001
+    title: Chuyển chênh lệch tỷ lệ thành công thành số đơn cùng số tiền tăng thêm theo quy mô triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effects-and-uncertainty-002
+    title: Giữ phụ thuộc giữa các lần thử cùng đơn và các giao dịch cùng người bán khi tính khoảng ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effects-and-uncertainty-003
+    title: Tách thay đổi cơ cấu do chính sách gây ra với khác biệt cơ cấu có sẵn trước thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effects-and-uncertainty-004
+    title: Kiểm tra mất dữ liệu kết quả có lệch giữa hai nhóm khi một nhà xử lý phản hồi chậm hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effects-and-uncertainty-005
+    title: Đánh giá lợi ích ròng dưới nhiều mức hoàn và điều chỉnh chưa trưởng thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effects-and-uncertainty-006
+    title: Kiểm soát kết luận từ việc xem kết quả nhiều lần hoặc chọn nhóm nhỏ có cải thiện cao nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effects-and-uncertainty-007
+    title: Đối chiếu lợi ích bình quân với phân phối tác động giữa các nhóm người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effects-and-uncertainty-008
+    title: Xác định trường hợp dữ liệu chỉ đủ mô tả và chưa đủ để khuyến nghị thay đổi chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incidents-and-peak-load
+  title: Sự cố và tải cao
+  childs:
+  - slug: incidents-and-peak-load-001
+    title: Đo số đơn bị ảnh hưởng bởi sự cố thay vì chỉ đếm số lần thử thất bại tăng vọt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-peak-load-002
+    title: Tách thay đổi tải và cơ cấu giao dịch khỏi suy giảm chất lượng của nhà xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-peak-load-003
+    title: Theo dõi hàng chờ phản hồi cùng kết quả đến muộn sau khi sự cố đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-peak-load-004
+    title: Đánh giá tuyến dự phòng theo đơn thực phục hồi, phí và nguy cơ thu trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-peak-load-005
+    title: Đối chiếu tồn đọng đối soát và chi trả phát sinh từ một khoảng gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-peak-load-006
+    title: Ước lượng tác động tới thực nhận bằng nhóm thời gian hoặc người bán ít bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-peak-load-007
+    title: Kiểm tra phục hồi có giải quyết đủ giao dịch cũ hay chỉ cải thiện luồng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-peak-load-008
+    title: Chọn ưu tiên khắc phục theo giá trị người bán bị giữ tiền và khả năng phục hồi giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: limited-data
+  title: Dữ liệu hạn chế
+  childs:
+  - slug: limited-data-001
+    title: Đặt khoảng số đơn thành công khi thiếu liên kết lần thử về đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-002
+    title: Xử lý nhà xử lý không cung cấp đầy đủ phản hồi hoặc báo cáo đối soát chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-003
+    title: Giữ nhóm chưa phân loại khi mã lỗi và phương thức không đồng nhất giữa các nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-004
+    title: Đánh giá khoảng thực nhận khi chỉ có số chi trả ròng mà không biết từng thành phần phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-005
+    title: Phân tích độ nhạy khi khoản chưa ghép có thể tập trung ở giao dịch giá trị cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-006
+    title: Chia sẻ thông tin giữa nhóm tương tự để ổn định chỉ tiêu người bán mới ít giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-007
+    title: Giới hạn so sánh lịch sử sau thay đổi định danh và cấu trúc báo cáo nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-008
+    title: Ưu tiên thu thêm dữ liệu theo khả năng làm thay đổi quyết định định tuyến hoặc xử lý đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: decision-reporting
+  title: Báo cáo quyết định
+  childs:
+  - slug: decision-reporting-001
+    title: Lập bảng từ đơn đủ điều kiện qua lần thử và khoản thu tới tiền người bán thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-002
+    title: Hiển thị tỷ lệ theo đơn và theo lần thử cạnh nhau với mẫu số rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-003
+    title: Đặt kết quả gốc cạnh kết quả chuẩn hóa cơ cấu khi so nhà xử lý và nhóm người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-004
+    title: Trình bày giá trị đơn phục hồi và tác động tăng thêm của thử lại bằng các chỉ tiêu riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-005
+    title: Công bố tuổi dữ liệu cùng phần kết quả còn chờ cho tỷ lệ thành công và thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-006
+    title: Thiết kế trang BI truy từ người bán xuống đợt chi trả và các dòng đối soát cấu thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-007
+    title: Báo chất lượng ghép theo dòng, giá trị và sai lệch còn lại thay vì chỉ phần trăm tự động hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-008
+    title: So sánh phương án bằng đơn tăng thêm, chi phí, thực nhận và độ trễ chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-009
+    title: Lưu ngày chốt, phiên bản quy tắc ghép và cấu hình chính sách để tái lập khuyến nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: monitoring-and-improvement
+  title: Giám sát và cải tiến
+  childs:
+  - slug: monitoring-and-improvement-001
+    title: Theo dõi sự lệch giữa tuyến đề xuất, tuyến thực dùng và kết quả sau chuyển dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-improvement-002
+    title: Cảnh báo tỷ lệ thành công có điều chỉnh cơ cấu để giảm báo động do thay đổi lưu lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-improvement-003
+    title: Giám sát độ trễ kết quả cùng số giao dịch chưa xác định trước khi kết luận có sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-improvement-004
+    title: Theo dõi tồn ngoại lệ theo tuổi và giá trị để ngăn khoản chưa ghép kéo dài qua nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-improvement-005
+    title: Đối chiếu lợi ích thực sau triển khai với khoảng dự kiến khi đủ thời gian hoàn và chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-improvement-006
+    title: Ghi nhận thay đổi biểu phí, báo cáo và quy tắc chi trả làm mất tính tương đương của chỉ tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-improvement-007
+    title: Ưu tiên cải tiến theo tiền người bán có thể nhận thêm và mức chắc chắn của bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-improvement-008
+    title: Đặt ngưỡng dừng hoặc quay lại cấu hình cũ khi cải thiện thành công làm xấu kết quả ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: controlled-retry-project
+  title: Dự án thử lại có đối chứng
+  childs:
+  - slug: controlled-retry-project-001
+    title: Chuẩn bị đơn hàng, toàn bộ lần thử, phản hồi có thời điểm nhận và bảng phân nhóm thử lại cùng phí, khoản thu và
+      hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-retry-project-002
+    title: Xuất bảng một dòng mỗi đơn có các lần thử liên kết để đếm thành công duy nhất khi phản hồi muộn hoặc nhiều khoản
+      thu cùng xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-retry-project-003
+    title: Lập bộ dữ liệu tính tay có 100 đơn, 80 đơn thành công đầu tiên và 6 đơn phục hồi từ 10 đơn được thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-retry-project-004
+    title: Đối chiếu đơn thành công, tổng lần thử và tiền ròng sau phí mỗi lần thử cùng hoàn đủ bằng phép tính độc lập từ
+      từng dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-retry-project-005
+    title: Thiết kế nhánh đối chứng không có chính sách thử lại bổ sung và giữ cùng cửa sổ quan sát phản hồi cuối của cả hai
+      nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-retry-project-006
+    title: Ước lượng số đơn tăng thêm từ chênh lệch theo phân bổ ban đầu thay vì lấy 6 đơn phục hồi làm 6 đơn tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-retry-project-007
+    title: Xuất chênh lệch tiền ròng trên đơn đủ điều kiện sau mọi phí, hoàn và điều chỉnh với khoảng bất định theo cấp phân
+      bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-retry-project-008
+    title: Đối chiếu kết quả tại ngày chốt với kết quả đủ tuổi để đo phần lợi ích thay đổi do phản hồi, hoàn và chi trả muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-retry-project-009
+    title: Bàn giao báo cáo giá trị thử lại có đối chứng cùng kiểm tra thu trùng, độ trễ và điều kiện mở rộng hoặc dừng chính
+      sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payout-reconciliation-project
+  title: Dự án thực nhận theo đợt
+  childs:
+  - slug: payout-reconciliation-project-001
+    title: Chuẩn bị đơn, khoản thu, hoàn, phí, điều chỉnh, đợt chi trả và sao kê nhận tiền với các phiên bản ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-reconciliation-project-002
+    title: Dựng bảng nối nhiều khoản thu và hoàn vào các đợt chi trả mà không nhân bản tiền hoặc dùng cùng dòng nguồn vượt
+      giá trị của nó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-reconciliation-project-003
+    title: Xuất cầu nối theo người bán và đợt từ thu gộp qua hoàn, phí, giữ dự trữ cùng điều chỉnh tới khoản thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-reconciliation-project-004
+    title: Đối chiếu khoản phải chi với lệnh chuyển và sao kê để tách nghĩa vụ chưa chi khỏi tiền đã vào tài khoản người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-reconciliation-project-005
+    title: Gắn khoản hoàn muộn về đoàn hệ giao dịch gốc đồng thời đối chiếu phần bị trừ ở đợt chi trả kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-reconciliation-project-006
+    title: Tách khoản đang chờ đúng lịch với ngoại lệ sau ngày nguồn đã đủ và kiểm tra bảo toàn tổng tiền còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-reconciliation-project-007
+    title: Xác minh mẫu ghép độc lập rồi báo tỷ lệ ghép đúng, ghép sai và bỏ sót theo cả số dòng lẫn giá trị tài chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-reconciliation-project-008
+    title: Lập thẻ thực nhận và độ trễ chi trả theo nhóm người bán ở cùng tuổi giao dịch với phần chi phí hoặc điều chỉnh
+      chưa chốt được giữ riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-reconciliation-project-009
+    title: Đối chiếu báo cáo sơ bộ và trưởng thành để đo thay đổi giá trị ròng giao dịch cùng dòng tiền thực nhận do hoàn
+      sau kỳ chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payout-reconciliation-project-010
+    title: Bàn giao bảng đối soát truy vết tới sao kê, danh sách ngoại lệ và phép kiểm tra tổng từ giao dịch qua đợt tới toàn
+      danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: processor-comparison-project
+  title: Dự án so nhà xử lý
+  childs:
+  - slug: processor-comparison-project-001
+    title: Chuẩn bị dữ liệu hai nhà xử lý có đơn, phương thức, đơn vị bán, lần thử, phí và kết quả tài chính đủ ngày theo
+      dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-project-002
+    title: Lập tập giao dịch cả hai bên đều đủ điều kiện phục vụ rồi kiểm tra cơ cấu phương thức, giá trị đơn và nhóm người
+      bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-project-003
+    title: Xuất tỷ lệ thành công theo đơn cùng chi phí và thực nhận trên cơ cấu tham chiếu chung thay vì xếp hạng từ tỷ lệ
+      gộp thô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-project-004
+    title: Đối chiếu kết quả trước sau chuẩn hóa để phân rã thay đổi trong từng nhóm với thay đổi tỷ trọng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-project-005
+    title: Phân biệt chênh lệch mô tả đã chuẩn hóa với tác động đổi nhà xử lý cần bằng chứng từ phân tuyến có đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-project-006
+    title: Đọc thử nghiệm phân tuyến từ dữ liệu giả lập và giữ phân nhóm đơn ban đầu khi có chuyển tuyến dự phòng hoặc thử
+      lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-project-007
+    title: Đối chiếu số đơn cùng tiền ròng tăng thêm ở cùng tuổi kết quả sau khi nhận đủ phản hồi, hoàn và chi trả muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processor-comparison-project-008
+    title: Bàn giao hồ sơ chọn nhà xử lý gồm thẻ hiệu quả người bán, khoảng lợi ích sau phí và kế hoạch theo dõi chất lượng
+      đối soát sau chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

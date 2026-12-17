@@ -1,0 +1,3 @@
+menuLevel1: Nội biến
+menuLevel2: Tránh giữ guard qua callback, lời gọi lồng nhau hoặc điểm await
+status: ""

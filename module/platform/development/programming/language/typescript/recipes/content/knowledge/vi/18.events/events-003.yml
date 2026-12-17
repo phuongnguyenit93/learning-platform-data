@@ -1,0 +1,3 @@
+menuLevel1: Sự kiện
+menuLevel2: Tạo listener chỉ chạy một lần và gỡ listener trước khi gọi callback
+status: ""

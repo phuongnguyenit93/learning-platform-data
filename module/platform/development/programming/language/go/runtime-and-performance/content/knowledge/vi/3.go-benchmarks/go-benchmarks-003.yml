@@ -1,0 +1,3 @@
+menuLevel1: Benchmark Go
+menuLevel2: Kiểm tra ns/op trong go test -bench khi một lượt xử lý nhiều phần tử
+status: ""

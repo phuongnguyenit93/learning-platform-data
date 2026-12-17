@@ -1,0 +1,3705 @@
+menu:
+- slug: operations-scope
+  title: Phạm vi vận hành SAP
+  childs:
+  - slug: operations-scope-001
+    title: Vai trò SAP Basis, quản trị HANA và hỗ trợ ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-scope-002
+    title: Phân biệt vận hành kỹ thuật với cấu hình nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-scope-003
+    title: Landscape SAP ECC, SAP S/4HANA và các hệ thống vệ tinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-scope-004
+    title: Khác biệt trách nhiệm với on-premise, private cloud và public cloud
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-scope-005
+    title: Ranh giới công việc giữa khách hàng, SAP và đối tác theo dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-scope-006
+    title: Xác định hệ thống trọng yếu, giờ hoạt động và mức dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-scope-007
+    title: Quản lý phiên bản, dependency và ma trận hỗ trợ của landscape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-scope-008
+    title: Danh mục tài sản, chủ sở hữu và tài liệu vận hành nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-scope-009
+    title: Ràng buộc quyền truy cập công cụ quản trị ở từng mô hình dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-scope-010
+    title: Lập bảng việc khách hàng được thực hiện và việc phải chuyển nhà cung cấp theo từng mô hình triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: basis-architecture
+  title: Kiến trúc SAP Basis
+  childs:
+  - slug: basis-architecture-001
+    title: Database, application server và lớp trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basis-architecture-002
+    title: SID, instance, client và các ranh giới cần phân biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basis-architecture-003
+    title: ASCS, message server, enqueue server và ERS khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basis-architecture-004
+    title: Primary hoặc additional application server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basis-architecture-005
+    title: Dispatcher, work process và các loại công việc ABAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basis-architecture-006
+    title: ICM, SAP Gateway và luồng kết nối vào hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basis-architecture-007
+    title: SAP Web Dispatcher, SAProuter và vai trò trong kiến trúc mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basis-architecture-008
+    title: Luồng đăng nhập, thực thi giao dịch và truy cập database
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basis-architecture-009
+    title: Thành phần Java hoặc sản phẩm phụ trợ khi landscape có sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-landscape-and-clients
+  title: Landscape và client
+  childs:
+  - slug: system-landscape-and-clients-001
+    title: Môi trường sandbox, development, quality, pre-production và production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-landscape-and-clients-002
+    title: Vai trò client cùng dữ liệu phụ thuộc hoặc không phụ thuộc client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-landscape-and-clients-003
+    title: Quy tắc thay đổi client và bảo vệ production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-landscape-and-clients-004
+    title: Logical system, tên hệ thống và danh tính khi tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-landscape-and-clients-005
+    title: Thiết kế transport route giữa các môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-landscape-and-clients-006
+    title: Môi trường đào tạo hoặc kiểm thử cùng chính sách dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-landscape-and-clients-007
+    title: Quản lý phụ thuộc khi nhiều dự án dùng chung landscape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-landscape-and-clients-008
+    title: Theo dõi khác biệt cấu hình giữa các hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-landscape-and-clients-009
+    title: Tách nhiệm vụ triển khai, kiểm thử và vận hành production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-provisioning
+  title: Cấp phát hệ thống
+  childs:
+  - slug: system-provisioning-001
+    title: Yêu cầu sizing về CPU, bộ nhớ, storage và mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-provisioning-002
+    title: Kiểm tra nền tảng được hỗ trợ cho phiên bản mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-provisioning-003
+    title: DNS, hostname, đồng bộ thời gian và kết nối giữa các thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-provisioning-004
+    title: Service account, filesystem và quyền hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-provisioning-005
+    title: SWPM cho tác vụ provisioning phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-provisioning-006
+    title: Công cụ lifecycle HANA cho cài đặt hoặc thay đổi thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-provisioning-007
+    title: Thiết lập license và xác nhận hệ thống sau cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-provisioning-008
+    title: Checklist kết nối, dịch vụ, dung lượng và log ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-provisioning-009
+    title: Bàn giao thông số nền tảng cùng bằng chứng cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-startup-and-shutdown
+  title: Khởi động và dừng
+  childs:
+  - slug: system-startup-and-shutdown-001
+    title: Quan hệ phụ thuộc giữa HANA, ASCS và application server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-startup-and-shutdown-002
+    title: Quan sát trạng thái instance hoặc process bằng công cụ quản trị phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-startup-and-shutdown-003
+    title: SAPControl và SAP Management Console trong quản lý vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-startup-and-shutdown-004
+    title: Trình tự dừng có kiểm soát và xử lý công việc còn chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-startup-and-shutdown-005
+    title: Kiểm tra người dùng, job và interface trước thời gian bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-startup-and-shutdown-006
+    title: Health check sau khi khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-startup-and-shutdown-007
+    title: Phân biệt process đang chạy với dịch vụ sẵn sàng cho nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-startup-and-shutdown-008
+    title: Tác động của cluster tới quyền điều khiển start hoặc stop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-startup-and-shutdown-009
+    title: Runbook khi một thành phần không khởi động thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operating-systems-and-storage
+  title: Hệ điều hành và storage
+  childs:
+  - slug: operating-systems-and-storage-001
+    title: CPU, bộ nhớ, swap và nguồn gây áp lực tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-systems-and-storage-002
+    title: Filesystem cho phần mềm, dữ liệu, log, transport và trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-systems-and-storage-003
+    title: Kiểm soát dung lượng, inode và tốc độ tăng tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-systems-and-storage-004
+    title: I/O latency, throughput và ảnh hưởng tới HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-systems-and-storage-005
+    title: Quyền truy cập của tài khoản dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-systems-and-storage-006
+    title: Đồng bộ thời gian và ảnh hưởng tới xác thực hoặc đối chiếu log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-systems-and-storage-007
+    title: Chính sách xoay log, giữ trace và dọn tệp an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-systems-and-storage-008
+    title: Theo dõi thay đổi hệ điều hành hoặc hạ tầng tác động đến SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-systems-and-storage-009
+    title: Phân định trách nhiệm với đội máy chủ, mạng và lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: profiles-and-kernel
+  title: Tham số và kernel
+  childs:
+  - slug: profiles-and-kernel-001
+    title: Profile hệ thống, profile instance và cấu hình mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiles-and-kernel-002
+    title: RZ10 hoặc RZ11 theo mục đích quản lý tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiles-and-kernel-003
+    title: Tham số thay đổi động và tham số cần khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiles-and-kernel-004
+    title: Đánh giá tác động trước khi thay cấu hình dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiles-and-kernel-005
+    title: Quản lý phiên bản SAP kernel và thành phần liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiles-and-kernel-006
+    title: Developer trace, mức trace và kiểm soát dung lượng phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiles-and-kernel-007
+    title: Baseline tham số cùng bằng chứng trước hoặc sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiles-and-kernel-008
+    title: Khôi phục cấu hình khi thay đổi gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiles-and-kernel-009
+    title: Không điều chỉnh tham số chỉ để che triệu chứng chưa rõ nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: users-and-roles
+  title: Người dùng và vai trò
+  childs:
+  - slug: users-and-roles-001
+    title: SU01 và vòng đời tài khoản theo loại người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-roles-002
+    title: Thiết kế role PFCG theo nhiệm vụ và phạm vi tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-roles-003
+    title: Single role, composite role và derived role
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-roles-004
+    title: Phân biệt menu của role với authorization thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-roles-005
+    title: Quy trình cấp, đổi, khóa hoặc thu hồi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-roles-006
+    title: Quản lý tài khoản kỹ thuật và tránh dùng chung danh tính cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-roles-007
+    title: User comparison và kiểm tra gán quyền có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-roles-008
+    title: Phân tách nhiệm vụ và rà soát xung đột quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-roles-009
+    title: Quyền khẩn cấp có thời hạn cùng cơ chế giám sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: public-edition-authorizations
+  title: Phân quyền Public Edition
+  childs:
+  - slug: public-edition-authorizations-001
+    title: Phân biệt business user, business role và business catalog trong SAP S/4HANA Cloud Public Edition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-002
+    title: Chọn mẫu vai trò theo công việc thực tế và kiểm tra nội dung theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-003
+    title: Đối chiếu ứng dụng trong catalog với nhiệm vụ được phê duyệt trước khi tạo vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-004
+    title: Xác định loại hạn chế có thể áp dụng cho từng catalog và phạm vi tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-005
+    title: Thiết lập phạm vi đọc, ghi và trợ giúp nhập liệu khi loại hạn chế hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-006
+    title: Kiểm tra quyền xem và sửa đơn mua của người dùng làm việc cho hai đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-007
+    title: Đánh giá quyền hiệu lực khi người dùng được gán nhiều vai trò có phạm vi giao nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-008
+    title: Phân biệt thiếu nội dung trên trang Fiori với thiếu quyền thực hiện nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-009
+    title: Thử vai trò mới bằng ca được phép và ca từ chối ngoài phạm vi trước khi cấp cho người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-010
+    title: Rà soát thay đổi catalog và giới hạn truy cập sau khi cập nhật phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-011
+    title: Theo dõi yêu cầu cấp quyền tạm thời đến ngày thu hồi và lưu bằng chứng kiểm tra lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-authorizations-012
+    title: Thực hành xử lý điều chuyển nhân viên sang đơn vị khác mà không giữ quyền ghi tại đơn vị cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authorization-troubleshooting
+  title: Chẩn đoán phân quyền
+  childs:
+  - slug: authorization-troubleshooting-001
+    title: Authorization object, field và giá trị tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-troubleshooting-002
+    title: SU53 và giới hạn khi chẩn đoán một lần kiểm tra quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-troubleshooting-003
+    title: STAUTHTRACE hoặc công cụ trace được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-troubleshooting-004
+    title: SUIM để rà soát người dùng, role và quyền liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-troubleshooting-005
+    title: SU24 cùng đề xuất authorization cho phát triển role
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-troubleshooting-006
+    title: Truy vết lỗi theo người dùng, giao dịch và thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-troubleshooting-007
+    title: Kiểm thử cả trường hợp được phép lẫn bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-troubleshooting-008
+    title: Tránh cấp quyền rộng để xử lý nhanh lỗi chưa xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-troubleshooting-009
+    title: Lưu vết quyết định thay đổi quyền và xác nhận lại sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-troubleshooting-010
+    title: Khoanh vùng lỗi quyền trên hai hệ thống bằng công cụ chẩn đoán được hỗ trợ theo từng edition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fiori-operations
+  title: Vận hành SAP Fiori
+  childs:
+  - slug: fiori-operations-001
+    title: Kiến trúc embedded hoặc hub theo landscape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-operations-002
+    title: Launchpad, catalog, space, page và nội dung theo vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-operations-003
+    title: Phân biệt quyền hiển thị ứng dụng với quyền backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-operations-004
+    title: ICF, OData và các dịch vụ ứng dụng cần kích hoạt có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-operations-005
+    title: Điểm kết nối frontend, backend và Web Dispatcher
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-operations-006
+    title: SSO, chứng chỉ và phiên làm việc trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-operations-007
+    title: Chẩn đoán lỗi tải ứng dụng, metadata và OData qua log Gateway phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-operations-008
+    title: Cache, nội dung sau transport và kiểm tra đồng bộ phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-operations-009
+    title: Smoke test ứng dụng trọng yếu theo tài khoản nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transports-and-stms
+  title: Transport và STMS
+  childs:
+  - slug: transports-and-stms-001
+    title: CTS, transport domain và vai trò domain controller
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transports-and-stms-002
+    title: Transport request, task và tổ chức thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transports-and-stms-003
+    title: Workbench request so với Customizing request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transports-and-stms-004
+    title: SE09 hoặc SE10 trong kiểm tra nội dung và release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transports-and-stms-005
+    title: STMS, import queue và các route giữa hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transports-and-stms-006
+    title: Thứ tự import, dependency và đối tượng bị ghi đè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transports-and-stms-007
+    title: Return code, import log và xác định lỗi thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transports-and-stms-008
+    title: Transport cấu hình phụ thuộc client hoặc liên client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transports-and-stms-009
+    title: Kiểm tra sau import và xác nhận chức năng nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: technical-change-management
+  title: Quản trị thay đổi
+  childs:
+  - slug: technical-change-management-001
+    title: Phê duyệt thay đổi và phân tách người phát triển với người import production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-change-management-002
+    title: Cửa sổ phát hành, change freeze và lịch bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-change-management-003
+    title: Kiểm soát thay đổi khẩn cấp cùng bước xác nhận bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-change-management-004
+    title: Retrofit khi có nhiều nhánh hoặc landscape song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-change-management-005
+    title: Vận chuyển role, cấu hình, mã và nội dung phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-change-management-006
+    title: Đánh giá thay đổi có thể quay lui và thay đổi cần correction transport
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-change-management-007
+    title: Không coi transport đã import là có thể undo toàn bộ tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-change-management-008
+    title: Quản lý release bằng công cụ được hỗ trợ trong landscape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-change-management-009
+    title: Lưu bằng chứng kiểm thử, phê duyệt và xác nhận sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-change-management-010
+    title: Đối chiếu danh sách người dùng quyền khẩn cấp với phê duyệt, thời hạn và nhật ký sau xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: background-jobs
+  title: Background job
+  childs:
+  - slug: background-jobs-001
+    title: SM36 hoặc SM37 trong lập lịch và theo dõi job
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-jobs-002
+    title: Job step, variant và người dùng thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-jobs-003
+    title: Calendar, event, dependency và thứ tự batch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-jobs-004
+    title: Phân biệt job bị hủy, chạy lâu và chờ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-jobs-005
+    title: Đọc job log hoặc spool để tìm nguyên nhân thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-jobs-006
+    title: Rerun an toàn và nguy cơ tạo giao dịch trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-jobs-007
+    title: Quản lý lịch job khi system copy hoặc refresh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-jobs-008
+    title: Giới hạn tải batch vào giờ cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-jobs-009
+    title: Theo dõi chuỗi công việc cuối ngày và cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spool-and-notifications
+  title: Spool và thông báo
+  childs:
+  - slug: spool-and-notifications-001
+    title: Spool request, output request và luồng in
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spool-and-notifications-002
+    title: SP01, SPAD và cấu hình thiết bị theo phạm vi được quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spool-and-notifications-003
+    title: Kết nối host spool hoặc máy in và chẩn đoán lỗi đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spool-and-notifications-004
+    title: Quyền truy cập nội dung in có thông tin nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spool-and-notifications-005
+    title: Dung lượng spool, thời hạn giữ và dọn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spool-and-notifications-006
+    title: SCOT hoặc SOST trong theo dõi email của hệ thống khi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spool-and-notifications-007
+    title: Tránh gửi email hoặc lệnh in thật từ môi trường sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spool-and-notifications-008
+    title: Kiểm thử thông báo và đầu ra sau transport hoặc refresh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: connectivity-and-interfaces
+  title: Kết nối và interface
+  childs:
+  - slug: connectivity-and-interfaces-001
+    title: SM59 và quản lý RFC destination
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-and-interfaces-002
+    title: Kết nối tin cậy, tài khoản kỹ thuật và phạm vi quyền RFC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-and-interfaces-003
+    title: SMGW hoặc SMICM để quan sát kết nối liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-and-interfaces-004
+    title: tRFC, qRFC, bgRFC và lựa chọn công cụ giám sát phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-and-interfaces-005
+    title: SM58, SMQ1 hoặc SMQ2 trong xử lý giao dịch bị treo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-and-interfaces-006
+    title: IDoc, trạng thái thông điệp và đối chiếu với chứng từ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-and-interfaces-007
+    title: Khởi chạy lại thông điệp có kiểm soát để tránh trùng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-and-interfaces-008
+    title: Tích hợp với middleware hoặc SAP BTP khi nằm trong kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-and-interfaces-009
+    title: Giám sát đầy đủ dữ liệu ngoài kiểm tra kết nối thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-and-interfaces-010
+    title: Quản lý endpoint, chứng chỉ và secret theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cloud-integration-monitoring
+  title: Tích hợp cloud
+  childs:
+  - slug: cloud-integration-monitoring-001
+    title: Xác định các điểm giám sát luồng dữ liệu giữa SAP S/4HANA và dịch vụ đám mây bằng Cloud ALM hoặc Integration Suite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-002
+    title: Liên kết message ID, correlation ID và định danh chứng từ để theo dấu giao dịch qua các hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-003
+    title: Theo dõi độ trễ đầu cuối, tuổi thông điệp và số giao dịch tồn đọng để phát hiện luồng ngừng tiến triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-004
+    title: Phân biệt lỗi kết nối, lỗi từng phần và trường hợp thông điệp thành công nhưng chứng từ đích chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-005
+    title: Theo dõi hạn chứng chỉ và thời hạn thông tin xác thực trên các chặng cloud với S/4HANA để chủ động xử lý gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-006
+    title: Tái xử lý thông điệp trên nền tảng tích hợp theo runbook với kiểm tra trạng thái đích và nguy cơ tạo giao dịch
+      trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-007
+    title: Xác nhận phục hồi bằng đối chiếu định danh, số lượng, giá trị và trạng thái nghiệp vụ ở các đầu luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-008
+    title: Lập lịch cập nhật dữ liệu phân tích trong Datasphere hoặc SAC và kiểm tra độ mới của dữ liệu nguồn lẫn báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-009
+    title: Xử lý lần cập nhật bị gián đoạn hoặc thiếu dữ liệu tăng thêm bằng cách chạy lại có kiểm soát và đối soát kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-010
+    title: Phối hợp nhóm tích hợp xử lý một đơn đã tạo trong SAP khi hệ thống đối tác vẫn báo quá thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cloud-integration-monitoring-011
+    title: Xác nhận lần nạp bù đã đủ chứng từ đảo và số kiểm soát khớp báo cáo sau khi luồng dữ liệu phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-monitoring
+  title: Giám sát ứng dụng
+  childs:
+  - slug: application-monitoring-001
+    title: SM21 cho system log và ST22 cho ABAP dump
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-monitoring-002
+    title: SM50 hoặc SM66 để quan sát work process
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-monitoring-003
+    title: SM12 cho lock và SM13 cho update chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-monitoring-004
+    title: SM04 hoặc AL08 trong theo dõi phiên người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-monitoring-005
+    title: Theo dõi job, spool, interface và thời hạn chứng chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-monitoring-006
+    title: Đặt ngưỡng cảnh báo theo baseline và tác động nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-monitoring-007
+    title: Liên hệ log nhiều lớp bằng thời điểm, người dùng và giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-monitoring-008
+    title: Phân biệt cảnh báo tức thời với xu hướng cần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-monitoring-009
+    title: Chọn SAP Cloud ALM, Solution Manager hoặc công cụ được hỗ trợ theo landscape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: abap-performance
+  title: Hiệu năng ABAP
+  childs:
+  - slug: abap-performance-001
+    title: ST03N hoặc STAD để phân tích workload và thời gian đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-performance-002
+    title: Phân tách thời gian database, CPU, chờ và kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-performance-003
+    title: ST02 hoặc ST06 khi điều tra bộ đệm và tài nguyên máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-performance-004
+    title: ST05, SAT hoặc công cụ trace theo tình huống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-performance-005
+    title: Nhận diện giao dịch chậm, job kéo dài và điểm nghẽn khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-performance-006
+    title: Liên kết triệu chứng ABAP với câu SQL hoặc vấn đề HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-performance-007
+    title: Thu trace trong phạm vi và thời gian có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-performance-008
+    title: Đo trước hoặc sau thay đổi thay vì chỉ điều chỉnh tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-performance-009
+    title: Lập hồ sơ bằng chứng khi chuyển vấn đề sang đội phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hana-architecture
+  title: Kiến trúc SAP HANA
+  childs:
+  - slug: hana-architecture-001
+    title: System database, tenant database và ranh giới quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-architecture-002
+    title: Host, service và vai trò của các thành phần HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-architecture-003
+    title: Column store, row store và đặc tính sử dụng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-architecture-004
+    title: Persistence, savepoint và log trong bảo đảm dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-architecture-005
+    title: Delta store, delta merge và ảnh hưởng vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-architecture-006
+    title: Scale-up, scale-out và phân bố dữ liệu theo kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-architecture-007
+    title: Phân biệt HANA system replication với sao lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-architecture-008
+    title: Liên hệ cấu hình HANA với workload SAP phía ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-architecture-009
+    title: Phạm vi giám sát hoặc quản trị theo edition và mô hình dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hana-administration
+  title: Quản trị HANA
+  childs:
+  - slug: hana-administration-001
+    title: SAP HANA cockpit cùng các công cụ được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-administration-002
+    title: DBACOCKPIT hoặc ST04 khi quản trị từ hệ thống SAP phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-administration-003
+    title: Theo dõi service, tenant và trạng thái database
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-administration-004
+    title: Tham số cấu hình HANA cùng phạm vi system hoặc database
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-administration-005
+    title: Quản lý dung lượng data, log và backup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-administration-006
+    title: hdbsql hoặc giao diện SQL cho tác vụ được phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-administration-007
+    title: Secure user store và tránh ghi thông tin đăng nhập vào script
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-administration-008
+    title: Kiểm tra license, cảnh báo và tài nguyên sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-administration-009
+    title: Quản lý lịch tác vụ quản trị và bằng chứng thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hana-security
+  title: Bảo mật HANA
+  childs:
+  - slug: hana-security-001
+    title: User, role và các nhóm privilege của HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-security-002
+    title: Phân biệt quyền system, object và analytic theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-security-003
+    title: Tách tài khoản quản trị, tài khoản ứng dụng và tài khoản cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-security-004
+    title: Nguyên tắc quyền tối thiểu cho schema hoặc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-security-005
+    title: Xác thực, chính sách tài khoản và quản lý secret
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-security-006
+    title: Audit policy cùng phạm vi ghi nhận có giá trị vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-security-007
+    title: TLS, mã hóa dữ liệu hoặc backup theo cấu hình được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-security-008
+    title: Bảo vệ khóa và secure store cần thiết cho khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-security-009
+    title: Rà soát quyền sau refresh, nâng cấp hoặc thay đổi nhân sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hana-performance
+  title: Hiệu năng HANA
+  childs:
+  - slug: hana-performance-001
+    title: Đọc workload, CPU, memory và xu hướng dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-performance-002
+    title: Expensive statement và truy vấn tiêu thụ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-performance-003
+    title: Execution plan, plan cache và công cụ phân tích phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-performance-004
+    title: Lock, transaction chạy lâu và dấu hiệu chặn xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-performance-005
+    title: Memory allocation, unload và tình huống thiếu bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-performance-006
+    title: Delta merge, tăng trưởng bảng và housekeeping
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-performance-007
+    title: Phân biệt vấn đề SQL, thiết kế dữ liệu và thiếu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-performance-008
+    title: Đánh giá tác động trước khi dừng session hoặc sửa tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-performance-009
+    title: Xác nhận cải thiện bằng tải tương đương và số đo trước hoặc sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: backup-strategy
+  title: Chiến lược sao lưu
+  childs:
+  - slug: backup-strategy-001
+    title: Yêu cầu RPO, RTO và phạm vi hệ thống cần bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-strategy-002
+    title: Data backup, log backup và chuỗi dữ liệu cần cho recovery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-strategy-003
+    title: Full, differential hoặc incremental theo khả năng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-strategy-004
+    title: Backup riêng cho system database hoặc tenant phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-strategy-005
+    title: Backup catalog, vị trí lưu và chính sách lưu giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-strategy-006
+    title: Backint hoặc tích hợp nền tảng backup khi được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-strategy-007
+    title: Giám sát trạng thái, thời lượng và dung lượng backup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-strategy-008
+    title: Sao lưu cấu hình, secure store và tài nguyên ngoài database
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-strategy-009
+    title: Kiểm tra khả năng đọc backup thay vì chỉ tin trạng thái thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-strategy-010
+    title: Bản sao ngoài vùng lỗi và quyền truy cập kho sao lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-recovery
+  title: Khôi phục hệ thống
+  childs:
+  - slug: system-recovery-001
+    title: Phân biệt restart, recovery database và phục hồi toàn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-002
+    title: Recovery về bản sao lưu hoặc mốc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-003
+    title: Điều kiện cần về data backup, log, catalog và khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-004
+    title: Khôi phục system database hoặc tenant theo kịch bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-005
+    title: Kiểm tra tương thích phiên bản và nền tảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-006
+    title: Runbook phục hồi gồm phụ thuộc ứng dụng và tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-007
+    title: Đối chiếu dữ liệu hoặc giao dịch sau recovery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-008
+    title: Đo RTO, xác nhận RPO và ghi nhận sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-009
+    title: Diễn tập restore định kỳ trên môi trường được kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-010
+    title: Quyết định tiếp tục vận hành cùng trách nhiệm xác nhận nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-recovery-011
+    title: Phối hợp phục hồi các hệ tích hợp để tránh lệch mốc giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: high-availability-and-disaster-recovery
+  title: HA và khôi phục thảm họa
+  childs:
+  - slug: high-availability-and-disaster-recovery-001
+    title: Phân biệt high availability với disaster recovery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: high-availability-and-disaster-recovery-002
+    title: HANA system replication và các lựa chọn theo yêu cầu độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: high-availability-and-disaster-recovery-003
+    title: Theo dõi trạng thái replication và độ trễ truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: high-availability-and-disaster-recovery-004
+    title: Takeover, failback và chuyển vai trò có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: high-availability-and-disaster-recovery-005
+    title: Cluster, fencing và ngăn hai phía cùng hoạt động gây xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: high-availability-and-disaster-recovery-006
+    title: ASCS, ERS và khả năng sẵn sàng ở lớp ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: high-availability-and-disaster-recovery-007
+    title: Phụ thuộc mạng, storage và địa điểm phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: high-availability-and-disaster-recovery-008
+    title: Diễn tập sự cố với tiêu chí thành công được xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: high-availability-and-disaster-recovery-009
+    title: Vì sao replication không thay thế backup độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: high-availability-and-disaster-recovery-010
+    title: Đồng bộ runbook với đội hạ tầng và người sở hữu nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-copy-and-refresh
+  title: System copy và refresh
+  childs:
+  - slug: system-copy-and-refresh-001
+    title: Phân biệt system copy, system refresh và client copy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-copy-and-refresh-002
+    title: Chọn phương pháp được hỗ trợ theo nguồn, đích và phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-copy-and-refresh-003
+    title: Lập kế hoạch dung lượng, downtime và bảo vệ dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-copy-and-refresh-004
+    title: SWPM, database copy hoặc công cụ client theo kịch bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-copy-and-refresh-005
+    title: Post-copy với logical system, RFC destination và cấu hình kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-copy-and-refresh-006
+    title: Tắt job, email, output và interface có thể tạo tác động ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-copy-and-refresh-007
+    title: Xử lý license, certificate, user và thông tin môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-copy-and-refresh-008
+    title: Che dữ liệu nhạy cảm trước khi cấp người dùng kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-copy-and-refresh-009
+    title: Kiểm tra tính nhất quán và kết nối sau refresh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-copy-and-refresh-010
+    title: Quản lý automation post-copy với bước xác nhận rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: maintenance-and-upgrades
+  title: Bảo trì và nâng cấp
+  childs:
+  - slug: maintenance-and-upgrades-001
+    title: Phân biệt kernel patch, support package, HANA revision và nâng cấp sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-002
+    title: Kiểm tra dependency hoặc điều kiện hỗ trợ trước thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-003
+    title: SAP Notes, security notes và mức áp dụng cho hệ thống cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-004
+    title: Kế hoạch thử nghiệm từ sandbox tới production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-005
+    title: Backup, phương án phục hồi và giới hạn quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-006
+    title: Ảnh hưởng add-on, interface, custom code và công cụ giám sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-007
+    title: Kiểm tra sau bảo trì về dịch vụ, job và giao dịch trọng yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-008
+    title: Cập nhật hồ sơ phiên bản cùng lịch sử thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-009
+    title: Phân công trách nhiệm khi nền tảng do nhà cung cấp quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-010
+    title: SPAM hoặc SAINT cho tác vụ bảo trì ABAP phù hợp với sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: security-baseline
+  title: Baseline bảo mật
+  childs:
+  - slug: security-baseline-001
+    title: Giới hạn dịch vụ, cổng và đường truy cập theo kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-baseline-002
+    title: Quản lý SAProuter, Web Dispatcher và kết nối quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-baseline-003
+    title: SNC, TLS hoặc cơ chế SSO theo kênh được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-baseline-004
+    title: Vòng đời chứng chỉ, khóa và tài khoản dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-baseline-005
+    title: Bảo vệ ICF service hoặc RFC chỉ theo nhu cầu thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-baseline-006
+    title: Quản lý bản vá dựa trên mức áp dụng và tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-baseline-007
+    title: Security audit log cùng kết nối hệ thống giám sát tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-baseline-008
+    title: Rà soát cấu hình sau copy, upgrade hoặc chuyển môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-baseline-009
+    title: Kiểm tra baseline bằng bằng chứng và quy trình được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: it-service-management
+  title: Tổ chức dịch vụ vận hành
+  childs:
+  - slug: it-service-management-001
+    title: Service catalog và ma trận trách nhiệm giữa các đội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-002
+    title: Tiếp nhận incident, xác định mức ưu tiên và chuyển cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-003
+    title: Phân biệt xử lý sự cố với phân tích nguyên nhân gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-004
+    title: On-call, bàn giao ca và runbook cho tình huống trọng yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-005
+    title: Theo dõi thời gian phát hiện, khôi phục và lỗi tái diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-006
+    title: Quản lý problem, change và release theo vòng đời dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-007
+    title: Liên hệ đội nghiệp vụ để xác nhận tác động hoặc khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-008
+    title: Bằng chứng chẩn đoán khi mở yêu cầu hỗ trợ nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-009
+    title: Kho tri thức và định kỳ cập nhật danh bạ phụ trách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-010
+    title: Phân công xử lý sự cố liên nhóm khi chứng từ bán chưa ghi FI và tác vụ nền đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: it-service-management-011
+    title: Đóng phiếu hỗ trợ sau khi người dùng xác nhận lại số lượng tồn và giá trị trên sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sap-activate
+  title: SAP Activate
+  childs:
+  - slug: sap-activate-001
+    title: Discover để xác lập giá trị, phương án và phạm vi chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-002
+    title: Prepare để huy động nguồn lực, thiết lập quản trị và môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-003
+    title: Explore với fit-to-standard và xác nhận yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-004
+    title: Realize để cấu hình, phát triển, di chuyển thử và kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-005
+    title: Deploy để chuẩn bị cutover và đưa hệ thống vào vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-006
+    title: Run để hỗ trợ, theo dõi giá trị và cải tiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-007
+    title: Workstream, deliverable và quality gate theo lộ trình áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-008
+    title: Backlog, sprint và truy vết yêu cầu tới kết quả kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-009
+    title: Điều chỉnh nhiệm vụ theo edition hoặc mô hình chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-010
+    title: Phối hợp đội Basis, HANA, nghiệp vụ, dữ liệu và bảo mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-011
+    title: Chọn quy trình trong phạm vi dự án và liên kết yêu cầu phát sinh từ buổi fit-to-standard trong SAP Cloud ALM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-012
+    title: Truy từ yêu cầu đến nhiệm vụ cấu hình, người phụ trách và tiêu chí hoàn thành trong SAP Cloud ALM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-013
+    title: Gắn ca kiểm thử với quy trình rồi theo dõi lỗi, kiểm tra lại và bằng chứng chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-014
+    title: Dùng biến thể quy trình từ SAP Signavio để khoanh vùng thay đổi cần thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-015
+    title: Đọc danh mục ứng dụng và giao diện trên SAP LeanIX để xác định hệ thống chịu tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sap-activate-016
+    title: Thực hành bàn giao một thay đổi từ hồ sơ dự án sang giám sát vận hành với mã tham chiếu thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: s4hana-transition-paths
+  title: Lộ trình SAP S/4HANA
+  childs:
+  - slug: s4hana-transition-paths-001
+    title: New implementation, system conversion và selective data transition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-transition-paths-002
+    title: Chọn lộ trình theo hiện trạng, giá trị và ràng buộc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-transition-paths-003
+    title: SAP Readiness Check và các đầu vào cần chuẩn bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-transition-paths-004
+    title: Simplification Item Check theo release mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-transition-paths-005
+    title: Maintenance Planner cùng kiểm tra add-on hoặc dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-transition-paths-006
+    title: Đánh giá Business Partner, CVI và dữ liệu liên quan khi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-transition-paths-007
+    title: Yêu cầu phiên bản nguồn, database, hệ điều hành và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-transition-paths-008
+    title: Dọn dữ liệu, lưu trữ lịch sử và giảm khối lượng chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-transition-paths-009
+    title: Xác định ảnh hưởng tới chức năng, báo cáo, interface và quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-transition-paths-010
+    title: Kế hoạch readiness với chủ sở hữu và tiêu chí đóng từng vấn đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: custom-code-and-extensions
+  title: Custom code và mở rộng
+  childs:
+  - slug: custom-code-and-extensions-001
+    title: Kiểm kê custom code, mức sử dụng và thành phần có thể loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-code-and-extensions-002
+    title: ATC hoặc kiểm tra tương thích theo hệ thống đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-code-and-extensions-003
+    title: Ảnh hưởng simplification tới API, bảng dữ liệu và câu SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-code-and-extensions-004
+    title: Điều chỉnh mã, interface và báo cáo theo hợp đồng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-code-and-extensions-005
+    title: SPDD hoặc SPAU trong phạm vi cần xử lý điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-code-and-extensions-006
+    title: Phân biệt sửa đổi lõi với extension theo nguyên tắc clean core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-code-and-extensions-007
+    title: Lựa chọn mô hình mở rộng theo khả năng của edition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-code-and-extensions-008
+    title: Kiểm thử regression và hiệu năng sau sửa mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-code-and-extensions-009
+    title: Quản lý transport hoặc retrofit khi source vẫn tiếp tục thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-conversion
+  title: Thực hiện chuyển đổi
+  childs:
+  - slug: system-conversion-001
+    title: SUM và vai trò trong nâng cấp hoặc system conversion được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-conversion-002
+    title: DMO khi lộ trình cần kết hợp migration database theo điều kiện áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-conversion-003
+    title: Phân biệt công cụ conversion với công cụ system copy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-conversion-004
+    title: Prerequisite, dung lượng tạm và tài khoản cần cho công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-conversion-005
+    title: Chạy thử trên bản sao đại diện trước production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-conversion-006
+    title: Theo dõi phase, log và lỗi theo hướng dẫn của phiên bản công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-conversion-007
+    title: Đo thời gian kỹ thuật và các yếu tố kéo dài downtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-conversion-008
+    title: Chốt thay đổi, quản lý transport và dữ liệu phát sinh trong diễn tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-conversion-009
+    title: Xác định ranh giới reset, phục hồi hoặc không thể quay lui đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-conversion-010
+    title: Kiểm tra kỹ thuật sau chuyển đổi trước bàn giao nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conversion-data-reconciliation
+  title: Dữ liệu và đối soát
+  childs:
+  - slug: conversion-data-reconciliation-001
+    title: Phạm vi dữ liệu chuyển đổi theo lộ trình S/4HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-002
+    title: Chuẩn bị dữ liệu chủ và sửa lỗi cản trở conversion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-003
+    title: Đối chiếu số lượng bản ghi cùng các control total
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-004
+    title: Đối chiếu số dư tài chính, công nợ và liên kết sổ chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-005
+    title: Đối chiếu tồn kho, giá trị và chứng từ đang mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-006
+    title: Kiểm tra Business Partner hoặc mapping đối tượng liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-007
+    title: Xác nhận lịch sử cần tra cứu và báo cáo sau chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-008
+    title: Phân tích chênh lệch theo nguồn, công cụ và quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-009
+    title: Biên bản xác nhận dữ liệu với chủ sở hữu từng miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-010
+    title: Phân định việc nạp đối tượng bằng Migration Cockpit với công việc kỹ thuật khi chuyển đổi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-data-reconciliation-011
+    title: Đối chiếu lịch sử chạy thử, thời lượng và lỗi còn mở với biên bản ký duyệt dữ liệu của nhóm nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conversion-testing
+  title: Kiểm thử chuyển đổi
+  childs:
+  - slug: conversion-testing-001
+    title: Smoke test kỹ thuật sau cài đặt hoặc chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-testing-002
+    title: Kiểm thử quy trình đầu cuối xuyên phân hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-testing-003
+    title: Interface, IDoc, RFC và hệ thống ngoài SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-testing-004
+    title: Background job, batch cuối ngày và chốt kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-testing-005
+    title: Role, Fiori app và trường hợp truy cập bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-testing-006
+    title: Hiệu năng giao dịch, báo cáo và tải cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-testing-007
+    title: Backup, recovery hoặc failover của landscape sau chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-testing-008
+    title: UAT do nghiệp vụ xác nhận với dữ liệu đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-testing-009
+    title: Quản lý defect, retest và bằng chứng sẵn sàng go-live
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-testing-010
+    title: Kiểm tra chuỗi bằng chứng trong SAP Cloud ALM khi một lỗi đóng rồi mở lại trước ngày chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cutover-and-go-live
+  title: Cutover và go-live
+  childs:
+  - slug: cutover-and-go-live-001
+    title: Runbook kỹ thuật và nghiệp vụ có người thực hiện hoặc xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-002
+    title: Freeze giao dịch, transport và thay đổi dữ liệu theo kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-003
+    title: Sao lưu cuối cùng cùng xác nhận khả năng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-004
+    title: Tạm dừng job, interface và luồng gửi thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-005
+    title: Thực hiện chuyển đổi, hậu xử lý và bật dịch vụ theo phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-006
+    title: Đối soát dữ liệu cùng smoke test các giao dịch trọng yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-007
+    title: Go hoặc no-go theo tiêu chí và thẩm quyền thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-008
+    title: Điểm quyết định fallback và xử lý giao dịch mới nếu phải phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-009
+    title: Diễn tập đầy đủ để xác nhận cửa sổ downtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-010
+    title: Phòng chỉ huy, báo cáo trạng thái và bàn giao ca đầu vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutover-and-go-live-011
+    title: Đối chiếu giờ hoàn tất dự kiến với hạn quay lui và báo cáo các giao dịch cần nhập bù trước khi quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-go-live-support
+  title: Hỗ trợ sau triển khai
+  childs:
+  - slug: post-go-live-support-001
+    title: Hypercare theo nhóm Basis, HANA, ứng dụng, dữ liệu và tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-002
+    title: Triage sự cố theo tác động tới quy trình kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-003
+    title: Theo dõi job, queue, dump và hiệu năng trong giai đoạn đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-004
+    title: Đối soát hàng ngày cùng kiểm tra giao dịch bị treo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-005
+    title: Hỗ trợ kỳ chốt sổ hoặc chu kỳ nghiệp vụ đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-006
+    title: Kiểm soát hotfix và sửa dữ liệu production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-007
+    title: Đào tạo key user hoặc đội hỗ trợ từ lỗi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-008
+    title: Tiêu chí rời hypercare và danh sách vấn đề còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-009
+    title: Bàn giao runbook, cấu hình, quyền và trách nhiệm vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-010
+    title: Đo độ ổn định cùng giá trị sau chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-011
+    title: Đo tỷ lệ hoàn tất tác vụ theo vai trò để xác định nhóm người dùng cần đào tạo bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-go-live-support-012
+    title: Truy lỗi từ chối quyền trên Fiori và xác minh người dùng hoàn tất tác vụ sau khi sửa đúng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-automation
+  title: Tự động hóa vận hành
+  childs:
+  - slug: operations-automation-001
+    title: Chọn tác vụ lặp có đầu vào hoặc tiêu chí thành công rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-002
+    title: Sử dụng API hoặc công cụ được hỗ trợ thay thao tác thủ công dễ sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-003
+    title: Health check, kiểm tra backup và giám sát dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-004
+    title: Automation post-copy với cấu hình riêng từng môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-005
+    title: Quản lý secret, quyền thực thi và nhật ký thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-006
+    title: Tính idempotent, kiểm tra trước chạy và điều kiện dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-007
+    title: Không tự động hóa thao tác phá hủy khi thiếu bước xác nhận phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-008
+    title: Đẩy chỉ số hoặc sự kiện tới nền tảng giám sát tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-009
+    title: Kiểm thử script trên môi trường đại diện và quản lý phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-case-studies
+  title: Tình huống thực hành
+  childs:
+  - slug: operations-case-studies-001
+    title: Chẩn đoán giao dịch chậm từ ABAP work process tới SQL HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-002
+    title: Xử lý transport lỗi và xác định correction phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-003
+    title: Điều tra người dùng thiếu quyền mà không cấp quyền quá rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-004
+    title: Khôi phục tenant từ backup với đối soát dữ liệu sau recovery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-005
+    title: Diễn tập takeover theo runbook HA hoặc DR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-006
+    title: Refresh hệ thống kiểm thử và ngăn email hoặc interface gửi ra ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-007
+    title: Xây dựng readiness backlog cho chuyển đổi S/4HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-008
+    title: Lập rehearsal conversion với số đo downtime và danh sách lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-009
+    title: Tổ chức go-live rồi hypercare cho chu kỳ nghiệp vụ đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-010
+    title: Bàn giao ca vận hành SAP bằng nhật ký job, cảnh báo, đầu mối trực và kết quả diễn tập phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-011
+    title: Bàn giao ca trực có một thông điệp lặp và một giao dịch chưa rõ kết quả với danh sách việc còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-012
+    title: Bảo vệ phương án phục hồi bằng nhật ký diễn tập, thời gian đo được và xác nhận của chủ quy trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-013
+    title: Xác minh quyền cũ đã bị thu hồi qua phiên đăng nhập mới và nhật ký sau điều chuyển nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-case-studies-014
+    title: Trình bày một sự cố SAP trong phỏng vấn vận hành bằng dòng thời gian, quyết định khôi phục và bằng chứng đã ẩn
+      danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

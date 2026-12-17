@@ -1,0 +1,16 @@
+references:
+- title: 'Microsoft Learn: ASP.NET Core Blazor'
+  url: https://learn.microsoft.com/en-us/aspnet/core/blazor/
+  description: Giới thiệu Razor component và mô hình xây dựng giao diện tương tác bằng C# ở máy chủ hoặc trình duyệt.
+- title: Microsoft Learn — Blazor render modes
+  url: https://learn.microsoft.com/en-us/aspnet/core/blazor/components/render-modes
+  description: Nơi thực thi, ranh giới truyền tham số và cách chọn chế độ tương tác.
+- title: Microsoft Learn — Test Razor components
+  url: https://learn.microsoft.com/en-us/aspnet/core/blazor/test
+  description: Chọn kiểm thử component hoặc trình duyệt cho từng hành vi cần xác minh.
+- title: Microsoft Learn — Server-side Blazor state management
+  url: https://learn.microsoft.com/en-us/aspnet/core/blazor/state-management/server
+  description: Phân biệt trạng thái của circuit với dữ liệu cần lưu để phục hồi khi kết nối bị gián đoạn.
+- title: Microsoft Learn — Blazor forms validation
+  url: https://learn.microsoft.com/en-us/aspnet/core/blazor/forms/validation
+  description: Tổ chức kiểm tra biểu mẫu và chuyển lỗi từ máy chủ về từng trường nhập.

@@ -1,0 +1,61 @@
+roadmap:
+- id: mang-va-http
+  title: Mạng và HTTP
+  purpose: Hiểu đường đi của dữ liệu từ kết nối mạng tới yêu cầu và phản hồi HTTP.
+  objectives:
+  - Phân biệt kết nối TCP, truyền tải bảo mật và ngữ nghĩa HTTP.
+  - Giải thích method, URI, header, body và status code.
+  - Nhận diện tác động của timeout, lỗi kết nối và tính idempotent khi thử lại yêu cầu.
+- id: hop-dong-api
+  title: Hợp đồng API
+  purpose: Mô tả dữ liệu đầu vào, đầu ra và hành vi mà bên gọi có thể dựa vào.
+  objectives:
+  - Thiết kế kiểu request, response và định dạng dữ liệu với Serde.
+  - Kiểm tra dữ liệu đầu vào và ánh xạ lỗi miền nghiệp vụ sang phản hồi HTTP.
+  - Xác định yêu cầu xác thực, phân quyền và giới hạn dữ liệu của API.
+  - Lập kế hoạch phân trang và thay đổi hợp đồng theo nhu cầu của bên dùng.
+- id: cau-truc-dich-vu
+  title: Cấu trúc dịch vụ
+  purpose: Tách xử lý HTTP khỏi nghiệp vụ và các tài nguyên dùng chung.
+  objectives:
+  - Tổ chức route, handler, extractor và state với Axum làm ví dụ.
+  - Tách logic nghiệp vụ khỏi lớp truy cập dữ liệu để dễ kiểm chứng.
+  - Đặt middleware theo trách nhiệm và theo dõi cách lỗi đi qua các lớp.
+- id: truy-cap-du-lieu
+  title: Truy cập dữ liệu
+  purpose: Đọc và ghi dữ liệu với chi phí tài nguyên và lỗi được kiểm soát.
+  objectives:
+  - Dùng connection pool và chọn giới hạn kết nối theo ngân sách của dịch vụ.
+  - Gắn tham số truy vấn và ánh xạ kết quả bằng SQLx làm ví dụ.
+  - Phân biệt kiểm tra query macro với truy vấn tạo động và chuẩn bị metadata khi cần.
+  - Đọc phân trang hoặc theo luồng để giữ giới hạn bộ nhớ.
+- id: giao-dich-nhat-quan
+  title: Giao dịch và nhất quán
+  purpose: Bảo vệ bất biến nghiệp vụ khi nhiều yêu cầu cùng thay đổi dữ liệu.
+  objectives:
+  - Chọn ranh giới giao dịch, commit và rollback theo đơn vị công việc.
+  - Giải thích ảnh hưởng của mức cô lập, khóa và truy cập đồng thời.
+  - Thiết kế retry khi có xung đột dựa trên tính idempotent và trạng thái đã ghi.
+- id: di-tru-schema
+  title: Di trú dữ liệu
+  purpose: Phát triển schema cùng ứng dụng với thứ tự nâng cấp rõ ràng.
+  objectives:
+  - Quản lý phiên bản migration và kiểm tra trạng thái đã áp dụng.
+  - Phối hợp thay đổi schema, backfill dữ liệu và phiên bản ứng dụng đang chạy.
+  - Kiểm tra cả khởi tạo cơ sở dữ liệu mới lẫn nâng cấp từ schema hiện có.
+- id: kiem-thu-tich-hop
+  title: Kiểm thử tích hợp
+  purpose: Xác minh hợp đồng HTTP và dữ liệu qua các thành phần thực tế.
+  objectives:
+  - Chạy kiểm thử với hệ quản trị và schema tương ứng môi trường triển khai.
+  - Tạo dữ liệu kiểm thử cô lập và áp dụng migration một cách lặp lại được.
+  - Kiểm tra đường thành công, lỗi xác thực, dữ liệu sai và giao dịch thất bại.
+  - Xác minh hành vi khi yêu cầu đồng thời hoặc được gửi lặp.
+- id: van-hanh-dich-vu
+  title: Vận hành dịch vụ
+  purpose: Duy trì khả năng quan sát và kiểm soát tài nguyên khi dịch vụ chạy.
+  objectives:
+  - Tách cấu hình theo môi trường và xác định điều kiện sẵn sàng phục vụ.
+  - Ghi log có cấu trúc và trace theo request để theo dõi lỗi, độ trễ.
+  - Đặt giới hạn body, timeout và số công việc đồng thời theo ngân sách tài nguyên.
+  - Dừng nhận yêu cầu mới và chờ công việc đang xử lý kết thúc có thời hạn.

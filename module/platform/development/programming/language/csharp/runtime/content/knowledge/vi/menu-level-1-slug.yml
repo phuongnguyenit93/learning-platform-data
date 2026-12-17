@@ -1,0 +1,97 @@
+menu:
+  - title: "Tổng quan CLR"
+    slug: clr-overview
+    index: 0
+  - title: "Từ mã nguồn đến thực thi"
+    slug: execution
+    index: 1
+  - title: "Assembly và nạp mã"
+    slug: assemblies
+    index: 2
+  - title: "Đọc mã trung gian"
+    slug: il
+    index: 3
+  - title: "Biên dịch JIT"
+    slug: jit
+    index: 4
+  - title: "Mã dựng trước và AOT"
+    slug: aot
+    index: 5
+  - title: "Kiểu giá trị và kiểu tham chiếu"
+    slug: value-reference-types
+    index: 6
+  - title: "Bố trí dữ liệu"
+    slug: data-layout
+    index: 7
+  - title: "Stack và thời gian sống"
+    slug: stack-lifetime
+    index: 8
+  - title: "Sao chép dữ liệu"
+    slug: copying
+    index: 9
+  - title: "Boxing và unboxing"
+    slug: boxing
+    index: 10
+  - title: "Generic và dispatch"
+    slug: generic-dispatch
+    index: 11
+  - title: "Cấp phát được quản lý"
+    slug: allocations
+    index: 12
+  - title: "Cơ chế GC"
+    slug: garbage-collection
+    index: 13
+  - title: "Cấu hình và chi phí GC"
+    slug: gc-tuning
+    index: 14
+  - title: "GC root và giữ bộ nhớ"
+    slug: gc-roots
+    index: 15
+  - title: "Tài nguyên và finalization"
+    slug: finalization
+    index: 16
+  - title: "Pooling"
+    slug: pooling
+    index: 17
+  - title: "Ref và truy cập tham chiếu"
+    slug: references
+    index: 18
+  - title: "Readonly và an toàn phạm vi"
+    slug: ref-safety
+    index: 19
+  - title: "Span"
+    slug: span
+    index: 20
+  - title: "Memory và quyền sở hữu"
+    slug: memory-ownership
+    index: 21
+  - title: "Stackalloc"
+    slug: stackalloc
+    index: 22
+  - title: "Chuỗi và xử lý bộ đệm"
+    slug: string-buffers
+    index: 23
+  - title: "Unsafe và liên tác bộ nhớ"
+    slug: unsafe-interop
+    index: 24
+  - title: "Chi phí mã sinh tự động"
+    slug: generated-code
+    index: 25
+  - title: "Reflection và dynamic"
+    slug: reflection
+    index: 26
+  - title: "Đo lường runtime"
+    slug: metrics
+    index: 27
+  - title: "Công cụ chẩn đoán"
+    slug: diagnostics
+    index: 28
+  - title: "Tối ưu truy cập bộ nhớ"
+    slug: memory-access
+    index: 29
+  - title: "Kiểm thử mã tối ưu"
+    slug: testing
+    index: 30
+  - title: "Dự án thực hành"
+    slug: projects
+    index: 31

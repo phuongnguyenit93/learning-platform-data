@@ -1,0 +1,2395 @@
+menu:
+- slug: concurrency-mindset
+  title: Tư duy đồng thời
+  childs:
+  - slug: concurrency-mindset-001
+    title: Phân biệt tác vụ đồng thời với tác vụ chạy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-mindset-002
+    title: Giải thích giới hạn song song của công việc dùng CPU bằng GOMAXPROCS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-mindset-003
+    title: Vẽ quan hệ phụ thuộc trước khi chia công việc thành goroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-mindset-004
+    title: Xác định chủ sở hữu dữ liệu và trách nhiệm kết thúc tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: goroutine-lifecycle
+  title: Vòng đời goroutine
+  childs:
+  - slug: goroutine-lifecycle-001
+    title: Khởi chạy goroutine bằng câu lệnh go và quan sát thứ tự thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-lifecycle-002
+    title: Dự đoán thời điểm đánh giá đối số trước khi goroutine bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-lifecycle-003
+    title: Phân biệt truyền bản sao đối số với giữ biến qua closure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-lifecycle-004
+    title: Phân tích biến vòng lặp khai báo mới hoặc dùng lại theo chỉ thị go từ Go 1.22
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-lifecycle-005
+    title: Giải thích vì sao main kết thúc khi goroutine vẫn đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-lifecycle-006
+    title: Xử lý panic trong chính goroutine phát sinh lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-lifecycle-007
+    title: Thiết kế đường kết thúc cho từng goroutine đã khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: wait-groups
+  title: Chờ nhóm tác vụ
+  childs:
+  - slug: wait-groups-001
+    title: Đếm tác vụ bằng WaitGroup với Add trước khi khởi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wait-groups-002
+    title: Bảo đảm Done được gọi khi tác vụ trả về sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wait-groups-003
+    title: Chờ hoàn tất bằng Wait thay cho đoán thời gian bằng Sleep
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wait-groups-004
+    title: Phân tích thứ tự Add và Wait để tránh bỏ sót tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wait-groups-005
+    title: Tái sử dụng WaitGroup sau khi lượt chờ trước đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wait-groups-006
+    title: Dùng WaitGroup.Go từ Go 1.25 và tuân thủ điều kiện hàm không panic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wait-groups-007
+    title: Tách trách nhiệm chờ hoàn tất khỏi truyền lỗi và yêu cầu dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: channels
+  title: Kênh trao đổi
+  childs:
+  - slug: channels-001
+    title: Tạo channel và phân biệt giá trị channel với dữ liệu được truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-002
+    title: Theo dõi cuộc gặp giữa bên gửi và bên nhận trên channel không đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-003
+    title: Dự đoán thao tác chặn theo dung lượng và số phần tử trong bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-004
+    title: Phân biệt sức chứa channel với số tác vụ đang thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-005
+    title: Giới hạn quyền gửi hoặc nhận bằng kiểu channel một chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-006
+    title: Giải thích thứ tự nhận khi nhiều goroutine cùng gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-007
+    title: Nhận biết các bản sao channel cùng tham chiếu một kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-008
+    title: Tránh dùng len của channel để quyết định thao tác gửi có an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: channel-states
+  title: Trạng thái channel
+  childs:
+  - slug: channel-states-001
+    title: Dự đoán thao tác gửi và nhận trên channel nil
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-states-002
+    title: Nhận diện panic khi đóng channel nil hoặc đóng lại channel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-states-003
+    title: Nhận hết phần tử trong bộ đệm sau khi channel đã đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-states-004
+    title: Phân biệt giá trị zero hợp lệ với kết thúc bằng kết quả comma-ok
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-states-005
+    title: Duyệt channel bằng range và xác định điều kiện vòng lặp thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-states-006
+    title: Giải thích vì sao gửi vào channel đã đóng luôn gây panic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-states-007
+    title: Lập bảng hành vi gửi và nhận cho channel nil, mở và đã đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: channel-ownership
+  title: Quyền sở hữu channel
+  childs:
+  - slug: channel-ownership-001
+    title: Giao quyền đóng channel cho bên biết chắc không còn dữ liệu gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-ownership-002
+    title: Phối hợp nhiều bên gửi trước khi đóng channel kết quả chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-ownership-003
+    title: Báo bên gửi dừng khi bên nhận không cần thêm kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-ownership-004
+    title: Phát tín hiệu hoàn tất cho nhiều bên chờ bằng cách đóng channel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-ownership-005
+    title: Phân biệt đóng luồng dữ liệu với yêu cầu hủy tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-ownership-006
+    title: Mô tả giao thức channel bằng quyền gửi, quyền đóng và điều kiện kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: select-coordination
+  title: Điều phối với select
+  childs:
+  - slug: select-coordination-001
+    title: Chờ nhiều khả năng gửi và nhận trong cùng một select
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: select-coordination-002
+    title: Dự đoán việc đánh giá biểu thức channel và giá trị gửi khi vào select
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: select-coordination-003
+    title: Giải thích lựa chọn khi nhiều case cùng sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: select-coordination-004
+    title: Thực hiện thao tác không chặn bằng default đúng mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: select-coordination-005
+    title: Tạm vô hiệu hóa một nhánh select bằng channel nil
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: select-coordination-006
+    title: Loại channel đã đóng khỏi vòng lặp để tránh nhận lặp giá trị zero
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: select-coordination-007
+    title: Xử lý cuộc đua giữa kết quả sẵn sàng và tín hiệu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: select-coordination-008
+    title: Nhận diện giới hạn của kiểm tra hủy trước khi gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: select-coordination-009
+    title: Sửa vòng lặp select có default đang chiếm CPU vì chờ bận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-ordering
+  title: Thứ tự bộ nhớ
+  childs:
+  - slug: memory-ordering-001
+    title: Phân biệt thứ tự câu lệnh với thứ tự quan sát giữa các goroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ordering-002
+    title: Lập quan hệ happens-before từ các cạnh đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ordering-003
+    title: Giải thích dữ liệu được công bố trước khi câu lệnh go khởi chạy tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ordering-004
+    title: Nhận diện việc goroutine kết thúc không tự tạo quan hệ đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ordering-005
+    title: Giải thích bảo đảm nhất quán tuần tự của chương trình không có data race
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ordering-006
+    title: Dùng quan hệ Done và Wait để chứng minh kết quả đã được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ordering-007
+    title: Phân biệt nhìn thấy một giá trị với giữ đúng điều kiện nhất quán của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: channel-synchronization
+  title: Đồng bộ qua channel
+  childs:
+  - slug: channel-synchronization-001
+    title: Chứng minh thao tác gửi xảy ra trước lần nhận tương ứng hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-synchronization-002
+    title: Dùng lần nhận báo channel đã đóng để công bố trạng thái hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-synchronization-003
+    title: Phân tích quan hệ lần nhận và lần gửi hoàn tất trên channel không đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-synchronization-004
+    title: Áp dụng quy tắc lần nhận thứ k và lần gửi thứ k cộng dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-synchronization-005
+    title: Dự đoán thay đổi tính đúng đắn khi thêm bộ đệm vào channel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-synchronization-006
+    title: Công bố dữ liệu bất biến qua channel mà không tiếp tục sửa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: locking
+  title: Bảo vệ bằng khóa
+  childs:
+  - slug: locking-001
+    title: Chọn vùng tới hạn theo điều kiện nhất quán cần bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-002
+    title: Giải phóng Mutex trên mọi đường trả về bằng defer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-003
+    title: Giải thích quan hệ đồng bộ giữa Unlock và lần Lock kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-004
+    title: Dùng RWMutex để cho phép nhiều lượt đọc trạng thái cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-005
+    title: Nhận diện thao tác ghi ẩn trong vùng chỉ giữ RLock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-006
+    title: Tránh sao chép Mutex và RWMutex sau khi đã sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-007
+    title: Rút thao tác chặn và gọi hàm bên ngoài ra khỏi vùng giữ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-008
+    title: Đo tải đọc và ghi trước khi lựa chọn Mutex hoặc RWMutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-synchronization
+  title: Đồng bộ trạng thái
+  childs:
+  - slug: state-synchronization-001
+    title: Khởi tạo tài nguyên đúng một lần bằng sync.Once
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-synchronization-002
+    title: Dự đoán trạng thái sync.Once khi hàm khởi tạo panic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-synchronization-003
+    title: Lưu và chia sẻ kết quả khởi tạo bằng sync.OnceValue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-synchronization-004
+    title: Dùng sync.OnceValues khi cần ghi nhớ cả kết quả và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-synchronization-005
+    title: Chờ điều kiện bằng sync.Cond trong vòng lặp kiểm tra vị từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-synchronization-006
+    title: Chọn Signal hoặc Broadcast theo số bên chờ cần được đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-synchronization-007
+    title: Cập nhật điều kiện dưới cùng khóa để tránh bỏ lỡ thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-maps
+  title: Bản đồ dùng chung
+  childs:
+  - slug: shared-maps-001
+    title: Chia sẻ map chỉ đọc sau khi công bố an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-maps-002
+    title: Chọn sync.Map cho mẫu truy cập phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-maps-003
+    title: Xử lý giá trị khởi tạo không được chọn khi dùng LoadOrStore
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-maps-004
+    title: Bảo vệ điều kiện gồm nhiều khóa thay vì ghép các thao tác sync.Map riêng lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-maps-005
+    title: Giải thích vì sao Range trên sync.Map không phải ảnh chụp nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: atomic-operations
+  title: Thao tác atomic
+  childs:
+  - slug: atomic-operations-001
+    title: Cập nhật bộ đếm dùng chung bằng atomic.Int64
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-operations-002
+    title: Công bố cờ trạng thái bằng các thao tác Load và Store
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-operations-003
+    title: Thiết kế vòng lặp CompareAndSwap khi giá trị có thể đổi giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-operations-004
+    title: Giải thích thứ tự nhất quán tuần tự của các thao tác atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-operations-005
+    title: Công bố cấu hình bất biến bằng atomic.Pointer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-operations-006
+    title: Tuân thủ ràng buộc kiểu động và giá trị nil của atomic.Value
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-operations-007
+    title: Nhận diện điều kiện nhiều trường mà atomic riêng lẻ không bảo vệ được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-operations-008
+    title: Tránh sao chép giá trị atomic đã được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-race-detection
+  title: Truy tìm data race
+  childs:
+  - slug: data-race-detection-001
+    title: Phân biệt data race với kết quả sai do thứ tự xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-race-detection-002
+    title: Tái hiện một truy cập xung đột bằng go test -race
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-race-detection-003
+    title: Đọc hai stack truy cập trong báo cáo race để tìm trạng thái chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-race-detection-004
+    title: Sửa truy cập map đồng thời có thao tác ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-race-detection-005
+    title: Sửa closure dùng chung biến được khai báo bên ngoài vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-race-detection-006
+    title: Chọn quyền sở hữu hoặc khóa để loại bỏ nguyên nhân race
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-race-detection-007
+    title: Đánh giá phạm vi bảo đảm khi race detector chỉ chạy các đường đã kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deadlock-resolution
+  title: Gỡ bế tắc
+  childs:
+  - slug: deadlock-resolution-001
+    title: Vẽ vòng chờ để tìm deadlock giữa các thao tác channel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlock-resolution-002
+    title: Áp dụng một thứ tự lấy khóa thống nhất cho nhiều tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlock-resolution-003
+    title: Loại bỏ việc nâng RLock thành Lock trong cùng luồng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlock-resolution-004
+    title: Tái hiện bế tắc khi lấy RLock lồng nhau và có bên ghi đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlock-resolution-005
+    title: Sửa giao thức gửi channel khi bên gửi vẫn đang giữ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlock-resolution-006
+    title: Phân biệt deadlock với tác vụ bị đói hoặc tranh chấp khóa kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: goroutine-cleanup
+  title: Thu hồi goroutine
+  childs:
+  - slug: goroutine-cleanup-001
+    title: Tái hiện goroutine kẹt gửi sau khi bên nhận bỏ cuộc (goroutine leak)
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-cleanup-002
+    title: Tái hiện goroutine kẹt nhận khi không còn bên gửi hay tín hiệu kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-cleanup-003
+    title: Thêm đường hủy vào thao tác channel có thể chặn vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-cleanup-004
+    title: Đọc stack dump để xác định vị trí goroutine đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-cleanup-005
+    title: Chứng minh từng tác vụ đã thoát bằng tín hiệu hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-cleanup-006
+    title: Đánh giá giới hạn của việc chỉ so sánh tổng số goroutine trước và sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: context-propagation
+  title: Truyền context
+  childs:
+  - slug: context-propagation-001
+    title: Chọn context.Background hoặc context.TODO tại điểm bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-propagation-002
+    title: Truyền context làm tham số đầu tiên qua các ranh giới hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-propagation-003
+    title: Tạo context con và giải phóng tài nguyên bằng hàm cancel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-propagation-004
+    title: Phân biệt timeout tương đối với deadline tuyệt đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-propagation-005
+    title: Tính hạn chót có hiệu lực khi context cha kết thúc sớm hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-propagation-006
+    title: Theo dõi Done và phân loại kết quả bằng Err
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-propagation-007
+    title: Gọi cancel cả khi công việc hoàn tất trước hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-propagation-008
+    title: Dùng kiểu khóa riêng cho giá trị gắn với phạm vi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-propagation-009
+    title: Truyền cùng phạm vi hủy tới thao tác HTTP và cơ sở dữ liệu giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cancellation-causes
+  title: Nguyên nhân hủy
+  childs:
+  - slug: cancellation-causes-001
+    title: Bổ sung điểm kiểm tra hủy cho vòng xử lý dùng CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-causes-002
+    title: Chờ tác vụ kết thúc sau khi gọi cancel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-causes-003
+    title: Ghi nguyên nhân nghiệp vụ bằng context.WithCancelCause
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-causes-004
+    title: Phân biệt context.Err với context.Cause khi đọc kết quả hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-causes-005
+    title: Dự đoán nguyên nhân thắng khi context cha và con cùng bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-causes-006
+    title: Đặt nguyên nhân hết hạn bằng WithTimeoutCause hoặc WithDeadlineCause
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-causes-007
+    title: Giải thích context.WithoutCancel bỏ deadline và trả về Done nil
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-causes-008
+    title: Tách hủy bằng context.WithoutCancel rồi đặt hạn dọn dẹp mới bằng context.WithTimeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-causes-009
+    title: Phối hợp context.AfterFunc với việc chờ hàm gọi lại kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: one-shot-timers
+  title: Timer một lần
+  childs:
+  - slug: one-shot-timers-001
+    title: Chờ một mốc thời gian bằng time.After
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-shot-timers-002
+    title: Tạo time.Timer khi cần chủ động dừng hoặc đặt lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-shot-timers-003
+    title: Phân biệt timer hết hạn với goroutine đã xử lý sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-shot-timers-004
+    title: Gắn sự kiện timer vào vòng lặp select
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-shot-timers-005
+    title: Dừng time.AfterFunc mà không giả định hàm gọi lại đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-shot-timers-006
+    title: Ngăn các lần gọi lại chồng nhau khi Reset timer từ time.AfterFunc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timer-semantics
+  title: Ngữ nghĩa timer
+  childs:
+  - slug: timer-semantics-001
+    title: Giải thích channel timer có bộ đệm và sự kiện tồn đọng trước Go 1.23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-semantics-002
+    title: Xác định mặc định của channel timer trong Go 1.23–1.26 theo chỉ thị go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-semantics-003
+    title: Đổi cơ chế timer trong Go 1.23–1.26 bằng GODEBUG asynctimerchan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-semantics-004
+    title: Giải thích channel timer luôn đồng bộ từ Go 1.27 khi bỏ asynctimerchan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-semantics-005
+    title: Dùng bảo đảm của Stop và Reset để tránh sự kiện cũ với channel timer đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-semantics-006
+    title: Dừng và rút sự kiện tồn đọng khi dùng cơ chế timer bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-semantics-007
+    title: Sửa mã kiểm tra len hoặc cap của channel timer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-semantics-008
+    title: Đối chiếu khả năng thu gom timer không còn tham chiếu theo phiên bản và chế độ asynctimerchan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-semantics-009
+    title: Kiểm tra lại cuộc đua select với timeout rất ngắn khi đổi cơ chế timer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: periodic-tasks
+  title: Công việc định kỳ
+  childs:
+  - slug: periodic-tasks-001
+    title: Tạo và dừng time.Ticker theo vòng đời tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-tasks-002
+    title: Dự đoán nhịp bị bỏ khi bên nhận ticker xử lý quá chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-tasks-003
+    title: Giải thích vì sao Stop ticker không đóng channel nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-tasks-004
+    title: Chọn nhịp cố định hoặc đợi một khoảng sau mỗi lần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-tasks-005
+    title: Dừng lịch định kỳ khi context hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-tasks-006
+    title: Gộp cập nhật dồn dập bằng debounce với một timer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-tasks-007
+    title: Giới hạn thời gian trì hoãn khi các cập nhật liên tục xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pipelines
+  title: Ghép pipeline
+  childs:
+  - slug: pipelines-001
+    title: Chia luồng xử lý thành các công đoạn có hợp đồng đầu vào và đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipelines-002
+    title: Giao quyền đóng đầu ra cho từng công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipelines-003
+    title: Truyền lỗi công đoạn về bên điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipelines-004
+    title: Hủy toàn bộ pipeline khi một công đoạn thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipelines-005
+    title: Dừng nguồn phát khi bên tiêu thụ ngừng nhận sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipelines-006
+    title: Giải phóng tài nguyên đang giữ khi công đoạn bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipelines-007
+    title: Chờ tất cả công đoạn kết thúc trước khi trả kết quả cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fan-out-and-fan-in
+  title: Chia và hợp nhất
+  childs:
+  - slug: fan-out-and-fan-in-001
+    title: Phân chia đầu vào cho nhiều worker cùng đọc (fan-out)
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fan-out-and-fan-in-002
+    title: Hợp nhất nhiều channel kết quả bằng các goroutine chuyển tiếp (fan-in)
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fan-out-and-fan-in-003
+    title: Đóng luồng hợp nhất sau khi mọi bên chuyển tiếp đã thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fan-out-and-fan-in-004
+    title: Gắn số thứ tự để khôi phục thứ tự kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fan-out-and-fan-in-005
+    title: Giới hạn bộ nhớ khi chờ một kết quả chậm đến đúng lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fan-out-and-fan-in-006
+    title: Đánh giá độ trễ và mức sử dụng worker khi giữ thứ tự đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: backpressure
+  title: Điều tiết dữ liệu
+  childs:
+  - slug: backpressure-001
+    title: Theo dõi backpressure khi công đoạn sau xử lý chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpressure-002
+    title: Chọn dung lượng channel từ lượng dữ liệu có thể giữ trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpressure-003
+    title: Phân biệt tăng bộ đệm với tăng năng lực xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpressure-004
+    title: Áp dụng chính sách chờ khi hàng đợi đã đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpressure-005
+    title: Thiết kế phản hồi từ chối hoặc hủy khi không thể nhận thêm dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpressure-006
+    title: Đo độ dài hàng đợi và thời gian chờ để đánh giá quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: worker-pools
+  title: Nhóm worker
+  childs:
+  - slug: worker-pools-001
+    title: Tạo số worker cố định để xử lý hàng đợi công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-pools-002
+    title: Chọn cấu trúc công việc có mã định danh và kết quả đối chiếu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-pools-003
+    title: Giới hạn hàng đợi để tránh dồn toàn bộ đầu vào vào bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-pools-004
+    title: Dừng nhận việc mới khi phạm vi xử lý bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-pools-005
+    title: Chọn xử lý tiếp hoặc bỏ việc đang chờ theo chính sách kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-pools-006
+    title: Thu kết quả mà không làm worker kẹt khi bên gọi trả về sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: worker-pools-007
+    title: Kiểm chứng mỗi công việc được xử lý đúng số lần đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-limits
+  title: Giới hạn tác vụ
+  childs:
+  - slug: concurrency-limits-001
+    title: Dùng channel có đệm làm semaphore cho tác vụ đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-002
+    title: Lấy quyền chạy trước khi tạo thêm goroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-003
+    title: Trả quyền chạy trên mọi đường kết thúc của tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-004
+    title: Chờ nhiều đơn vị tài nguyên bằng semaphore.Weighted
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-005
+    title: Hủy lượt Acquire đang chờ bằng context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-limits-006
+    title: Kiểm chứng giới hạn đồng thời bằng bộ đếm tác vụ hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errgroup-coordination
+  title: Phối hợp errgroup
+  childs:
+  - slug: errgroup-coordination-001
+    title: Thu lỗi đầu tiên và chờ cả nhóm bằng errgroup.Group
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errgroup-coordination-002
+    title: Hủy các tác vụ cùng nhóm bằng errgroup.WithContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errgroup-coordination-003
+    title: Bảo đảm tác vụ thực sự quan sát context của nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errgroup-coordination-004
+    title: Giải thích context của nhóm bị hủy sau khi Wait trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errgroup-coordination-005
+    title: Giới hạn số tác vụ đang chạy bằng SetLimit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errgroup-coordination-006
+    title: Nhận diện bế tắc khi tác vụ trong nhóm tiếp tục gọi Go dưới giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errgroup-coordination-007
+    title: Dùng TryGo khi cần quyết định ngay việc nhận thêm tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errgroup-coordination-008
+    title: Chọn cách thu nhiều lỗi khi lỗi đầu tiên chưa đủ cho báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: duplicate-work-suppression
+  title: Gộp việc trùng
+  childs:
+  - slug: duplicate-work-suppression-001
+    title: Dùng singleflight để chia sẻ một phép tính đang thực hiện theo khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-work-suppression-002
+    title: Thiết kế khóa gộp để không trộn yêu cầu có ý nghĩa khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-work-suppression-003
+    title: Dừng chờ DoChan theo context của từng bên gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-work-suppression-004
+    title: Xác định ai sở hữu việc hủy phép tính được nhiều bên cùng chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-work-suppression-005
+    title: Bảo vệ kết quả có thể sửa khi nhiều bên nhận cùng giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-work-suppression-006
+    title: Giải thích Forget không hủy phép tính cũ đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rate-limiting
+  title: Hạn mức tiếp nhận
+  childs:
+  - slug: rate-limiting-001
+    title: Phân biệt số tác vụ đồng thời với số lượt được phép trong một khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-002
+    title: Giải thích tốc độ nạp và sức chứa đợt dồn của token bucket
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-003
+    title: Từ chối ngay lượt vượt hạn mức bằng rate.Limiter.Allow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-004
+    title: Chờ quyền thực hiện bằng rate.Limiter.Wait với context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-005
+    title: Kết hợp giới hạn tốc độ và số tác vụ mà không giữ tài nguyên khi chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-006
+    title: Đánh giá số lượt nhận và độ trễ khi đầu vào đến thành từng đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shutdown-with-deadlines
+  title: Dừng có hạn chót
+  childs:
+  - slug: shutdown-with-deadlines-001
+    title: Chuyển tín hiệu hệ điều hành thành context bằng signal.NotifyContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-with-deadlines-002
+    title: Giải phóng đăng ký tín hiệu khi kết thúc phạm vi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-with-deadlines-003
+    title: Ngừng nhận việc trước khi chờ hàng đợi cạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-with-deadlines-004
+    title: Phối hợp bên sản xuất và bên tiêu thụ để không gửi sau khi đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-with-deadlines-005
+    title: Tạo hạn chót riêng cho quá trình dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-with-deadlines-006
+    title: Hủy thao tác HTTP và cơ sở dữ liệu giả lập đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-with-deadlines-007
+    title: Chờ goroutine nền và đóng tài nguyên theo thứ tự phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-with-deadlines-008
+    title: Xử lý hết hạn dừng và nhận diện tác vụ không hợp tác không thể bị cưỡng bức kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-testing
+  title: Kiểm thử đồng thời
+  childs:
+  - slug: concurrency-testing-001
+    title: Dùng channel làm điểm hẹn để tái hiện một thứ tự thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-002
+    title: Điều khiển thao tác giả lập thay cho chờ bằng time.Sleep
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-003
+    title: Tạo phép thử nhiều kết quả cùng sẵn sàng mà không dựa vào thứ tự case
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-004
+    title: Kiểm thử hủy tại lúc chờ gửi, chờ nhận và chờ quyền chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-005
+    title: Kiểm tra quyền đóng channel trong tình huống nhiều bên gửi kết thúc lệch nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-006
+    title: Xác minh tác vụ đã thoát trước khi dọn tài nguyên kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-007
+    title: Kết hợp go test -race với các ca lỗi được chủ động kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: virtual-time
+  title: Thời gian ảo
+  childs:
+  - slug: virtual-time-001
+    title: Tạo vùng kiểm thử bằng testing/synctest ổn định từ Go 1.25
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-time-002
+    title: Giải thích điều kiện goroutine bị chặn bền vững để thời gian ảo tiến lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-time-003
+    title: Dùng synctest.Wait để quan sát trạng thái sau khi goroutine đã bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-time-004
+    title: Kiểm thử timeout và Reset timer bằng thời gian ảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-time-005
+    title: Tái hiện hủy đúng thời điểm mà không dựa vào tốc độ máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-time-006
+    title: Nhận diện giới hạn của synctest với I/O thật và goroutine ngoài vùng kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: directory-hashing-project
+  title: Dự án băm thư mục
+  childs:
+  - slug: directory-hashing-project-001
+    title: Định nghĩa đầu vào thư mục mẫu và định dạng báo cáo SHA-256
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-hashing-project-002
+    title: Duyệt cây bằng filepath.WalkDir với chính sách rõ cho liên kết tượng trưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-hashing-project-003
+    title: Đưa đường dẫn tệp vào hàng đợi có dung lượng giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-hashing-project-004
+    title: Băm nội dung theo luồng để không giữ toàn bộ tệp trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-hashing-project-005
+    title: Đóng tệp sau từng công việc thay vì giữ đến hết vòng đời worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-hashing-project-006
+    title: Thu thập kết quả và sắp xếp ổn định theo đường dẫn tương đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-hashing-project-007
+    title: Báo lỗi từng tệp theo chính sách tiếp tục hoặc dừng cả lượt băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-hashing-project-008
+    title: Hủy lượt băm bằng tín hiệu dừng và chờ toàn bộ worker kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hasher-validation
+  title: Kiểm chứng bộ băm
+  childs:
+  - slug: hasher-validation-001
+    title: Đối chiếu mã băm với kết quả tuần tự trên cây thư mục mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hasher-validation-002
+    title: Kiểm tra thư mục rỗng, tệp rỗng và tên tệp có dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hasher-validation-003
+    title: Giả lập lỗi mở hoặc đọc tệp để kiểm chứng báo cáo thất bại từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hasher-validation-004
+    title: Kiểm thử tệp bị xóa hoặc thay đổi trong lúc đang băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hasher-validation-005
+    title: Kích hoạt hủy khi hàng đợi đầy và khi worker đang đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hasher-validation-006
+    title: Gửi tín hiệu dừng cho tiến trình bộ băm và đối chiếu kết quả thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hasher-validation-007
+    title: Chạy race detector và xác minh không còn worker sau khi trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hasher-validation-008
+    title: Đánh giá kết quả theo bộ nhớ, số tệp mở và giới hạn băm đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-monitoring-project
+  title: Dự án giám sát HTTP
+  childs:
+  - slug: http-monitoring-project-001
+    title: Định nghĩa danh sách đích cục bộ và từ chối cấu hình không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-monitoring-project-002
+    title: Tái sử dụng http.Client và transport cho các lượt kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-monitoring-project-003
+    title: Gắn hạn chót riêng cho mỗi yêu cầu bằng context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-monitoring-project-004
+    title: Đóng và xử lý phần thân phản hồi theo chính sách tái sử dụng kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-monitoring-project-005
+    title: Lập lịch kiểm tra định kỳ với giới hạn số yêu cầu đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-monitoring-project-006
+    title: Tránh kiểm tra chồng nhau khi một đích phản hồi lâu hơn chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-monitoring-project-007
+    title: Ghi lịch sử chuyển trạng thái cùng thời gian phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-monitoring-project-008
+    title: Chọn lỗi tạm thời được thử lại bằng backoff có giới hạn và có thể hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-monitoring-project-009
+    title: Dừng lịch mới, chờ lượt đang chạy và xuất báo cáo cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: monitor-validation
+  title: Kiểm chứng bộ giám sát
+  childs:
+  - slug: monitor-validation-001
+    title: Dùng httptest.Server cục bộ để phát phản hồi thành công và lỗi theo kịch bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitor-validation-002
+    title: Điều khiển phản hồi chậm để xác minh timeout của từng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitor-validation-003
+    title: Đối chiếu lịch sử khi một đích đổi trạng thái nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitor-validation-004
+    title: Kiểm thử backoff bằng đồng hồ giả thay cho thời gian chờ thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitor-validation-005
+    title: Gây tải theo đợt để xác minh hạn mức và số yêu cầu đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitor-validation-006
+    title: Hủy trong lúc chờ lịch, chờ phản hồi và chờ thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitor-validation-007
+    title: Kiểm tra tín hiệu dừng bằng tiến trình con và xác minh báo cáo cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitor-validation-008
+    title: Đánh giá số lượt bỏ nhịp, độ trễ và việc thu hồi goroutine sau khi dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

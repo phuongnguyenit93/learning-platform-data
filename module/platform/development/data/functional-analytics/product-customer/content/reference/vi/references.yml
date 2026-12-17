@@ -1,0 +1,10 @@
+references:
+  - title: "Amplitude – Track unique users"
+    url: "https://www.amplitude.com/docs/data/sources/instrument-track-unique-users"
+    description: "Tìm hiểu quan hệ giữa mã thiết bị, mã người dùng và định danh sau khi đăng nhập."
+  - title: "Amplitude – Behavioral cohorts"
+    url: "https://www.amplitude.com/docs/analytics/behavioral-cohorts"
+    description: "Xây nhóm người dùng theo chuỗi hành động để so sánh hành vi."
+  - title: "Pew Research Center – Coding methodology"
+    url: "https://www.pewresearch.org/global/2024/03/13/appendix-a-coding-methodology-democracy/"
+    description: "Tham khảo cách xây bộ mã và kiểm tra độ nhất quán khi phân loại câu trả lời mở."

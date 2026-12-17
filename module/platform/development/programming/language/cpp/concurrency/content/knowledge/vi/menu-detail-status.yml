@@ -1,0 +1,2854 @@
+menu:
+- slug: fundamentals
+  title: Nền tảng đồng thời
+  childs:
+  - slug: fundamentals-001
+    title: Phân biệt tính đồng thời, tính song song và tính bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fundamentals-002
+    title: Luồng phần mềm, lõi xử lý và lập lịch của hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fundamentals-003
+    title: Mô hình bộ nhớ chia sẻ và truyền thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fundamentals-004
+    title: Phân biệt race condition với data race
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fundamentals-005
+    title: Tính đúng đắn, tính sống và khả năng tiến triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fundamentals-006
+    title: Tính không xác định và khả năng tái lập lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fundamentals-007
+    title: Khi nào đồng thời làm tăng hoặc giảm hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fundamentals-008
+    title: Phạm vi hỗ trợ của từng phiên bản tiêu chuẩn C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tools
+  title: Môi trường và công cụ
+  childs:
+  - slug: tools-001
+    title: Thiết lập trình biên dịch và thư viện chuẩn hỗ trợ luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-002
+    title: Chọn phiên bản chuẩn theo tính năng cần sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-003
+    title: Cấu hình biên dịch, liên kết và thông tin gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-004
+    title: Phân biệt kết quả chạy debug với bản tối ưu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-005
+    title: Thiết lập ThreadSanitizer và công cụ phân tích bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-006
+    title: Tạo chương trình thử nghiệm nhỏ cho giả thuyết đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-007
+    title: Đo thời gian bằng đồng hồ đơn điệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-008
+    title: Quản lý cấu hình phần cứng và môi trường đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: work-partitioning
+  title: Phân chia công việc
+  childs:
+  - slug: work-partitioning-001
+    title: Phân rã theo dữ liệu và theo nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-partitioning-002
+    title: Xác định phần việc độc lập và phụ thuộc giữa tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-partitioning-003
+    title: Thiết kế pipeline và mô hình producer-consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-partitioning-004
+    title: Chọn kích thước công việc phù hợp chi phí điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-partitioning-005
+    title: Phân phối tĩnh và phân phối động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-partitioning-006
+    title: Cân bằng tải khi thời gian xử lý không đồng đều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-partitioning-007
+    title: Giảm dữ liệu chia sẻ và ưu tiên quyền sở hữu riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-partitioning-008
+    title: Thiết kế kết quả trung gian và bước hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-partitioning-009
+    title: Phân tích giới hạn tăng tốc theo phần tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: threads
+  title: Quản lý std::thread
+  childs:
+  - slug: threads-001
+    title: Tạo thread từ hàm, lambda và đối tượng gọi được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-002
+    title: Truyền tham số theo giá trị và tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-003
+    title: Kiểm soát thời gian sống của đối tượng được thread sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-004
+    title: Phân biệt join, detach và trạng thái joinable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-005
+    title: Chuyển quyền sở hữu thread bằng move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-006
+    title: Thiết kế bộ quản lý thread theo RAII
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-007
+    title: Xử lý ngoại lệ khi tạo hoặc quản lý nhiều thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-008
+    title: Thu thập lỗi từ công việc chạy trên thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-009
+    title: Sử dụng thread id và thông tin mức đồng thời phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-010
+    title: Đánh giá rủi ro của thread tách rời khỏi vòng đời chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: jthread
+  title: jthread và dừng cộng tác
+  childs:
+  - slug: jthread-001
+    title: Vai trò của std::jthread trong quản lý vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jthread-002
+    title: Thiết kế hàm công việc nhận stop_token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jthread-003
+    title: Sử dụng stop_source và gửi yêu cầu dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jthread-004
+    title: Kiểm tra yêu cầu dừng tại các điểm công việc phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jthread-005
+    title: Đăng ký stop_callback và quản lý thời gian sống callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jthread-006
+    title: Phân biệt yêu cầu dừng với tác vụ đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jthread-007
+    title: Phối hợp dừng với chờ, hàng đợi và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jthread-008
+    title: Truyền tín hiệu dừng qua nhiều tầng tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jthread-009
+    title: Thiết kế thứ tự hủy tránh chờ vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-data
+  title: Dữ liệu dùng chung
+  childs:
+  - slug: shared-data-001
+    title: Xác định vùng nhớ được truy cập từ nhiều thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-002
+    title: Phân tích đọc, ghi và xung đột trên cùng vị trí nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-003
+    title: Dữ liệu bất biến và chuyển quyền sở hữu giữa thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-004
+    title: Bảo vệ bất biến nghiệp vụ gồm nhiều trường liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-005
+    title: Thời gian sống, cấp phát và hủy đối tượng trong môi trường đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-006
+    title: Phân biệt thread-safe, reentrant và an toàn theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-007
+    title: Thiết kế dữ liệu thread_local và kết quả cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-008
+    title: Cẩn trọng với bộ chứa đóng gói bit và các vùng nhớ dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-009
+    title: Tài liệu hóa quyền truy cập và giao thức đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mutexes
+  title: Mutex
+  childs:
+  - slug: mutexes-001
+    title: Loại trừ tương hỗ và phạm vi vùng tới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mutexes-002
+    title: Sử dụng std::mutex với nguyên tắc khóa và mở khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mutexes-003
+    title: Vai trò của thao tác khóa trong quan hệ đồng bộ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mutexes-004
+    title: Thiết kế vùng khóa bảo vệ dữ liệu và bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mutexes-005
+    title: Phân biệt khóa thô và khóa hạt mịn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mutexes-006
+    title: Đánh giá recursive_mutex và giới hạn của khóa đệ quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mutexes-007
+    title: Tránh gọi mã bên ngoài khi đang giữ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mutexes-008
+    title: Không trả tham chiếu khiến dữ liệu thoát khỏi vùng bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mutexes-009
+    title: Quản lý ngoại lệ và khôi phục bất biến trong vùng tới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mutexes-010
+    title: Giảm thời gian giữ khóa mà vẫn giữ đúng giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lock-wrappers
+  title: Lớp quản lý khóa
+  childs:
+  - slug: lock-wrappers-001
+    title: Sử dụng lock_guard cho phạm vi khóa đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-wrappers-002
+    title: Sử dụng unique_lock khi cần trì hoãn, chuyển hoặc mở khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-wrappers-003
+    title: Phân biệt defer_lock, try_to_lock và adopt_lock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-wrappers-004
+    title: Di chuyển quyền sở hữu unique_lock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-wrappers-005
+    title: Kiểm tra owns_lock và trạng thái đối tượng quản lý khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-wrappers-006
+    title: Sử dụng scoped_lock cho một hoặc nhiều mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-wrappers-007
+    title: Lựa chọn lớp khóa theo yêu cầu condition_variable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-wrappers-008
+    title: Kết hợp RAII với đường thoát sớm và ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-wrappers-009
+    title: Ngăn khóa trùng, mở khóa sai chủ và dùng khóa đã chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-wrappers-010
+    title: Thiết kế giao diện để quyền sở hữu khóa rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deadlocks
+  title: Bế tắc và tiến triển
+  childs:
+  - slug: deadlocks-001
+    title: Điều kiện hình thành deadlock giữa thread và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlocks-002
+    title: Xây dựng đồ thị chờ và nhận diện chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlocks-003
+    title: Thiết lập thứ tự khóa thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlocks-004
+    title: Khóa nhiều mutex bằng std::lock hoặc scoped_lock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlocks-005
+    title: Phân biệt deadlock, livelock và starvation qua tình huống tranh chấp std::mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlocks-006
+    title: Phân tích tự chờ khi join hoặc gọi callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlocks-007
+    title: Thiết kế lại quyền sở hữu để giảm phụ thuộc vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlocks-008
+    title: Đánh giá try_lock và chiến lược lùi có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlocks-009
+    title: Không giả định tính công bằng của primitive đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlocks-010
+    title: Tạo kịch bản kiểm tra tiến triển dưới tải tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: condition-variables
+  title: Biến điều kiện
+  childs:
+  - slug: condition-variables-001
+    title: Vai trò của condition_variable và điều kiện được bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: condition-variables-002
+    title: Kết hợp mutex, unique_lock và trạng thái chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: condition-variables-003
+    title: Chờ bằng predicate để xử lý đánh thức giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: condition-variables-004
+    title: Hiểu thao tác mở khóa khi chờ và khóa lại trước khi tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: condition-variables-005
+    title: Phối hợp cập nhật trạng thái với notify_one và notify_all
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: condition-variables-006
+    title: Phân tích thông báo bị bỏ lỡ và kiểm tra điều kiện sai thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: condition-variables-007
+    title: Lựa chọn thời điểm thông báo trong giao thức cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: condition-variables-008
+    title: Thiết kế producer-consumer và hàng đợi có điều kiện đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: condition-variables-009
+    title: Phân biệt condition_variable với condition_variable_any
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: condition-variables-010
+    title: Kiểm tra nhiều nhóm thread chờ các điều kiện khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deadlines
+  title: Chờ và thời hạn
+  childs:
+  - slug: deadlines-001
+    title: Phân biệt sleep, yield và chờ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlines-002
+    title: Sử dụng wait_for và wait_until với predicate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlines-003
+    title: Thiết kế deadline tổng thể thay vì lặp lại thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlines-004
+    title: Chọn steady_clock cho đo khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlines-005
+    title: Phân biệt hết hạn chờ với công việc đã bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlines-006
+    title: Xử lý cạnh tranh giữa hoàn thành, dừng và hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlines-007
+    title: Sử dụng timed_mutex và thử khóa có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadlines-008
+    title: Ngăn busy waiting không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-locking
+  title: Khóa đọc ghi
+  childs:
+  - slug: shared-locking-001
+    title: Sử dụng shared_mutex cho tải đọc nhiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-locking-002
+    title: Phân biệt quyền sở hữu độc quyền và chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-locking-003
+    title: Quản lý khóa đọc bằng shared_lock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-locking-004
+    title: Bảo vệ thao tác đọc có thể thay đổi trạng thái nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-locking-005
+    title: Phân tích nguy cơ đói thread đọc hoặc ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-locking-006
+    title: Thiết kế lại khi cần chuyển từ khóa đọc sang khóa ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-locking-007
+    title: Hiểu giới hạn của shared_timed_mutex và chờ có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-locking-008
+    title: So sánh hiệu năng với mutex thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-locking-009
+    title: Kiểm thử tính đúng đắn khi dữ liệu được cập nhật liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synchronization
+  title: Primitive đồng bộ bổ sung
+  childs:
+  - slug: synchronization-001
+    title: Sử dụng counting_semaphore để giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-002
+    title: Phân biệt binary_semaphore với mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-003
+    title: Điều phối một lần bằng latch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-004
+    title: Đồng bộ nhiều giai đoạn bằng barrier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-005
+    title: Quản lý số bên tham gia và rời barrier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-006
+    title: Thiết kế hàm hoàn tất giai đoạn theo ràng buộc chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-007
+    title: Khởi tạo một lần bằng once_flag và call_once
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-008
+    title: Hiểu khởi tạo biến static cục bộ trong môi trường đa luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-009
+    title: Lựa chọn primitive theo giao thức thay vì chỉ theo API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: futures
+  title: Future và Promise
+  childs:
+  - slug: futures-001
+    title: Mô hình shared state của promise và future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-002
+    title: Trả giá trị từ công việc chạy ở thread khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-003
+    title: Truyền ngoại lệ qua set_exception và get
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-004
+    title: Phân biệt wait, wait_for, wait_until và get
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-005
+    title: Hiểu future chỉ nhận kết quả một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-006
+    title: Chia sẻ kết quả đọc bằng shared_future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-007
+    title: Xử lý broken promise và lỗi giao thức shared state
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-008
+    title: Truyền quyền sở hữu promise hoặc future bằng move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-009
+    title: Phân biệt trạng thái sẵn sàng với vòng đời thread thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-010
+    title: Thiết kế thu thập kết quả và lỗi từ nhiều công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async
+  title: std::async
+  childs:
+  - slug: async-001
+    title: Tạo tác vụ bất đồng bộ và nhận kết quả qua future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-002
+    title: Phân biệt chính sách async và deferred
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-003
+    title: Đọc trạng thái chờ để nhận diện thực thi trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-004
+    title: Hiểu thời điểm hàm công việc thực sự chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-005
+    title: Kiểm soát thời gian sống của đối số và tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-006
+    title: Phân tích hành vi chờ của future liên quan std::async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-007
+    title: Không giả định mọi lời gọi đều tạo thread mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-008
+    title: Đánh giá giới hạn hủy tác vụ và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-009
+    title: Lựa chọn std::async cho công việc có phạm vi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thread-pools
+  title: Tác vụ và thread pool
+  childs:
+  - slug: thread-pools-001
+    title: Đóng gói công việc bằng packaged_task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-002
+    title: Thiết kế hàng đợi tác vụ và nhóm worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-003
+    title: Trả future từ giao diện gửi công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-004
+    title: Quản lý tác vụ có kết quả, không có kết quả và có lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-005
+    title: Giới hạn số tác vụ đang chờ và tạo áp lực ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-006
+    title: Thiết kế dừng nhận việc, xử lý tồn và kết thúc worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-007
+    title: Phân biệt hủy việc chưa chạy với dừng việc đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-008
+    title: Tránh deadlock khi worker chờ tác vụ trong cùng pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-009
+    title: Đánh giá kích thước pool cho tải CPU và tải chờ I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-010
+    title: Tổ chức ưu tiên hoặc phân loại tác vụ khi có nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coroutine-scheduling
+  title: Điều phối coroutine
+  childs:
+  - slug: coroutine-scheduling-001
+    title: Phân biệt tạm dừng coroutine với chặn luồng trong thread pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-scheduling-002
+    title: Đưa coroutine_handle vào hàng đợi và tiếp tục trên luồng đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-scheduling-003
+    title: Đồng bộ việc công bố handle khi tác vụ có thể hoàn tất ngay trong await_suspend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-scheduling-004
+    title: Giải phóng khóa trước co_await và kiểm tra giả định về luồng sau khi tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-scheduling-005
+    title: Phối hợp yêu cầu dừng với kết quả đến muộn để chỉ tiếp tục một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-scheduling-006
+    title: Chờ tác vụ con kết thúc trước khi giải phóng trạng thái dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-scheduling-007
+    title: Dùng bộ lập lịch điều khiển được để tái hiện hoàn tất, lỗi và hủy cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrent-queues
+  title: Hàng đợi đồng thời
+  childs:
+  - slug: concurrent-queues-001
+    title: Thiết kế hàng đợi bảo vệ bằng mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-queues-002
+    title: Kết hợp condition_variable cho thao tác lấy có chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-queues-003
+    title: Phân biệt hàng đợi có giới hạn và không giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-queues-004
+    title: Thiết kế push, try_pop và pop có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-queues-005
+    title: Xử lý dữ liệu move-only và ngoại lệ khi chuyển giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-queues-006
+    title: Thiết kế trạng thái đóng và thông báo cho mọi bên chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-queues-007
+    title: Ngăn sử dụng lại đối tượng sau khi hàng đợi bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-queues-008
+    title: Giới hạn lưu lượng bằng backpressure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-queues-009
+    title: Tối ưu theo mô hình một hoặc nhiều producer và consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-queues-010
+    title: Kiểm thử bảo toàn dữ liệu, thứ tự và kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-model
+  title: Mô hình bộ nhớ
+  childs:
+  - slug: memory-model-001
+    title: Quan hệ sequenced-before trong một thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-model-002
+    title: Quan hệ synchronizes-with giữa các thao tác phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-model-003
+    title: Xây dựng quan hệ happens-before qua nhiều thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-model-004
+    title: Định nghĩa data race và hậu quả hành vi không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-model-005
+    title: Thứ tự sửa đổi riêng cho từng đối tượng atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-model-006
+    title: Phân biệt tính nguyên tử, tính nhìn thấy và thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-model-007
+    title: Phân tích vòng đời đối tượng trong truy cập đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-model-008
+    title: Hiểu tối ưu hóa trình biên dịch trong chương trình không có data race
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-model-009
+    title: Biểu diễn thực thi bằng đồ thị sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-model-010
+    title: Đọc quy tắc mô hình bộ nhớ theo phiên bản tiêu chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: atomics
+  title: Atomic nền tảng
+  childs:
+  - slug: atomics-001
+    title: Sử dụng atomic cho kiểu dữ liệu được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-002
+    title: Phân biệt load, store và thao tác read-modify-write
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-003
+    title: Khởi tạo atomic và quản lý thời gian sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-004
+    title: Sử dụng atomic_flag cho giao thức đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-005
+    title: Kiểm tra is_lock_free và is_always_lock_free
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-006
+    title: Không đồng nhất atomic với bảo đảm không dùng khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-007
+    title: Đánh giá atomic_ref với yêu cầu căn chỉnh và truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-008
+    title: Phân biệt volatile với cơ chế đồng bộ giữa thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-009
+    title: Tránh ghép nhiều atomic thành bất biến không được bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-010
+    title: Lựa chọn atomic hay mutex theo cấu trúc bài toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-order
+  title: Thứ tự bộ nhớ
+  childs:
+  - slug: memory-order-001
+    title: Thiết kế lập luận với memory_order_seq_cst
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-order-002
+    title: Sử dụng acquire và release để công bố dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-order-003
+    title: Hiểu acq_rel cho thao tác read-modify-write
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-order-004
+    title: Phân tích relaxed khi chỉ cần tính nguyên tử phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-order-005
+    title: Đọc giới hạn thứ tự hợp lệ cho load, store và RMW
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-order-006
+    title: Phân biệt thứ tự sửa đổi với quan hệ happens-before
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-order-007
+    title: Hiểu release sequence theo quy định chuẩn được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-order-008
+    title: Phân tích đồng bộ qua atomic mà không suy diễn quá mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-order-009
+    title: Đánh giá fence và điều kiện để fence tạo quan hệ đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-order-010
+    title: Giảm mức ràng buộc chỉ sau khi có chứng minh và phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: publication
+  title: Mẫu công bố dữ liệu
+  childs:
+  - slug: publication-001
+    title: Công bố đối tượng bất biến bằng cờ atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-002
+    title: Thiết kế truyền quyền sở hữu giữa producer và consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-003
+    title: Phân tích bộ đếm relaxed không dùng làm tín hiệu công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-004
+    title: Đồng bộ nhiều trường bằng mutex hoặc giao thức atomic rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-005
+    title: Thiết kế khởi tạo một lần thay cho double-checked locking sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-006
+    title: Phân biệt snapshot nhất quán với nhiều phép đọc atomic riêng lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-007
+    title: Kiểm tra khả năng tái sử dụng slot trong bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-008
+    title: Phân tích tác động của việc xóa và cấp phát lại đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-009
+    title: Xác định điểm đồng bộ trong giao thức nhiều giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compare-exchange
+  title: Compare-exchange và RMW
+  childs:
+  - slug: compare-exchange-001
+    title: Sử dụng exchange, fetch_add và các phép toán RMW
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compare-exchange-002
+    title: Phân biệt compare_exchange_weak với compare_exchange_strong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compare-exchange-003
+    title: Hiểu cách giá trị expected thay đổi khi so sánh thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compare-exchange-004
+    title: Thiết kế vòng lặp CAS có thể tính lại trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compare-exchange-005
+    title: Lựa chọn thứ tự bộ nhớ cho nhánh thành công và thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compare-exchange-006
+    title: Xử lý thất bại giả và tránh tác dụng phụ bị lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compare-exchange-007
+    title: Phân tích tranh chấp và chi phí thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compare-exchange-008
+    title: Nhận diện bài toán ABA trên giá trị hoặc con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compare-exchange-009
+    title: Thiết kế bộ đếm, cập nhật có điều kiện và chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compare-exchange-010
+    title: Kiểm tra giới hạn tràn và thời gian sống dữ liệu liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: atomic-wait
+  title: Atomic wait và notify
+  childs:
+  - slug: atomic-wait-001
+    title: Chờ thay đổi giá trị bằng atomic::wait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-wait-002
+    title: Đánh thức bằng notify_one và notify_all
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-wait-003
+    title: Thiết kế vòng kiểm tra trạng thái quanh thao tác chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-wait-004
+    title: Phân biệt thông báo với bảo đảm nhìn thấy dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-wait-005
+    title: Phối hợp memory order với thao tác cập nhật trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-wait-006
+    title: Hiểu giới hạn phát hiện thay đổi quay về giá trị cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-wait-007
+    title: So sánh với condition_variable cho điều kiện phức hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomic-wait-008
+    title: Thiết kế dừng và kết thúc khi nhiều thread đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lock-free-algorithms
+  title: Thuật toán không khóa
+  childs:
+  - slug: lock-free-algorithms-001
+    title: Phân biệt blocking, obstruction-free, lock-free và wait-free
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-free-algorithms-002
+    title: Xác định bảo đảm tiến triển của toàn hệ thống và từng thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-free-algorithms-003
+    title: Lựa chọn cấu trúc không khóa khi chi phí có cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-free-algorithms-004
+    title: Thiết kế ngăn xếp hoặc hàng đợi đơn giản để nghiên cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-free-algorithms-005
+    title: Phân tích điểm tuyến tính hóa của thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-free-algorithms-006
+    title: Tách tính đúng đắn tuyến tính khỏi bảo đảm tiến triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-free-algorithms-007
+    title: Đánh giá ABA, tranh chấp và chi phí CAS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-free-algorithms-008
+    title: Nhận diện phần cấp phát hoặc thu hồi vẫn có thể dùng khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lock-free-algorithms-009
+    title: So sánh với phiên bản có mutex làm đường cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reclamation
+  title: Thu hồi bộ nhớ
+  childs:
+  - slug: reclamation-001
+    title: Nguy cơ dùng con trỏ sau khi đối tượng bị thread khác hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reclamation-002
+    title: Phân biệt xóa logic với thu hồi vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reclamation-003
+    title: Quản lý thời gian sống bằng quyền sở hữu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reclamation-004
+    title: Đánh giá shared_ptr và atomic shared pointer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reclamation-005
+    title: Nguyên lý hazard pointer trong bảo vệ đối tượng đang đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reclamation-006
+    title: Nguyên lý thu hồi theo epoch và vùng đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reclamation-007
+    title: Thiết kế trì hoãn hủy đến khi không còn truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reclamation-008
+    title: Phân tích chi phí bộ nhớ, tiến triển và thread dừng lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reclamation-009
+    title: Lựa chọn thư viện đã kiểm chứng thay cho cơ chế tự thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrent-containers
+  title: Bộ chứa và API đồng thời
+  childs:
+  - slug: concurrent-containers-001
+    title: Đọc bảo đảm thread safety của bộ chứa thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-containers-002
+    title: Phân biệt truy cập các phần tử độc lập với thay đổi cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-containers-003
+    title: Quản lý iterator, reference và nguy cơ vô hiệu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-containers-004
+    title: Bọc map, vector và bộ đệm với giao thức khóa rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-containers-005
+    title: Thiết kế thao tác kết hợp thay cho kiểm tra rồi hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-containers-006
+    title: Sử dụng phân mảnh khóa khi có bằng chứng tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-containers-007
+    title: Cung cấp snapshot hoặc bản sao thay cho tham chiếu không an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-containers-008
+    title: Định nghĩa ngữ nghĩa nhất quán và điểm quan sát của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-containers-009
+    title: Kiểm tra ngoại lệ và vòng đời phần tử qua ranh giới thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parallel-algorithms
+  title: Thuật toán song song
+  childs:
+  - slug: parallel-algorithms-001
+    title: Sử dụng execution policy theo khả năng thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-algorithms-002
+    title: Phân biệt seq, par, unseq và par_unseq
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-algorithms-003
+    title: Kiểm tra yêu cầu callable và thao tác được phép trong từng policy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-algorithms-004
+    title: Ngăn ghi chồng và phụ thuộc giữa các phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-algorithms-005
+    title: Thiết kế reduce và transform_reduce với phép toán phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-algorithms-006
+    title: Đánh giá thứ tự tính toán và sai số số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-algorithms-007
+    title: Hiểu hành vi ngoại lệ của thuật toán theo policy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-algorithms-008
+    title: Lựa chọn kích thước dữ liệu đủ bù chi phí song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-algorithms-009
+    title: So sánh kết quả và hiệu năng với phiên bản tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contention
+  title: Chi phí đồng bộ
+  childs:
+  - slug: contention-001
+    title: Đo tranh chấp khóa và thời gian nằm trong vùng tới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-002
+    title: Hiểu cache line, cache coherence và chia sẻ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-003
+    title: Phát hiện false sharing giữa các trường độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-004
+    title: Tổ chức dữ liệu và căn chỉnh theo mục tiêu phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-005
+    title: Giảm cập nhật bộ đếm toàn cục bằng gom kết quả cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-006
+    title: Đánh giá spin, chờ hệ thống và chiến lược kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-007
+    title: Phân tích oversubscription và chuyển ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-008
+    title: Đánh giá locality, NUMA và phân phối dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-009
+    title: Đo throughput, latency và độ biến động dưới tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-010
+    title: Không suy luận tính đúng đắn từ hành vi trên một kiến trúc CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: verification
+  title: Kiểm chứng đồng thời
+  childs:
+  - slug: verification-001
+    title: Xây dựng bất biến và điều kiện trước sau của thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-002
+    title: Kiểm thử mọi công việc hoàn tất và không mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-003
+    title: Thiết kế stress test với nhiều lịch thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-004
+    title: Chèn điểm đồng bộ kiểm thử để tái lập xen kẽ quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-005
+    title: Sử dụng ThreadSanitizer để tìm data race
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-006
+    title: Kết hợp công cụ lỗi bộ nhớ với phân tích vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-007
+    title: Kiểm tra deadlock, timeout và điều kiện kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-008
+    title: Thiết kế litmus test để phân tích mô hình bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-009
+    title: Phân biệt kết quả thử nghiệm với chứng minh mọi thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-010
+    title: Rà soát thứ tự bộ nhớ và tài liệu hóa lập luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debugging
+  title: Gỡ lỗi đa luồng
+  childs:
+  - slug: debugging-001
+    title: Quan sát danh sách thread và stack của từng thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-002
+    title: Phân tích thread đang giữ khóa và đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-003
+    title: Đọc core dump hoặc crash dump với thông tin ký hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-004
+    title: Theo dõi sự kiện bằng log có định danh thread và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-005
+    title: Giảm ảnh hưởng của log đến lịch thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-006
+    title: Rút gọn trường hợp lỗi thành ví dụ tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-007
+    title: Phân tích lỗi chỉ xuất hiện khi tối ưu hóa hoặc tải cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-008
+    title: Đối chiếu trace với giao thức và bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-009
+    title: Thêm kiểm thử hồi quy cho lịch thực thi đã gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reliability
+  title: Thiết kế đáng tin cậy
+  childs:
+  - slug: reliability-001
+    title: Xác định chủ sở hữu thread, tác vụ và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-002
+    title: Thiết kế giao thức khởi động và kết thúc hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-003
+    title: Ngừng nhận việc trước khi giải phóng dữ liệu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-004
+    title: Truyền lỗi mà không bỏ quên thread đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-005
+    title: Thiết kế hủy cộng tác và thời hạn ở ranh giới phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-006
+    title: Giới hạn hàng đợi, tài nguyên và mức song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-007
+    title: Tài liệu hóa thứ tự khóa và yêu cầu gọi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-008
+    title: Giữ lớp đồng bộ nhỏ để dễ kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-009
+    title: Ưu tiên giao thức đơn giản và thành phần đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: projects
+  title: Dự án thực hành
+  childs:
+  - slug: projects-001
+    title: Xây dựng bộ xử lý song song với kết quả cục bộ và bước hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-002
+    title: Tạo hàng đợi có giới hạn với condition_variable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-003
+    title: Thiết kế thread pool trả future và dừng có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-004
+    title: Chuyển quản lý thread thủ công sang RAII và jthread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-005
+    title: Phân tích và sửa data race trong bộ nhớ chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-006
+    title: Tái lập deadlock rồi thiết kế lại thứ tự khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-007
+    title: Xây dựng giao thức công bố dữ liệu bằng acquire-release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-008
+    title: So sánh bộ đếm mutex, atomic và gom cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-009
+    title: Đánh giá một cấu trúc lock-free với giới hạn thu hồi bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-010
+    title: Viết báo cáo tính đúng đắn, kiểm chứng và hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,3 @@
+menuLevel1: Chọn cách tối ưu
+menuLevel2: Chọn số worker từ điểm bão hòa thay vì số goroutine đang có
+status: ""

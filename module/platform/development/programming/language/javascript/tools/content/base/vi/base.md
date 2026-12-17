@@ -1,0 +1,9 @@
+# Công cụ phát triển JavaScript
+
+Làm thế nào để cùng một dự án JavaScript có thể cài đặt, kiểm thử và tạo bản dựng nhất quán trên máy của đồng đội lẫn hệ thống CI? Học phần này giúp bạn thiết lập quy trình đó với npm, pnpm hoặc Yarn, phối hợp ESLint và Prettier, tự động hóa kiểm thử bằng Vitest hoặc Jest. Bạn cũng thực hành xây dựng ứng dụng và thư viện với Vite, Rollup, webpack, esbuild, Babel và SWC, từ đó chọn công cụ theo loại đầu ra và môi trường cần hỗ trợ.
+
+Nếu đang làm ứng dụng đầu tiên, hãy chọn một trình quản lý gói, chạy các lệnh kiểm tra và tạo bản dựng bằng Vite. Khi nâng từ Vite 7 lên Vite 8, bạn sẽ đối chiếu cấu hình plugin, cách xử lý phụ thuộc và đầu ra với Rolldown và Oxc. Nếu làm thư viện, hãy chuyển sang phần định dạng mô-đun, đóng gói và kiểm thử từ một dự án tiêu thụ độc lập.
+
+Với mỗi công cụ, bạn sẽ lần theo dữ liệu đầu vào, tệp đầu ra và cách kiểm tra kết quả. Bạn sẽ phân biệt kiểm tra chất lượng, định dạng, kiểm thử, chuyển đổi cú pháp và đóng gói, đồng thời theo dõi phiên bản, lockfile, đồ thị phụ thuộc và cấu hình dùng chung. Khi tối ưu bản dựng hoặc tổ chức monorepo, các quyết định về tree shaking, chia mã, cache và định dạng mô-đun cần được đánh giá bằng kết quả chạy thực tế trong những môi trường đã cam kết hỗ trợ.
+
+Học phần phù hợp với người đã viết được JavaScript, biết sử dụng mô-đun ECMAScript và thao tác dòng lệnh cơ bản. Sau khi học, bạn có thể tạo một ứng dụng có các lệnh lint, test, build và thư mục đầu ra dùng để triển khai, hoặc một thư viện có gói nén được thử cài trong dự án độc lập. Chẳng hạn, với thư viện xử lý dữ liệu dùng chung cho trình duyệt và Node.js, bạn có thể kiểm tra entry point, phụ thuộc và nội dung gói trước khi phát hành, rồi đưa chuỗi cài đặt sạch, kiểm thử và build lên CI để phát hiện sai khác với máy phát triển.

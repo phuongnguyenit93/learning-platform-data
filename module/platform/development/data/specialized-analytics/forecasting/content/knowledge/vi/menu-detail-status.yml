@@ -1,0 +1,2850 @@
+menu:
+- slug: decision-focused-forecasting
+  title: Dự báo cho quyết định
+  childs:
+  - slug: decision-focused-forecasting-001
+    title: Chuyển nhu cầu dự báo thành hợp đồng về biến đích, thời điểm lập và kỳ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-focused-forecasting-002
+    title: Chọn chân trời theo thời gian cần chuẩn bị quyết định thay vì theo độ dài dữ liệu sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-focused-forecasting-003
+    title: Phân biệt dự báo điểm, phân phối dự báo và kịch bản điều kiện trong đầu ra cần bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-focused-forecasting-004
+    title: Nối chất lượng dự báo với tổn thất khi hành động theo giá trị cao hoặc thấp hơn thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-focused-forecasting-005
+    title: Tách cải thiện dự báo khỏi cải thiện chính sách sử dụng dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-focused-forecasting-006
+    title: Đặt cấp mã hàng, địa điểm, vùng và toàn hệ thống theo yêu cầu nhất quán của quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-focused-forecasting-007
+    title: Chốt tập kỳ đích và chi phí đánh giá trước khi lựa chọn phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-focused-forecasting-008
+    title: Xác định mức cải thiện nhỏ nhất đủ để thay mô hình hoặc thay cách cung cấp dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecast-versions
+  title: Phiên bản dự báo
+  childs:
+  - slug: forecast-versions-001
+    title: Thiết kế khóa gồm chuỗi, thời điểm lập, kỳ đích, chân trời và phiên bản mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-versions-002
+    title: Giữ thời điểm phát hành thực tế riêng với thời điểm mô hình được chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-versions-003
+    title: Phân biệt các bản sửa của cùng kỳ đích với các dự báo cho những kỳ đích khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-versions-004
+    title: Lưu phân vị, khoảng và mẫu kịch bản cùng mã phiên bản để tái lập đầu ra xác suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-versions-005
+    title: Ghi ngày chốt dữ liệu đầu vào và phiên bản tham số được dùng cho mỗi lần lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-versions-006
+    title: Giữ dự báo tự động, bản chuyên gia sửa và bản thực sự được người dùng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-versions-007
+    title: Đánh dấu dự báo đến trễ, thiếu đầu ra và đầu ra dự phòng thay vì bỏ khỏi tập đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-versions-008
+    title: Nối mỗi bản dự báo với phiên bản số thực tế được phép dùng tại từng ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-versions-009
+    title: Dùng SQL kiểm tra tính duy nhất và độ phủ của bảng thời điểm lập với kỳ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: as-of-input-data
+  title: Dữ liệu tại thời điểm lập
+  childs:
+  - slug: as-of-input-data-001
+    title: Tái dựng bộ dữ liệu thực sự có vào mỗi ngày lập dự báo bằng thời điểm công bố và thời điểm hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: as-of-input-data-002
+    title: Giữ lịch công bố khác nhau giữa nguồn để không giả định mọi biến đã có cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: as-of-input-data-003
+    title: Xử lý phần cuối chuỗi chưa đủ dữ liệu vì báo cáo chậm hoặc thiếu một số đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: as-of-input-data-004
+    title: Tách bản ghi đã phát sinh nhưng chưa được hệ thống nhận khỏi thông tin sẵn dùng lúc dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: as-of-input-data-005
+    title: Chọn phép điền thiếu và chuẩn hóa chỉ bằng dữ liệu có trước thời điểm lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: as-of-input-data-006
+    title: Giữ thay đổi mã chuỗi và nhóm tổng hợp theo lịch sử thay vì áp phân loại tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: as-of-input-data-007
+    title: Ngăn dùng lịch khuyến mãi hoặc kế hoạch vận hành được sửa sau ngày phát hành dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: as-of-input-data-008
+    title: Kiểm tra đặc trưng cuốn chiếu không dùng cửa sổ chứa kỳ đích hoặc thông tin tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: as-of-input-data-009
+    title: Lưu dấu vết đầu vào để phát lại một lần dự báo mà không truy vấn trạng thái dữ liệu hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: actuals-and-target-definitions
+  title: Số thực tế và mục tiêu
+  childs:
+  - slug: actuals-and-target-definitions-001
+    title: Phân biệt số công bố lần đầu, số đã trưởng thành và số được sửa lại sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-and-target-definitions-002
+    title: Chốt phiên bản thực tế theo mục tiêu đánh giá độ chính xác tại thời điểm sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-and-target-definitions-003
+    title: Tách sai số dự báo với phần thay đổi do số thực tế được điều chỉnh sau công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-and-target-definitions-004
+    title: Phân biệt nhu cầu bằng không, kỳ không hoạt động, dữ liệu thiếu và lượng bán bị giới hạn nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-and-target-definitions-005
+    title: Giữ đầu vào nhu cầu đã hiệu chỉnh cùng bất định khi mục tiêu không thể quan sát trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-and-target-definitions-006
+    title: Xử lý đổi đơn vị, gộp mã và tách địa điểm mà vẫn giữ biến đích nhất quán qua thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-and-target-definitions-007
+    title: Phân biệt giá trị theo kỳ phát sinh với giá trị theo kỳ ghi nhận khi mục tiêu có độ trễ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-and-target-definitions-008
+    title: Đối chiếu tổng thực tế ở cấp dưới và cấp trên trước khi đánh giá tính nhất quán dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-and-target-definitions-009
+    title: Đánh giá độ nhạy thứ hạng mô hình theo các phiên bản thực tế hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecast-benchmarks
+  title: Mốc so sánh
+  childs:
+  - slug: forecast-benchmarks-001
+    title: Đặt dự báo theo mùa đơn giản làm mốc trên cùng thời điểm lập và cùng kỳ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-benchmarks-002
+    title: Chọn mốc giữ nguyên gần nhất khi chuỗi không có mùa vụ đáng tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-benchmarks-003
+    title: Giữ một mốc có khả năng phát hành đúng hạn thay vì chỉ so với mô hình phức tạp đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-benchmarks-004
+    title: Đánh giá mốc bằng không cho nhu cầu gián đoạn mà không để tỷ lệ ngày không cầu che mất đơn lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-benchmarks-005
+    title: Chốt quy tắc mốc cho chuỗi mới và chuỗi thiếu lịch sử đủ mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-benchmarks-006
+    title: So cải thiện theo từng chân trời và phân khúc thay vì chỉ một mức thắng toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-benchmarks-007
+    title: Giữ cùng lịch huấn luyện lại và cùng tập thông tin khi đối chiếu các phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-benchmarks-008
+    title: Đưa độ phủ đầu ra và chi phí duy trì vào đánh giá một mốc triển khai thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rolling-origin-evaluation
+  title: Đánh giá cuốn chiếu
+  childs:
+  - slug: rolling-origin-evaluation-001
+    title: Thiết kế nhiều thời điểm lập và nhiều kỳ đích để tái hiện nhịp sử dụng dự báo thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-origin-evaluation-002
+    title: Chọn cửa sổ mở rộng hoặc cửa sổ trượt theo khả năng thay đổi của chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-origin-evaluation-003
+    title: Giữ khoảng cách cần thiết giữa dữ liệu huấn luyện và kỳ đánh giá khi mục tiêu công bố trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-origin-evaluation-004
+    title: Chốt lịch huấn luyện lại và cập nhật tham số giống cách sẽ vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-origin-evaluation-005
+    title: So mô hình trên cùng cửa sổ cuốn chiếu và cùng tập kỳ đích có thể ghép cặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-origin-evaluation-006
+    title: Tách đánh giá theo thời điểm lập với đánh giá theo kỳ đích khi một thực tế có nhiều bản dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-origin-evaluation-007
+    title: Xử lý các chân trời chồng lấn mà không coi mọi sai số là quan sát độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-origin-evaluation-008
+    title: Giữ các thời kỳ nhu cầu thấp, cao điểm và cú sốc trong phạm vi đánh giá đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-origin-evaluation-009
+    title: Chọn phần lịch sử đủ dài để thấy mùa vụ nhưng không giả định quá khứ xa vẫn đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-origin-evaluation-010
+    title: Đối chiếu kết quả cuốn chiếu với phát lại dữ liệu thật tại một số ngày lập được kiểm tra thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: leakage-free-model-selection
+  title: Chọn mô hình không rò rỉ
+  childs:
+  - slug: leakage-free-model-selection-001
+    title: Tách tập chọn đặc trưng, chọn tham số và tập đánh giá cuối theo đúng trật tự thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leakage-free-model-selection-002
+    title: Dùng vòng chọn tham số bên trong mỗi cửa sổ khi cần mô phỏng lại toàn bộ quy trình lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leakage-free-model-selection-003
+    title: Giữ biến đổi dữ liệu và lựa chọn nhóm chuỗi nằm trong vòng huấn luyện tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leakage-free-model-selection-004
+    title: Ngăn dùng kết quả tương lai để quyết định mã nào còn hoạt động hoặc cần loại khỏi đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leakage-free-model-selection-005
+    title: Xử lý đặc trưng tổng hợp nhiều chuỗi khi một số thành phần có thời điểm công bố khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leakage-free-model-selection-006
+    title: Kiểm tra mô hình dùng chung không học từ kỳ tương lai của chuỗi khác trong cùng tập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leakage-free-model-selection-007
+    title: Giới hạn số lần thử trên tập kiểm tra để thứ hạng không phản ánh việc chọn may mắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leakage-free-model-selection-008
+    title: Giữ tập kiểm chứng cuối chưa dùng khi lựa chọn nhiều họ mô hình và nhiều cách điều hòa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leakage-free-model-selection-009
+    title: Lập danh sách điểm rò rỉ theo thời điểm dữ liệu có thể được biết và kiểm tra bằng tình huống tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-horizon-forecasting
+  title: Nhiều kỳ dự báo
+  childs:
+  - slug: multi-horizon-forecasting-001
+    title: Đánh giá sai số theo chân trời để dự báo gần tốt không che suy giảm ở kỳ quyết định dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-horizon-forecasting-002
+    title: So dự báo trực tiếp từng kỳ với dự báo lặp khi sai số truyền qua nhiều bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-horizon-forecasting-003
+    title: Đánh giá mô hình đồng thời nhiều kỳ theo độ chính xác và cấu trúc phụ thuộc đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-horizon-forecasting-004
+    title: Chọn trọng số chân trời từ tần suất sử dụng và giá trị quyết định thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-horizon-forecasting-005
+    title: Phân biệt sai số từng kỳ với sai số tổng nhu cầu trong một cửa sổ nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-horizon-forecasting-006
+    title: Đo độ ổn định các bản sửa cho cùng kỳ đích khi dữ liệu mới được bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-horizon-forecasting-007
+    title: Tách độ chính xác thấp với thay đổi dự báo lớn có nguyên nhân từ thông tin thật sự mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-horizon-forecasting-008
+    title: Xử lý kỳ không phát hành và dự báo dùng lại từ bản cũ trong báo cáo nhiều chân trời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: known-future-inputs-and-scenarios
+  title: Biến biết trước và kịch bản
+  childs:
+  - slug: known-future-inputs-and-scenarios-001
+    title: Phân biệt lịch đã biết, kế hoạch có thể đổi và biến tương lai cần tự dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: known-future-inputs-and-scenarios-002
+    title: Đánh giá dự báo có điều kiện trên giá hoặc khuyến mãi kế hoạch bằng phiên bản kế hoạch có lúc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: known-future-inputs-and-scenarios-003
+    title: Không dùng thời tiết thực tế tương lai thay cho bản dự báo thời tiết từng có ở ngày lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: known-future-inputs-and-scenarios-004
+    title: Truyền bất định của đầu vào tương lai vào phân phối đầu ra thay vì coi kế hoạch chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: known-future-inputs-and-scenarios-005
+    title: Giữ các kịch bản có phụ thuộc hợp lý khi nhiều biến đầu vào cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: known-future-inputs-and-scenarios-006
+    title: Tách sai số mô hình điều kiện với sai số do kế hoạch thực hiện khác kế hoạch đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: known-future-inputs-and-scenarios-007
+    title: Phân biệt dự báo dưới một phương án với ước lượng tác động nhân quả của việc chọn phương án đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: known-future-inputs-and-scenarios-008
+    title: Báo giới hạn ngoại suy khi mức giá, khuyến mãi hoặc quy mô tương lai vượt phạm vi lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: point-forecast-metrics
+  title: Thước đo dự báo điểm
+  childs:
+  - slug: point-forecast-metrics-001
+    title: Chọn sai số tuyệt đối và sai số bình phương theo loại sai lệch cần chịu chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-metrics-002
+    title: Nhận diện vấn đề của sai số phần trăm khi thực tế bằng không hoặc rất nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-metrics-003
+    title: Tính sai số có chuẩn hóa bằng mốc mùa vụ chỉ từ dữ liệu huấn luyện của từng cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-metrics-004
+    title: Xử lý chuỗi hằng và mẫu số chuẩn hóa bằng không mà không âm thầm loại khỏi tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-metrics-005
+    title: Phân biệt tỷ số tổng sai số tuyệt đối với bình quân tỷ lệ sai số của từng chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-metrics-006
+    title: So trọng số theo chuỗi, theo khối lượng và theo giá trị để giải thích người thắng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-metrics-007
+    title: Giữ sai số theo đơn vị gốc sau biến đổi log thay vì chỉ đánh giá trên thang mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-metrics-008
+    title: Kiểm tra hiệu chỉnh sai lệch khi chuyển dự báo từ thang biến đổi về trung bình cần dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-metrics-009
+    title: Đối chiếu điểm số tổng với phân phối sai số để phát hiện vài chuỗi lớn chi phối kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: systematic-bias
+  title: Sai lệch có hệ thống
+  childs:
+  - slug: systematic-bias-001
+    title: Đo dự báo cao hoặc thấp theo chân trời, kỳ đích và nhóm chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systematic-bias-002
+    title: Tách sai lệch bình quân có dấu với độ lớn sai số để lỗi hai chiều không triệt tiêu nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systematic-bias-003
+    title: Phân tích sai lệch theo mùa cao điểm và mức nhu cầu thay vì chỉ toàn lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systematic-bias-004
+    title: Theo dõi tổng sai lệch tích lũy khi nhiều kỳ cùng dự báo thiếu tạo tổn thất kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systematic-bias-005
+    title: Kiểm tra phụ thuộc còn lại theo thời gian trong sai số ngoài mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systematic-bias-006
+    title: Phân biệt sai lệch do mô hình với thay đổi số thực tế hoặc đầu vào kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systematic-bias-007
+    title: Đánh giá sửa lệch bằng dữ liệu có trước ngày lập thay vì bù sau khi đã thấy kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systematic-bias-008
+    title: Đối chiếu giảm sai lệch với thay đổi độ phân tán và chi phí quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: intermittent-demand
+  title: Nhu cầu gián đoạn
+  childs:
+  - slug: intermittent-demand-001
+    title: Tách xác suất có nhu cầu với lượng nhu cầu khi phát sinh để đánh giá hai nguồn sai số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intermittent-demand-002
+    title: Giữ khoảng không cầu thật khác với thời gian mã chưa hoạt động hoặc không thể được mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intermittent-demand-003
+    title: Đánh giá dự báo bằng không khi nhiều kỳ yên lặng nhưng một lần phát sinh có giá trị lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intermittent-demand-004
+    title: So phương án ở cấp kỳ gốc và tổng nhiều kỳ mà không để tổng hợp che thời điểm phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intermittent-demand-005
+    title: Đo sai số ở khoảng giữa các lần có cầu và ở kích thước đợt nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intermittent-demand-006
+    title: Chọn thước đo phân vị và phân phối phù hợp với xác suất lớn tại giá trị không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intermittent-demand-007
+    title: Đánh giá nhạy cảm với một số đợt cầu lớn hiếm gặp trong tập cuốn chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intermittent-demand-008
+    title: Kiểm tra mô hình thích nghi khi xác suất có cầu giảm dần hoặc mã thực sự ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intermittent-demand-009
+    title: So dự báo gián đoạn với mốc mùa vụ và mốc đơn giản trên cùng cửa sổ cùng chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intermittent-demand-010
+    title: Giữ bất định lớn khi số lần có nhu cầu quá ít để kết luận ổn định về thứ hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: new-series-and-lifecycle
+  title: Chuỗi mới và vòng đời
+  childs:
+  - slug: new-series-and-lifecycle-001
+    title: Đánh giá chuỗi mới theo tuổi hoạt động thay vì trộn với chuỗi đã có nhiều mùa lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-series-and-lifecycle-002
+    title: Chọn nhóm tương tự bằng đặc điểm biết lúc khởi tạo thay vì doanh số tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-series-and-lifecycle-003
+    title: So chia sẻ thông tin toàn nhóm với mô hình riêng khi mỗi chuỗi có ít quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-series-and-lifecycle-004
+    title: Giữ mã bị ngừng và mã có kết quả kém trong tập đánh giá để tránh sai lệch sống sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-series-and-lifecycle-005
+    title: Đánh giá chuyển giai đoạn tăng trưởng sang ổn định bằng các thời điểm lập trước bước ngoặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-series-and-lifecycle-006
+    title: Tách nhu cầu mất do sản phẩm thay thế khỏi chuỗi giảm tự nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-series-and-lifecycle-007
+    title: Đặt phân phối rộng cho lần mở mới khi chưa có bằng chứng đủ để thu hẹp bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-series-and-lifecycle-008
+    title: Kiểm tra giới hạn chuyển mô hình sang vùng hoặc danh mục ngoài cơ cấu đã quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regime-shifts-and-shocks
+  title: Đổi chế độ và cú sốc
+  childs:
+  - slug: regime-shifts-and-shocks-001
+    title: Phân biệt giá trị ngoại lệ một kỳ với thay đổi lâu dài của mức nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regime-shifts-and-shocks-002
+    title: Đánh giá cửa sổ ngắn và cửa sổ dài khi quan hệ lịch sử không còn ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regime-shifts-and-shocks-003
+    title: Giữ cú sốc trong đánh giá vận hành thay vì chỉ loại những kỳ làm mô hình kém đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regime-shifts-and-shocks-004
+    title: So tốc độ nhận diện đổi chế độ với tỷ lệ báo động sai khi chuỗi chỉ dao động ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regime-shifts-and-shocks-005
+    title: Đánh giá mô hình sau thay đổi lịch lễ, giá, chính sách hoặc phạm vi thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regime-shifts-and-shocks-006
+    title: Tách cú sốc đã biết khi lập dự báo với cú sốc không thể biết trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regime-shifts-and-shocks-007
+    title: Chọn cách giảm trọng số lịch sử bằng quy tắc được kiểm chứng ngoài mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regime-shifts-and-shocks-008
+    title: Đo thời gian phục hồi độ chính xác và hiệu chỉnh phân phối sau một giai đoạn bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: probabilistic-outputs
+  title: Đầu ra xác suất
+  childs:
+  - slug: probabilistic-outputs-001
+    title: Phân biệt khoảng dự báo cho quan sát tương lai với khoảng bất định của trung bình dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-outputs-002
+    title: Kiểm tra miền giá trị của phân phối khi biến đích không âm, rời rạc hoặc có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-outputs-003
+    title: Giữ phân vị không giao nhau và quan hệ hợp lệ giữa các mức khoảng dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-outputs-004
+    title: Đánh giá mẫu phân phối có biểu diễn được giá trị không và các đợt nhu cầu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-outputs-005
+    title: Tách bất định quan sát tương lai với bất định do ít dữ liệu hoặc đầu vào chưa chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-outputs-006
+    title: Chọn độ phân giải lưới phân vị theo vùng chi phí quyết định cần dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-outputs-007
+    title: Lưu mẫu kịch bản có mã đường đi để giữ phụ thuộc giữa kỳ và giữa chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-outputs-008
+    title: Kiểm tra đầu ra trung bình, trung vị và các phân vị có nhất quán với cùng phân phối đã bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-outputs-009
+    title: Đặt cơ chế báo thiếu đầu ra khi mô hình không tạo được phân phối hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coverage-and-sharpness
+  title: Độ phủ và độ sắc nét
+  childs:
+  - slug: coverage-and-sharpness-001
+    title: Đo độ phủ khoảng dự báo theo mức danh nghĩa và theo từng chân trời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-and-sharpness-002
+    title: So độ rộng khoảng khi cùng đạt độ phủ thay vì thưởng một khoảng luôn quá rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-and-sharpness-003
+    title: Kiểm tra độ phủ theo mức nhu cầu, mùa vụ và nhóm chuỗi để bình quân không che nhóm bị thiếu bao phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-and-sharpness-004
+    title: Phân biệt độ phủ từng kỳ với xác suất toàn đường nhiều kỳ nằm trong khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-and-sharpness-005
+    title: Giữ khoảng tin cậy của tỷ lệ bao phủ khi số kỳ đánh giá nhỏ hoặc có phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-and-sharpness-006
+    title: Đánh giá khoảng trung tâm và khoảng một phía theo câu hỏi dự báo thừa hoặc thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-and-sharpness-007
+    title: Dùng điểm số khoảng để kết hợp phạt rộng với phạt quan sát rơi ngoài khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-and-sharpness-008
+    title: Đo độ phủ thay đổi sau điều chỉnh lệch, phối hợp mô hình hoặc điều hòa nhiều cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-and-sharpness-009
+    title: Tránh hiệu chỉnh khoảng bằng chính những kỳ đang được dùng công bố kết quả kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distribution-evaluation
+  title: Đánh giá phân phối
+  childs:
+  - slug: distribution-evaluation-001
+    title: Dùng tổn thất phân vị để đánh giá đúng mức phân vị đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-evaluation-002
+    title: Tổng hợp điểm số trên nhiều mức phân vị mà vẫn giữ trọng số phần đuôi liên quan quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-evaluation-003
+    title: Đánh giá phân phối bằng điểm số CRPS trên cùng biến đích và đơn vị báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-evaluation-004
+    title: Kiểm tra xác suất tích lũy tại số thực tế với cách xử lý phù hợp cho biến rời rạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-evaluation-005
+    title: Phân biệt phân phối lệch tâm, quá hẹp và quá rộng qua chẩn đoán hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-evaluation-006
+    title: Xử lý xác suất bằng không tại quan sát xảy ra khi dùng điểm số log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-evaluation-007
+    title: So phân phối trên nhiều chuỗi với thước đo và trọng số công bố rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-evaluation-008
+    title: Kiểm tra chất lượng đuôi dù điểm số trung bình tốt nhưng thiếu đúng các sự kiện tốn kém
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-evaluation-009
+    title: Đối chiếu kết quả điểm số xác suất với tổn thất quyết định để giải thích đánh đổi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-period-sample-paths
+  title: Đường đi nhiều kỳ
+  childs:
+  - slug: multi-period-sample-paths-001
+    title: Giữ tương quan giữa các kỳ khi cần phân phối tổng nhu cầu hoặc giá trị lớn nhất trong kỳ kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-period-sample-paths-002
+    title: Phân biệt tổng các phân vị với phân vị của tổng khi đầu ra nhiều kỳ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-period-sample-paths-003
+    title: Tạo tổng theo đường đi mẫu thay vì cộng ngẫu nhiên các dự báo biên độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-period-sample-paths-004
+    title: Đánh giá thời điểm đạt đỉnh và độ dài chuỗi kỳ cao liên tiếp bên cạnh tổng mức nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-period-sample-paths-005
+    title: Kiểm tra các đường đi có thay đổi phi lý dù từng phân phối biên đều có độ phủ tốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-period-sample-paths-006
+    title: Đánh giá cấu trúc phụ thuộc giữa chuỗi khi cú sốc chung làm nhiều đơn vị tăng đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-period-sample-paths-007
+    title: So giả định phụ thuộc yếu và mạnh bằng tác động lên rủi ro cùng chi phí quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-period-sample-paths-008
+    title: Giữ bất định thời gian cung ứng như đầu vào từ hệ sử dụng khi bàn giao phân phối tổng kỳ cần bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: probabilistic-calibration
+  title: Hiệu chỉnh xác suất
+  childs:
+  - slug: probabilistic-calibration-001
+    title: Chọn tập sai số ngoài mẫu để hiệu chỉnh phân vị và khoảng dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-calibration-002
+    title: Cập nhật hiệu chỉnh cuốn chiếu chỉ bằng sai số đã có thực tế đủ trưởng thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-calibration-003
+    title: Đánh giá hiệu chỉnh conformal khi chuỗi có phụ thuộc thời gian và thay đổi phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-calibration-004
+    title: Tách hiệu chỉnh theo chân trời và nhóm chuỗi khi đủ số quan sát để giữ ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-calibration-005
+    title: Giữ hỗ trợ không âm và thứ tự phân vị sau khi sửa đầu ra xác suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-calibration-006
+    title: So cải thiện độ phủ với phần tăng độ rộng cùng thay đổi tổn thất phân vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-calibration-007
+    title: Kiểm tra hiệu chỉnh có làm mất tính nhất quán giữa các cấp và giữa các kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-calibration-008
+    title: Đặt quy tắc quay về hiệu chỉnh chung khi nhóm nhỏ chưa đủ sai số để ước lượng riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hierarchical-structures
+  title: Cấu trúc nhiều cấp
+  childs:
+  - slug: hierarchical-structures-001
+    title: Dựng ánh xạ từ đơn vị cơ sở lên địa điểm, vùng và toàn hệ thống bằng ràng buộc cộng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-structures-002
+    title: Phân biệt phân cấp lồng nhau với các nhóm giao chéo theo sản phẩm và địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-structures-003
+    title: Giữ thời điểm hiệu lực của cấu trúc khi mở điểm, đóng mã hoặc chuyển đơn vị quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-structures-004
+    title: Kiểm tra số thực tế có cùng quy tắc tổng hợp với ma trận liên kết dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-structures-005
+    title: Tách cơ cấu tổng hợp hiện tại với cơ cấu tương lai đã được biết tại ngày lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-structures-006
+    title: Xử lý cấp dưới thiếu đầu ra mà không làm tổng cấp trên tự mất một phần phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-structures-007
+    title: Đo chênh lệch nhất quán trước điều hòa theo cả giá trị và tỷ lệ quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-structures-008
+    title: Phân biệt tổng cần giữ cố định theo quyết định kinh doanh với tổng cũng có sai số dự báo riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: point-forecast-reconciliation
+  title: Điều hòa dự báo điểm
+  childs:
+  - slug: point-forecast-reconciliation-001
+    title: So cách cộng từ cấp dưới, phân bổ từ cấp trên và điều hòa dùng thông tin mọi cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-reconciliation-002
+    title: Chọn tổng làm neo khi tổng dự báo và tổng mục tiêu kinh doanh có ý nghĩa khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-reconciliation-003
+    title: Ước lượng quan hệ sai số giữa các cấp chỉ từ sai số ngoài mẫu có trước ngày lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-reconciliation-004
+    title: Ổn định ma trận hiệp phương sai khi số chuỗi lớn hơn số thời điểm có sai số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-reconciliation-005
+    title: Đánh giá phương pháp MinT khi giả định sai số và cấu trúc dữ liệu không hoàn toàn thỏa mãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-reconciliation-006
+    title: Giữ dự báo không âm bằng điều hòa có ràng buộc thay vì cắt số âm rồi phá tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-reconciliation-007
+    title: Xử lý lượng rời rạc và làm tròn sau điều hòa với kiểm tra bảo toàn tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-reconciliation-008
+    title: Đánh giá phân bổ theo tỷ trọng khi có cấp dưới dự báo bằng không hoặc thiếu lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-reconciliation-009
+    title: Tự kiểm tra phân bổ phần lệch theo tỷ trọng khi tổng hai vùng khác tổng toàn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-forecast-reconciliation-010
+    title: Phân biệt đạt tính nhất quán với đã cải thiện độ chính xác của từng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: temporal-reconciliation
+  title: Điều hòa theo thời gian
+  childs:
+  - slug: temporal-reconciliation-001
+    title: Nối dự báo ngày, tuần và tháng qua số ngày giao nhau thực tế của lịch sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-reconciliation-002
+    title: Xử lý tuần giao tháng và năm có số tuần khác nhau khi lập ràng buộc tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-reconciliation-003
+    title: So điều hòa các độ phân giải thời gian với chỉ cộng dự báo chi tiết lên kỳ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-reconciliation-004
+    title: Giữ phần kỳ đã có số thực tế và chỉ điều chỉnh phần tương lai còn chưa xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-reconciliation-005
+    title: Tách thời điểm lập khác nhau của bản ngày và bản tháng trước khi phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-reconciliation-006
+    title: Đánh giá sai số và độ trễ thông tin ở từng độ phân giải thay vì coi cấp dài luôn đáng tin hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-reconciliation-007
+    title: Giữ đồng thời tính cộng theo thời gian và theo địa bàn trong cấu trúc chéo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-reconciliation-008
+    title: Kiểm tra tổng kỳ còn nhất quán sau cập nhật giữa tháng hoặc sửa số thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: probabilistic-reconciliation
+  title: Điều hòa xác suất
+  childs:
+  - slug: probabilistic-reconciliation-001
+    title: Giữ các đường đi mẫu nhất quán giữa cấp dưới và cấp trên thay vì chỉ sửa trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-reconciliation-002
+    title: Phân biệt tính cộng của từng kịch bản với việc các phân vị biên không thể cộng trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-reconciliation-003
+    title: Đánh giá phụ thuộc giữa các chuỗi khi tạo mẫu chung cho điều hòa phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-reconciliation-004
+    title: Giữ miền không âm và tính rời rạc phù hợp sau biến đổi các mẫu dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-reconciliation-005
+    title: Đối chiếu độ phủ, độ rộng và điểm số xác suất trước cùng sau điều hòa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-reconciliation-006
+    title: Kiểm tra tổng phân phối có đúng cấu trúc khi dùng ma trận liên kết thay đổi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-reconciliation-007
+    title: Đánh giá điều hòa xác suất nhiều cấp và nhiều độ phân giải trên cùng tập đường đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-reconciliation-008
+    title: Tách hiệu chỉnh biên với hiệu chỉnh phụ thuộc để không giả định sửa một phần sẽ sửa tất cả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probabilistic-reconciliation-009
+    title: Bàn giao phân phối có tính cộng được cùng hướng dẫn tổng hợp theo đường đi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-reconciliation-errors
+  title: Sai số sau điều hòa
+  childs:
+  - slug: post-reconciliation-errors-001
+    title: Đánh giá lại sai số ở từng cấp sau mọi bước điều hòa thay vì chỉ kiểm tra tổng khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-reconciliation-errors-002
+    title: So thay đổi sai lệch, độ phân tán và chi phí theo từng nhóm chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-reconciliation-errors-003
+    title: Giữ trọng số đánh giá nhất quán trước sau để mức tăng ở cấp lớn không che tổn hại cấp nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-reconciliation-errors-004
+    title: Đối chiếu lợi ích toàn hệ thống với tỷ lệ đơn vị cơ sở có kết quả xấu đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-reconciliation-errors-005
+    title: Tách cải thiện do thông tin cấp trên với thay đổi chỉ do ép về một tổng đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-reconciliation-errors-006
+    title: Kiểm tra độ phủ dự báo sau điều hòa theo cả cấp tổng và đơn vị cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-reconciliation-errors-007
+    title: Đánh giá độ nhạy với ma trận hiệp phương sai và cấu trúc tổng hợp có nhiều giả định hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-reconciliation-errors-008
+    title: Chọn phương án điều hòa theo tổn thất của quyết định dùng ở từng cấp thay vì chỉ một sai số tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecast-combinations
+  title: Phối hợp mô hình
+  childs:
+  - slug: forecast-combinations-001
+    title: Đánh giá lợi ích phối hợp từ mức bổ sung giữa sai số thay vì chỉ chọn các mô hình mạnh nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-combinations-002
+    title: Ước lượng trọng số phối hợp bằng dự báo ngoài mẫu và giữ riêng tập đánh giá cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-combinations-003
+    title: So trọng số chung với trọng số theo nhóm và chân trời dưới ràng buộc dữ liệu hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-combinations-004
+    title: Phân biệt trung bình phân vị, trộn phân phối và phối hợp đường đi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-combinations-005
+    title: Kiểm tra độ phủ phân phối sau phối hợp khi mỗi thành phần có sai lệch khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-combinations-006
+    title: Đánh giá mô hình cục bộ và mô hình dùng chung trên chuỗi có nhiều mức độ lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-combinations-007
+    title: Giữ quy tắc dự phòng khi một thành phần không phát hành đúng hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-combinations-008
+    title: Theo dõi trọng số thích nghi có thực sự cải thiện ngoài mẫu hay chỉ chạy theo sai số gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expert-adjustments
+  title: Điều chỉnh chuyên gia
+  childs:
+  - slug: expert-adjustments-001
+    title: Lưu lý do, thời điểm và phạm vi sửa dự báo của chuyên gia trước khi thấy số thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustments-002
+    title: So bản gốc, bản đã sửa và bản được dùng trên cùng kỳ đích để đo giá trị điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustments-003
+    title: Tách thông tin mới có thể kiểm chứng với phần thay đổi do mục tiêu kinh doanh mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustments-004
+    title: Đánh giá sửa tăng và sửa giảm theo mức độ cùng nhóm chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustments-005
+    title: Đo điều chỉnh có sửa lệch nhưng làm tăng độ phân tán hoặc phá tính nhất quán không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustments-006
+    title: Giữ thay đổi phân phối khi chuyên gia chỉ sửa điểm trung bình mà không cung cấp mức bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustments-007
+    title: Đối chiếu lợi ích chuyên gia theo từng bước trong chuỗi phê duyệt dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustments-008
+    title: Chọn ngưỡng yêu cầu giải thích hoặc kiểm chứng thêm cho điều chỉnh có ảnh hưởng quyết định lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: over-and-underforecast-costs
+  title: Chi phí thừa và thiếu
+  childs:
+  - slug: over-and-underforecast-costs-001
+    title: Chuyển chi phí dự báo cao và thấp thành hàm tổn thất theo đơn vị thực dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: over-and-underforecast-costs-002
+    title: Chọn phân vị phù hợp với tỷ lệ chi phí thiếu và thừa trong quyết định một kỳ có giả định rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: over-and-underforecast-costs-003
+    title: Phân biệt trung bình tối ưu cho sai số bình phương với phân vị tối ưu cho chi phí bất đối xứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: over-and-underforecast-costs-004
+    title: Đánh giá quyết định từ phân phối dự báo thay vì dùng cùng một dự báo điểm cho mọi mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: over-and-underforecast-costs-005
+    title: Giữ ràng buộc năng lực và mức hành động rời rạc trong hàm đánh giá do hệ sử dụng cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: over-and-underforecast-costs-006
+    title: So hai phương án dự báo bằng tổn thất phát sinh trên cùng chuỗi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: over-and-underforecast-costs-007
+    title: Đặt khoảng chi phí khi hậu quả thiếu khó đo và kiểm tra ngưỡng làm thay đổi lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: over-and-underforecast-costs-008
+    title: Tách chất lượng phân phối đầu vào khỏi quy tắc đặt hàng thuộc hệ ứng dụng chuỗi cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: over-and-underforecast-costs-009
+    title: Đánh giá tính nhất quán giữa các cấp có cải thiện hay làm xấu chi phí quyết định thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: over-and-underforecast-costs-010
+    title: Báo cả giảm chi phí kỳ vọng và rủi ro tổn thất lớn trong các kịch bản đuôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: comparison-uncertainty
+  title: Độ chắc chắn so sánh
+  childs:
+  - slug: comparison-uncertainty-001
+    title: Ghép cặp tổn thất hai mô hình trên cùng thời điểm lập và kỳ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-uncertainty-002
+    title: Giữ phụ thuộc chuỗi thời gian và chân trời chồng lấn khi ước lượng khoảng chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-uncertainty-003
+    title: Lấy mẫu lại theo khối và theo nhóm khi sai số có tương quan giữa các chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-uncertainty-004
+    title: Tách kết luận thống kê khỏi mức cải thiện đủ quan trọng để đổi hệ dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-uncertainty-005
+    title: Kiểm soát việc so nhiều mô hình, nhiều phân khúc và nhiều thước đo rồi chỉ báo phần thắng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-uncertainty-006
+    title: Đánh giá độ ổn định thứ hạng qua các cửa sổ mùa vụ và những giai đoạn khó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-uncertainty-007
+    title: Xác định miền chưa đủ bằng chứng khi khoảng chênh lệch bao gồm cả lợi và hại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-uncertainty-008
+    title: Giữ khoảng bất định do phiên bản thực tế và chi phí quyết định bên cạnh sai số lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scenarios-and-stress-tests
+  title: Kịch bản và kiểm tra sức chịu
+  childs:
+  - slug: scenarios-and-stress-tests-001
+    title: Tách kịch bản giả định căng thẳng với các đường đi có xác suất đã được mô hình ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-stress-tests-002
+    title: Kiểm tra phương án dưới sai lệch tăng kéo dài, đuôi cầu lớn và biến động đồng thời giữa vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-stress-tests-003
+    title: Giữ các ràng buộc vật lý và quan hệ giữa biến khi tạo kịch bản ngoài lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-stress-tests-004
+    title: Đánh giá dự báo khi nguồn dữ liệu chính chậm công bố hoặc tạm thời không khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-stress-tests-005
+    title: So phương án trước sau điều hòa dưới thay đổi cấu trúc và một số chuỗi cơ sở mất quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-stress-tests-006
+    title: Đo mức tổn thất làm phương án tốt ở điều kiện thường không còn phù hợp trong tình huống bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-stress-tests-007
+    title: Không gán xác suất chắc chắn cho cú sốc hiếm chỉ từ vài sự kiện quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-stress-tests-008
+    title: Chọn giới hạn áp dụng và phương án dự phòng theo những kịch bản chưa được bảo vệ đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecast-release-and-handoff
+  title: Phát hành và bàn giao
+  childs:
+  - slug: forecast-release-and-handoff-001
+    title: Chốt lịch dữ liệu, lịch lập và hạn phát hành theo thời điểm người dùng phải ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-release-and-handoff-002
+    title: Kiểm tra đủ chuỗi, đủ chân trời và đủ mức phân vị trước khi chấp nhận một bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-release-and-handoff-003
+    title: Đối chiếu tính cộng, miền giá trị và phiên bản đầu vào như điều kiện chất lượng đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-release-and-handoff-004
+    title: Giữ bản dự phòng có nhãn khi mô hình lỗi thay vì âm thầm phát lại dự báo cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-release-and-handoff-005
+    title: Bàn giao đường đi mẫu và quy tắc tổng hợp để hệ sử dụng không cộng phân vị sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-release-and-handoff-006
+    title: Công bố giả định đầu vào, phần ngoại suy và mức bất định chưa được mô hình bao phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-release-and-handoff-007
+    title: Nối bản dự báo thực dùng với quyết định phát sinh để đánh giá giá trị trong vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-release-and-handoff-008
+    title: Lưu toàn bộ bản phát hành thay vì ghi đè để kiểm chứng lại lịch sử cuốn chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecast-monitoring
+  title: Giám sát dự báo
+  childs:
+  - slug: forecast-monitoring-001
+    title: Theo dõi lỗi dữ liệu và độ trễ phát hành trước khi quy suy giảm chất lượng cho mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-monitoring-002
+    title: Đánh giá sai số theo kỳ đích đã có thực tế đủ trưởng thành thay vì chỉ các kỳ dễ chốt sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-monitoring-003
+    title: Giám sát sai lệch có hệ thống, tổn thất phân vị và độ phủ theo chân trời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-monitoring-004
+    title: Tách trôi đầu vào với trôi quan hệ dự báo và thay đổi cách ghi nhận thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-monitoring-005
+    title: Cảnh báo suy giảm trên tập chuỗi cố định bên cạnh kết quả danh mục thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-monitoring-006
+    title: Theo dõi chất lượng từng cấp sau điều hòa để tổng tốt không che vấn đề đơn vị cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-monitoring-007
+    title: Đặt ngưỡng huấn luyện lại hoặc thay mô hình theo chi phí suy giảm cùng độ chắc chắn của tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-monitoring-008
+    title: Giữ mô hình thách thức chạy song song và đánh giá trên cùng các bản thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-monitoring-009
+    title: Đối chiếu lợi ích sau triển khai với kết quả thử ngoài mẫu và kiểm tra nguyên nhân chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-monitoring-010
+    title: Theo dõi chất lượng các bản sửa dự báo cho cùng kỳ đích để phát hiện bất ổn vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reporting-and-validation
+  title: Báo cáo và kiểm chứng
+  childs:
+  - slug: reporting-and-validation-001
+    title: Thiết kế bảng đánh giá theo thời điểm lập, kỳ đích và chân trời với phiên bản thực tế rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-validation-002
+    title: Đặt kết quả mốc, mô hình, bản chuyên gia sửa và bản thực dùng cạnh nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-validation-003
+    title: Hiển thị sai số theo chuỗi, theo khối lượng và theo chi phí để người đọc thấy vai trò trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-validation-004
+    title: Thiết kế trang BI truy từ điểm số tổng tới chuỗi, bản dự báo và lịch sử sửa số thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-validation-005
+    title: Trình bày độ phủ cạnh độ rộng và điểm số xác suất theo từng chân trời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-validation-006
+    title: Báo sai số cùng mức vi phạm tính nhất quán trước và sau điều hòa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-validation-007
+    title: Công bố tập kiểm chứng, giới hạn dữ liệu và các lần chọn mô hình đã dùng kết quả đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-validation-008
+    title: Lưu hồ sơ chấp nhận mô hình theo mức lợi ích, rủi ro và điều kiện phải đánh giá lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rolling-backtest-project
+  title: Dự án kiểm thử cuốn chiếu
+  childs:
+  - slug: rolling-backtest-project-001
+    title: Chuẩn bị chuỗi nhu cầu gián đoạn, lịch công bố đầu vào, các bản số thực tế và chi phí khi dự báo cao hoặc thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-backtest-project-002
+    title: Xuất kho dự báo có thời điểm lập, kỳ đích, chân trời, phiên bản mô hình cùng phiên bản số thực tế dùng để chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-backtest-project-003
+    title: Phát lại một số ngày lập bằng dữ liệu thực sự có lúc đó để đối chiếu phép nối theo thời điểm và phát hiện rò rỉ
+      tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-backtest-project-004
+    title: Chạy mô hình và mốc mùa vụ đơn giản trên cùng cửa sổ cuốn chiếu với tập chọn tham số tách khỏi tập kiểm chứng cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-backtest-project-005
+    title: Đối chiếu sai số điểm theo chân trời và nhóm có nhiều số không bằng thước đo không làm mất chuỗi mẫu số bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-backtest-project-006
+    title: Tách sai lệch dự báo có hệ thống khỏi phần thay đổi do số thực tế được sửa sau công bố trên cùng các kỳ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-backtest-project-007
+    title: Xuất độ phủ, độ rộng và tổn thất phân vị theo chân trời trên những kỳ chưa dùng để hiệu chỉnh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-backtest-project-008
+    title: So tổn thất dự báo thừa và thiếu trên cùng thực tế với khoảng chênh lệch giữ phụ thuộc theo thời gian và chân trời
+      chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-backtest-project-009
+    title: Bàn giao bảng đánh giá cuốn chiếu có mốc đối chứng, kiểm tra rò rỉ, khoảng lợi ích theo chi phí và giới hạn do
+      nhu cầu gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hierarchical-reconciliation-project
+  title: Dự án điều hòa nhiều cấp
+  childs:
+  - slug: hierarchical-reconciliation-project-001
+    title: Chuẩn bị ánh xạ cửa hàng, vùng và toàn hệ thống có hiệu lực cùng dự báo điểm, đường đi mẫu và sai số ngoài mẫu
+      đã có trước ngày lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-reconciliation-project-002
+    title: Lập số đối chứng từ dự báo chưa điều hòa với độ lệch tổng, sai số và chi phí quyết định tại từng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-reconciliation-project-003
+    title: Kiểm chứng bảo toàn tổng bằng bộ hai vùng dự báo 60 và 50 trong khi toàn hệ thống dự báo 100 trước khi chấm độ
+      chính xác bằng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-reconciliation-project-004
+    title: Xuất dự báo điểm sau điều hòa giữa các cấp và ngày tuần tháng rồi kiểm tra không âm, làm tròn cùng phần kỳ đã có
+      số thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-reconciliation-project-005
+    title: Điều hòa các đường đi mẫu để giữ tính cộng trong từng kịch bản cùng phụ thuộc giữa kỳ và giữa chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-reconciliation-project-006
+    title: Đối chiếu phân phối tổng nhiều kỳ tính từ đường đi với cách cộng trực tiếp các phân vị để đo sai lệch do bỏ qua
+      phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-reconciliation-project-007
+    title: Đánh giá lại sai số và sai lệch từng cấp trên cùng kỳ đích để tổng khớp không bị coi là bằng chứng mọi chuỗi tốt
+      hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-reconciliation-project-008
+    title: So độ phủ, độ rộng và tổn thất phân vị trước sau điều hòa ở từng cấp cùng chân trời trên tập chưa dùng chọn phương
+      pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-reconciliation-project-009
+    title: Đối chiếu chi phí quyết định trước sau bằng cùng hàm tổn thất thừa thiếu và cùng thực tế để chỉ rõ nhóm được lợi
+      cùng nhóm bị hại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hierarchical-reconciliation-project-010
+    title: Bàn giao dự báo nhất quán có đường đi mẫu, bảng sai số và độ phủ từng cấp cùng phương án được chọn theo chi phí
+      có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expert-adjustment-monitoring-project
+  title: Dự án chuyên gia và giám sát
+  childs:
+  - slug: expert-adjustment-monitoring-project-001
+    title: Chuẩn bị bản tự động, bản chuyên gia sửa, bản thực dùng, lý do điều chỉnh và số thực tế có phiên bản cùng các kịch
+      bản đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustment-monitoring-project-002
+    title: Xuất bảng sai số và chi phí quyết định trước sau chuyên gia sửa trên cùng kỳ đích và chân trời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustment-monitoring-project-003
+    title: Chỉ chấm độ phủ sau sửa khi có khoảng dự báo hoặc phân phối hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustment-monitoring-project-004
+    title: Đối chiếu sửa tăng và sửa giảm theo nhóm chuỗi với bản không sửa để phân biệt thông tin mới có ích và điều chỉnh
+      theo mục tiêu mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustment-monitoring-project-005
+    title: Kiểm tra phương án dưới kịch bản lệch kéo dài, đuôi nhu cầu lớn và biến động đồng thời giữa vùng mà không gán xác
+      suất chắc chắn cho cú sốc giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustment-monitoring-project-006
+    title: Dùng số thực tế đã chốt tại từng ngày để kiểm tra lại cảnh báo sai lệch và độ phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustment-monitoring-project-007
+    title: So tín hiệu trên tập chuỗi cố định và danh mục thay đổi để tách suy giảm mô hình khỏi trễ số thực tế hoặc đổi cơ
+      cấu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustment-monitoring-project-008
+    title: Đánh giá mô hình thách thức và ngưỡng cập nhật trên cùng kỳ đích sau khi tính chi phí chuyển đổi cùng rủi ro của
+      các kịch bản bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expert-adjustment-monitoring-project-009
+    title: Bàn giao hồ sơ chọn bản dự báo, bảng giá trị chuyên gia và quy tắc giám sát có điều kiện dùng dự phòng hoặc kiểm
+      chứng lại sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

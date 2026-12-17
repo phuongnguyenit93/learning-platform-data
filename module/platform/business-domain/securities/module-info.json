@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ chứng khoán. Phân biệt lệnh đặt, từng lần khớp và nghĩa vụ thanh toán. Dùng sổ lệnh, số dư tiền và vị thế chứng khoán để kiểm chứng khớp một phần, sửa hoặc hủy phần còn lại, lệnh đến đồng thời và chênh lệch sau giao dịch. Nêu rõ thị trường và thời điểm áp dụng khi dùng quy tắc giao dịch cụ thể."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_SECURITIES"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích nghiệp vụ chứng khoán từ mở tài khoản giao dịch, quản lý sức mua, đặt và khớp lệnh đến bù trừ, thanh toán, lưu ký và thực hiện quyền của nhà đầu tư."
+  }
+}

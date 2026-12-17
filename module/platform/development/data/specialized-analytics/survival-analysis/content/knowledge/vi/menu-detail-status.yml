@@ -1,0 +1,2774 @@
+menu:
+- slug: time-to-event-questions
+  title: Câu hỏi thời gian
+  childs:
+  - slug: time-to-event-questions-001
+    title: Chuyển câu hỏi ai nghỉ việc hoặc thiết bị nào hỏng thành câu hỏi thời gian đến biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-event-questions-002
+    title: Xác định biến cố cần nghiên cứu và kết quả muốn ước lượng tại từng kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-event-questions-003
+    title: Phân biệt xác suất chưa gặp biến cố, nguy cơ tức thời và số biến cố trên thời gian nguy cơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-event-questions-004
+    title: Chọn câu hỏi về lần đầu, lần lặp lại hoặc chuyển giữa nhiều trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-event-questions-005
+    title: Tách mô tả thời gian, dự báo kết quả và đánh giá tác động của một can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-event-questions-006
+    title: Xác định đối tượng đích khi nhân sự hoặc thiết bị được theo dõi ở nhiều giai đoạn khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-event-questions-007
+    title: Phân biệt thời gian đến biến cố với tỷ lệ giữ chân trên các nhóm có tuổi quan sát khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-event-questions-008
+    title: Lập giả định về quan sát, kiểm duyệt và loại biến cố trước khi chọn mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-origins-and-scales
+  title: Mốc gốc và thang thời gian
+  childs:
+  - slug: time-origins-and-scales-001
+    title: Chọn ngày bắt đầu làm việc hoặc ngày thiết bị bắt đầu vận hành làm mốc gốc phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-origins-and-scales-002
+    title: Phân biệt tuổi đối tượng, thời gian từ gia nhập nghiên cứu và thời gian lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-origins-and-scales-003
+    title: Đánh giá câu hỏi thay đổi thế nào khi chọn tuổi thiết bị thay vì thời gian theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-origins-and-scales-004
+    title: Xử lý thời gian tạm ngừng hoạt động khi thiết bị không còn tiếp xúc với nguy cơ hỏng đang xét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-origins-and-scales-005
+    title: Phân biệt ngày lịch, giờ hoạt động và số chu kỳ sử dụng trong phân tích độ bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-origins-and-scales-006
+    title: Xác định mốc mới cho quan hệ lao động sau tuyển lại hoặc thiết bị sau thay thế toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-origins-and-scales-007
+    title: Giữ thời điểm nguồn dữ liệu bắt đầu quan sát riêng với thời điểm đối tượng thực sự bắt đầu có nguy cơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-origins-and-scales-008
+    title: Xử lý độ phân giải ngày và giờ khi biến cố xảy ra gần mốc bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-origins-and-scales-009
+    title: Kiểm tra độ nhạy của kết luận với các mốc gốc hợp lý khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observation-mechanisms
+  title: Cơ chế quan sát
+  childs:
+  - slug: observation-mechanisms-001
+    title: Phân biệt biến cố được quan sát với kết thúc theo dõi chưa biết thời gian biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-mechanisms-002
+    title: Nhận diện kiểm duyệt phải do cuối kỳ, mất liên lạc hoặc kết thúc nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-mechanisms-003
+    title: Phân biệt kiểm duyệt trái với đối tượng chỉ bắt đầu được quan sát sau mốc gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-mechanisms-004
+    title: Nhận diện kiểm duyệt theo khoảng khi chỉ biết biến cố xảy ra giữa hai lần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-mechanisms-005
+    title: Phân biệt cắt cụt trái do chỉ tuyển người còn tồn tại với kiểm duyệt thời điểm biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-mechanisms-006
+    title: Xử lý mẫu chỉ chứa đối tượng đã gặp biến cố trước ngày chốt có cơ chế cắt cụt phải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-mechanisms-007
+    title: Giữ lý do kết thúc theo dõi và nguồn xác nhận biến cố trong dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-mechanisms-008
+    title: Phân biệt kết thúc theo dõi vì biến cố cạnh tranh với mất dấu đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-mechanisms-009
+    title: Đánh giá thiết kế quan sát có bỏ qua hoàn toàn nhóm không đủ sống đến lúc được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-mechanisms-010
+    title: Lập sơ đồ dòng thời gian để chọn phương pháp phù hợp từng cơ chế quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: risk-sets
+  title: Tập còn nguy cơ
+  childs:
+  - slug: risk-sets-001
+    title: Xác định đối tượng đã vào quan sát và chưa gặp biến cố ngay trước mỗi thời điểm xét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-002
+    title: Xử lý vào quan sát muộn bằng thời điểm gia nhập tập nguy cơ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-003
+    title: Ngăn tính đối tượng là còn nguy cơ trong khoảng chưa thể quan sát trước ngày vào mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-004
+    title: Đối chiếu số còn nguy cơ, số biến cố và số kiểm duyệt tại từng mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-005
+    title: Quy định biên bắt đầu kết thúc khoảng và thứ tự xử lý khi biến cố trùng thời điểm kiểm duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-006
+    title: Xử lý nhiều biến cố cùng ngày mà không tùy ý cập nhật mẫu số từng dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-007
+    title: Tách đối tượng tạm ngừng có nguy cơ khỏi đối tượng mất theo dõi hoàn toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-008
+    title: Kiểm tra điều kiện quan sát muộn không phụ thuộc thời gian biến cố sau khi xét các yếu tố phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-009
+    title: Đánh giá thiên lệch khi coi đối tượng sống đến ngày vào mẫu là đã được theo dõi từ mốc gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-010
+    title: Lập bảng người thời gian hoặc thiết bị thời gian có thể đối chiếu thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-sets-011
+    title: Bài kiểm tra bốn thiết bị với hai lần hỏng và một lần kết thúc theo dõi giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: follow-up-interval-data
+  title: Bảng khoảng theo dõi
+  childs:
+  - slug: follow-up-interval-data-001
+    title: Dựng một dòng đối tượng cho bài toán biến cố đầu tiên với thời điểm vào và kết thúc theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: follow-up-interval-data-002
+    title: Chia dữ liệu thành các khoảng bắt đầu kết thúc khi yếu tố giải thích thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: follow-up-interval-data-003
+    title: Giữ mã đối tượng và lần quan sát để nối các khoảng của cùng một người hoặc thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: follow-up-interval-data-004
+    title: Gán biến cố vào đúng khoảng kết thúc mà không nhân bản biến cố trên các dòng trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: follow-up-interval-data-005
+    title: Xử lý khoảng gián đoạn, chồng lấn và khoảng có thời lượng bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: follow-up-interval-data-006
+    title: Giữ thời điểm thông tin trở nên khả dụng riêng với ngày hiệu lực của trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: follow-up-interval-data-007
+    title: Nối lịch sử vị trí, điều kiện làm việc hoặc bảo trì đúng thời điểm đang có nguy cơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: follow-up-interval-data-008
+    title: Đối chiếu tổng thời gian nguy cơ trước sau khi chia khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: follow-up-interval-data-009
+    title: Bảo lưu phiên bản dữ liệu đã biết tại ngày chốt để tránh bổ sung tương lai vào phân tích lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-data-validation
+  title: Kiểm tra dữ liệu biến cố
+  childs:
+  - slug: event-data-validation-001
+    title: Đối chiếu ngày biến cố với ngày bắt đầu, ngày vào quan sát và ngày kết thúc nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-data-validation-002
+    title: Phát hiện một biến cố bị ghi nhiều lần do nhiều hệ thống cùng cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-data-validation-003
+    title: Kiểm tra mã kết quả thiếu hoặc bị dùng lẫn cho biến cố và kiểm duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-data-validation-004
+    title: Phân biệt ngày hỏng thực tế với ngày phát hiện hoặc ngày tạo yêu cầu sửa chữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-data-validation-005
+    title: Đối chiếu ngày nghỉ việc có hiệu lực với ngày nhân sự cập nhật hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-data-validation-006
+    title: Xử lý biến cố được báo muộn và kết quả thay đổi sau khi dữ liệu đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-data-validation-007
+    title: Theo dõi mức đầy đủ của nguyên nhân rời tổ chức hoặc loại hỏng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-data-validation-008
+    title: Đánh giá lịch kiểm tra thay đổi có làm xác suất phát hiện biến cố khác nhau giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-data-validation-009
+    title: Lập tập trường hợp biên để kiểm tra tập nguy cơ và số biến cố không đổi qua các phép nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: censoring-assumptions
+  title: Giả định kiểm duyệt
+  childs:
+  - slug: censoring-assumptions-001
+    title: Diễn giải điều kiện kiểm duyệt độc lập trong bối cảnh nghỉ việc và hỏng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censoring-assumptions-002
+    title: Phân biệt kiểm duyệt độc lập toàn bộ với độc lập sau khi điều kiện hóa theo yếu tố đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censoring-assumptions-003
+    title: Kiểm tra lý do mất theo dõi có liên quan tình trạng sắp nghỉ việc hoặc sắp hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censoring-assumptions-004
+    title: Đánh giá kết thúc hành chính có còn phù hợp khi lứa gia nhập khác nhau về thời gian lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censoring-assumptions-005
+    title: So sánh mức và thời điểm kiểm duyệt giữa các nhóm cần đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censoring-assumptions-006
+    title: Dùng đường theo dõi ngược để mô tả độ dài quan sát khi điều kiện phương pháp phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censoring-assumptions-007
+    title: Tách cắt cụt trái có chọn lọc khỏi vấn đề kiểm duyệt xảy ra sau khi đã vào mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censoring-assumptions-008
+    title: Ghi rõ các giả định không thể xác nhận chỉ từ phần dữ liệu còn được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censoring-assumptions-009
+    title: Xác định thông tin bổ sung cần thu thập khi cơ chế mất dấu có thể làm kết luận sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: survival-curves
+  title: Đường sống còn
+  childs:
+  - slug: survival-curves-001
+    title: Dựng Kaplan–Meier từ tập nguy cơ đúng tại các thời điểm có biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curves-002
+    title: Đối chiếu từng bước giảm với số biến cố và số còn nguy cơ ngay trước bước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curves-003
+    title: Giữ dấu kiểm duyệt trên đường mà không làm xác suất sống còn giảm tại thời điểm kiểm duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curves-004
+    title: Xử lý vào muộn khi xác định mẫu số của ước lượng đường sống còn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curves-005
+    title: Ước lượng nguy cơ tích lũy bằng Nelson–Aalen và phân biệt với xác suất tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curves-006
+    title: So sánh đường chưa gặp bất kỳ biến cố nào với đường của bài toán chỉ có một loại biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curves-007
+    title: Đưa khoảng tin cậy và bảng còn nguy cơ vào đồ thị để đọc phần đuôi ít dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curves-008
+    title: Kiểm tra đường kết thúc khi đối tượng cuối cùng bị kiểm duyệt thay vì giả định biết phần đuôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curves-009
+    title: Đối chiếu bài toán bốn thiết bị bằng phép nhân xác suất có điều kiện theo từng thời điểm hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curves-010
+    title: Đánh giá mức phụ thuộc của kết luận vào các quan sát rất muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: survival-time-summaries
+  title: Tóm tắt thời gian
+  childs:
+  - slug: survival-time-summaries-001
+    title: Ước lượng trung vị thời gian đến biến cố và nhận diện khi chưa thể xác định trung vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-time-summaries-002
+    title: Đọc các phân vị chỉ trong phần đường sống còn có đủ thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-time-summaries-003
+    title: Tính thời gian chưa gặp biến cố trung bình giới hạn đến một mốc chung có ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-time-summaries-004
+    title: Chọn mốc giới hạn được dữ liệu của các nhóm cùng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-time-summaries-005
+    title: Phân biệt thời gian trung bình giới hạn với trung bình chỉ trên các đối tượng đã có biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-time-summaries-006
+    title: Đối chiếu xác suất sống còn tại một kỳ hạn với chênh lệch diện tích dưới đường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-time-summaries-007
+    title: Diễn giải xác suất tiếp tục chưa hỏng thêm một khoảng khi thiết bị đã hoạt động đến tuổi hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-time-summaries-008
+    title: Đưa độ bất định của trung vị và thời gian trung bình giới hạn vào so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-time-summaries-009
+    title: Tránh ngoại suy thời gian trung bình toàn bộ khi phần đuôi chưa được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: survival-curve-comparisons
+  title: So sánh đường thời gian
+  childs:
+  - slug: survival-curve-comparisons-001
+    title: So sánh các nhóm có cùng định nghĩa mốc gốc, biến cố và tập đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curve-comparisons-002
+    title: Dùng kiểm định log-rank cho câu hỏi về khác biệt đường sống còn với giả định được nêu rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curve-comparisons-003
+    title: Kiểm tra đường cắt nhau và tình huống khác biệt tập trung vào giai đoạn sớm hoặc muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curve-comparisons-004
+    title: Chọn so sánh tại kỳ hạn hoặc thời gian trung bình giới hạn khi phù hợp câu hỏi hơn một tỷ số chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curve-comparisons-005
+    title: Đánh giá độ lớn khác biệt bên cạnh kết quả kiểm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curve-comparisons-006
+    title: Tách khác biệt thô giữa nhóm khỏi khác biệt cơ cấu thâm niên, loại vai trò hoặc mức sử dụng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curve-comparisons-007
+    title: Kiểm tra độ dài theo dõi và phần còn nguy cơ có hỗ trợ so sánh tại cùng kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curve-comparisons-008
+    title: Xử lý nhiều nhóm và nhiều kỳ hạn mà không chỉ chọn điểm có kết quả nổi bật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-curve-comparisons-009
+    title: Giới hạn diễn giải ở quan hệ quan sát khi nhóm không được tạo bởi thiết kế nhận diện tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cox-proportional-hazards
+  title: Mô hình Cox
+  childs:
+  - slug: cox-proportional-hazards-001
+    title: Chọn mô hình nguy cơ tỷ lệ Cox cho câu hỏi về yếu tố liên quan đến thời gian biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cox-proportional-hazards-002
+    title: Dựng tập so sánh tại thời điểm biến cố với vào muộn và kiểm duyệt được xử lý đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cox-proportional-hazards-003
+    title: Diễn giải tỷ số nguy cơ có điều kiện thay vì gọi là tỷ số xác suất xảy ra biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cox-proportional-hazards-004
+    title: Xử lý thời điểm biến cố trùng bằng phương án phù hợp độ rời rạc của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cox-proportional-hazards-005
+    title: Đưa biến phân loại và nhóm tham chiếu vào mô hình theo câu hỏi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cox-proportional-hazards-006
+    title: Ước lượng nguy cơ nền và chuyển kết quả thành đường sống còn có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cox-proportional-hazards-007
+    title: Phân biệt hệ số liên quan với vai trò nguyên nhân của yếu tố giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cox-proportional-hazards-008
+    title: Kiểm tra mức thông tin từ số biến cố thay vì chỉ nhìn tổng số dòng sau chia khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cox-proportional-hazards-009
+    title: Đối chiếu kết quả với phân tích không điều chỉnh để giải thích thay đổi do cơ cấu nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cox-proportional-hazards-010
+    title: Trình bày tỷ số nguy cơ cùng khoảng bất định và phạm vi theo dõi được dữ liệu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: proportional-hazards-diagnostics
+  title: Kiểm tra nguy cơ tỷ lệ
+  childs:
+  - slug: proportional-hazards-diagnostics-001
+    title: Diễn giải giả định tỷ số nguy cơ giữa các nhóm không đổi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proportional-hazards-diagnostics-002
+    title: Kiểm tra phần dư Schoenfeld theo thời gian cho từng yếu tố và toàn mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proportional-hazards-diagnostics-003
+    title: Đối chiếu kiểm định với đồ thị để nhận diện khác biệt có ý nghĩa thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proportional-hazards-diagnostics-004
+    title: Phân biệt hệ số thay đổi theo thời gian với dạng hàm của biến liên tục bị chọn sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proportional-hazards-diagnostics-005
+    title: Kiểm tra khả năng kết luận ở phần đuôi khi số đối tượng còn nguy cơ ít
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proportional-hazards-diagnostics-006
+    title: Đánh giá giả định riêng ở nhóm vai trò và nhóm thiết bị có cơ chế biến cố khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proportional-hazards-diagnostics-007
+    title: So sánh mô hình phân tầng, hệ số theo giai đoạn và mô hình có hiệu ứng thay đổi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proportional-hazards-diagnostics-008
+    title: Tránh diễn giải một tỷ số nguy cơ bình quân như tác động đồng nhất khi giả định không phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proportional-hazards-diagnostics-009
+    title: Ghi rõ kết quả kiểm tra không đủ mạnh chưa đồng nghĩa giả định đã được chứng minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: functional-forms-and-influence
+  title: Dạng hàm và ngoại lệ
+  childs:
+  - slug: functional-forms-and-influence-001
+    title: Kiểm tra quan hệ phi tuyến của tuổi, thâm niên và cường độ sử dụng với nguy cơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-forms-and-influence-002
+    title: Dùng dạng linh hoạt cho biến liên tục thay vì chia ngưỡng tùy ý làm mất thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-forms-and-influence-003
+    title: Đánh giá tương tác có cơ sở giữa điều kiện làm việc, nhóm vai trò và giai đoạn theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-forms-and-influence-004
+    title: Kiểm tra phần dư martingale và độ lệch để tìm dạng hàm chưa phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-forms-and-influence-005
+    title: Nhận diện quan sát có ảnh hưởng lớn đến hệ số hoặc dự báo nguy cơ tuyệt đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-forms-and-influence-006
+    title: Đối chiếu giá trị cực đoan với dữ liệu gốc trước khi quyết định loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-forms-and-influence-007
+    title: Kiểm tra mức chồng lấn của yếu tố giải thích giữa các nhóm để giới hạn ngoại suy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-forms-and-influence-008
+    title: Đánh giá độ ổn định khi số biến cố ít ở một số tổ hợp yếu tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-forms-and-influence-009
+    title: Lập báo cáo chẩn đoán gắn từng vấn đề với thay đổi mô hình và kết quả sau sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-varying-covariates
+  title: Yếu tố thay đổi theo thời gian
+  childs:
+  - slug: time-varying-covariates-001
+    title: Chia khoảng khi người lao động đổi vai trò hoặc thiết bị thay đổi chế độ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-002
+    title: Gán trạng thái đúng ngay trước thời điểm biến cố để tránh dùng thông tin sau kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-003
+    title: Phân biệt yếu tố thay đổi giá trị với hệ số tác động thay đổi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-004
+    title: Xử lý lịch bảo trì bắt đầu giữa kỳ bằng trạng thái có hiệu lực trong từng khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-005
+    title: Ngăn thiên lệch thời gian bất tử khi gọi một nhóm là đã được bảo trì từ đầu theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-006
+    title: Tách thời điểm quyết định, thời điểm thực hiện và thời điểm dữ liệu về can thiệp được biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-007
+    title: Phân biệt yếu tố ngoại sinh với trạng thái nội tại thay đổi do tình trạng sắp có biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-008
+    title: Đánh giá rủi ro diễn giải nhân quả khi lịch bảo trì hoặc điều chuyển phản ứng với tình trạng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-009
+    title: Kiểm tra kết quả theo độ trễ hợp lý của yếu tố giải thích và độ chi tiết thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-010
+    title: Đối chiếu tổng số biến cố và thời gian nguy cơ trước sau khi thêm lịch sử biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-covariates-011
+    title: Xác định thông tin tương lai cần giả định trước khi dùng mô hình để dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nonproportional-hazards
+  title: Hiệu ứng không tỷ lệ
+  childs:
+  - slug: nonproportional-hazards-001
+    title: Ước lượng tỷ số nguy cơ theo giai đoạn khi khác biệt sớm và muộn không giống nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonproportional-hazards-002
+    title: Mô hình hóa tương tác với thời gian bằng dạng có thể diễn giải và kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonproportional-hazards-003
+    title: Chọn phân tầng khi yếu tố có nguy cơ nền khác nhau nhưng không cần một hệ số chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonproportional-hazards-004
+    title: Đối chiếu đường sống còn dự báo với dữ liệu ở từng giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonproportional-hazards-005
+    title: So sánh chênh lệch sống còn và thời gian trung bình giới hạn dưới hiệu ứng không tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonproportional-hazards-006
+    title: Kiểm tra kết luận khi thay mốc chia giai đoạn hoặc độ linh hoạt của hàm thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonproportional-hazards-007
+    title: Tránh chọn giai đoạn dựa trên điểm dữ liệu tạo khác biệt thuận lợi nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonproportional-hazards-008
+    title: Phân biệt thay đổi tỷ số nguy cơ với thay đổi chênh lệch xác suất tuyệt đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonproportional-hazards-009
+    title: Trình bày kết quả không tỷ lệ bằng kỳ hạn và nhóm đối tượng được xác định rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parametric-survival-models
+  title: Mô hình tham số
+  childs:
+  - slug: parametric-survival-models-001
+    title: Chọn dạng mũ, Weibull hoặc phân bố khác theo cơ chế nguy cơ có thể thay đổi với tuổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametric-survival-models-002
+    title: Đối chiếu giả định dạng nguy cơ với đường nguy cơ tích lũy và bằng chứng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametric-survival-models-003
+    title: Diễn giải mô hình thời gian sống gia tốc bằng tỷ số thời gian phù hợp quy ước tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametric-survival-models-004
+    title: Phân biệt tăng thời gian đến biến cố với giảm nguy cơ theo mô hình khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametric-survival-models-005
+    title: So sánh các phân bố có phần đuôi khác nhau khi dự báo tuổi thọ thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametric-survival-models-006
+    title: Xử lý kiểm duyệt và vào muộn trong hàm hợp lý của mô hình tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametric-survival-models-007
+    title: Kiểm tra độ phù hợp trong vùng đã quan sát trước khi ngoại suy ra kỳ hạn xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametric-survival-models-008
+    title: Đánh giá độ nhạy của thời gian trung bình và xác suất muộn với lựa chọn phân bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametric-survival-models-009
+    title: Ghi rõ phần kết quả do dữ liệu hỗ trợ và phần phụ thuộc giả định phần đuôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flexible-and-discrete-time-models
+  title: Mô hình linh hoạt và rời rạc
+  childs:
+  - slug: flexible-and-discrete-time-models-001
+    title: Dùng hàm trơn theo thời gian để mô tả nguy cơ nền không phù hợp một dạng tham số đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-and-discrete-time-models-002
+    title: Kiểm tra mức linh hoạt đủ nắm xu hướng mà không bám nhiễu ở phần ít biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-and-discrete-time-models-003
+    title: Dựng dữ liệu người kỳ hoặc thiết bị kỳ khi biến cố chỉ được ghi theo các khoảng rời rạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-and-discrete-time-models-004
+    title: Chọn liên kết logit hoặc bổ sung log-log theo đại lượng cần diễn giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-and-discrete-time-models-005
+    title: Phân biệt tỷ lệ biến cố trong khoảng với nguy cơ tức thời của mô hình thời gian liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-and-discrete-time-models-006
+    title: Xử lý khoảng có độ dài khác nhau trong mô hình theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-and-discrete-time-models-007
+    title: So sánh kết quả khi dữ liệu ngày được làm tròn mạnh và có nhiều thời điểm trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-and-discrete-time-models-008
+    title: Đối chiếu đường dự báo từ mô hình linh hoạt với ước lượng không tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-and-discrete-time-models-009
+    title: Kiểm tra hiệu chỉnh xác suất tại các kỳ hạn có ý nghĩa thay vì chỉ xem hệ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interval-censoring
+  title: Kiểm duyệt theo khoảng
+  childs:
+  - slug: interval-censoring-001
+    title: Dựng cận dưới và cận trên của thời điểm biến cố từ các lần kiểm tra liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-censoring-002
+    title: Tách kiểm duyệt trái, kiểm duyệt phải và khoảng hữu hạn trong cùng tập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-censoring-003
+    title: Đánh giá sai lệch khi thay thời gian chưa biết bằng ngày phát hiện hoặc trung điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-censoring-004
+    title: Ước lượng đường thời gian bằng phương pháp phù hợp với kiểm duyệt theo khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-censoring-005
+    title: Dùng lịch sử kiểm tra thiết bị để đánh giá mức chính xác của khoảng xảy ra hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-censoring-006
+    title: Kiểm tra lịch kiểm tra dày hơn khi thiết bị có dấu hiệu bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-censoring-007
+    title: So sánh nhóm dưới cùng cơ chế kiểm tra thay vì coi thời điểm phát hiện là thời điểm hỏng thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-censoring-008
+    title: Đánh giá độ nhạy khi khoảng quan sát rộng hoặc lịch kiểm tra bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-censoring-009
+    title: Nêu giới hạn khi thời điểm kiểm tra có tính chọn lọc nhưng không được mô hình hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: competing-risks
+  title: Biến cố cạnh tranh
+  childs:
+  - slug: competing-risks-001
+    title: Xác định biến cố khác làm đối tượng không còn có thể gặp biến cố mục tiêu trong cùng lần theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-002
+    title: Phân biệt nghỉ tự nguyện, chấm dứt từ tổ chức và các hình thức rời đi khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-003
+    title: Phân biệt hỏng, thay thế chủ động và loại thiết bị khỏi vận hành trong câu hỏi đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-004
+    title: Ước lượng xác suất tích lũy từng nguyên nhân bằng cách giữ đủ các loại kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-005
+    title: Dùng Aalen–Johansen để nối xác suất còn ở trạng thái ban đầu với các chuyển tiếp quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-006
+    title: Đối chiếu tổng xác suất tích lũy các nguyên nhân với xác suất đã gặp bất kỳ biến cố nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-007
+    title: Phân biệt nguy cơ theo nguyên nhân với xác suất tích lũy của nguyên nhân đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-008
+    title: Đo sai lệch khi dùng một trừ Kaplan–Meier như xác suất từng biến cố sau khi kiểm duyệt nguyên nhân khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-009
+    title: Giải thích vì sao nguy cơ một nguyên nhân tăng chưa chắc xác suất tích lũy của nó tăng tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-010
+    title: Kiểm tra ảnh hưởng của nguyên nhân thiếu hoặc bị phân loại lại đến các đường tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risks-011
+    title: Tách câu hỏi thế giới quan sát có cạnh tranh với câu hỏi giả định loại bỏ biến cố cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: competing-risk-regression
+  title: Mô hình theo nguyên nhân
+  childs:
+  - slug: competing-risk-regression-001
+    title: Chọn mô hình nguy cơ theo nguyên nhân khi câu hỏi liên quan tốc độ phát sinh từng biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risk-regression-002
+    title: Nối các nguy cơ theo nguyên nhân để dự báo xác suất tích lũy trong thế giới có cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risk-regression-003
+    title: Dùng mô hình Fine–Gray cho câu hỏi về nguy cơ phân phối phụ và liên hệ với xác suất tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risk-regression-004
+    title: Phân biệt tập nguy cơ quy ước của mô hình phân phối phụ với tập đối tượng còn có nguy cơ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risk-regression-005
+    title: Diễn giải tỷ số nguy cơ phân phối phụ mà không gọi là tỷ số xác suất tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risk-regression-006
+    title: Kiểm tra giả định tỷ lệ phù hợp từng loại mô hình và từng nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risk-regression-007
+    title: Đánh giá độ phức tạp khi đồng thời có vào quan sát muộn và yếu tố nội tại thay đổi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risk-regression-008
+    title: So sánh dự báo xác suất tuyệt đối từ các cách tiếp cận tại cùng kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risk-regression-009
+    title: Kiểm tra kết luận thay đổi khi phân loại lại biến cố cạnh tranh hoặc thay phạm vi đối tượng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competing-risk-regression-010
+    title: Chọn kết quả báo cáo theo câu hỏi thay vì coi các tỷ số nguy cơ của hai mô hình là tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recurrent-events
+  title: Biến cố lặp lại
+  childs:
+  - slug: recurrent-events-001
+    title: Phân biệt thời gian đến hỏng lần đầu với toàn bộ lịch sử hỏng và sửa của cùng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recurrent-events-002
+    title: Chọn thang thời gian tổng từ mốc gốc hoặc thời gian từ lần biến cố trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recurrent-events-003
+    title: Xác định khi nào thiết bị trở lại tập nguy cơ sau sửa chữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recurrent-events-004
+    title: Tách khoảng đang sửa không vận hành khỏi thời gian tiếp xúc nguy cơ hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recurrent-events-005
+    title: Phân biệt mô hình cho mọi biến cố lặp với mô hình điều kiện theo thứ tự lần hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recurrent-events-006
+    title: Đưa phụ thuộc trong cùng đối tượng vào sai số hoặc cấu trúc mô hình phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recurrent-events-007
+    title: Đối chiếu cường độ biến cố với số biến cố tích lũy trung bình theo tuổi vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recurrent-events-008
+    title: Theo dõi vai trò của lịch sử hỏng trước đó đối với nguy cơ tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recurrent-events-009
+    title: Xử lý loại thiết bị vĩnh viễn như kết quả kết thúc có thể liên quan với lịch sử hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recurrent-events-010
+    title: Kiểm tra giả định sửa chữa làm đối tượng như mới hoặc chỉ khôi phục một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multistate-models
+  title: Nhiều trạng thái
+  childs:
+  - slug: multistate-models-001
+    title: Dựng các trạng thái làm việc, tạm nghỉ, trở lại và rời tổ chức theo câu hỏi cần phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistate-models-002
+    title: Biểu diễn thiết bị đang chạy, đang sửa, hoạt động lại và ngừng vĩnh viễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistate-models-003
+    title: Phân biệt biến cố cạnh tranh một lần với mạng chuyển tiếp có thể quay lại trạng thái cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistate-models-004
+    title: Xác định tập nguy cơ riêng cho từng chuyển tiếp và thời điểm vào trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistate-models-005
+    title: So sánh giả định phụ thuộc trạng thái hiện tại với phụ thuộc thời gian đã ở trong trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistate-models-006
+    title: Ước lượng xác suất chiếm trạng thái và thời gian dự kiến ở từng trạng thái trong cửa sổ giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistate-models-007
+    title: Giữ lịch sử chuyển tiếp khi người lao động hoặc thiết bị có nhiều giai đoạn quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistate-models-008
+    title: Kiểm tra tổng xác suất trạng thái và các chuyển tiếp không hợp lệ trong dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistate-models-009
+    title: Đánh giá giới hạn khi số chuyển tiếp ít hoặc các trạng thái chỉ được kiểm tra định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependence-and-unobserved-heterogeneity
+  title: Phụ thuộc và khác biệt ẩn
+  childs:
+  - slug: dependence-and-unobserved-heterogeneity-001
+    title: Nhận diện nhân sự cùng đơn vị hoặc thiết bị cùng dây chuyền có kết quả không độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependence-and-unobserved-heterogeneity-002
+    title: Phân biệt điều chỉnh sai số theo cụm với mô hình hóa khác biệt nguy cơ giữa các cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependence-and-unobserved-heterogeneity-003
+    title: Dùng hiệu ứng ngẫu nhiên nguy cơ để mô tả mức dị biệt chưa giải thích khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependence-and-unobserved-heterogeneity-004
+    title: Diễn giải hệ số có điều kiện theo cụm và kết quả trung bình quần thể theo đúng mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependence-and-unobserved-heterogeneity-005
+    title: Kiểm tra lượng thông tin khi có ít cụm nhưng nhiều quan sát trong từng cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependence-and-unobserved-heterogeneity-006
+    title: Đánh giá ảnh hưởng của sự kiện chung như tái cơ cấu hoặc gián đoạn môi trường vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependence-and-unobserved-heterogeneity-007
+    title: Tách lựa chọn sống sót của nhóm bền hơn khỏi thay đổi nguy cơ nội tại theo tuổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependence-and-unobserved-heterogeneity-008
+    title: So sánh độ nhạy của kết luận với giả định về phân bố dị biệt ẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependence-and-unobserved-heterogeneity-009
+    title: Tránh gọi phần dị biệt chưa giải thích là bằng chứng đã xác định một nguyên nhân cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: informative-loss-to-follow-up
+  title: Mất theo dõi có chọn lọc
+  childs:
+  - slug: informative-loss-to-follow-up-001
+    title: Lập hồ sơ mất theo dõi theo trạng thái trước khi mất và lý do được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: informative-loss-to-follow-up-002
+    title: Đánh giá khả năng đối tượng có nguy cơ cao bị chuyển ra khỏi hệ thống quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: informative-loss-to-follow-up-003
+    title: Dùng trọng số xác suất còn được quan sát khi giả định điều kiện hóa phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: informative-loss-to-follow-up-004
+    title: Kiểm tra xác suất theo dõi rất thấp làm trọng số bất ổn và giảm thông tin hiệu dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: informative-loss-to-follow-up-005
+    title: Đối chiếu kết quả có trọng số và không trọng số với mức bao phủ yếu tố dự báo mất dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: informative-loss-to-follow-up-006
+    title: Xây kịch bản thời gian biến cố sau mất theo dõi để đánh giá độ nhạy của kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: informative-loss-to-follow-up-007
+    title: Phân biệt điều chỉnh theo thông tin đã có với khắc phục chọn lọc do yếu tố hoàn toàn không quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: informative-loss-to-follow-up-008
+    title: Kiểm tra mất dấu và vào quan sát muộn cùng tạo chọn lọc trong dữ liệu thiết bị đang vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: informative-loss-to-follow-up-009
+    title: Báo cáo phạm vi kết luận còn giữ được dưới các giả định mất theo dõi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: absolute-risk-prediction
+  title: Dự báo nguy cơ tuyệt đối
+  childs:
+  - slug: absolute-risk-prediction-001
+    title: Chuyển kết quả mô hình thành xác suất biến cố trong một kỳ hạn cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absolute-risk-prediction-002
+    title: Dự báo có điều kiện khi đối tượng đã chưa gặp biến cố đến thời điểm hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absolute-risk-prediction-003
+    title: Phân biệt nguy cơ tương đối cao với mức xác suất tuyệt đối cần hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absolute-risk-prediction-004
+    title: Tạo đường dự báo theo hồ sơ đặc trưng và kết quả chuẩn hóa theo quần thể đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absolute-risk-prediction-005
+    title: Dùng mốc cập nhật để dự báo động từ lịch sử đã biết của đối tượng còn trong tập nguy cơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absolute-risk-prediction-006
+    title: Xử lý yếu tố thay đổi theo thời gian bằng giả định tương lai được công bố hoặc mô hình phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absolute-risk-prediction-007
+    title: Đưa biến cố cạnh tranh vào dự báo xác suất từng nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absolute-risk-prediction-008
+    title: Chọn kỳ hạn nằm trong phạm vi theo dõi đủ thông tin của dữ liệu xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absolute-risk-prediction-009
+    title: Đưa độ bất định của tham số, nguy cơ nền và thông tin đầu vào vào kết quả dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absolute-risk-prediction-010
+    title: Giới hạn dự báo nhóm nghỉ việc phục vụ kế hoạch nhân lực thay vì gán nhãn hoặc xếp hạng cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: survival-prediction-validation
+  title: Đánh giá dự báo thời gian
+  childs:
+  - slug: survival-prediction-validation-001
+    title: Tách tập xây dựng và kiểm tra theo thời gian, đối tượng hoặc cụm phù hợp cách sử dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-prediction-validation-002
+    title: Giữ mọi khoảng của cùng một đối tượng trong cùng phần dữ liệu để tránh rò rỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-prediction-validation-003
+    title: Đánh giá khả năng xếp thứ tự bằng chỉ số phân biệt có xử lý kiểm duyệt phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-prediction-validation-004
+    title: Đo sai số Brier theo kỳ hạn với trọng số kiểm duyệt và phạm vi điều kiện được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-prediction-validation-005
+    title: Kiểm tra hiệu chỉnh xác suất sống còn hoặc xác suất tích lũy thay vì chỉ so hệ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-prediction-validation-006
+    title: Phân biệt đánh giá một biến cố với đánh giá trong bối cảnh có cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-prediction-validation-007
+    title: Ngăn coi đối tượng kiểm duyệt trước kỳ hạn là chắc chắn không có biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-prediction-validation-008
+    title: Kiểm tra các kỳ hạn có rất ít người còn được quan sát khiến thước đo không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-prediction-validation-009
+    title: Đối chiếu dự báo trong các nhóm thâm niên, loại thiết bị và điều kiện vận hành quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survival-prediction-validation-010
+    title: Theo dõi suy giảm hiệu chỉnh khi chính sách nhân sự hoặc bảo trì làm quần thể thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: missing-data-and-model-complexity
+  title: Thiếu dữ liệu và độ phức tạp
+  childs:
+  - slug: missing-data-and-model-complexity-001
+    title: Phân biệt thiếu yếu tố giải thích với kiểm duyệt thời gian biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-data-and-model-complexity-002
+    title: Xử lý thiếu dữ liệu sao cho giữ thông tin thời gian, biến cố và cơ chế vào quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-data-and-model-complexity-003
+    title: Ngăn dùng giá trị được bổ sung sau biến cố để điền trạng thái trước biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-data-and-model-complexity-004
+    title: Đánh giá sai lệch khi chỉ giữ đối tượng đủ đặc tính ở ngày bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-data-and-model-complexity-005
+    title: Chọn độ phức tạp dựa trên số biến cố, phân bố thời gian và số tham số cần ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-data-and-model-complexity-006
+    title: Kiểm tra phân tách gần hoàn toàn khi một nhóm ít người không có biến cố nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-data-and-model-complexity-007
+    title: Dùng co rút hoặc phạt mô hình khi cần ổn định ước lượng trên dữ liệu ít biến cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-data-and-model-complexity-008
+    title: Đánh giá độ bất định của quá trình chọn mô hình thay vì chỉ của mô hình cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-data-and-model-complexity-009
+    title: So sánh kết luận qua các cách xử lý thiếu và các mức độ linh hoạt có cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: decisions-and-reporting
+  title: Quyết định và trình bày
+  childs:
+  - slug: decisions-and-reporting-001
+    title: Chọn đường sống còn, nguy cơ theo thời gian hoặc xác suất từng nguyên nhân theo câu hỏi quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decisions-and-reporting-002
+    title: Hiển thị mốc gốc, thời điểm vào quan sát, số còn nguy cơ và lý do kết thúc theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decisions-and-reporting-003
+    title: Trình bày chênh lệch xác suất hoặc thời gian bên cạnh tỷ số nguy cơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decisions-and-reporting-004
+    title: Giữ riêng kiểm duyệt, biến cố cạnh tranh và trạng thái chưa đủ dữ liệu trong bảng đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decisions-and-reporting-005
+    title: Kết nối dự báo hỏng thiết bị với kế hoạch kiểm tra bằng đầu vào chi phí và ràng buộc được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decisions-and-reporting-006
+    title: Dùng kết quả nghỉ việc ở cấp nhóm để lập kế hoạch thay thế và theo dõi cơ cấu nhân lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decisions-and-reporting-007
+    title: Bảo vệ nhóm nhỏ và thông tin nhạy cảm khi công bố phân tích nhân sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decisions-and-reporting-008
+    title: Lưu phiên bản định nghĩa biến cố, tập nguy cơ và mô hình của từng kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decisions-and-reporting-009
+    title: Báo cáo kiểm tra giả định, kết quả nhạy cảm và phần dữ liệu chưa hỗ trợ ngoại suy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decisions-and-reporting-010
+    title: Phân biệt quyết định có cơ sở dự báo với khẳng định can thiệp sẽ gây thay đổi nguy cơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: risk-set-validation-project
+  title: Dự án tập nguy cơ
+  childs:
+  - slug: risk-set-validation-project-001
+    title: Đề bài kiểm chứng đường thời gian khi có vào muộn, kiểm duyệt và nhiều biến cố cùng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-set-validation-project-002
+    title: Tạo dòng thời gian từng đối tượng với mốc gốc và lý do rời tập theo dõi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-set-validation-project-003
+    title: Đối chiếu bài toán bốn thiết bị tại hai thời điểm hỏng và một thời điểm mất theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-set-validation-project-004
+    title: Lập số còn nguy cơ ngay trước từng biến cố bằng phép tính tay và bảng khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-set-validation-project-005
+    title: So sánh Kaplan–Meier đúng với kết quả bỏ kiểm duyệt hoặc cho đối tượng vào mẫu quá sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-set-validation-project-006
+    title: Kiểm tra số biến cố và tổng thời gian nguy cơ không đổi sau khi chia khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-set-validation-project-007
+    title: Đánh giá phần đuôi và mốc thời gian trung bình giới hạn còn được dữ liệu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-set-validation-project-008
+    title: Nộp bộ đối chiếu tái lập được cùng giải thích nguồn sai lệch của từng phương án sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: employee-competing-risks-project
+  title: Dự án nghỉ việc cạnh tranh
+  childs:
+  - slug: employee-competing-risks-project-001
+    title: Đề bài tái tạo bằng R trên cùng dữ liệu mô phỏng có nghỉ tự nguyện, nguyên nhân rời khác và kiểm duyệt phải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-competing-risks-project-002
+    title: Dựng lịch sử bắt đầu làm việc, vào quan sát, đổi vai trò và kết thúc theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-competing-risks-project-003
+    title: Ước lượng Aalen–Johansen bằng R trên mẫu mô phỏng vào quan sát từ mốc gốc và đối chiếu tổng xác suất các trạng
+      thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-competing-risks-project-004
+    title: Khớp Fine–Gray trên cùng mẫu và đối chiếu xác suất tích lũy chuẩn hóa về mẫu đó với Aalen–Johansen tại các kỳ hạn
+      chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-competing-risks-project-005
+    title: Dựng một trừ Kaplan–Meier khi coi nguyên nhân rời khác là kiểm duyệt và đo sai lệch so với Aalen–Johansen trên
+      cùng mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-competing-risks-project-006
+    title: Kiểm tra giả định tỷ lệ nguy cơ và lịch sử vai trò thay đổi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-competing-risks-project-007
+    title: Tách kịch bản vào quan sát muộn để kiểm tra tập nguy cơ và khả năng hỗ trợ của từng phương pháp trong R
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-competing-risks-project-008
+    title: Nộp mã R với hạt giống mô phỏng, phiên bản gói, bảng đối chiếu ba phương pháp và giải thích giả định cùng nguồn
+      sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: failure-and-maintenance-project
+  title: Dự án hỏng và bảo trì
+  childs:
+  - slug: failure-and-maintenance-project-001
+    title: Đề bài so thời gian đến hỏng giữa hai nhóm thiết bị khi lịch bảo trì thay đổi trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-and-maintenance-project-002
+    title: Dựng tuổi vận hành, thời điểm vào mẫu, khoảng ngừng chạy và lịch kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-and-maintenance-project-003
+    title: Phân biệt biến cố được biết chính xác với hỏng được phát hiện trong một khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-and-maintenance-project-004
+    title: Chia khoảng theo trạng thái bảo trì và kiểm tra thiên lệch thời gian bất tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-and-maintenance-project-005
+    title: So sánh đường thời gian cùng mô hình Cox hoặc mô hình thời gian gia tốc phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-and-maintenance-project-006
+    title: Đánh giá giả định, dạng nguy cơ và khả năng thiết bị có tình trạng xấu được ưu tiên bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-and-maintenance-project-007
+    title: Phân tích độ nhạy khi thay thang thời gian, cơ chế mất dấu và quy tắc tính thời gian sau sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-and-maintenance-project-008
+    title: Nộp kết luận có điều kiện cùng phần chênh chưa thể gán cho tác động của bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: horizon-risk-prediction-project
+  title: Dự án dự báo theo kỳ hạn
+  childs:
+  - slug: horizon-risk-prediction-project-001
+    title: Đề bài dự báo xác suất hỏng trong kỳ tới cho thiết bị vẫn hoạt động tại ngày quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: horizon-risk-prediction-project-002
+    title: Tạo ảnh chụp lịch sử chỉ dùng thông tin đã biết trước từng mốc dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: horizon-risk-prediction-project-003
+    title: Giữ biến cố cạnh tranh, kiểm duyệt và thời điểm gia nhập trong tập kiểm tra tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: horizon-risk-prediction-project-004
+    title: So sánh mô hình đơn giản với mô hình linh hoạt bằng xác suất tuyệt đối tại cùng kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: horizon-risk-prediction-project-005
+    title: Kiểm tra phân biệt, hiệu chỉnh và sai số có xử lý kiểm duyệt phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: horizon-risk-prediction-project-006
+    title: Đánh giá ngưỡng hành động theo chi phí kiểm tra và năng lực xử lý được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: horizon-risk-prediction-project-007
+    title: Kiểm tra kết quả theo nhóm tuổi, loại thiết bị và giai đoạn thay đổi chế độ vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: horizon-risk-prediction-project-008
+    title: Nộp phương án sử dụng dự báo kèm độ bất định, giới hạn ngoại suy và kế hoạch theo dõi hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

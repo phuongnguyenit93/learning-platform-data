@@ -1,0 +1,56 @@
+roadmap:
+  - id: ho-so-va-tai-khoan
+    title: "Hồ sơ và tài khoản"
+    purpose: "Xác định ai được mở, sử dụng và thay đổi trạng thái tài khoản."
+    objectives:
+      - "Phân biệt chủ tài khoản, người đại diện và người được ủy quyền."
+      - "Đối chiếu hồ sơ với điều kiện mở tài khoản của từng sản phẩm."
+      - "Lập bảng quyền giao dịch khi tài khoản bị hạn chế hoặc đóng."
+  - id: so-du-va-ghi-so
+    title: "Số dư và bút toán"
+    purpose: "Giải thích vì sao số tiền có thể sử dụng khác số dư trên sổ."
+    objectives:
+      - "Theo dõi số dư sau khi nộp tiền, giữ tiền, ghi nợ và giải tỏa."
+      - "Đối chiếu chứng từ với các bút toán Nợ và Có."
+      - "Tìm nguyên nhân một khoản đã giữ vẫn xuất hiện sau khi giao dịch kết thúc."
+  - id: tien-gui-va-lai
+    title: "Tiền gửi và lãi"
+    purpose: "Theo dõi dòng tiền từ ngày gửi đến đáo hạn hoặc rút trước hạn."
+    objectives:
+      - "Xác định kỳ hạn, ngày tính lãi và chỉ dẫn đáo hạn từ hợp đồng."
+      - "Đối chiếu tiền gốc, lãi và số thực nhận qua các phương án tất toán."
+  - id: chuyen-tien
+    title: "Chuyển tiền và tra soát"
+    purpose: "Lần theo một lệnh chuyển tiền qua các bên và các mốc ghi nhận."
+    objectives:
+      - "Phân biệt mã lệnh của khách hàng với tham chiếu của từng bên xử lý."
+      - "Xác định thời điểm kiểm tra hạn mức, phê duyệt, giữ tiền và ghi sổ."
+      - "Chọn bằng chứng cần tra soát khi người gửi đã bị trừ tiền nhưng người nhận chưa được ghi Có."
+  - id: tin-dung
+    title: "Hạn mức và khoản vay"
+    purpose: "Theo dõi nghĩa vụ của khách hàng qua các lần giải ngân và trả nợ."
+    objectives:
+      - "Đối chiếu phê duyệt tín dụng với điều kiện giải ngân và hạn mức còn lại."
+      - "Đọc lịch trả nợ và kiểm tra cách phân bổ tiền thu vào gốc, lãi và phí theo hợp đồng."
+      - "Xác định dữ liệu cần cập nhật khi trả trước, quá hạn hoặc cơ cấu khoản vay."
+  - id: giao-dich-dong-thoi
+    title: "Lệnh trùng và tải cao"
+    purpose: "Xác định kết quả chấp nhận được khi nhiều lệnh cùng tác động lên một tài khoản."
+    objectives:
+      - "Phân biệt một lệnh gửi lại với hai lệnh hợp lệ có nội dung giống nhau."
+      - "Kiểm tra tổng số tiền được phép chi khi hai lệnh cùng sử dụng số dư khả dụng."
+      - "Đặt ngưỡng độ trễ theo kênh và tiêu chí xử lý lệnh chưa rõ kết quả trong giờ cao điểm."
+  - id: doi-soat-cuoi-ngay
+    title: "Đối soát cuối ngày"
+    purpose: "Giải thích từng chênh lệch và xác định người có thẩm quyền xử lý."
+    objectives:
+      - "Đối chiếu sao kê, sổ giao dịch và dữ liệu đối tác theo ngày nghiệp vụ."
+      - "Phân loại giao dịch thiếu, ghi trùng, lệch số tiền hoặc khác ngày ghi nhận."
+      - "Lập hồ sơ điều chỉnh có liên kết về giao dịch gốc và bằng chứng phê duyệt."
+  - id: thuc-hanh-ngan-hang
+    title: "Thực hành ngân hàng"
+    purpose: "Kiểm chứng quy tắc bằng hồ sơ tiền gửi, chuyển tiền và tín dụng."
+    objectives:
+      - "Dựng lại biến động số dư từ nhật ký và chứng từ của một ngày giao dịch."
+      - "Viết ca nghiệm thu cho lệnh mất phản hồi, giải ngân nhiều lần và tất toán trước hạn."
+      - "Chỉ ra khoản còn treo, trách nhiệm xử lý và điều kiện đóng tra soát."

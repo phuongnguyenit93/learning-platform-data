@@ -1,0 +1,58 @@
+roadmap:
+  - id: single-file-component-va-script-setup
+    title: "Single-File Component và script setup"
+    purpose: "Nắm cấu trúc tệp .vue và cách tổ chức mã component bằng Composition API với <script setup>."
+    objectives:
+      - "Phân biệt vai trò ba khối template, script và style trong tệp .vue."
+      - "Khai báo state, hàm và import component con trong <script setup>."
+      - "Áp dụng CSS phạm vi component với style scoped."
+      - "Đọc lỗi kiểu trong template bằng Vue - Official và kiểm tra toàn dự án với vue-tsc."
+
+  - id: template-va-directive-co-ban
+    title: "Template và directive nền tảng"
+    purpose: "Hiểu cách gắn kết dữ liệu và điều khiển hiển thị giao diện trong khối template."
+    objectives:
+      - "Sử dụng nội suy văn bản, v-bind và v-on để liên kết dữ liệu và sự kiện."
+      - "Điều khiển hiển thị có điều kiện với v-if, v-else và v-show."
+      - "Kết xuất danh sách với v-for kèm thuộc tính key ổn định."
+
+  - id: trang-thai-reactive-va-computed
+    title: "Trạng thái reactive và computed"
+    purpose: "Quản lý dữ liệu phản ứng bằng ref, reactive và tính toán giá trị dẫn xuất hiệu quả."
+    objectives:
+      - "Phân biệt ref và reactive cùng quy tắc .value trong script và template."
+      - "Khai báo computed để lưu đệm giá trị dẫn xuất tự cập nhật."
+      - "Tránh mất tính phản ứng khi gán lại hoặc destructure đối tượng reactive."
+
+  - id: giao-tiep-component-props-va-su-kien
+    title: "Props và sự kiện component"
+    purpose: "Thiết kế luồng dữ liệu một chiều từ cha xuống con qua props và phản hồi ngược qua emit."
+    objectives:
+      - "Khai báo và kiểm tra kiểu dữ liệu đầu vào bằng defineProps."
+      - "Phát sự kiện tùy chỉnh lên component cha bằng defineEmits."
+      - "Giữ nguyên tắc luồng dữ liệu một chiều thay vì sửa trực tiếp prop."
+
+  - id: bo-cuc-linh-hoat-voi-slot
+    title: "Bố cục linh hoạt với Slot"
+    purpose: "Tái sử dụng khung giao diện component bằng cách truyền nội dung mẫu từ cha vào con."
+    objectives:
+      - "Sử dụng slot mặc định và nội dung dự phòng khi cha không truyền vào."
+      - "Phân phối nhiều vùng nội dung bằng named slot và cú pháp v-slot."
+      - "Truyền dữ liệu ngược từ con ra mẫu của cha thông qua scoped slot."
+
+  - id: vong-doi-va-watcher
+    title: "Vòng đời component và Watcher"
+    purpose: "Thực thi tác vụ đúng thời điểm vòng đời và phản ứng trước thay đổi trạng thái bằng watcher."
+    objectives:
+      - "Sử dụng onMounted, onUpdated và onUnmounted để khởi tạo và dọn tài nguyên."
+      - "Theo dõi thay đổi state bằng watch và watchEffect để chạy tác vụ phụ."
+      - "Phân biệt khi nào nên dùng computed thay cho watcher."
+      - "Hủy tác vụ cũ bằng onCleanup hoặc đăng ký onWatcherCleanup trước await trên Vue 3.5 trở lên."
+
+  - id: tai-su-dung-logic-voi-composable
+    title: "Tái sử dụng logic qua Composable"
+    purpose: "Tách và đóng gói logic trạng thái dùng chung giữa nhiều component bằng hàm composable."
+    objectives:
+      - "Thiết kế hàm composable theo quy ước đặt tên use* trả về ref phản ứng."
+      - "Đối chiếu cách dọn listener trong composable tự viết với useEventListener của VueUse."
+      - "Gọi composable đồng bộ ở cấp cao nhất của <script setup> để giữ đúng ngữ cảnh."

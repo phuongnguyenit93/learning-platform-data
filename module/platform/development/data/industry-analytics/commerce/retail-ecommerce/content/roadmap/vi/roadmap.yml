@@ -1,0 +1,31 @@
+roadmap:
+  - id: pham-vi-so-sanh
+    title: "Phạm vi so sánh"
+    purpose: "Chọn tập cửa hàng và ngày bán có thể đối chiếu."
+    objectives:
+      - "Loại khoảng đóng cửa hoặc sửa chữa."
+      - "Tách phần tăng do mở điểm mới."
+  - id: suc-ban-va-co-cau
+    title: "Sức bán và cơ cấu"
+    purpose: "Giải thích sự thay đổi của doanh thu cùng điểm bán."
+    objectives:
+      - "Đo lượng bán trong thời gian có hàng."
+      - "Phân rã theo lượng khách, giỏ hàng và giá."
+  - id: gio-hang-va-uu-dai
+    title: "Giỏ hàng và ưu đãi"
+    purpose: "Đo tác động của khuyến mãi lên các mặt hàng liên quan."
+    objectives:
+      - "Nhận diện mua kèm và thay thế."
+      - "Đối chiếu tăng trưởng trong và sau ưu đãi."
+  - id: thuc-hien-da-kenh
+    title: "Thực hiện đa kênh"
+    purpose: "Gắn chi phí phục vụ với đúng dòng đơn."
+    objectives:
+      - "Phân biệt nơi đặt, nơi giao và điểm nhận trả."
+      - "Phân bổ chi phí khi một đơn tách nhiều kiện."
+  - id: hoan-tra-va-loi-nhuan
+    title: "Hoàn trả và lợi nhuận"
+    purpose: "Đánh giá giá trị còn lại của từng lứa đơn."
+    objectives:
+      - "So doanh thu theo ngày bán và ngày hoàn."
+      - "Kiểm tra biên đóng góp khi đã qua hạn trả hàng."

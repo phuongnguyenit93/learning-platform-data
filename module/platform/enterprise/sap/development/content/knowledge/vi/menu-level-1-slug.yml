@@ -1,0 +1,124 @@
+menu:
+  - title: "Bản đồ phát triển SAP"
+    slug: development-landscape
+    index: 0
+  - title: "Clean core"
+    slug: clean-core
+    index: 1
+  - title: "Môi trường và công cụ"
+    slug: development-tools-and-environments
+    index: 2
+  - title: "Nền tảng ABAP"
+    slug: abap-fundamentals
+    index: 3
+  - title: "ABAP Cloud"
+    slug: abap-cloud
+    index: 4
+  - title: "Bảo trì và hiện đại hóa ABAP cũ"
+    slug: legacy-abap-modernization
+    index: 5
+  - title: "Mô hình dữ liệu ABAP"
+    slug: abap-data-modeling
+    index: 6
+  - title: "ABAP SQL và hiệu năng dữ liệu"
+    slug: abap-sql-and-performance
+    index: 7
+  - title: "CDS cơ bản"
+    slug: cds-fundamentals
+    index: 8
+  - title: "CDS cho ứng dụng"
+    slug: cds-application-models
+    index: 9
+  - title: "Kiến trúc RAP"
+    slug: rap-architecture
+    index: 10
+  - title: "RAP managed"
+    slug: managed-rap
+    index: 11
+  - title: "Giao dịch RAP"
+    slug: rap-transactions
+    index: 12
+  - title: "Draft và tương tác RAP"
+    slug: rap-drafts-and-interactions
+    index: 13
+  - title: "RAP unmanaged và mở rộng"
+    slug: unmanaged-rap-and-extensions
+    index: 14
+  - title: "Dịch vụ OData"
+    slug: odata-services
+    index: 15
+  - title: "Nền tảng SAP Fiori"
+    slug: fiori-fundamentals
+    index: 16
+  - title: "SAP Fiori elements"
+    slug: fiori-elements
+    index: 17
+  - title: "Nền tảng SAPUI5"
+    slug: sapui5-fundamentals
+    index: 18
+  - title: "SAPUI5 với dữ liệu"
+    slug: sapui5-odata-models
+    index: 19
+  - title: "SAPUI5 cho trải nghiệm thực tế"
+    slug: sapui5-user-experience
+    index: 20
+  - title: "API và hợp đồng tích hợp"
+    slug: apis-and-integration-contracts
+    index: 21
+  - title: "Tích hợp từ ABAP"
+    slug: abap-outbound-integration
+    index: 22
+  - title: "Tích hợp sự kiện"
+    slug: event-driven-integration
+    index: 23
+  - title: "Nền tảng SAP BTP"
+    slug: btp-fundamentals
+    index: 24
+  - title: "Kết nối BTP với SAP"
+    slug: btp-connectivity
+    index: 25
+  - title: "Phần mở rộng side-by-side"
+    slug: side-by-side-extensions
+    index: 26
+  - title: "CAP và tích hợp trên BTP"
+    slug: cap-integration-on-btp
+    index: 27
+  - title: "Ứng dụng nhiều khách hàng trên BTP"
+    slug: btp-multitenant-applications
+    index: 28
+  - title: "Nguồn dữ liệu phân tích"
+    slug: analytical-data-sources
+    index: 29
+  - title: "ABAP environment trên BTP"
+    slug: btp-abap-environment
+    index: 30
+  - title: "Bảo mật và phân quyền"
+    slug: application-security-and-authorization
+    index: 31
+  - title: "Workflow và AI"
+    slug: workflows-and-ai
+    index: 32
+  - title: "Kiểm thử ABAP và RAP"
+    slug: abap-and-rap-testing
+    index: 33
+  - title: "Kiểm thử giao diện và tích hợp"
+    slug: ui-and-integration-testing
+    index: 34
+  - title: "Chất lượng và chẩn đoán"
+    slug: code-quality-and-diagnostics
+    index: 35
+  - title: "Quản lý mã và vận chuyển"
+    slug: version-control-and-transports
+    index: 36
+  - title: "Build và triển khai"
+    slug: build-and-deployment
+    index: 37
+  - title: "Vận hành ứng dụng"
+    slug: application-operations
+    index: 38
+  - title: "Nâng cấp và hiện đại hóa"
+    slug: upgrades-and-modernization
+    index: 39
+  - title: "Dự án thực hành"
+    slug: application-development-projects
+    index: 40

@@ -1,0 +1,43 @@
+references:
+  - title: "Microsoft Dynamics 365: Fit-to-standard and fit-gap analysis"
+    url: "https://learn.microsoft.com/en-us/dynamics365/guidance/implementation-guide/process-focused-solution-fit-to-standard-fit-gap-analysis"
+    description: "Hướng dẫn khảo sát quy trình, phân tích Fit-to-Standard và xử lý chênh lệch (Fit-Gap) khi triển khai ERP."
+
+  - title: "Microsoft Dynamics 365: Security strategy"
+    url: "https://learn.microsoft.com/en-us/dynamics365/guidance/implementation-guide/security"
+    description: "Nguyên tắc thiết kế phân quyền theo vai trò, bảo vệ dữ liệu và quản trị truy cập trong dự án triển khai."
+
+  - title: "Microsoft Dynamics 365: Configuration data and data migration"
+    url: "https://learn.microsoft.com/en-us/dynamics365/guidance/implementation-guide/data-management-configuration-data-migration"
+    description: "Chiến lược quản lý dữ liệu cấu hình, di chuyển dữ liệu chủ và dữ liệu giao dịch khi chuyển đổi hệ thống."
+
+  - title: "Microsoft Dynamics 365: Testing strategy overview"
+    url: "https://learn.microsoft.com/en-us/dynamics365/guidance/implementation-guide/testing-strategy"
+    description: "Khung lập kế hoạch kiểm thử tích hợp (SIT), kiểm thử chấp nhận người dùng (UAT) và kiểm thử hiệu năng."
+
+  - title: "Microsoft Dynamics 365: Cutover strategy"
+    url: "https://learn.microsoft.com/en-us/dynamics365/guidance/implementation-guide/prepare-go-live-cutover-strategy"
+    description: "Hướng dẫn lập kế hoạch chuyển đổi hệ thống (cutover), diễn tập thử và kiểm tra điều kiện sẵn sàng go-live."
+
+  - title: "Microsoft Dynamics 365: Transition to support"
+    url: "https://learn.microsoft.com/en-us/dynamics365/guidance/implementation-guide/transition-to-support"
+    description: "Quy trình chuyển giao sang vận hành, tổ chức hỗ trợ sau go-live và duy trì ổn định hệ thống."
+
+  - title: "SAP Learning: Discovering SAP Activate Implementation Tools and Methodology"
+    url: "https://learning.sap.com/learning-journeys/discovering-sap-activate-implementation-tools-and-methodology"
+    description: "Giới thiệu phương pháp luận triển khai SAP Activate qua các pha chuẩn hóa, cấu hình, kiểm thử và vận hành."
+  - title: "Tổ chức hỗ trợ sau triển khai ERP"
+    url: "https://learn.microsoft.com/dynamics365/guidance/implementation-guide/transition-to-support-operations"
+    description: "Chuẩn bị nhân sự, quy trình xử lý sự cố và tiêu chí kết thúc hỗ trợ tăng cường."
+  - title: "Ví dụ về chọn phạm vi và bản địa hóa ERP"
+    url: "https://learning.sap.com/courses/implementing-sap-s-4hana-cloud-public-edition/defining-localizations-and-scope_b21b44bb-a7eb-418e-8c64-da171b2a4f18"
+    description: "Dùng một dự án SAP Cloud ERP để khảo sát phạm vi quốc gia và khác biệt địa phương trước khi triển khai theo đợt."
+  - title: "Đối chiếu chính sách lập hóa đơn mua trong Odoo 18"
+    url: "https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/control_bills.html"
+    description: "So sánh cách dùng số lượng đặt hoặc số lượng nhận để lập hóa đơn và kiểm tra điều kiện đối chiếu ba bên."
+  - title: "Nhận hàng trong ERPNext"
+    url: "https://docs.frappe.io/erpnext/purchase-receipt"
+    description: "Lần theo đơn mua, số lượng chấp nhận, hàng bị từ chối và các dòng sổ kho trước khi lập hóa đơn."
+  - title: "Danh sách kiểm tra trước khi vận hành ERP"
+    url: "https://learn.microsoft.com/dynamics365/guidance/implementation-guide/prepare-go-live-checklist"
+    description: "Tham khảo cách tổ chức diễn tập, xác nhận dữ liệu và lấy quyết định của các bên tại mốc chuyển đổi."

@@ -1,0 +1,106 @@
+menu:
+  - title: "Thiết kế quy trình"
+    slug: workflow-design
+    index: 0
+  - title: "Môi trường Python"
+    slug: python-environment
+    index: 1
+  - title: "Lõi xử lý và cấu hình"
+    slug: processing-core-and-configuration
+    index: 2
+  - title: "CLI với argparse"
+    slug: argparse-cli
+    index: 3
+  - title: "CLI với Typer và Click"
+    slug: typer-and-click-cli
+    index: 4
+  - title: "Đầu ra CLI với Rich"
+    slug: rich-cli-output
+    index: 5
+  - title: "TUI tùy chọn với Textual"
+    slug: optional-textual-tui
+    index: 6
+  - title: "Tương tác và chạy lô"
+    slug: interactive-and-batch-execution
+    index: 7
+  - title: "Duyệt và nhận diện tệp"
+    slug: file-discovery-and-identification
+    index: 8
+  - title: "Thay đổi tệp an toàn"
+    slug: safe-file-operations
+    index: 9
+  - title: "Manifest và hoàn tác"
+    slug: manifests-and-rollback
+    index: 10
+  - title: "Nhập CSV theo hợp đồng"
+    slug: csv-import-contracts
+    index: 11
+  - title: "JSON và XML"
+    slug: json-and-xml-processing
+    index: 12
+  - title: "Kiểm tra và đối soát"
+    slug: data-validation-and-reconciliation
+    index: 13
+  - title: "Nhật ký và chẩn đoán"
+    slug: logging-and-diagnostics
+    index: 14
+  - title: "Giữa kỳ tổ chức tệp"
+    slug: midterm-file-organizer
+    index: 15
+  - title: "Đọc Excel với openpyxl"
+    slug: reading-excel-with-openpyxl
+    index: 16
+  - title: "Cập nhật Excel an toàn"
+    slug: safe-excel-updates
+    index: 17
+  - title: "Tạo Excel với XlsxWriter"
+    slug: excel-reports-with-xlsxwriter
+    index: 18
+  - title: "Báo cáo Word"
+    slug: word-reports
+    index: 19
+  - title: "PDF có văn bản"
+    slug: text-based-pdf-processing
+    index: 20
+  - title: "PDF quét và OCR"
+    slug: scanned-pdfs-and-ocr
+    index: 21
+  - title: "Gọi API bằng HTTP"
+    slug: http-api-requests
+    index: 22
+  - title: "Tích hợp API bền vững"
+    slug: resilient-api-integration
+    index: 23
+  - title: "Tải báo cáo bằng Playwright"
+    slug: playwright-report-downloads
+    index: 24
+  - title: "Email thông báo"
+    slug: email-notifications
+    index: 25
+  - title: "Công cụ hệ thống"
+    slug: system-tools
+    index: 26
+  - title: "Lịch chạy"
+    slug: task-scheduling
+    index: 27
+  - title: "APScheduler 3.x"
+    slug: apscheduler-3x
+    index: 28
+  - title: "Chạy bền và xử lý lại"
+    slug: resilient-execution-and-retries
+    index: 29
+  - title: "Kiểm thử quy trình"
+    slug: workflow-testing
+    index: 30
+  - title: "Đóng gói CLI"
+    slug: cli-packaging
+    index: 31
+  - title: "Cài và nâng cấp CLI"
+    slug: cli-installation-and-upgrades
+    index: 32
+  - title: "Phân phối và bàn giao"
+    slug: distribution-and-handover
+    index: 33
+  - title: "Cuối kỳ đối soát doanh thu"
+    slug: final-revenue-reconciliation-project
+    index: 34

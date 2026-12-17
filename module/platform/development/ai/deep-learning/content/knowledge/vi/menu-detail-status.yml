@@ -1,0 +1,4600 @@
+menu:
+- slug: deep-learning-overview
+  title: Tổng quan học sâu
+  childs:
+  - slug: deep-learning-overview-001
+    title: Phân biệt học máy, học biểu diễn và học sâu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-learning-overview-002
+    title: Vai trò của dữ liệu, kiến trúc, hàm mất mát và tối ưu hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-learning-overview-003
+    title: Các dạng học có giám sát, không giám sát, tự giám sát và tăng cường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-learning-overview-004
+    title: Ứng dụng học sâu cho ảnh, âm thanh, văn bản, chuỗi thời gian và đồ thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-learning-overview-005
+    title: Phân biệt bài toán phân loại, hồi quy, dự báo, xếp hạng và sinh dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-learning-overview-006
+    title: Lựa chọn giữa mô hình học sâu, mô hình truyền thống và luật nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-learning-overview-007
+    title: Chu trình từ xác định bài toán đến huấn luyện, đánh giá và triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-learning-overview-008
+    title: Giới hạn về dữ liệu, tính toán, khả năng giải thích và độ tin cậy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-learning-overview-009
+    title: Đọc sơ đồ kiến trúc, công thức và kết quả trong bài báo học sâu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mathematical-foundations
+  title: Toán học nền tảng
+  childs:
+  - slug: mathematical-foundations-001
+    title: Vector, ma trận, tensor và các phép biến đổi tuyến tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-002
+    title: Tích vô hướng, phép chiếu, chuẩn và khoảng cách trong không gian đặc trưng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-003
+    title: Trị riêng, trị kỳ dị và trực giác về giảm chiều dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-004
+    title: Đạo hàm, đạo hàm riêng, gradient, Jacobian và Hessian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-005
+    title: Quy tắc dây chuyền và tối ưu hàm nhiều biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-006
+    title: Xác suất có điều kiện, quy tắc Bayes và kỳ vọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-007
+    title: Các phân phối thường gặp trong mô hình hóa dữ liệu và nhiễu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-008
+    title: Maximum likelihood, maximum a posteriori và suy luận thống kê
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-009
+    title: Entropy, cross-entropy, KL divergence và mutual information
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-010
+    title: Ước lượng, phương sai và khoảng tin cậy cho kết quả thực nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-011
+    title: Log-sum-exp, tràn số, hụt số và độ ổn định số học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mathematical-foundations-012
+    title: Phân biệt tối ưu lồi và không lồi trong mạng nơ-ron
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tensor-operations-and-autograd
+  title: Tensor và autograd
+  childs:
+  - slug: tensor-operations-and-autograd-001
+    title: Shape, dtype, device, stride và bố trí bộ nhớ tensor
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-002
+    title: Broadcasting, indexing, slicing và thao tác theo batch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-003
+    title: Reshape, transpose, view và các lỗi về tính liên tục bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-004
+    title: Phép nhân ma trận theo batch và ký hiệu einsum
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-005
+    title: Biểu diễn đồ thị tính toán và tự động vi phân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-006
+    title: Phân biệt forward-mode và reverse-mode autodiff
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-007
+    title: Quản lý gradient, detach và ngữ cảnh không ghi đồ thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-008
+    title: Viết phép tính có gradient và kiểm tra bằng sai phân hữu hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-009
+    title: Tác động của phép toán in-place và biến không được kết nối với loss
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-010
+    title: Chuyển dữ liệu giữa CPU, GPU và thư viện số học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tensor-operations-and-autograd-011
+    title: Tính đạo hàm bậc cao và lựa chọn khi cần giữ đồ thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: frameworks-and-experiment-tools
+  title: Công cụ thực hành
+  childs:
+  - slug: frameworks-and-experiment-tools-001
+    title: Chuẩn bị môi trường Python, thư viện và quản lý phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frameworks-and-experiment-tools-002
+    title: Lựa chọn CPU, GPU và cấu hình thiết bị cho phòng thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frameworks-and-experiment-tools-003
+    title: Tổ chức dự án học sâu với mã nguồn, cấu hình và dữ liệu tách biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frameworks-and-experiment-tools-004
+    title: Xây dựng mô hình, Dataset và DataLoader trong PyTorch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frameworks-and-experiment-tools-005
+    title: Tổ chức layer, model và vòng huấn luyện bằng TensorFlow hoặc Keras
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frameworks-and-experiment-tools-006
+    title: So sánh eager execution, graph execution và cơ chế biên dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frameworks-and-experiment-tools-007
+    title: Sử dụng notebook cho khám phá và script cho thực nghiệm có thể lặp lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frameworks-and-experiment-tools-008
+    title: Ghi nhận chỉ số, histogram và ảnh mẫu bằng công cụ theo dõi huấn luyện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frameworks-and-experiment-tools-009
+    title: Lưu mô hình, optimizer state, scheduler state và checkpoint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frameworks-and-experiment-tools-010
+    title: Quản lý phiên bản mã, cấu hình và môi trường chạy thực nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-pipelines
+  title: Dữ liệu và pipeline
+  childs:
+  - slug: data-pipelines-001
+    title: Chuyển yêu cầu nghiệp vụ thành mục tiêu dự đoán và đơn vị quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-002
+    title: Kiểm kê nguồn dữ liệu, nhãn và điều kiện được phép sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-003
+    title: Thiết kế tập train, validation và test theo cấu trúc bài toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-004
+    title: Chia dữ liệu theo người dùng, thực thể, thời gian hoặc nhóm để tránh rò rỉ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-005
+    title: Kiểm tra nhãn sai, bản ghi trùng và chất lượng dữ liệu đầu vào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-006
+    title: Chuẩn hóa, mã hóa và ước lượng tham số tiền xử lý chỉ trên tập train
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-007
+    title: Thiết kế batch, sampler và xử lý dữ liệu có kích thước thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-008
+    title: Xử lý mất cân bằng lớp bằng lấy mẫu, trọng số và hàm mất mát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-009
+    title: Thiết kế data augmentation theo đặc tính từng miền dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-010
+    title: Tối ưu nạp dữ liệu bằng cache, prefetch và xử lý song song
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-011
+    title: Theo dõi nguồn gốc, phiên bản và thay đổi phân phối dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-012
+    title: Lập data card và ghi nhận giới hạn của bộ dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feedforward-networks
+  title: Mạng truyền thẳng
+  childs:
+  - slug: feedforward-networks-001
+    title: Mô hình neuron, trọng số, bias và phép biến đổi phi tuyến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedforward-networks-002
+    title: Perceptron, logistic regression và liên hệ với mạng nơ-ron
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedforward-networks-003
+    title: Thiết kế multilayer perceptron theo độ sâu và độ rộng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedforward-networks-004
+    title: Forward pass và kiểm tra kích thước qua từng layer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedforward-networks-005
+    title: Biểu diễn đặc trưng phân cấp và năng lực xấp xỉ hàm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedforward-networks-006
+    title: Lựa chọn đầu ra cho phân loại nhị phân, đa lớp và đa nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedforward-networks-007
+    title: Thiết kế mạng cho hồi quy và đầu ra nhiều biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedforward-networks-008
+    title: Đếm tham số, ước lượng FLOPs và chi phí lưu activation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedforward-networks-009
+    title: Xây dựng baseline MLP cho dữ liệu bảng và dữ liệu đã trích đặc trưng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedforward-networks-010
+    title: So sánh MLP với mô hình tuyến tính và mô hình cây trên cùng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: backpropagation
+  title: Lan truyền ngược
+  childs:
+  - slug: backpropagation-001
+    title: Suy diễn gradient cho một neuron và mạng nhiều lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpropagation-002
+    title: Áp dụng quy tắc dây chuyền theo đồ thị tính toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpropagation-003
+    title: Gradient của linear layer, hàm kích hoạt và hàm mất mát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpropagation-004
+    title: Vectorization của forward pass và backward pass theo batch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpropagation-005
+    title: Triển khai mạng nơ-ron nhỏ từ đầu bằng thư viện số học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpropagation-006
+    title: Kiểm tra gradient giải tích bằng numerical gradient checking
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpropagation-007
+    title: Phân tích gradient biến mất, bùng nổ và dòng gradient qua mạng sâu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpropagation-008
+    title: Phát hiện tham số không được cập nhật hoặc không có gradient
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpropagation-009
+    title: Gradient accumulation và quan hệ với kích thước batch hiệu dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backpropagation-010
+    title: Phân biệt lỗi trong gradient với lỗi dữ liệu hoặc định nghĩa loss
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: activations-and-initialization
+  title: Kích hoạt và khởi tạo
+  childs:
+  - slug: activations-and-initialization-001
+    title: So sánh sigmoid, tanh, ReLU, Leaky ReLU, GELU và SiLU
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activations-and-initialization-002
+    title: Chọn hàm kích hoạt theo kiến trúc và nhiệm vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activations-and-initialization-003
+    title: Hiện tượng bão hòa, dying ReLU và ảnh hưởng đến học tham số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activations-and-initialization-004
+    title: Khởi tạo Xavier, He và điều kiện sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activations-and-initialization-005
+    title: Tác động của phương sai trọng số đến activation và gradient
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activations-and-initialization-006
+    title: Khởi tạo bias và đầu ra cho dữ liệu mất cân bằng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activations-and-initialization-007
+    title: Residual connection, skip connection và duy trì dòng thông tin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activations-and-initialization-008
+    title: Thiết kế pre-activation, post-activation và vị trí normalization
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activations-and-initialization-009
+    title: Đo phân phối activation, gradient và cập nhật tham số trong thực nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activations-and-initialization-010
+    title: So sánh cách khởi tạo dưới cùng kiến trúc, seed và ngân sách huấn luyện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loss-functions
+  title: Hàm mất mát
+  childs:
+  - slug: loss-functions-001
+    title: Lựa chọn loss theo mục tiêu dự đoán và giả định về dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-002
+    title: Binary cross-entropy, multiclass cross-entropy và xử lý logits
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-003
+    title: So sánh MSE, MAE, Huber và quantile loss cho hồi quy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-004
+    title: Label smoothing và cách tác động đến xác suất dự đoán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-005
+    title: Weighted loss, focal loss và bài toán mất cân bằng lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-006
+    title: Loss cho segmentation với Dice, IoU và cross-entropy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-007
+    title: Contrastive loss, triplet loss và học khoảng cách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-008
+    title: Ranking loss và tối ưu thứ tự trong truy hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-009
+    title: So sánh ba cách huấn luyện mô hình xếp hạng (learning-to-rank) theo mục tiêu pointwise, pairwise và listwise
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-010
+    title: Kết hợp nhiều loss và lựa chọn hệ số cân bằng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-011
+    title: Phân biệt objective huấn luyện với metric đánh giá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-functions-012
+    title: Kiểm tra reduction, mask, padding và độ ổn định khi tính loss
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gradient-based-optimization
+  title: Tối ưu hóa
+  childs:
+  - slug: gradient-based-optimization-001
+    title: Gradient descent, stochastic gradient descent và mini-batch learning
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-002
+    title: Momentum, Nesterov momentum và ảnh hưởng đến quỹ đạo tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-003
+    title: Adagrad, RMSProp và trực giác về learning rate thích nghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-004
+    title: So sánh Adam, AdamW và SGD theo hội tụ và khả năng tổng quát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-005
+    title: Phân biệt L2 regularization với decoupled weight decay
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-006
+    title: Thiết lập learning rate và thực hiện learning rate range test
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-007
+    title: Warmup, step decay, cosine decay và giảm learning rate theo validation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-008
+    title: Lựa chọn batch size theo độ nhiễu gradient và giới hạn bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-009
+    title: Gradient clipping theo norm và theo giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-010
+    title: Nhóm tham số với learning rate hoặc weight decay khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-011
+    title: Chẩn đoán loss dao động, không giảm và phân kỳ khi tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gradient-based-optimization-012
+    title: So sánh optimizer theo cùng ngân sách tính toán và chất lượng đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: normalization-and-regularization
+  title: Chuẩn hóa và điều chuẩn
+  childs:
+  - slug: normalization-and-regularization-001
+    title: Batch normalization và khác biệt giữa chế độ train với eval
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-002
+    title: Layer normalization, group normalization và instance normalization
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-003
+    title: Lựa chọn normalization theo loại dữ liệu và kích thước batch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-004
+    title: Dropout, spatial dropout và ảnh hưởng khi suy luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-005
+    title: Weight decay, early stopping và kiểm soát độ phức tạp mô hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-006
+    title: Data augmentation như một dạng điều chuẩn theo miền dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-007
+    title: Mixup, CutMix và các giả định khi phối hợp nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-008
+    title: Stochastic depth và điều chuẩn mạng có residual connection
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-009
+    title: Phân biệt chuẩn hóa dữ liệu đầu vào với normalization trong mạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-010
+    title: Theo dõi khoảng cách train-validation để nhận diện overfitting
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: normalization-and-regularization-011
+    title: Thiết kế ablation study cho các kỹ thuật điều chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: training-workflow
+  title: Quy trình huấn luyện
+  childs:
+  - slug: training-workflow-001
+    title: Thiết lập baseline và kiểm tra mô hình trên một batch nhỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-002
+    title: Viết training loop với forward, backward và optimizer step
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-003
+    title: Tổ chức validation loop đúng chế độ và không cập nhật tham số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-004
+    title: Kiểm tra mô hình có thể overfit tập dữ liệu rất nhỏ trước khi mở rộng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-005
+    title: Thiết lập epoch, số bước, checkpoint và tiêu chí dừng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-006
+    title: Lưu mô hình tốt nhất theo metric và phân biệt với checkpoint gần nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-007
+    title: Tiếp tục huấn luyện sau gián đoạn với trạng thái được khôi phục đầy đủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-008
+    title: Phát hiện NaN, Inf và giá trị gradient bất thường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-009
+    title: Ghi nhận loss, metric, learning rate và tài nguyên theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-010
+    title: Quản lý lỗi dữ liệu và khôi phục tác vụ huấn luyện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-011
+    title: Thực hiện kiểm tra nhanh trước khi chạy thực nghiệm dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: training-workflow-012
+    title: Đánh giá kết quả cuối cùng trên tập test sau khi chọn cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experimental-design
+  title: Thiết kế thực nghiệm
+  childs:
+  - slug: experimental-design-001
+    title: Chuyển câu hỏi nghiên cứu thành giả thuyết và phép so sánh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-002
+    title: Xây dựng baseline đủ mạnh và mô hình đối chứng phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-003
+    title: Kiểm soát split dữ liệu, tiền xử lý và thông tin mô hình được phép sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-004
+    title: Chọn ngân sách theo số bước, số epoch, thời gian hoặc chi phí tính toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-005
+    title: Tách lựa chọn siêu tham số khỏi đánh giá cuối cùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-006
+    title: Thiết kế grid search, random search và Bayesian optimization
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-007
+    title: Dùng early stopping và successive halving cho tìm kiếm cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-008
+    title: Quản lý seed và lặp lại thực nghiệm với nhiều lần chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-009
+    title: Thiết kế ablation một yếu tố và xem xét tương tác giữa các yếu tố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-010
+    title: Ghi nhận cấu hình, mã nguồn, dữ liệu và phần cứng cho từng lần chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-011
+    title: Đặt tiêu chí loại bỏ thực nghiệm hỏng và tránh chọn báo cáo có lợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-design-012
+    title: Ước lượng độ biến thiên và mức độ chắc chắn của kết luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-evaluation
+  title: Đánh giá mô hình
+  childs:
+  - slug: model-evaluation-001
+    title: Chọn metric phù hợp với mục tiêu sử dụng và chi phí sai sót
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-002
+    title: Accuracy, precision, recall, F1 và confusion matrix
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-003
+    title: ROC-AUC, PR-AUC và giới hạn khi dữ liệu mất cân bằng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-004
+    title: Đánh giá hồi quy bằng MAE, RMSE và metric tương đối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-005
+    title: Lựa chọn threshold trên validation và đo tác động của thay đổi ngưỡng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-006
+    title: Đánh giá theo lớp, phân khúc, độ khó và nhóm dữ liệu hiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-007
+    title: Phân tích false positive, false negative và lỗi có hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-008
+    title: Kiểm tra calibration và chất lượng xác suất dự đoán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-009
+    title: Bootstrap, khoảng tin cậy và phép so sánh có ghép cặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-010
+    title: Đánh giá robustness khi dữ liệu bị nhiễu hoặc lệch phân phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-011
+    title: Đo latency, throughput, bộ nhớ và kích thước mô hình khi suy luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-012
+    title: Viết model card thể hiện điều kiện đánh giá và giới hạn sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: convolutional-networks
+  title: Mạng tích chập
+  childs:
+  - slug: convolutional-networks-001
+    title: Phép convolution, kernel, stride, padding và receptive field
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-002
+    title: Phân biệt convolution toán học với phép toán thường dùng trong framework
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-003
+    title: Pooling, downsampling và giữ thông tin không gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-004
+    title: Thiết kế CNN cho ảnh một kênh, nhiều kênh và dữ liệu nhiều chiều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-005
+    title: Convolution 1D, 2D, 3D và lựa chọn theo cấu trúc dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-006
+    title: Dilated convolution và mở rộng receptive field
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-007
+    title: Grouped convolution và depthwise separable convolution
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-008
+    title: Transposed convolution, upsampling và hiện tượng checkerboard
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-009
+    title: Global average pooling và thiết kế classification head
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-010
+    title: Tính kích thước feature map, tham số và chi phí tính toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-011
+    title: Trực quan hóa filter, activation và lỗi của mạng CNN
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: convolutional-networks-012
+    title: Xây dựng CNN baseline và đánh giá theo điều kiện dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vision-architectures
+  title: Kiến trúc thị giác
+  childs:
+  - slug: vision-architectures-001
+    title: Từ LeNet, AlexNet và VGG đến các nguyên tắc thiết kế CNN
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-002
+    title: Residual learning và kiến trúc ResNet
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-003
+    title: Kết nối dày đặc và tái sử dụng đặc trưng trong DenseNet
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-004
+    title: Thiết kế mô hình gọn nhẹ với MobileNet và EfficientNet
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-005
+    title: So sánh độ sâu, độ rộng, độ phân giải và chi phí tính toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-006
+    title: Patch embedding và cơ chế xử lý ảnh của Vision Transformer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-007
+    title: Attention theo cửa sổ và biểu diễn phân cấp cho ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-008
+    title: So sánh inductive bias của CNN và Transformer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-009
+    title: Lựa chọn backbone có tiền huấn luyện theo dữ liệu và ngân sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-010
+    title: Đánh giá kiến trúc trên cùng split, augmentation và lịch huấn luyện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-architectures-011
+    title: Phân tích đánh đổi giữa độ chính xác, latency và bộ nhớ trên thiết bị đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: detection-and-segmentation
+  title: Phát hiện và phân đoạn
+  childs:
+  - slug: detection-and-segmentation-001
+    title: Biểu diễn bounding box, mask và nhãn cho bài toán thị giác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-002
+    title: Phân biệt object detection, semantic segmentation và instance segmentation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-003
+    title: Nguyên lý two-stage detector và one-stage detector
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-004
+    title: So sánh phương pháp anchor-based, anchor-free và matching theo tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-005
+    title: Feature pyramid và phát hiện đối tượng ở nhiều tỷ lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-006
+    title: Non-maximum suppression, confidence threshold và hậu xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-007
+    title: Kiến trúc encoder-decoder, U-Net và kết nối bỏ qua
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-008
+    title: Dilated convolution và giữ ngữ cảnh cho phân đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-009
+    title: Đánh giá bằng IoU, mAP, Dice và metric theo từng lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-010
+    title: Xử lý đối tượng nhỏ, lớp hiếm và nhãn không đầy đủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: detection-and-segmentation-011
+    title: Thực hành lỗi định vị, lỗi phân loại và chất lượng ranh giới mask
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sequence-models
+  title: Mạng tuần tự
+  childs:
+  - slug: sequence-models-001
+    title: Biểu diễn chuỗi, thứ tự và trạng thái ẩn trong mạng nơ-ron
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-002
+    title: Vanilla RNN và lan truyền ngược theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-003
+    title: Truncated backpropagation through time cho chuỗi dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-004
+    title: Cơ chế cổng và dòng bộ nhớ trong LSTM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-005
+    title: So sánh GRU với LSTM về tham số, tốc độ và chất lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-006
+    title: Bidirectional RNN và giới hạn khi dự đoán trực tuyến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-007
+    title: Thiết kế many-to-one, one-to-many và many-to-many
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-008
+    title: Sequence-to-sequence với encoder, decoder và teacher forcing
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-009
+    title: Masking, padding, packed sequence và batching chuỗi có độ dài khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-010
+    title: Xử lý vanishing gradient và giới hạn bộ nhớ dài hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-011
+    title: So sánh RNN với convolution theo thời gian và Transformer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-012
+    title: Mô hình không gian trạng thái (SSM) và cách Mamba chọn lọc thông tin đầu vào để cập nhật trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-models-013
+    title: Xây dựng gợi ý tuần tự theo phiên bằng RNN hoặc Transformer để dự đoán tương tác tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attention-and-transformers
+  title: Attention và Transformer
+  childs:
+  - slug: attention-and-transformers-001
+    title: Trực giác attention và phép tính query, key, value
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-002
+    title: Scaled dot-product attention và multi-head attention
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-003
+    title: Self-attention, cross-attention và causal masking
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-004
+    title: Positional encoding, positional embedding và biểu diễn vị trí tương đối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-005
+    title: Cấu trúc Transformer block với residual, normalization và feed-forward
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-006
+    title: Thay lớp feed-forward dạng dense bằng Mixture of Experts (MoE) và định tuyến từng token tới top-k chuyên gia
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-007
+    title: Đo mức độ cân bằng tải giữa các chuyên gia và xử lý token vượt sức chứa trong mô hình MoE
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-008
+    title: Phân biệt tổng số tham số với số tham số kích hoạt cho mỗi token và đo chi phí bộ nhớ, tính toán, truyền dữ liệu
+      của MoE
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-009
+    title: Kiến trúc encoder-only, decoder-only và encoder-decoder
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-010
+    title: Ảnh hưởng của sequence length đến chi phí bộ nhớ và tính toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-011
+    title: Padding mask, attention mask và kiểm tra rò rỉ thông tin tương lai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-012
+    title: Huấn luyện Transformer với warmup, khởi tạo và lịch tối ưu phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-013
+    title: KV cache và nguyên lý tăng tốc sinh chuỗi tự hồi quy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-014
+    title: Giới thiệu attention tiết kiệm bộ nhớ và các cách giảm độ phức tạp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attention-and-transformers-015
+    title: Trực quan hóa attention cùng giới hạn khi dùng để giải thích mô hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-representations
+  title: Biểu diễn văn bản
+  childs:
+  - slug: text-representations-001
+    title: Chuẩn hóa văn bản, Unicode và xử lý ngôn ngữ tiếng Việt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-002
+    title: So sánh biểu diễn ký tự, từ, subword và byte
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-003
+    title: Tokenization, vocabulary, special token và xử lý từ ngoài từ điển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-004
+    title: Embedding lookup và học vector biểu diễn từ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-005
+    title: Word2Vec, GloVe và giới hạn của embedding tĩnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-006
+    title: Contextual embedding từ mạng tuần tự và Transformer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-007
+    title: Thiết kế mô hình phân loại văn bản và phân loại đa nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-008
+    title: Gán nhãn chuỗi cho nhận dạng thực thể và các tác vụ token-level
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-009
+    title: Sentence embedding và truy hồi theo ngữ nghĩa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-010
+    title: Đánh giá embedding bằng tác vụ downstream thay vì chỉ trực quan hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-representations-011
+    title: Xử lý độ dài văn bản, cắt đoạn và tổng hợp thông tin nhiều đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: language-models
+  title: Mô hình ngôn ngữ
+  childs:
+  - slug: language-models-001
+    title: Mục tiêu masked language modeling và autoregressive language modeling
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-002
+    title: Tiền huấn luyện, fine-tuning và khác biệt về dữ liệu cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-003
+    title: Xây dựng mô hình ngôn ngữ nhỏ để quan sát quy luật học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-004
+    title: Đánh giá bằng negative log-likelihood, perplexity và tác vụ ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-005
+    title: Fine-tuning encoder cho phân loại và gán nhãn văn bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-006
+    title: Fine-tuning encoder-decoder cho dịch, tóm tắt và biến đổi văn bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-007
+    title: Greedy decoding, beam search, temperature, top-k và top-p sampling
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-008
+    title: Phân biệt chất lượng xác suất với chất lượng nội dung được sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-009
+    title: Instruction tuning và thiết kế dữ liệu huấn luyện theo chỉ dẫn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-010
+    title: Parameter-efficient fine-tuning với adapter hoặc LoRA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-011
+    title: Phát hiện trùng lặp dữ liệu, ghi nhớ và contamination trong đánh giá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-models-012
+    title: So sánh mô hình theo chất lượng tác vụ, chi phí và độ ổn định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: audio-representations
+  title: Biểu diễn âm thanh
+  childs:
+  - slug: audio-representations-001
+    title: Tín hiệu âm thanh, sampling rate, bit depth và số kênh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-002
+    title: Khung thời gian, cửa sổ và phân tích tần số bằng STFT
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-003
+    title: Spectrogram, mel spectrogram, log-mel và MFCC
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-004
+    title: Chuẩn hóa âm lượng, resampling và xử lý đoạn im lặng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-005
+    title: Phân đoạn, padding và batching âm thanh có độ dài khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-006
+    title: Augmentation bằng nhiễu, time shift, thay đổi tốc độ và SpecAugment
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-007
+    title: So sánh đầu vào waveform với đầu vào đặc trưng phổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-008
+    title: CNN, RNN và Transformer cho phân loại âm thanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-009
+    title: Học embedding âm thanh và truy hồi âm thanh tương tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-010
+    title: Đánh giá theo clip, đoạn thời gian và sự kiện âm thanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-011
+    title: Chia dữ liệu theo người nói hoặc phiên thu để tránh rò rỉ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-representations-012
+    title: Phân tích lỗi theo môi trường, thiết bị thu và tỷ lệ tín hiệu trên nhiễu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: speech-networks
+  title: Mạng cho giọng nói
+  childs:
+  - slug: speech-networks-001
+    title: Phân biệt nhận dạng giọng nói, nhận diện người nói và tổng hợp giọng nói
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speech-networks-002
+    title: Chuẩn bị cặp âm thanh-văn bản và kiểm tra chất lượng phiên âm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speech-networks-003
+    title: Connectionist Temporal Classification cho chuỗi không có căn chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speech-networks-004
+    title: Encoder-decoder với attention cho nhận dạng giọng nói
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speech-networks-005
+    title: Nguyên lý transducer và nhận dạng dạng streaming
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speech-networks-006
+    title: Giải mã chuỗi, xử lý token trống và kết hợp mô hình ngôn ngữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speech-networks-007
+    title: Đánh giá word error rate, character error rate và lỗi theo nhóm người nói
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speech-networks-008
+    title: Fine-tuning mô hình âm thanh tiền huấn luyện khi dữ liệu gán nhãn ít
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speech-networks-009
+    title: Giới thiệu mô hình acoustic, vocoder và đánh giá tổng hợp giọng nói
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speech-networks-010
+    title: Đánh giá độ trễ, cửa sổ ngữ cảnh và chất lượng khi suy luận thời gian thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-series-modeling
+  title: Chuỗi thời gian
+  childs:
+  - slug: time-series-modeling-001
+    title: Xác định tần suất, mùa vụ, xu hướng và cấu trúc phụ thuộc thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-002
+    title: Thiết kế bài toán dự báo một bước, nhiều bước và nhiều biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-003
+    title: Phân biệt biến đã biết trong tương lai với biến chỉ biết ở thời điểm hiện tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-004
+    title: Tạo cửa sổ trượt, lag feature và nhãn mà không rò rỉ tương lai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-005
+    title: Chia train-validation-test theo thời gian và rolling-origin backtesting
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-006
+    title: Xử lý thiếu dữ liệu, ngoại lệ và chuẩn hóa theo từng chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-007
+    title: Thiết kế baseline naive, seasonal naive và mô hình truyền thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-008
+    title: So sánh RNN, TCN và Transformer cho dự báo chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-009
+    title: Dự báo trực tiếp, đệ quy và nhiều đầu ra cho chân trời dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-010
+    title: Ước lượng phân phối dự báo, quantile và khoảng dự báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-011
+    title: Phát hiện bất thường bằng dự báo, tái tạo và biểu diễn chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-modeling-012
+    title: Đánh giá theo chân trời, nhóm chuỗi và điều kiện thay đổi phân phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: graph-neural-networks
+  title: Mạng đồ thị
+  childs:
+  - slug: graph-neural-networks-001
+    title: Biểu diễn node, edge, thuộc tính và ma trận kề
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-002
+    title: Phân biệt bài toán node classification, link prediction và graph classification
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-003
+    title: Message passing, aggregation, update và readout
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-004
+    title: Graph convolution và nguyên lý GCN
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-005
+    title: Neighbor sampling và học quy nạp với GraphSAGE
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-006
+    title: Graph attention và trọng số đóng góp từ hàng xóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-007
+    title: Phân biệt transductive learning với inductive learning
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-008
+    title: Thiết kế negative sampling và split cạnh tránh rò rỉ thông tin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-009
+    title: Batching nhiều đồ thị và xử lý đồ thị quy mô lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-010
+    title: Nhận diện oversmoothing, oversquashing và ảnh hưởng của số lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-011
+    title: Biểu diễn đồ thị dị thể, quan hệ có hướng và yếu tố thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-neural-networks-012
+    title: So sánh GNN với baseline không dùng cấu trúc đồ thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: autoencoders
+  title: Autoencoder
+  childs:
+  - slug: autoencoders-001
+    title: Kiến trúc encoder-decoder và mục tiêu tái tạo dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-002
+    title: Undercomplete, sparse và denoising autoencoder
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-003
+    title: Convolutional autoencoder cho dữ liệu ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-004
+    title: Sequence autoencoder cho dữ liệu chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-005
+    title: Lựa chọn kích thước latent space và đánh giá thông tin giữ lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-006
+    title: Phát hiện bất thường bằng reconstruction error cùng các giới hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-007
+    title: Variational autoencoder và suy luận biến ẩn xác suất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-008
+    title: Reparameterization trick và tối ưu evidence lower bound
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-009
+    title: Cân bằng reconstruction loss với KL divergence trong VAE
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-010
+    title: Phân tích posterior collapse và các biện pháp kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: autoencoders-011
+    title: So sánh biểu diễn autoencoder với PCA và biểu diễn có giám sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: self-supervised-learning
+  title: Học tự giám sát
+  childs:
+  - slug: self-supervised-learning-001
+    title: Thiết kế pretext task và tạo tín hiệu học từ dữ liệu chưa gán nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-002
+    title: Học bằng tái tạo, dự đoán phần bị che và dự đoán ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-003
+    title: Nguyên lý contrastive learning với cặp positive và negative
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-004
+    title: Lựa chọn augmentation và tính bất biến cần học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-005
+    title: Contrastive loss, temperature và ảnh hưởng của kích thước batch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-006
+    title: Triplet learning, hard negative mining và rủi ro false negative
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-007
+    title: Nguyên lý SimCLR, MoCo và hàng đợi biểu diễn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-008
+    title: Học không dùng negative tường minh và kiểm soát representation collapse
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-009
+    title: Masked autoencoding cho ảnh và masked prediction cho chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-010
+    title: Linear probing, fine-tuning và đánh giá khả năng chuyển giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-011
+    title: So sánh chất lượng biểu diễn theo số lượng nhãn downstream
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-012
+    title: Đánh giá embedding bằng truy hồi, phân cụm và độ bền theo biến đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: self-supervised-learning-013
+    title: Học tương phản từ nhật ký tương tác giữa người dùng và sản phẩm để huấn luyện mô hình truy hồi two-tower
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generative-adversarial-networks
+  title: Mạng sinh đối kháng
+  childs:
+  - slug: generative-adversarial-networks-001
+    title: Vai trò generator, discriminator và trò chơi tối ưu đối kháng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-adversarial-networks-002
+    title: Huấn luyện GAN cơ bản và luân phiên cập nhật hai mạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-adversarial-networks-003
+    title: Thiết kế kiến trúc tích chập cho sinh ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-adversarial-networks-004
+    title: Conditional GAN và điều khiển mẫu sinh theo nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-adversarial-networks-005
+    title: Mode collapse, mất cân bằng huấn luyện và tín hiệu hội tụ sai lệch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-adversarial-networks-006
+    title: Ý tưởng Wasserstein GAN và regularization cho discriminator
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-adversarial-networks-007
+    title: Image-to-image translation có cặp và không có cặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-adversarial-networks-008
+    title: Đánh giá chất lượng, đa dạng và độ phủ dữ liệu sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-adversarial-networks-009
+    title: Đọc FID cùng giới hạn về bộ đặc trưng và cỡ mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-adversarial-networks-010
+    title: So sánh GAN với VAE về biểu diễn và chất lượng mẫu sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diffusion-and-flow-models
+  title: Mô hình khuếch tán
+  childs:
+  - slug: diffusion-and-flow-models-001
+    title: Quá trình thêm nhiễu và học khử nhiễu trong diffusion model
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-002
+    title: DDPM và mục tiêu dự đoán nhiễu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-003
+    title: Noise schedule, timestep embedding và ảnh hưởng đến huấn luyện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-004
+    title: Kiến trúc U-Net hoặc Transformer cho mạng khử nhiễu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-005
+    title: Điều kiện hóa theo nhãn, văn bản hoặc dữ liệu đầu vào khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-006
+    title: Classifier-free guidance và đánh đổi giữa bám điều kiện với đa dạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-007
+    title: Sampling nhiều bước, DDIM và đánh đổi tốc độ với chất lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-008
+    title: Latent diffusion và nén không gian biểu diễn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-009
+    title: Ứng dụng inpainting, phục hồi và biến đổi dữ liệu có điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-010
+    title: Đánh giá mô hình khuếch tán theo chất lượng, độ đa dạng và chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-011
+    title: So sánh diffusion với GAN và VAE dưới ngân sách thực nghiệm đã nêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-012
+    title: Tính mật độ xác suất trong normalizing flow bằng phép biến đổi khả nghịch và công thức đổi biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diffusion-and-flow-models-013
+    title: Huấn luyện mô hình bằng flow matching để học trường vận tốc và sinh mẫu bằng cách giải phương trình vi phân (ODE)
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transfer-learning
+  title: Học chuyển giao
+  childs:
+  - slug: transfer-learning-001
+    title: Đánh giá độ tương đồng giữa miền nguồn và miền đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-002
+    title: Lựa chọn checkpoint tiền huấn luyện và kiểm tra điều kiện sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-003
+    title: So sánh trích đặc trưng cố định với fine-tuning toàn mạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-004
+    title: Thay head, đóng băng layer và mở dần các khối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-005
+    title: Discriminative learning rate và lịch fine-tuning
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-006
+    title: Xử lý normalization khi fine-tuning trên tập dữ liệu nhỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-007
+    title: Negative transfer và dấu hiệu biểu diễn nguồn không phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-008
+    title: Domain adaptation và khác biệt giữa thay đổi đặc trưng với thay đổi nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-009
+    title: Đánh giá mức cải thiện theo số lượng dữ liệu gán nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-010
+    title: Quản lý catastrophic forgetting khi cập nhật mô hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-learning-011
+    title: So sánh huấn luyện từ đầu với chuyển giao trên cùng nhiệm vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multitask-learning
+  title: Học đa nhiệm
+  childs:
+  - slug: multitask-learning-001
+    title: Thiết kế nhiều đầu ra dùng chung một backbone
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multitask-learning-002
+    title: Hard parameter sharing và soft parameter sharing
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multitask-learning-003
+    title: Lựa chọn tác vụ bổ trợ theo mối quan hệ với nhiệm vụ chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multitask-learning-004
+    title: Chuẩn hóa và cân bằng nhiều hàm mất mát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multitask-learning-005
+    title: Phát hiện xung đột gradient giữa các tác vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multitask-learning-006
+    title: Thiết kế batch khi bộ dữ liệu thiếu nhãn cho một số nhiệm vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multitask-learning-007
+    title: Đánh giá positive transfer và negative transfer theo từng tác vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multitask-learning-008
+    title: So sánh một mô hình đa nhiệm với nhiều mô hình chuyên biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multitask-learning-009
+    title: Dự đoán đồng thời lượt nhấp và mua hàng để xếp hạng gợi ý rồi phân tích xung đột giữa các mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multitask-learning-010
+    title: Continual learning và các hướng giảm quên khi học tác vụ mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multimodal-learning
+  title: Học đa phương thức
+  childs:
+  - slug: multimodal-learning-001
+    title: Xác định phương thức, cách căn chỉnh và mục tiêu học chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-002
+    title: Early fusion, late fusion và fusion ở mức biểu diễn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-003
+    title: Kết hợp ảnh với văn bản bằng embedding trong cùng không gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-004
+    title: Cross-attention và trao đổi thông tin giữa các phương thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-005
+    title: Học tương phản trên các cặp dữ liệu đa phương thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-006
+    title: Truy hồi chéo phương thức và đánh giá theo thứ hạng kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-007
+    title: Kết hợp âm thanh, hình ảnh và văn bản theo mốc thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-008
+    title: Xử lý thiếu phương thức, nhiễu và dữ liệu không đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-009
+    title: Đánh giá đóng góp của từng phương thức bằng ablation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-010
+    title: Kiểm tra shortcut learning và thiên lệch từ một phương thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multimodal-learning-011
+    title: So sánh chất lượng và chi phí của mô hình đơn phương thức với đa phương thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-efficient-learning
+  title: Học ít dữ liệu
+  childs:
+  - slug: data-efficient-learning-001
+    title: Xác định giới hạn dữ liệu gán nhãn và lựa chọn chiến lược phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-efficient-learning-002
+    title: Semi-supervised learning với pseudo-label và consistency regularization
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-efficient-learning-003
+    title: Kiểm soát chất lượng pseudo-label và lỗi tự khuếch đại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-efficient-learning-004
+    title: Few-shot learning, episodic training và prototypical network
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-efficient-learning-005
+    title: Metric learning cho nhận dạng lớp mới từ ít mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-efficient-learning-006
+    title: Giới thiệu meta-learning và mục tiêu học cách thích nghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-efficient-learning-007
+    title: Active learning và chọn mẫu cần gán nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-efficient-learning-008
+    title: Sử dụng dữ liệu tổng hợp và kiểm tra tác động đến phân phối đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-efficient-learning-009
+    title: Đánh giá learning curve theo ngân sách nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-efficient-learning-010
+    title: So sánh tăng dữ liệu, tiền huấn luyện và thay đổi kiến trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deep-reinforcement-learning
+  title: Học tăng cường sâu
+  childs:
+  - slug: deep-reinforcement-learning-001
+    title: Mô hình hóa trạng thái, hành động, phần thưởng và chính sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-002
+    title: Phân biệt policy-based, value-based và actor-critic
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-003
+    title: Q-learning với mạng nơ-ron và nguyên lý DQN
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-004
+    title: Experience replay, target network và ổn định huấn luyện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-005
+    title: Policy gradient và ước lượng lợi ích của hành động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-006
+    title: Actor-critic và các ý tưởng cốt lõi của tối ưu chính sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-007
+    title: Ước lượng advantage bằng baseline giá trị và GAE với đánh đổi sai lệch, phương sai của tín hiệu cập nhật chính
+      sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-008
+    title: Huấn luyện PPO bằng tỷ số xác suất, mục tiêu clipped và theo dõi KL để phát hiện cập nhật chính sách quá lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-009
+    title: Thiết kế phân phối hành động liên tục với giới hạn đầu ra và tính log probability nhất quán sau phép biến đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-010
+    title: Học bắt chước bằng behavior cloning từ dữ liệu minh họa và kiểm tra sai số tích lũy khi chính sách rời phân phối
+      chuyên gia
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-011
+    title: Chuẩn bị trajectory minh họa với quan sát, hành động và mốc thời gian rồi đánh giá chất lượng cùng độ phủ tình
+      huống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-012
+    title: Huấn luyện nhiều tác tử trong môi trường hợp tác hoặc cạnh tranh và phân tích tính không dừng khi các chính sách
+      cùng thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-013
+    title: Cân bằng exploration với exploitation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-014
+    title: Reward design và hiện tượng tối ưu sai mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-015
+    title: Đánh giá bằng nhiều seed, nhiều episode và ngân sách tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-016
+    title: Kiểm tra giới hạn chính sách trên trạng thái đầu chưa gặp, đối tác hoặc đối thủ mới và báo cáo các trường hợp thất
+      bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-reinforcement-learning-017
+    title: Giới hạn chuyển giao từ môi trường mô phỏng sang điều kiện thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-reliability-and-uncertainty
+  title: Độ tin cậy mô hình
+  childs:
+  - slug: model-reliability-and-uncertainty-001
+    title: Phân biệt aleatoric uncertainty với epistemic uncertainty
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-and-uncertainty-002
+    title: Ước lượng bất định bằng ensemble và Monte Carlo dropout
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-and-uncertainty-003
+    title: Calibration, reliability diagram và expected calibration error
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-and-uncertainty-004
+    title: Temperature scaling trên validation và đánh giá sau hiệu chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-and-uncertainty-005
+    title: Phát hiện dữ liệu ngoài phân phối và giới hạn của điểm confidence
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-and-uncertainty-006
+    title: Đánh giá tác động của noise, corruption và domain shift
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-and-uncertainty-007
+    title: Selective prediction và chuyển trường hợp không chắc chắn cho con người
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-and-uncertainty-008
+    title: Đánh giá độ phủ, sai số và chi phí từ chối dự đoán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-and-uncertainty-009
+    title: Kiểm tra độ bền trước adversarial perturbation ở mức khái niệm và thực nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-and-uncertainty-010
+    title: Xây dựng bộ kiểm thử theo các tình huống thất bại có thể xảy ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-interpretability
+  title: Giải thích mô hình
+  childs:
+  - slug: model-interpretability-001
+    title: Phân biệt giải thích cục bộ, toàn cục và phân tích cơ chế bên trong
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-interpretability-002
+    title: Feature attribution bằng gradient và integrated gradients
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-interpretability-003
+    title: Trực quan hóa vùng ảnh với saliency map và Grad-CAM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-interpretability-004
+    title: Occlusion, perturbation và kiểm tra tính phụ thuộc vào đặc trưng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-interpretability-005
+    title: Phân tích embedding, nearest neighbor và không gian biểu diễn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-interpretability-006
+    title: Sử dụng attention visualization với thận trọng về diễn giải nhân quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-interpretability-007
+    title: Kiểm tra shortcut learning và đặc trưng gây nhiễu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-interpretability-008
+    title: Đánh giá độ ổn định, tính trung thực và sanity check của phương pháp giải thích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-interpretability-009
+    title: Liên kết phân tích lỗi với đề xuất cải thiện dữ liệu hoặc kiến trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-interpretability-010
+    title: Trình bày kết quả giải thích theo mức hiểu biết của người sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distributed-training
+  title: Huấn luyện phân tán
+  childs:
+  - slug: distributed-training-001
+    title: Phân biệt data parallelism, model parallelism và pipeline parallelism
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-002
+    title: Huấn luyện nhiều GPU với đồng bộ gradient
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-003
+    title: Phân chia dữ liệu, distributed sampler và xử lý thứ tự shuffle
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-004
+    title: Thiết lập global batch size và điều chỉnh lịch tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-005
+    title: Gradient accumulation, đồng bộ và giới hạn của mô phỏng batch lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-006
+    title: Mixed precision với loss scaling và kiểm tra ổn định số học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-007
+    title: Sharding tham số, gradient và optimizer state
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-008
+    title: Checkpoint phân tán và tiếp tục tác vụ sau lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-009
+    title: Đo chi phí truyền thông, thời gian chờ và mức sử dụng thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-010
+    title: Đánh giá strong scaling, weak scaling và hiệu quả tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-training-011
+    title: Kiểm soát sai khác kết quả giữa một thiết bị với nhiều thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-optimization
+  title: Tối ưu tài nguyên
+  childs:
+  - slug: resource-optimization-001
+    title: Đo thời gian cho nạp dữ liệu, forward, backward và cập nhật tham số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-002
+    title: Sử dụng profiler để xác định nút thắt CPU, GPU và bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-003
+    title: Ước lượng bộ nhớ cho tham số, optimizer state và activation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-004
+    title: Giảm bộ nhớ bằng activation checkpointing
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-005
+    title: Tối ưu batch, padding và bucketing theo kích thước đầu vào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-006
+    title: Chọn dtype và mixed precision theo phần cứng và độ ổn định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-007
+    title: Biên dịch đồ thị, hợp nhất phép toán và giảm overhead Python
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-008
+    title: Tối ưu truyền dữ liệu giữa host và device
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-009
+    title: Phân biệt tối ưu throughput huấn luyện với latency suy luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-010
+    title: Đánh giá hiệu quả theo chất lượng đạt được trên thời gian và chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-011
+    title: Theo dõi mức tiêu thụ tài nguyên và giới hạn thực nghiệm phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-compression
+  title: Nén mô hình
+  childs:
+  - slug: model-compression-001
+    title: Phân biệt giảm số tham số, giảm FLOPs và giảm thời gian thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-compression-002
+    title: Unstructured pruning và structured pruning
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-compression-003
+    title: Quantization sau huấn luyện và dữ liệu calibration
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-compression-004
+    title: Quantization-aware training và đánh đổi chất lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-compression-005
+    title: Knowledge distillation từ mô hình teacher sang student
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-compression-006
+    title: Distillation theo logits, đặc trưng và mục tiêu tác vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-compression-007
+    title: Low-rank approximation và các dạng phân rã trọng số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-compression-008
+    title: Thiết kế mô hình nhỏ phù hợp kiến trúc thiết bị đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-compression-009
+    title: Đánh giá chất lượng sau nén theo lớp và nhóm dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-compression-010
+    title: So sánh kích thước, bộ nhớ, latency và chi phí triển khai thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inference-deployment
+  title: Triển khai suy luận
+  childs:
+  - slug: inference-deployment-001
+    title: Đóng gói mô hình cùng tiền xử lý, hậu xử lý và cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-002
+    title: Xuất mô hình sang định dạng thực thi phù hợp như ONNX
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-003
+    title: Kiểm tra tương đương đầu ra sau xuất và thay đổi runtime
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-004
+    title: Thiết kế batch inference, online inference và streaming inference
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-005
+    title: Warmup, batching động và xử lý kích thước đầu vào thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-006
+    title: Triển khai trên CPU, GPU hoặc thiết bị biên theo yêu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-007
+    title: Đo latency theo phân vị, throughput và mức sử dụng bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-008
+    title: Quản lý phiên bản model, schema dữ liệu và khả năng tương thích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-009
+    title: Canary rollout, shadow evaluation và phương án rollback
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-010
+    title: Theo dõi data drift, chất lượng đầu ra và suy giảm hiệu năng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-deployment-011
+    title: Thiết kế vòng phản hồi dữ liệu và tiêu chí huấn luyện lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: responsible-research
+  title: Trách nhiệm nghiên cứu
+  childs:
+  - slug: responsible-research-001
+    title: Kiểm tra quyền sử dụng dữ liệu, giấy phép và điều kiện chia sẻ mô hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-research-002
+    title: Bảo vệ thông tin nhận dạng và giảm ghi nhớ dữ liệu nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-research-003
+    title: Đánh giá thiên lệch theo nhóm và chất lượng nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-research-004
+    title: Phân tích tác hại có thể xảy ra từ dự đoán hoặc dữ liệu được sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-research-005
+    title: Thiết kế giám sát của con người theo mức độ ảnh hưởng của ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-research-006
+    title: Giới thiệu differential privacy và federated learning cùng các giới hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-research-007
+    title: Ghi nhận chi phí tính toán và điều kiện tái lập thực nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-research-008
+    title: Công bố kết quả âm, độ bất định và trường hợp mô hình thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-research-009
+    title: Tránh thổi phồng năng lực từ benchmark hoặc ví dụ được lựa chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-research-010
+    title: Chuẩn bị model card, data card và báo cáo giới hạn sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: comparative-experiments
+  title: So sánh thực nghiệm
+  childs:
+  - slug: comparative-experiments-001
+    title: Xây dựng bảng so sánh kiến trúc với dữ liệu và ngân sách được kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-002
+    title: So sánh MLP, CNN và Transformer trên bài toán ảnh phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-003
+    title: So sánh RNN, TCN và Transformer trên dữ liệu chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-004
+    title: So sánh SSM chọn lọc, Transformer và kiến trúc lai theo độ dài chuỗi, chất lượng, thời gian và bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-005
+    title: So sánh mô hình dùng phổ với mô hình dùng waveform cho âm thanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-006
+    title: So sánh GNN với mô hình chỉ dùng thuộc tính node hoặc graph
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-007
+    title: Hiệu chỉnh thiên lệch vị trí trong log hiển thị và kiểm tra giả định về xác suất được quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-008
+    title: Kiểm chứng hệ gợi ý hai tầng bằng cách tách lỗi truy hồi ứng viên khỏi lỗi xếp hạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-009
+    title: So sánh biểu diễn có giám sát, tự giám sát và chuyển giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-010
+    title: So sánh mô hình dùng flow matching với diffusion về chất lượng mẫu và thời gian sinh khi thay đổi số bước lấy mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-011
+    title: So sánh optimizer, learning rate schedule và batch size
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-012
+    title: Đánh giá tác động riêng của augmentation, normalization và regularization
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-013
+    title: Vẽ learning curve và đường đánh đổi chất lượng với chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-014
+    title: Tổng hợp nhiều seed và phân biệt cải thiện ổn định với biến thiên ngẫu nhiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-015
+    title: Phân tích kết quả không như giả thuyết và kiểm tra yếu tố gây nhiễu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparative-experiments-016
+    title: Viết báo cáo có cấu hình, bằng chứng, giới hạn và hướng thử nghiệm tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hands-on-projects
+  title: Dự án thực hành
+  childs:
+  - slug: hands-on-projects-001
+    title: Triển khai MLP từ đầu và kiểm chứng gradient bằng sai phân hữu hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-002
+    title: Xây dựng pipeline huấn luyện có checkpoint và kết quả tái lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-003
+    title: Phân loại ảnh bằng CNN, backbone tiền huấn luyện và Vision Transformer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-004
+    title: Phát hiện đối tượng hoặc phân đoạn ảnh với phân tích lỗi theo lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-005
+    title: Phân loại văn bản và so sánh embedding tĩnh với contextual embedding
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-006
+    title: Huấn luyện mô hình ngôn ngữ nhỏ và so sánh các cách giải mã
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-007
+    title: Phân loại sự kiện âm thanh bằng log-mel spectrogram và mạng nơ-ron
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-008
+    title: Fine-tuning nhận dạng giọng nói và phân tích lỗi phiên âm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-009
+    title: Dự báo chuỗi thời gian bằng nhiều kiến trúc với rolling backtest
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-010
+    title: Phân loại node hoặc dự đoán liên kết bằng message passing
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-011
+    title: Thực hành so sánh hệ gợi ý học sâu với matrix factorization trên cùng các mốc thời gian và tập ứng viên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-012
+    title: Học biểu diễn tự giám sát và đánh giá theo ngân sách nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-013
+    title: Huấn luyện autoencoder, GAN hoặc diffusion trên bộ dữ liệu vừa sức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-014
+    title: Nén, xuất và đo hiệu năng mô hình trên thiết bị đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-015
+    title: Hoàn thiện nghiên cứu so sánh với ablation, nhiều seed và model card
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,68 @@
+roadmap:
+  - id: cau-truc-du-an
+    title: "Cấu trúc dự án"
+    purpose: "Hiểu cách Django tổ chức ứng dụng và xử lý một yêu cầu web."
+    objectives:
+      - "Thiết lập môi trường Python, project, app và cấu hình theo môi trường."
+      - "Theo dõi luồng request qua middleware, URL, view và response."
+      - "Phân chia trách nhiệm giữa model, nghiệp vụ, view và template."
+  - id: du-lieu-orm-migration
+    title: "Dữ liệu và migration"
+    purpose: "Tạo lớp dữ liệu đủ cho các chức năng của cổng quản trị."
+    objectives:
+      - "Thiết kế model, quan hệ và ràng buộc cho dữ liệu nghiệp vụ."
+      - "Chọn mô hình người dùng và cấu hình AUTH_USER_MODEL nếu cần trước khi tạo migration."
+      - "Kiểm tra migration trên cơ sở dữ liệu trống rồi đọc và cập nhật bản ghi bằng QuerySet."
+      - "Gom các thay đổi liên quan vào cùng một giao dịch."
+  - id: dinh-tuyen-view-template
+    title: "Định tuyến, view và template"
+    purpose: "Xây dựng các trang web kết nối rõ ràng với dữ liệu và nghiệp vụ."
+    objectives:
+      - "Thiết kế URL có tên, namespace và tham số."
+      - "Chọn view dạng hàm hoặc lớp để xử lý luồng phù hợp."
+      - "Kết hợp context, kế thừa template, tệp tĩnh và trang lỗi."
+  - id: bieu-mau-va-kiem-tra
+    title: "Biểu mẫu và kiểm tra"
+    purpose: "Tiếp nhận dữ liệu người dùng và bảo đảm quy tắc nghiệp vụ trước khi lưu."
+    objectives:
+      - "Xây dựng Form, ModelForm và luồng gửi dữ liệu hợp lệ."
+      - "Kiểm tra trường, quan hệ giữa các trường và hiển thị thông báo lỗi."
+      - "Xử lý tải tệp, CSRF và chuyển hướng sau thao tác thành công."
+  - id: xac-thuc-va-quan-tri
+    title: "Xác thực và quản trị"
+    purpose: "Quản lý danh tính, quyền truy cập và thao tác quản trị nội bộ."
+    objectives:
+      - "Tổ chức người dùng, nhóm, đăng nhập, đăng xuất và phiên làm việc."
+      - "Kiểm tra quyền tại view và giới hạn phạm vi dữ liệu được phép truy cập."
+      - "Cấu hình trang admin với danh sách, bộ lọc, tìm kiếm và hành động phù hợp."
+      - "Kiểm soát quyền và quy tắc khi người quản trị thay đổi dữ liệu."
+  - id: kiem-thu-voi-co-so-du-lieu
+    title: "Kiểm thử cổng quản trị"
+    purpose: "Kiểm chứng luồng nghiệp vụ với dữ liệu riêng cho từng ca kiểm thử."
+    objectives:
+      - "Tạo dữ liệu mẫu cho người dùng có quyền và người dùng bị giới hạn."
+      - "Kiểm tra thao tác thêm, xem, sửa và xóa qua biểu mẫu và view."
+      - "Xác nhận dữ liệu giữ nguyên khi biểu mẫu lỗi hoặc truy cập bị từ chối."
+      - "Đối chiếu người sửa, thời điểm và bản ghi trong nhật ký của trang admin và view riêng."
+  - id: trien-khai-va-van-hanh
+    title: "Bàn giao cổng quản trị"
+    purpose: "Hoàn thành một ứng dụng web có thể vận hành độc lập."
+    objectives:
+      - "Cấu hình host, HTTPS, tệp tĩnh và tệp người dùng tải lên."
+      - "Triển khai với WSGI hoặc ASGI rồi kiểm tra đăng nhập và quyền truy cập."
+      - "Diễn tập sao lưu, khôi phục và kiểm tra dữ liệu sau khi phát hành."
+      - "Bàn giao hướng dẫn vận hành và chọn hướng học tiếp nếu cần."
+  - id: api-voi-drf
+    title: "Tự chọn · API với DRF"
+    purpose: "Cung cấp một chức năng của cổng quản trị qua API."
+    objectives:
+      - "Dùng serializer và view để trả dữ liệu theo hợp đồng đã chọn."
+      - "Kiểm thử một yêu cầu hợp lệ và một yêu cầu bị từ chối."
+      - "Học tiếp Django REST Framework để thiết kế và kiểm thử API nhiều tài nguyên."
+  - id: du-lieu-nang-cao
+    title: "Tự chọn · Django ORM"
+    purpose: "Dùng số liệu của cổng quản trị để xác định truy vấn cần tối ưu."
+    objectives:
+      - "Nhận diện truy vấn lặp trên một màn hình của cổng quản trị."
+      - "So sánh số truy vấn trước và sau khi đổi cách tải quan hệ."
+      - "Đặt tiêu chí kiểm chứng cho bài tối ưu tiếp theo trong Django ORM."

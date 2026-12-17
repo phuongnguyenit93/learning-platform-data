@@ -1,0 +1,3 @@
+menuLevel1: Ngoại lệ
+menuLevel2: Tránh ném ngoại lệ từ destructor trong quá trình xử lý ngoại lệ khác
+status: ""

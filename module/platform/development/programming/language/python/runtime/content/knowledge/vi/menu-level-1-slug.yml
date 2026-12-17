@@ -1,0 +1,121 @@
+menu:
+  - title: "Bản đồ CPython"
+    slug: cpython-overview
+    index: 0
+  - title: "Quan sát runtime"
+    slug: runtime-inspection
+    index: 1
+  - title: "Quy trình biên dịch"
+    slug: compilation-pipeline
+    index: 2
+  - title: "AST và bảng ký hiệu"
+    slug: ast-and-symbol-tables
+    index: 3
+  - title: "Code object và bytecode"
+    slug: code-objects-and-bytecode
+    index: 4
+  - title: "Khung thực thi"
+    slug: execution-frames
+    index: 5
+  - title: "Tối ưu hóa của interpreter"
+    slug: interpreter-optimizations
+    index: 6
+  - title: "Import và khởi động"
+    slug: imports-and-startup
+    index: 7
+  - title: "Import trì hoãn"
+    slug: lazy-imports
+    index: 8
+  - title: "Mô hình đối tượng"
+    slug: object-model
+    index: 9
+  - title: "Cấu trúc dữ liệu tích hợp"
+    slug: built-in-data-structures
+    index: 10
+  - title: "Đếm tham chiếu"
+    slug: reference-counting
+    index: 11
+  - title: "Vòng đời đối tượng"
+    slug: object-lifecycle
+    index: 12
+  - title: "Bộ cấp phát bộ nhớ"
+    slug: memory-allocators
+    index: 13
+  - title: "Thu gom chu trình"
+    slug: cyclic-garbage-collection
+    index: 14
+  - title: "Weak reference và finalizer"
+    slug: weak-references-and-finalizers
+    index: 15
+  - title: "Đo bộ nhớ"
+    slug: memory-measurement
+    index: 16
+  - title: "Điều tra tăng bộ nhớ"
+    slug: memory-growth-investigation
+    index: 17
+  - title: "GIL"
+    slug: gil
+    index: 18
+  - title: "Free-threaded CPython"
+    slug: free-threaded-cpython
+    index: 19
+  - title: "Luồng và điều phối"
+    slug: threads-and-scheduling
+    index: 20
+  - title: "Process và subinterpreter"
+    slug: processes-and-subinterpreters
+    index: 21
+  - title: "Coroutine và event loop"
+    slug: coroutines-and-event-loops
+    index: 22
+  - title: "Thiết kế phép đo"
+    slug: performance-measurement-design
+    index: 23
+  - title: "Profiling CPU"
+    slug: cpu-profiling
+    index: 24
+  - title: "Profiling hệ thống và native"
+    slug: system-and-native-profiling
+    index: 25
+  - title: "Tối ưu mã Python"
+    slug: python-optimization
+    index: 26
+  - title: "Chẩn đoán runtime"
+    slug: runtime-diagnostics
+    index: 27
+  - title: "Nền tảng C API"
+    slug: c-api-fundamentals
+    index: 28
+  - title: "Sở hữu tham chiếu trong C"
+    slug: c-reference-ownership
+    index: 29
+  - title: "Trao đổi dữ liệu native"
+    slug: native-data-exchange
+    index: 30
+  - title: "Native và đa luồng"
+    slug: native-multithreading
+    index: 31
+  - title: "Tích hợp C và C++"
+    slug: c-and-cpp-integration
+    index: 32
+  - title: "Build và tương thích native"
+    slug: native-builds-and-compatibility
+    index: 33
+  - title: "Kiểm tra phần mở rộng"
+    slug: extension-testing
+    index: 34
+  - title: "Quyết định dùng native"
+    slug: native-extension-decisions
+    index: 35
+  - title: "Thực hành free-threading"
+    slug: free-threading-lab
+    index: 36
+  - title: "Thực hành Rust tùy chọn"
+    slug: optional-rust-lab
+    index: 37
+  - title: "Thực hành phân tích runtime"
+    slug: runtime-analysis-lab
+    index: 38
+  - title: "Thực hành CPython và PyPy"
+    slug: cpython-and-pypy-lab
+    index: 39

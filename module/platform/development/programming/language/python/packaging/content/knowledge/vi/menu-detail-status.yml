@@ -1,0 +1,2788 @@
+menu:
+- slug: packaging-ecosystem
+  title: Hệ sinh thái đóng gói
+  childs:
+  - slug: packaging-ecosystem-001
+    title: Phân biệt module, import package và distribution package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-ecosystem-002
+    title: Ánh xạ tên trên index với tên dùng trong câu lệnh import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-ecosystem-003
+    title: Vai trò của pip, trình quản lý dự án, build frontend và build backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-ecosystem-004
+    title: Vòng đời từ mã nguồn đến artifact, bản cài đặt và bản nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-ecosystem-005
+    title: Phân biệt thư viện dùng chung với ứng dụng triển khai độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-ecosystem-006
+    title: Cách virtual environment, interpreter và site-packages phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-ecosystem-007
+    title: Đọc metadata của bản đã cài bằng importlib.metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-ecosystem-008
+    title: Xác định người dùng, nền tảng và phạm vi hỗ trợ của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: library-layout
+  title: Bố cục thư viện
+  childs:
+  - slug: library-layout-001
+    title: So sánh src layout và flat layout qua hành vi import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-layout-002
+    title: Tổ chức package, module nội bộ và điểm import công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-layout-003
+    title: Đặt tests, tài liệu và ví dụ ngoài mã phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-layout-004
+    title: Cấu hình package discovery để tránh đóng gói nhầm thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-layout-005
+    title: Thiết kế namespace package cho nhiều distribution cùng chia sẻ tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-layout-006
+    title: Tách thư viện trong monorepo và quản lý workspace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-layout-007
+    title: Kiểm soát import vòng và phụ thuộc giữa các lớp kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-layout-008
+    title: Phát hiện import từ checkout che khuất lỗi bản cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-configuration
+  title: Cấu hình dự án
+  childs:
+  - slug: project-configuration-001
+    title: Phân vai các bảng build-system, project, dependency-groups và tool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-configuration-002
+    title: Khai báo tên distribution, mô tả, tác giả và liên kết dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-configuration-003
+    title: Quản lý metadata tĩnh và trường dynamic có nguồn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-configuration-004
+    title: Thiết lập requires-python và phân biệt với Python classifiers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-configuration-005
+    title: Khai báo README cùng content type để hiển thị đúng trên index
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-configuration-006
+    title: Khai báo biểu thức SPDX và các file giấy phép phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-configuration-007
+    title: Lấy phiên bản từ một nguồn mà không thực thi import ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-configuration-008
+    title: Đối chiếu pyproject.toml với core metadata trong artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: versions-and-requirements
+  title: Phiên bản và yêu cầu
+  childs:
+  - slug: versions-and-requirements-001
+    title: Đọc và chuẩn hóa phiên bản theo PEP 440
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versions-and-requirements-002
+    title: Phân biệt epoch, pre-release, post-release, dev release và local version
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versions-and-requirements-003
+    title: Sử dụng toán tử so sánh, compatible release và wildcard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versions-and-requirements-004
+    title: Viết yêu cầu PEP 508 với tên package, extras và version specifier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versions-and-requirements-005
+    title: Đặt environment marker theo Python, hệ điều hành và kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versions-and-requirements-006
+    title: Phân biệt direct URL, VCS reference và đường dẫn phát triển cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versions-and-requirements-007
+    title: Hiểu cách resolver chọn pre-release và xử lý phiên bản bị loại trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versions-and-requirements-008
+    title: Đọc cây phụ thuộc bắc cầu để tìm nguồn xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versions-and-requirements-009
+    title: Chẩn đoán tập ràng buộc không thể giải và sửa ở đúng lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-groups-and-extras
+  title: Nhóm phụ thuộc
+  childs:
+  - slug: dependency-groups-and-extras-001
+    title: Phân biệt phụ thuộc runtime, build, kiểm thử và công cụ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-groups-and-extras-002
+    title: Khai báo dependency groups và tái sử dụng bằng include-group
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-groups-and-extras-003
+    title: Thiết kế optional-dependencies và extras thành tính năng công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-groups-and-extras-004
+    title: Phân biệt extras được phát hành với nhóm chỉ dùng trong dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-groups-and-extras-005
+    title: Tải phụ thuộc tùy chọn khi cần và báo lỗi cài thêm tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-groups-and-extras-006
+    title: Chọn giới hạn dưới và giới hạn trên dựa trên bằng chứng tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-groups-and-extras-007
+    title: Sử dụng constraints mà không biến chúng thành khai báo phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-groups-and-extras-008
+    title: Kiểm tra tổ hợp extras và marker để tránh tính năng không cài được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: environment-locking
+  title: Khóa môi trường
+  childs:
+  - slug: environment-locking-001
+    title: Tách khoảng phiên bản của thư viện khỏi lock file cho phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-locking-002
+    title: Ghi nhận phụ thuộc trực tiếp, bắc cầu và nguồn tải trong bản khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-locking-003
+    title: Phân biệt khóa theo môi trường với giải phụ thuộc đa nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-locking-004
+    title: Quản lý lock file khi thay đổi Python, extras và nhóm phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-locking-005
+    title: Cập nhật có chọn lọc và đánh giá diff của cây phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-locking-006
+    title: Kết hợp hash artifact với chính sách cài đặt tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-locking-007
+    title: Hiểu phạm vi trao đổi môi trường của pylock.toml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-locking-008
+    title: Phát hiện lock cũ và kiểm tra chế độ frozen hoặc locked trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: uv-workflow
+  title: Quy trình với uv
+  childs:
+  - slug: uv-workflow-001
+    title: Khởi tạo thư viện uv và lựa chọn Python cho dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uv-workflow-002
+    title: Thêm phụ thuộc runtime, extras và dependency groups bằng uv
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uv-workflow-003
+    title: Đọc uv.lock và phân biệt uv lock với uv sync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uv-workflow-004
+    title: Chạy lệnh bằng uv run trong môi trường được quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uv-workflow-005
+    title: Khai báo workspace và nguồn phát triển mà không làm sai metadata phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uv-workflow-006
+    title: Cấu hình index và ưu tiên nguồn để tránh lấy nhầm package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uv-workflow-007
+    title: Kiểm tra môi trường với uv pip và xử lý khác biệt so với pip
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uv-workflow-008
+    title: Build, cài thử và xuất phụ thuộc từ dự án uv
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conda-and-mamba
+  title: Conda và Mamba tùy chọn
+  childs:
+  - slug: conda-and-mamba-001
+    title: Chọn Conda/Mamba khi cần phụ thuộc native hoặc ngoài Python và đối chiếu với uv
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conda-and-mamba-002
+    title: Tạo môi trường theo Python và nền tảng bằng Conda hoặc Mamba
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conda-and-mamba-003
+    title: Chọn channels và channel priority để giải phụ thuộc từ nguồn nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conda-and-mamba-004
+    title: Viết environment.yml với channels, Python, phụ thuộc Conda và mục pip
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conda-and-mamba-005
+    title: Cài phụ thuộc Conda trước pip và tạo lại môi trường khi cần đổi tập phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conda-and-mamba-006
+    title: Phân biệt environment.yml theo yêu cầu với bản xuất ghim phụ thuộc theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conda-and-mamba-007
+    title: Tạo lại môi trường consumer sạch bằng conda env create hoặc mamba env create rồi cài wheel thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conda-and-mamba-008
+    title: Xác minh phụ thuộc native, pip check, import và ca sử dụng của consumer sau khi tạo lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pip-tools-workflow
+  title: Quy trình với pip-tools
+  childs:
+  - slug: pip-tools-workflow-001
+    title: Xây dựng đầu vào cho pip-compile từ pyproject.toml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pip-tools-workflow-002
+    title: Biên dịch requirements riêng cho các môi trường được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pip-tools-workflow-003
+    title: Tạo tập phụ thuộc phát triển dựa trên constraints của runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pip-tools-workflow-004
+    title: Cập nhật một phụ thuộc bằng pip-compile và rà soát thay đổi bắc cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pip-tools-workflow-005
+    title: Sinh hash và cài tập yêu cầu theo chế độ kiểm tra hash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pip-tools-workflow-006
+    title: Đồng bộ môi trường bằng pip-sync và quản lý công cụ bootstrap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pip-tools-workflow-007
+    title: Giữ requirements đã biên dịch nhất quán với interpreter và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pip-tools-workflow-008
+    title: Tích hợp kiểm tra drift của pip-tools vào quy trình CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: poetry-and-pdm
+  title: Poetry và PDM
+  childs:
+  - slug: poetry-and-pdm-001
+    title: Khai báo metadata chuẩn và cấu hình riêng của Poetry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: poetry-and-pdm-002
+    title: Quản lý dependency groups, extras và môi trường với Poetry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: poetry-and-pdm-003
+    title: Cập nhật poetry.lock và cài đặt theo tập nhóm đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: poetry-and-pdm-004
+    title: Cấu hình repository, build và publish trong Poetry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: poetry-and-pdm-005
+    title: Khai báo dự án PDM theo metadata chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: poetry-and-pdm-006
+    title: Quản lý nhóm phụ thuộc, script và virtual environment với PDM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: poetry-and-pdm-007
+    title: Khóa phụ thuộc PDM theo các mục tiêu Python và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: poetry-and-pdm-008
+    title: Build và phát hành artifact bằng PDM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: poetry-and-pdm-009
+    title: So sánh uv, pip-tools, Poetry và PDM theo nhu cầu bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: poetry-and-pdm-010
+    title: Chuyển công cụ quản lý mà vẫn bảo toàn metadata và hành vi cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: build-process
+  title: Cơ chế build
+  childs:
+  - slug: build-process-001
+    title: Tách trách nhiệm build frontend và build backend theo PEP 517
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-process-002
+    title: Khai báo build-system.requires và backend-path khi có backend nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-process-003
+    title: Theo dõi các hook tạo metadata, wheel và sdist
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-process-004
+    title: Hiểu build isolation và tách phụ thuộc build khỏi môi trường runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-process-005
+    title: Build cô lập không truy cập mạng với tập phụ thuộc chuẩn bị trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-process-006
+    title: Phân biệt editable install theo PEP 660 với cài wheel thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-process-007
+    title: Truyền config-settings và kiểm soát tác dụng phụ của build hooks
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-process-008
+    title: Chẩn đoán lỗi chỉ xuất hiện khi build trong môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: build-backend-selection
+  title: Chọn build backend
+  childs:
+  - slug: build-backend-selection-001
+    title: Lập tiêu chí chọn backend theo layout, kiểu, plugin và mã native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-backend-selection-002
+    title: Cấu hình setuptools cho discovery và metadata trong pyproject.toml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-backend-selection-003
+    title: Quản lý dữ liệu và extension module khi dùng setuptools
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-backend-selection-004
+    title: Cấu hình target wheel và sdist với Hatchling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-backend-selection-005
+    title: Quản lý build hook và metadata hook trong hệ sinh thái Hatchling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-backend-selection-006
+    title: Đóng gói thư viện hoặc module đơn giản bằng Flit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-backend-selection-007
+    title: Cấu hình uv_build cho module, namespace và stub package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-backend-selection-008
+    title: Đổi backend và so sánh metadata cùng danh sách file của artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: wheels-and-source-distributions
+  title: Wheel và sdist
+  childs:
+  - slug: wheels-and-source-distributions-001
+    title: Đọc cấu trúc wheel, thư mục dist-info và file RECORD
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wheels-and-source-distributions-002
+    title: Giải thích wheel tag theo Python, ABI và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wheels-and-source-distributions-003
+    title: Phân biệt pure Python wheel với wheel có thành phần native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wheels-and-source-distributions-004
+    title: Đọc cấu trúc sdist và kiểm tra bộ nguồn phục vụ build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wheels-and-source-distributions-005
+    title: Kiểm soát quy tắc include, exclude và file được tạo trong build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wheels-and-source-distributions-006
+    title: Build wheel từ sdist để phát hiện nguồn hoặc cấu hình bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wheels-and-source-distributions-007
+    title: Loại dữ liệu bí mật, cache và artifact cũ khỏi bản phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wheels-and-source-distributions-008
+    title: Đánh giá khả năng build tái lập và nguyên nhân khác biệt artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wheels-and-source-distributions-009
+    title: Kiểm tra metadata, giấy phép và README trước khi upload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resources-and-entry-points
+  title: Tài nguyên và điểm vào
+  childs:
+  - slug: resources-and-entry-points-001
+    title: Đóng gói template, schema và dữ liệu mặc định trong package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-entry-points-002
+    title: Đọc tài nguyên bằng importlib.resources.files thay cho đường dẫn checkout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-entry-points-003
+    title: Dùng as_file khi tích hợp API yêu cầu đường dẫn vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-entry-points-004
+    title: Quy định encoding, phiên bản và hợp đồng của tài nguyên công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-entry-points-005
+    title: Kiểm tra tài nguyên tồn tại trong cả wheel và sdist
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-entry-points-006
+    title: Khai báo console_scripts và gui_scripts qua project.scripts và project.gui-scripts
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-entry-points-007
+    title: Thiết kế hàm main, mã thoát và kiểm thử lệnh sau cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-entry-points-008
+    title: Quản lý các nhóm entry point dành cho tích hợp bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: indexes-and-installation
+  title: Index và cài đặt
+  childs:
+  - slug: indexes-and-installation-001
+    title: Hiểu cách installer tìm distribution qua Simple Repository API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexes-and-installation-002
+    title: Phân biệt index chính, index bổ sung, mirror và cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexes-and-installation-003
+    title: Cấu hình index nội bộ và xác thực mà không ghi lộ thông tin bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexes-and-installation-004
+    title: Kiểm soát nguồn package để hạn chế dependency confusion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexes-and-installation-005
+    title: Cài từ wheel cục bộ, sdist, URL và VCS theo mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexes-and-installation-006
+    title: Phân biệt --no-deps, constraints và yêu cầu cài đặt đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexes-and-installation-007
+    title: Kiểm tra môi trường bằng pip check, pip inspect và installation report
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexes-and-installation-008
+    title: Chẩn đoán lỗi requires-python, wheel tag và package không tìm thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexes-and-installation-009
+    title: Đánh giá cache khi kiểm tra bản cài mới hoặc thay đổi nguồn tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-risk-review
+  title: Rà soát rủi ro phụ thuộc
+  childs:
+  - slug: dependency-risk-review-001
+    title: Đối chiếu tên distribution chuẩn hóa, dự án chính thức và nguồn tải trước khi thêm phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-risk-review-002
+    title: Phân biệt tên package gần giống hoặc gõ sai với dependency confusion do lựa chọn nguồn index
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-risk-review-003
+    title: Rà soát cây phụ thuộc trực tiếp và bắc cầu để nhận diện thay đổi rủi ro trước phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-risk-review-004
+    title: Lập danh mục giấy phép phụ thuộc và đối chiếu điều kiện phân phối của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-risk-review-005
+    title: Chạy pip-audit trên môi trường cài thử, đọc advisory và hiểu giới hạn phát hiện lỗ hổng đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-risk-review-006
+    title: Đối chiếu artifact cài thử với hash đã duyệt và kiểm tra nguồn gốc phát hành ở bước xác minh artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-risk-review-007
+    title: Phân loại advisory theo phạm vi ảnh hưởng và chọn nâng cấp, thay thế hoặc ghi nhận lý do chưa xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-risk-review-008
+    title: Rà soát diff phụ thuộc sau nâng cấp và chạy lại kiểm tra cài đặt cùng consumer CI trước phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: library-wheelhouse
+  title: Wheelhouse cho thư viện
+  childs:
+  - slug: library-wheelhouse-001
+    title: Chuẩn bị wheelhouse bằng pip download và pip wheel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-wheelhouse-002
+    title: Xây wheelhouse theo interpreter, ABI và nền tảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-wheelhouse-003
+    title: Đóng băng tập artifact và kiểm tra hash cho cài đặt thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-wheelhouse-004
+    title: Cài offline bằng --no-index và --find-links
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-wheelhouse-005
+    title: Chuẩn bị riêng phụ thuộc build khi buộc phải cài từ sdist
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-wheelhouse-006
+    title: Kiểm tra cài thư viện trong container hoặc môi trường sạch của dự án sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-wheelhouse-007
+    title: Xác minh tài nguyên, entry point và import sau cài đặt thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-wheelhouse-008
+    title: Diễn tập nâng cấp, cài lại và quay về phiên bản đã biết hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: public-api-boundaries
+  title: Ranh giới API
+  childs:
+  - slug: public-api-boundaries-001
+    title: Xác định người dùng chính và ca sử dụng của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-boundaries-002
+    title: Lập danh sách import path thuộc API công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-boundaries-003
+    title: Thiết kế facade và re-export để giữ cấu trúc nội bộ linh hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-boundaries-004
+    title: Dùng __all__ và dấu gạch dưới theo chính sách công khai đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-boundaries-005
+    title: Định nghĩa hợp đồng về giá trị trả về, lỗi và tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-boundaries-006
+    title: Tránh phụ thuộc công khai vào kiểu và chi tiết nội bộ của bên thứ ba
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-boundaries-007
+    title: Giữ import nhẹ và tránh cấu hình toàn cục khi import thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-boundaries-008
+    title: Đánh giá một thay đổi nội bộ có làm vỡ hợp đồng bên ngoài hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: function-design
+  title: Thiết kế hàm
+  childs:
+  - slug: function-design-001
+    title: Đặt tên hàm và tham số theo ngôn ngữ của người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-design-002
+    title: Chọn positional-only và keyword-only để giữ khả năng tiến hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-design-003
+    title: Thiết kế giá trị mặc định và sentinel để phân biệt trạng thái thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-design-004
+    title: Quy định tính lười, khả năng lặp lại và quyền sở hữu dữ liệu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-design-005
+    title: Chọn API đồng bộ, bất đồng bộ hoặc cặp API tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-design-006
+    title: Thiết kế đường dùng phổ biến ngắn gọn và đường cấu hình nâng cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-design-007
+    title: Tránh cờ boolean chồng chéo và tập tham số khó kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-design-008
+    title: Kiểm soát validation đầu vào và thông báo lỗi tại ranh giới API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-design-009
+    title: Đánh giá tính dễ dùng bằng ví dụ từ dự án sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-design
+  title: Thiết kế đối tượng
+  childs:
+  - slug: object-design-001
+    title: Lựa chọn hàm, lớp, factory hoặc đối tượng cấu hình theo vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-design-002
+    title: Thiết kế constructor ổn định và tách thao tác có thể thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-design-003
+    title: Ưu tiên composition khi kế thừa tạo cam kết khó duy trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-design-004
+    title: Công bố điểm mở rộng và giới hạn override của lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-design-005
+    title: Quy định mutability, identity, equality và hashing của đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-design-006
+    title: Dùng context manager để quản lý tài nguyên thuộc đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-design-007
+    title: Thiết kế repr và thuộc tính đọc để hỗ trợ gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-design-008
+    title: Tách state của từng instance khỏi cache và trạng thái toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: public-data-models
+  title: Mô hình dữ liệu
+  childs:
+  - slug: public-data-models-001
+    title: Chọn dataclass, NamedTuple, TypedDict hoặc lớp riêng cho dữ liệu công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-data-models-002
+    title: Định nghĩa trường bắt buộc, mặc định và bất biến dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-data-models-003
+    title: Kiểm soát mutable default và quyền sở hữu collection đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-data-models-004
+    title: Giữ ổn định kiểu trả về khi bổ sung trường hoặc thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-data-models-005
+    title: Quy định schema tuần tự hóa độc lập với biểu diễn đối tượng nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-data-models-006
+    title: Phân biệt dữ liệu đầu vào linh hoạt với mô hình kết quả có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-data-models-007
+    title: Xử lý enum, Literal và tập giá trị có thể mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-data-models-008
+    title: Đánh giá tương thích của pattern matching, positional field và constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-data-models-009
+    title: Kiểm thử round-trip dữ liệu cùng chiến lược nâng phiên bản schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-runtime-behavior
+  title: Lỗi và vận hành
+  childs:
+  - slug: errors-and-runtime-behavior-001
+    title: Thiết kế cây exception công khai theo cách người dùng xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-runtime-behavior-002
+    title: Dùng exception chaining để lưu nguyên nhân gốc và bổ sung ngữ cảnh cho lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-runtime-behavior-003
+    title: Phân biệt lỗi hợp đồng, lỗi dữ liệu và lỗi phụ thuộc bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-runtime-behavior-004
+    title: Thiết kế logging cho thư viện mà không cấu hình logger của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-runtime-behavior-005
+    title: Quy định timeout, retry và cancellation tại ranh giới I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-runtime-behavior-006
+    title: Công bố tính an toàn khi dùng nhiều thread và nhiều tác vụ async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-runtime-behavior-007
+    title: Đóng tài nguyên đúng cách khi phát sinh lỗi hoặc hủy tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-runtime-behavior-008
+    title: Đặt cam kết về bộ nhớ, hiệu năng và cache khi chúng ảnh hưởng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: plugin-systems
+  title: Hệ thống plugin
+  childs:
+  - slug: plugin-systems-001
+    title: Chọn entry points, namespace package hoặc quy ước tên để khám phá plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-systems-002
+    title: Định nghĩa nhóm entry point và hợp đồng phiên bản của plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-systems-003
+    title: Tải plugin bằng importlib.metadata.entry_points
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-systems-004
+    title: Mô tả interface bằng Protocol hoặc lớp cơ sở có cam kết rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-systems-005
+    title: Thiết kế vòng đời khởi tạo, cấu hình và giải phóng plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-systems-006
+    title: Giải quyết trùng tên, thứ tự ưu tiên và khả năng vô hiệu hóa plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-systems-007
+    title: Phân biệt lỗi khám phá, lỗi import và lỗi thực thi plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-systems-008
+    title: Kiểm thử tương thích giữa các phiên bản host và plugin độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-systems-009
+    title: Quy định ranh giới tin cậy khi plugin thực thi mã trong tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-typing
+  title: Kiểu cho API
+  childs:
+  - slug: api-typing-001
+    title: Dùng Protocol để nhận hành vi thay vì bắt buộc lớp cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-typing-002
+    title: Thiết kế generic và variance theo cách dữ liệu được đọc hoặc ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-typing-003
+    title: Dùng overload và Literal để mô tả quan hệ giữa tham số và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-typing-004
+    title: Biểu diễn callback, decorator và chữ ký hàm bằng ParamSpec
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-typing-005
+    title: Phân biệt Optional, sentinel và trường dữ liệu có thể thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-typing-006
+    title: Quản lý forward reference, TYPE_CHECKING và import chỉ phục vụ kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-typing-007
+    title: Dùng typing_extensions theo phiên bản Python tối thiểu được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-typing-008
+    title: Giới hạn Any tại ranh giới tích hợp và giữ kiểu trả về hữu ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-typing-009
+    title: Đánh giá thay đổi annotation như một phần hợp đồng công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distributing-type-information
+  title: Phân phối thông tin kiểu
+  childs:
+  - slug: distributing-type-information-001
+    title: Chọn inline annotations, stub đi kèm hoặc distribution stub riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributing-type-information-002
+    title: Đóng gói dấu py.typed và kiểm tra nó trong wheel lẫn sdist
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributing-type-information-003
+    title: Viết file .pyi nhất quán với chữ ký và symbol runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributing-type-information-004
+    title: Quản lý stub-only package và partial stub theo đặc tả phân phối kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributing-type-information-005
+    title: Khai báo lại symbol công khai để type checker nhận đúng re-export
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributing-type-information-006
+    title: Giữ cú pháp annotation và stub tương thích với phạm vi Python hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributing-type-information-007
+    title: Kiểm tra thư viện đã cài bằng mypy, pyright và ví dụ kiểu của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributing-type-information-008
+    title: Phát hiện annotation hoặc phụ thuộc kiểu bị thiếu sau khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contract-testing
+  title: Kiểm thử hợp đồng
+  childs:
+  - slug: contract-testing-001
+    title: Viết kiểm thử hành vi theo API công khai thay vì cấu trúc nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-002
+    title: Kiểm thử chữ ký, import path và tập symbol được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-003
+    title: Kiểm thử hệ thống exception cùng tác dụng phụ đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-004
+    title: Dùng property-based testing cho bất biến của mô hình dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-005
+    title: Kiểm thử plugin bằng distribution mẫu được cài độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-006
+    title: Kiểm thử ví dụ tài liệu với bản package đã cài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-007
+    title: Chạy test trên wheel trong môi trường không có source checkout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-008
+    title: Build và cài từ sdist để kiểm tra đủ nguồn và phụ thuộc build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-009
+    title: Kiểm tra API kiểu với các ca thành công và ca phải báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compatibility-and-upgrades
+  title: Tương thích và nâng cấp
+  childs:
+  - slug: compatibility-and-upgrades-001
+    title: Lập danh mục thay đổi phá vỡ runtime, kiểu, dữ liệu và hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-upgrades-002
+    title: Kiểm tra phụ thuộc tối thiểu đã khai báo bằng môi trường riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-upgrades-003
+    title: Kiểm tra phụ thuộc mới nhất và tổ hợp extras quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-upgrades-004
+    title: Chạy cùng bộ ca sử dụng trên phiên bản thư viện cũ và mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-upgrades-005
+    title: Thiết kế alias và adapter để di chuyển import path an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-upgrades-006
+    title: Phát cảnh báo deprecation với category, thông điệp và stacklevel đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-upgrades-007
+    title: Quy định thời hạn hỗ trợ và tiêu chí xóa API đã deprecate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-upgrades-008
+    title: Kiểm tra nâng cấp dữ liệu, cấu hình và thay đổi mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-upgrades-009
+    title: Viết hướng dẫn chuyển đổi có ví dụ trước và sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: consumer-project-ci
+  title: CI từ dự án sử dụng
+  childs:
+  - slug: consumer-project-ci-001
+    title: Thiết kế consumer project chỉ phụ thuộc vào API được phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumer-project-ci-002
+    title: Lập ma trận Python, hệ điều hành và kiến trúc theo cam kết hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumer-project-ci-003
+    title: Chạy consumer test với wheel dự kiến phát hành trong môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumer-project-ci-004
+    title: Bổ sung nhánh kiểm tra sdist và môi trường build không có cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumer-project-ci-005
+    title: Tách job phụ thuộc tối thiểu, mới nhất và tập đã khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumer-project-ci-006
+    title: Kiểm tra extras riêng lẻ, kết hợp extras và plugin bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumer-project-ci-007
+    title: Chạy type checker trên mã sử dụng với nhiều phiên bản công cụ đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumer-project-ci-008
+    title: Chặn phát hành khi consumer không thể cài đặt hoặc nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumer-project-ci-009
+    title: Lưu artifact và báo cáo ma trận để truy vết quyết định phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-documentation
+  title: Tài liệu API
+  childs:
+  - slug: api-documentation-001
+    title: Tách hướng dẫn bắt đầu, bài thực hành, tham chiếu API và giải thích thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-documentation-002
+    title: Viết docstring cho tham số, giá trị trả về, lỗi và tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-documentation-003
+    title: Tạo tài liệu API bằng Sphinx autodoc hoặc công cụ tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-documentation-004
+    title: Build tài liệu từ package đã cài để phát hiện import không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-documentation-005
+    title: Giải thích vòng đời đối tượng, tài nguyên và phụ thuộc tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-documentation-006
+    title: Đưa ví dụ cấu hình plugin và kiểu dữ liệu vào tài liệu người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-documentation-007
+    title: Quản lý tài liệu theo phiên bản cùng liên kết từ metadata dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-documentation-008
+    title: Kiểm tra ví dụ thực thi, liên kết và cảnh báo khi build tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: versioning-policy
+  title: Chính sách phiên bản
+  childs:
+  - slug: versioning-policy-001
+    title: Phân biệt Semantic Versioning với cú pháp và thứ tự phiên bản PEP 440
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-policy-002
+    title: Định nghĩa thay đổi major, minor và patch theo hợp đồng của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-policy-003
+    title: Công bố mức ổn định và cam kết đối với nhánh phiên bản 0.x
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-policy-004
+    title: Lập chu kỳ alpha, beta và release candidate trước bản ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-policy-005
+    title: Chọn bản phát hành mới hoặc post-release theo bản chất thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-policy-006
+    title: Đồng bộ phiên bản trong tag, metadata, tài liệu và ghi chú phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-policy-007
+    title: Ghi changelog theo tác động lên người sử dụng và bước chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-policy-008
+    title: Quy định nâng Python tối thiểu và kết thúc hỗ trợ phụ thuộc cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-releases
+  title: Phát hành thử
+  childs:
+  - slug: test-releases-001
+    title: Tách tài khoản, cấu hình và mục đích của TestPyPI với PyPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-releases-002
+    title: Tạo bộ artifact ứng viên từ mã nguồn và tag được kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-releases-003
+    title: Kiểm tra metadata và cách README hiển thị trước khi upload thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-releases-004
+    title: Tải artifact lên TestPyPI bằng Twine hoặc công cụ dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-releases-005
+    title: Cài bản thử với chiến lược nguồn phụ thuộc được xác định rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-releases-006
+    title: Xác minh import, tài nguyên, console script và py.typed từ index thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-releases-007
+    title: Chạy consumer CI với phiên bản ứng viên và kiểm tra nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-releases-008
+    title: Chốt artifact phát hành từ kết quả diễn tập thay vì build lại tùy ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: publishing-and-provenance
+  title: Phát hành và nguồn gốc
+  childs:
+  - slug: publishing-and-provenance-001
+    title: Thiết kế pipeline build, kiểm tra và upload với quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publishing-and-provenance-002
+    title: Cấu hình Trusted Publishing bằng OIDC cho PyPI hoặc TestPyPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publishing-and-provenance-003
+    title: Ràng buộc danh tính publisher với repository, workflow và môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publishing-and-provenance-004
+    title: Quản lý token giới hạn phạm vi khi kho đích chưa hỗ trợ OIDC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publishing-and-provenance-005
+    title: Phân biệt tính toàn vẹn artifact với chứng thực nguồn gốc phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publishing-and-provenance-006
+    title: Tạo và tải attestations cùng wheel và sdist
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publishing-and-provenance-007
+    title: Kiểm tra digest, danh tính workflow và provenance của artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publishing-and-provenance-008
+    title: Phát hành lên PyPI hoặc kho nội bộ từ bộ artifact đã duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publishing-and-provenance-009
+    title: Cài và xác minh lại bản chính thức bằng consumer project
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: maintenance-and-modernization
+  title: Bảo trì và hiện đại hóa
+  childs:
+  - slug: maintenance-and-modernization-001
+    title: Theo dõi lỗi cài đặt và phản hồi sau phát hành theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-modernization-002
+    title: Dùng yank khi bản lỗi cần ngừng được resolver lựa chọn thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-modernization-003
+    title: Phân biệt yank, xóa file và phát hành bản vá với tác động lên người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-modernization-004
+    title: Quản lý khôi phục dịch vụ bằng phiên bản mới và hướng dẫn tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-modernization-005
+    title: Chuyển cấu hình setup.py hoặc setup.cfg sang pyproject.toml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-modernization-006
+    title: Thay lệnh setup.py trực tiếp bằng frontend build và installer phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-modernization-007
+    title: Thay pkg_resources bằng importlib.metadata và importlib.resources
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-modernization-008
+    title: Hiện đại hóa namespace, entry points và quy tắc đóng gói dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-modernization-009
+    title: Cập nhật backend, metadata giấy phép và công cụ mà vẫn giữ consumer CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-modernization-010
+    title: Rà soát chính sách deprecation và loại bỏ cấu hình cũ theo kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-and-plugin-project
+  title: Dự án cấu hình và plugin
+  childs:
+  - slug: configuration-and-plugin-project-001
+    title: Thiết kế công cụ xuất báo cáo với host và plugin CSV, JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugin-project-002
+    title: Hợp nhất cấu hình mặc định, tệp TOML, biến môi trường và tham số theo thứ tự ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugin-project-003
+    title: Kiểm tra cấu hình và báo lỗi ngay khi khởi động công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugin-project-004
+    title: Định nghĩa Protocol, vòng đời và hợp đồng phiên bản giữa host với plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugin-project-005
+    title: Đóng gói plugin CSV và JSON thành distribution riêng với phụ thuộc tách biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugin-project-006
+    title: Đăng ký plugin tường minh hoặc khám phá metadata bằng importlib.metadata.entry_points
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugin-project-007
+    title: Từ chối distribution và entry point ngoài danh sách cho phép trước khi nạp mã plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugin-project-008
+    title: Xử lý trùng tên, lỗi nạp và lựa chọn plugin theo cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugin-project-009
+    title: Kiểm thử thứ tự cấu hình và tương thích giữa các phiên bản host với plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typed-library-project
+  title: Dự án thư viện có kiểu
+  childs:
+  - slug: typed-library-project-001
+    title: Chọn bài toán thư viện, người dùng và hợp đồng phiên bản đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-library-project-002
+    title: Thiết kế facade, hàm chính và mô hình dữ liệu công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-library-project-003
+    title: Kiểm thử điểm mở rộng có kiểu bằng distribution plugin mẫu từ dự án cấu hình và plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-library-project-004
+    title: Tổ chức src layout, metadata, extras và nhóm phụ thuộc phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-library-project-005
+    title: Thiết lập lock file và chọn backend theo yêu cầu của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-library-project-006
+    title: Đóng gói tài nguyên, entry point, py.typed và stub cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-library-project-007
+    title: Build wheel cùng sdist và kiểm thử cài đặt từ môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-library-project-008
+    title: Xây consumer project với ma trận runtime, kiểu và nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-library-project-009
+    title: Diễn tập TestPyPI rồi phát hành bằng Trusted Publishing có attestations
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-library-project-010
+    title: Thực hiện bản nâng cấp có deprecation, hướng dẫn chuyển đổi và xử lý bản lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

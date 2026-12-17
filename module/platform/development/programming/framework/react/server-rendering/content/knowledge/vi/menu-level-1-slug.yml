@@ -1,0 +1,85 @@
+menu:
+  - title: "Mô hình kết xuất"
+    slug: rendering-models
+    index: 0
+  - title: "Vòng đời yêu cầu"
+    slug: request-lifecycle
+    index: 1
+  - title: "SSR cơ bản"
+    slug: ssr-basics
+    index: 2
+  - title: "Streaming SSR"
+    slug: streaming-ssr
+    index: 3
+  - title: "Suspense"
+    slug: suspense
+    index: 4
+  - title: "Hydration"
+    slug: hydration
+    index: 5
+  - title: "Dựng trước và tiếp tục SSR"
+    slug: prerendering-and-resuming
+    index: 6
+  - title: "Sai lệch hydration"
+    slug: hydration-mismatches
+    index: 7
+  - title: "Nạp dữ liệu"
+    slug: data-loading
+    index: 8
+  - title: "Trạng thái và ngữ cảnh"
+    slug: state-and-context
+    index: 9
+  - title: "Server Components"
+    slug: server-components
+    index: 10
+  - title: "Ranh giới Server–Client"
+    slug: server-client-boundaries
+    index: 11
+  - title: "Dữ liệu qua ranh giới"
+    slug: cross-boundary-data
+    index: 12
+  - title: "Bộ nhớ đệm"
+    slug: caching
+    index: 13
+  - title: "Server Functions"
+    slug: server-functions
+    index: 14
+  - title: "Biểu mẫu và Actions"
+    slug: forms-and-actions
+    index: 15
+  - title: "Cập nhật tương tác"
+    slug: interactive-updates
+    index: 16
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 17
+  - title: "Bảo mật"
+    slug: security
+    index: 18
+  - title: "Tài nguyên và SEO"
+    slug: resources-and-seo
+    index: 19
+  - title: "Hiệu năng"
+    slug: performance
+    index: 20
+  - title: "Định tuyến"
+    slug: routing
+    index: 21
+  - title: "Kiểm thử"
+    slug: testing
+    index: 22
+  - title: "Kiểm thử SSR đầu cuối"
+    slug: end-to-end-ssr-testing
+    index: 23
+  - title: "Quan sát và chẩn đoán"
+    slug: observability-and-diagnostics
+    index: 24
+  - title: "Triển khai"
+    slug: deployment
+    index: 25
+  - title: "Di chuyển và thực hành"
+    slug: migration-and-practice
+    index: 26
+  - title: "Dự án kiểm chứng SSR"
+    slug: ssr-validation-project
+    index: 27

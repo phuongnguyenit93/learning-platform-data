@@ -1,0 +1,3 @@
+menuLevel1: Giao dịch và outbox
+menuLevel2: Xử lý dispatcher chết sau publish nhưng trước khi đánh dấu đã gửi
+status: ""

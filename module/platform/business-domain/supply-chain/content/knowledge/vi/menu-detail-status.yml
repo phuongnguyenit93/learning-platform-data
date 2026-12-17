@@ -1,0 +1,3667 @@
+menu:
+- slug: supply-planning-scope
+  title: Phạm vi hoạch định
+  childs:
+  - slug: supply-planning-scope-001
+    title: Quyết định mua, sản xuất và phân bổ trong chuỗi cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-planning-scope-002
+    title: Phân biệt dự báo, chỉ tiêu bán hàng và kế hoạch đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-planning-scope-003
+    title: Ranh giới giữa hoạch định chuỗi cung ứng và thực thi kho vận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-planning-scope-004
+    title: Từ dự báo và đơn hàng đến kế hoạch nhu cầu theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-planning-scope-005
+    title: Chuyển nhu cầu thành kế hoạch mua và sản xuất có xét năng lực nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-planning-scope-006
+    title: Mức phục vụ và chi phí trong mục tiêu hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-planning-scope-007
+    title: Vai trò của tồn kho trong cân đối cung cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-planning-scope-008
+    title: Chu kỳ quyết định chiến lược, trung hạn và ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-planning-scope-009
+    title: Trách nhiệm chốt nhu cầu và xác nhận nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-planning-scope-010
+    title: Những điều kiện làm một kế hoạch có vẻ đủ nhưng không khả thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-network-design
+  title: Mạng lưới hoạch định
+  childs:
+  - slug: supply-network-design-001
+    title: Biểu diễn nhà cung cấp, nhà máy và điểm phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-network-design-002
+    title: Liên kết nguồn cấp với điểm nhận theo mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-network-design-003
+    title: Phân biệt điểm hoạch định và vị trí lưu trữ vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-network-design-004
+    title: Chọn cấp sản phẩm cho kế hoạch tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-network-design-005
+    title: Chọn tổ hợp mặt hàng, địa điểm và kỳ hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-network-design-006
+    title: Chuyển kế hoạch tháng thành tuần mà vẫn giữ tổng lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-network-design-007
+    title: Tổng hợp nhu cầu nhiều điểm về nguồn cấp chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-network-design-008
+    title: Xác định chân trời kế hoạch theo chuỗi thời gian cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-network-design-009
+    title: Phạm vi hoạch định tập trung và phân quyền theo vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-network-design-010
+    title: Kiểm tra vòng cấp hàng và điểm bị tách khỏi mạng lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: planning-master-data
+  title: Dữ liệu nền hoạch định
+  childs:
+  - slug: planning-master-data-001
+    title: Thuộc tính mặt hàng cần cho quyết định bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-002
+    title: Đơn vị tồn, đơn vị mua và hệ số quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-003
+    title: Nhóm sản phẩm và phân cấp dùng để tổng hợp kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-004
+    title: Danh mục địa điểm và quan hệ cung ứng hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-005
+    title: Thuộc tính nguồn mua, nguồn sản xuất và nguồn điều chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-006
+    title: Thời hạn hiệu lực của dữ liệu hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-007
+    title: Lịch làm việc của nguồn cấp và điểm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-008
+    title: Cỡ lô tối thiểu, tối đa và bội số đặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-009
+    title: Định mức vật tư và tỷ lệ thu hồi phục vụ hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-010
+    title: Chính sách bổ sung theo mặt hàng tại từng điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-master-data-011
+    title: Phiên bản dữ liệu nền gắn với mỗi lần chạy kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: planning-data-quality
+  title: Chất lượng dữ liệu
+  childs:
+  - slug: planning-data-quality-001
+    title: Đối soát số lượng tồn sử dụng được tại thời điểm chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-quality-002
+    title: Loại phần tồn bị khóa khỏi nguồn cung khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-quality-003
+    title: Đối soát đơn mua chưa nhận và số lượng còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-quality-004
+    title: Xử lý đơn mua quá hạn chưa được xác nhận lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-quality-005
+    title: Đối soát đơn bán còn hiệu lực và nhu cầu tồn đọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-quality-006
+    title: Nhận diện nhu cầu bị lặp giữa các nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-quality-007
+    title: Phát hiện hệ số quy đổi làm sai lượng đặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-quality-008
+    title: Xử lý ngày giao trước ngày đặt và thời gian cung ứng âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-quality-009
+    title: Độ trễ dữ liệu và ảnh hưởng đến kế hoạch ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-quality-010
+    title: Tiêu chí chặn chạy khi thiếu dữ liệu hoạch định trọng yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: demand-segmentation
+  title: Phân đoạn nhu cầu
+  childs:
+  - slug: demand-segmentation-001
+    title: Nhu cầu độc lập và nhu cầu phụ thuộc vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-segmentation-002
+    title: Nhu cầu ổn định, mùa vụ và thất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-segmentation-003
+    title: Phân loại giá trị tiêu thụ theo ABC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-segmentation-004
+    title: Phân loại biến động và khả năng dự báo theo XYZ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-segmentation-005
+    title: Kết hợp ABC và XYZ để chọn cách hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-segmentation-006
+    title: Nhu cầu gián đoạn và chuỗi có nhiều kỳ bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-segmentation-007
+    title: Nhu cầu theo dự án và các đơn hàng không lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-segmentation-008
+    title: Phân đoạn theo thời gian khách hàng có thể chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-segmentation-009
+    title: Chọn điểm tách giữa sản xuất dự trữ và theo đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-segmentation-010
+    title: Thiết kế chính sách phục vụ khác nhau theo phân đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: demand-history
+  title: Lịch sử nhu cầu
+  childs:
+  - slug: demand-history-001
+    title: Phân biệt lượng đặt, lượng giao và lượng tiêu thụ cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-002
+    title: Tái dựng nhu cầu khi bán hàng bị giới hạn bởi hết hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-003
+    title: Tách hàng trả lại khỏi lịch sử tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-004
+    title: Nhận diện xu hướng và điểm thay đổi cấu trúc nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-005
+    title: Nhận diện mùa vụ theo tuần và tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-006
+    title: Điều chỉnh lịch sử theo số ngày kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-007
+    title: Phân biệt ngoại lệ dữ liệu và nhu cầu tăng thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-008
+    title: Tách doanh số nền khỏi tác động khuyến mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-009
+    title: Phát hiện chuyển dịch nhu cầu giữa kênh bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-010
+    title: Chọn độ dài lịch sử phù hợp với vòng đời sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-history-011
+    title: Tổng hợp lịch sử khi thay mã hoặc gộp quy cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: baseline-forecasting
+  title: Dự báo nền
+  childs:
+  - slug: baseline-forecasting-001
+    title: Dự báo ngây thơ làm mốc so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-002
+    title: Dự báo theo cùng kỳ mùa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-003
+    title: Bình quân trượt cho chuỗi ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-004
+    title: San bằng mũ đơn cho nhu cầu không có xu hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-005
+    title: Dự báo có xu hướng và giới hạn ngoại suy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-006
+    title: Dự báo theo mùa vụ với nhu cầu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-007
+    title: Lựa chọn phương pháp cho nhu cầu gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-008
+    title: Dự báo bằng biến giải thích như giá và khuyến mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-009
+    title: Dự báo sản phẩm mới từ mặt hàng tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-010
+    title: Dự báo theo nhóm rồi phân rã về mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-forecasting-011
+    title: Đối chiếu dự báo từ mặt hàng lên tổng nhu cầu vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecast-accuracy
+  title: Đánh giá dự báo
+  childs:
+  - slug: forecast-accuracy-001
+    title: Thiết kế tập kiểm tra theo đúng thời điểm ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-002
+    title: Kiểm định cuốn chiếu theo chân trời bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-003
+    title: Sai lệch dự báo và nguy cơ mua dư kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-004
+    title: Sai số tuyệt đối trung bình và cách diễn giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-005
+    title: Sai số phần trăm có trọng số và giới hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-006
+    title: Đánh giá sai số khi nhu cầu bằng không hoặc rất nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-007
+    title: So sánh dự báo với phương pháp nền cùng tập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-008
+    title: Đo chất lượng dự báo ở cấp mặt hàng và cấp tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-009
+    title: Khoảng dự báo và bất định trong nhu cầu tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-010
+    title: Chọn phương pháp theo tác động đến thiếu hàng và tồn dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-accuracy-011
+    title: Theo dõi chất lượng dự báo sau khi nhu cầu đổi cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: demand-planning
+  title: Kế hoạch nhu cầu
+  childs:
+  - slug: demand-planning-001
+    title: Tách dự báo thống kê và điều chỉnh của người lập kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-002
+    title: Định lượng phần tăng thêm từ chương trình bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-003
+    title: Xử lý nhu cầu chuyển dịch trước và sau khuyến mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-004
+    title: Phân biệt cam kết khách hàng và cơ hội bán chưa chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-005
+    title: Cân đối nhu cầu giữa các kênh dùng chung nguồn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-006
+    title: Kế hoạch ra mắt và kết thúc kinh doanh sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-007
+    title: Dự báo thay thế khi một sản phẩm bị thiếu hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-008
+    title: Thu thập lý do và thời hạn của điều chỉnh dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-009
+    title: Đo mức cải thiện dự báo sau khi điều chỉnh thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-010
+    title: Chốt phiên bản nhu cầu đồng thuận cho kỳ kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-planning-011
+    title: Xử lý bất đồng giữa chỉ tiêu doanh thu và dự báo khả thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: orders-and-forecast-consumption
+  title: Đơn hàng và dự báo
+  childs:
+  - slug: orders-and-forecast-consumption-001
+    title: Tiêu thụ dự báo để tránh tính trùng đơn hàng thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-and-forecast-consumption-002
+    title: Cửa sổ tiêu thụ dự báo trước và sau ngày đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-and-forecast-consumption-003
+    title: Chọn cấp khách hàng và mặt hàng để khớp dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-and-forecast-consumption-004
+    title: Tiêu thụ dự báo khi đơn hàng giao thành nhiều đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-and-forecast-consumption-005
+    title: Ảnh hưởng của đơn hàng hủy đến phần dự báo còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-and-forecast-consumption-006
+    title: Phân biệt đơn hàng quá hạn và nhu cầu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-and-forecast-consumption-007
+    title: Nhu cầu chuyển kỳ và cách giữ dấu vết nguồn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-and-forecast-consumption-008
+    title: Xử lý đơn hàng đột biến ngoài phạm vi dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-and-forecast-consumption-009
+    title: Khóa nhu cầu ngắn hạn đã được cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-and-forecast-consumption-010
+    title: Kiểm chứng nhu cầu tổng khi đơn thực vượt dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sales-and-operations-planning
+  title: Chu kỳ cân đối kế hoạch
+  childs:
+  - slug: sales-and-operations-planning-001
+    title: Luồng rà soát nhu cầu, nguồn cung và tài chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-operations-planning-002
+    title: Mức tổng hợp dùng trong hoạch định bán hàng và hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-operations-planning-003
+    title: Phân biệt nhu cầu không giới hạn và kế hoạch có ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-operations-planning-004
+    title: Rà soát khả năng đáp ứng trước khi chốt chỉ tiêu bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-operations-planning-005
+    title: Quy đổi kế hoạch số lượng sang doanh thu và biên lợi nhuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-operations-planning-006
+    title: Xử lý xung đột giữa mức phục vụ và giới hạn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-operations-planning-007
+    title: Chốt giả định chung cho nhiều bộ phận hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-operations-planning-008
+    title: Trình bày khoảng thiếu hụt và quyết định cần phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-operations-planning-009
+    title: Phân rã kế hoạch đồng thuận xuống kỳ ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-operations-planning-010
+    title: Đánh giá chênh lệch giữa hai chu kỳ kế hoạch liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-phased-supply-demand-balancing
+  title: Cân đối theo thời gian
+  childs:
+  - slug: time-phased-supply-demand-balancing-001
+    title: Phương trình tồn dự kiến theo từng kỳ hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-002
+    title: Phân biệt nhu cầu gộp và nhu cầu ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-003
+    title: Xác định tồn đầu kỳ sử dụng được cho kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-004
+    title: Đưa nguồn cung đã xác nhận vào đúng kỳ nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-005
+    title: Tách nguồn cung chắc chắn và nguồn cung còn rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-006
+    title: Tính thiếu hụt trước và sau khi áp dụng tồn an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-007
+    title: Xác định ngày cần nhận và ngày cần phát hành đề xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-008
+    title: Truy nguồn đáp ứng của một dòng nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-009
+    title: Truy tác động thiếu vật tư tới nhiều nhu cầu cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-010
+    title: Phát hiện thiếu hàng trong kỳ dù tồn cuối kỳ dương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-phased-supply-demand-balancing-011
+    title: Kiểm tra bảo toàn số lượng trong bảng cân đối cung cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lead-times-and-calendars
+  title: Thời gian và lịch
+  childs:
+  - slug: lead-times-and-calendars-001
+    title: Các thành phần thời gian cung ứng mua ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-times-and-calendars-002
+    title: Thời gian sản xuất và thời gian chờ năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-times-and-calendars-003
+    title: Thời gian điều chuyển trong kế hoạch bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-times-and-calendars-004
+    title: Phân biệt ngày lịch và ngày làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-times-and-calendars-005
+    title: Phối hợp lịch đặt hàng, lịch nguồn cấp và lịch điểm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-times-and-calendars-006
+    title: Thời gian cung ứng theo nhà cung cấp và mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-times-and-calendars-007
+    title: Ước lượng phân bố thời gian cung ứng từ lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-times-and-calendars-008
+    title: Xử lý thời gian cung ứng thay đổi theo cỡ lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-times-and-calendars-009
+    title: Khoảng thời gian khóa thay đổi kế hoạch đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-times-and-calendars-010
+    title: Kiểm tra ngày cần phát hành đã nằm trong quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-source-modeling
+  title: Mô hình nguồn cung
+  childs:
+  - slug: supply-source-modeling-001
+    title: Phân biệt mua ngoài, tự sản xuất và nhận điều chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-source-modeling-002
+    title: Quy tắc chọn nguồn theo mặt hàng và điểm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-source-modeling-003
+    title: Nguồn chính, nguồn dự phòng và thứ tự ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-source-modeling-004
+    title: Tỷ lệ phân chia nhu cầu giữa các nguồn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-source-modeling-005
+    title: Hiệu lực nguồn cung theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-source-modeling-006
+    title: Điều kiện phê duyệt mặt hàng tại nhà cung cấp mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-source-modeling-007
+    title: Giới hạn điểm nhận và nhóm hàng của một nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-source-modeling-008
+    title: Xử lý nguồn bị tạm ngừng trong kỳ hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-source-modeling-009
+    title: Kiểm tra chồng lấn và khoảng trống hiệu lực nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-source-modeling-010
+    title: Thay nguồn có kiểm soát khi nguồn chính không đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supplier-capacity
+  title: Năng lực nhà cung cấp
+  childs:
+  - slug: supplier-capacity-001
+    title: Đơn vị đo năng lực theo lượng hàng và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-002
+    title: Năng lực cam kết và năng lực ước tính của nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-003
+    title: Phân bổ năng lực dùng chung cho nhiều mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-004
+    title: Phân biệt giới hạn theo ngày, tuần và cả kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-005
+    title: Khoảng thời gian nhà cung cấp được phép tăng công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-006
+    title: Giới hạn tích lũy và khả năng chuyển năng lực giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-007
+    title: Độ tin cậy giao đủ và giao đúng hạn trong chọn nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-008
+    title: Xác nhận năng lực trong mùa cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-009
+    title: Phát hiện cam kết trùng năng lực cho nhiều điểm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-010
+    title: Phương án khi nhà cung cấp chỉ đáp ứng một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-capacity-011
+    title: Kiểm chứng kế hoạch không vượt năng lực đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sourcing-decisions
+  title: Lựa chọn nguồn cung
+  childs:
+  - slug: sourcing-decisions-001
+    title: Chi phí mua thực tế của từng nguồn đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sourcing-decisions-002
+    title: So sánh nguồn giá thấp với nguồn có thời gian ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sourcing-decisions-003
+    title: So sánh mua ngoài và tự sản xuất theo cùng nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sourcing-decisions-004
+    title: Đánh đổi giữa một nguồn và nhiều nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sourcing-decisions-005
+    title: Chi phí kích hoạt và duy trì nguồn dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sourcing-decisions-006
+    title: Chọn nguồn khi cỡ lô tối thiểu làm phát sinh tồn dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sourcing-decisions-007
+    title: Tách đơn nhu cầu cho nhiều nguồn có năng lực khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sourcing-decisions-008
+    title: Đánh giá nguồn thay thế theo điều kiện chất lượng và hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sourcing-decisions-009
+    title: Chọn phương án khi không nguồn nào giao đúng toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sourcing-decisions-010
+    title: Lập bảng quyết định nguồn theo chi phí, thời hạn và rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: purchasing-plans
+  title: Kế hoạch mua
+  childs:
+  - slug: purchasing-plans-001
+    title: Từ nhu cầu ròng đến đề xuất mua theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-002
+    title: Gộp nhu cầu mua mà vẫn giữ ngày cần hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-003
+    title: Phân biệt đề xuất mua, đơn mua và cam kết nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-004
+    title: Đưa phần đơn mua còn mở vào kế hoạch nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-005
+    title: Xử lý đơn mua có nhiều lịch giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-006
+    title: Đánh giá đề nghị tăng, giảm hoặc hủy đơn mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-007
+    title: Dời lịch đơn mua sớm và muộn theo nhu cầu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-008
+    title: Phân tích thiếu hụt khi nhà cung cấp xác nhận trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-009
+    title: Đánh giá chi phí và hiệu quả của mua gấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-010
+    title: Giữ ổn định đơn mua đã nằm trong thời gian khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchasing-plans-011
+    title: Kiểm chứng đề xuất mua không lặp nguồn cung đang mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: material-requirements-planning
+  title: Nhu cầu vật tư
+  childs:
+  - slug: material-requirements-planning-001
+    title: Nhu cầu phụ thuộc từ kế hoạch thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-002
+    title: Phân rã định mức nhiều cấp theo kỳ cần vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-003
+    title: Hiệu lực phiên bản định mức trong kế hoạch vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-004
+    title: Tính hao hụt và tỷ lệ thu hồi khi quy đổi nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-005
+    title: Nhu cầu vật tư dùng chung cho nhiều thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-006
+    title: Tồn bán thành phẩm và ảnh hưởng đến nhu cầu cấp dưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-007
+    title: Đơn sản xuất đang mở như nguồn cung dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-008
+    title: Vật tư thay thế và giới hạn sử dụng theo thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-009
+    title: Xác định vật tư giới hạn lượng thành phẩm có thể làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-010
+    title: Phân biệt thiếu vật tư và thiếu năng lực sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-planning-011
+    title: Kiểm chứng thay đổi kế hoạch thành phẩm lan xuống vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feasible-production-quantities
+  title: Lượng sản xuất khả thi
+  childs:
+  - slug: feasible-production-quantities-001
+    title: Chuyển kế hoạch nhu cầu sang lượng sản xuất tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-production-quantities-002
+    title: Định mức nguồn lực dùng cho hoạch định năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-production-quantities-003
+    title: Tính tải và mức sử dụng năng lực theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-production-quantities-004
+    title: Xác định nguồn lực nút thắt của kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-production-quantities-005
+    title: Ưu tiên lượng sản xuất khi nhiều sản phẩm tranh năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-production-quantities-006
+    title: So sánh tăng ca, thuê ngoài và dời lượng sang kỳ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-production-quantities-007
+    title: Giới hạn cỡ mẻ và tổn thất khi chia nhỏ kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-production-quantities-008
+    title: Ảnh hưởng của đổi nhóm sản phẩm đến năng lực khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-production-quantities-009
+    title: Kết hợp đủ vật tư với đủ năng lực trước khi chốt lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-production-quantities-010
+    title: Ranh giới giữa kế hoạch lượng và lịch điều độ chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-policies
+  title: Chính sách tồn kho
+  childs:
+  - slug: inventory-policies-001
+    title: Tồn chu kỳ, tồn an toàn và tồn mùa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-policies-002
+    title: Tồn trên đường và vị thế tồn kho khi đặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-policies-003
+    title: Mức phục vụ theo chu kỳ và tỷ lệ đáp ứng số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-policies-004
+    title: Chọn chính sách tồn theo phân đoạn mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-policies-005
+    title: Chọn mức phục vụ theo chi phí thiếu hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-policies-006
+    title: Tồn chiến lược cho vật tư có rủi ro gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-policies-007
+    title: Vị trí giữ tồn trong mạng lưới nhiều tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-policies-008
+    title: Tồn tối thiểu vì trưng bày và tồn để đáp ứng biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-policies-009
+    title: Xử lý xung đột giữa mục tiêu tồn và mục tiêu phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-policies-010
+    title: Rà soát chính sách khi mặt hàng chuyển phân đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: safety-stock
+  title: Tồn kho an toàn
+  childs:
+  - slug: safety-stock-001
+    title: Nguồn biến động mà tồn kho an toàn cần hấp thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-002
+    title: Nhu cầu trong thời gian chờ bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-003
+    title: Tính tồn an toàn khi chỉ nhu cầu biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-004
+    title: Tính tồn an toàn khi thời gian cung ứng biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-005
+    title: Kết hợp biến động nhu cầu và thời gian cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-006
+    title: Giả định độc lập và giới hạn của công thức tồn an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-007
+    title: Dùng sai số dự báo thay cho biến động nhu cầu thô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-008
+    title: Ước lượng tồn an toàn khi nhu cầu không theo phân bố chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-009
+    title: Chọn hệ số phục vụ theo loại thước đo đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-010
+    title: Điều chỉnh tồn an toàn theo mùa và chân trời bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-011
+    title: Phân biệt số ngày bao phủ và tồn kho an toàn thống kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: safety-stock-012
+    title: Kiểm chứng tăng tồn an toàn có giảm thiếu hàng tương xứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lot-sizing-and-reorder-points
+  title: Cỡ lô và điểm đặt hàng
+  childs:
+  - slug: lot-sizing-and-reorder-points-001
+    title: Điểm đặt hàng theo nhu cầu trong thời gian cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-002
+    title: Cỡ lô kinh tế và các giả định cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-003
+    title: Cỡ lô theo từng nhu cầu ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-004
+    title: Cỡ lô phủ một khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-005
+    title: Ràng buộc lượng tối thiểu và bội số đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-006
+    title: Lượng tối đa mỗi đơn và số lần bổ sung cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-007
+    title: Ảnh hưởng của chiết khấu lượng đến tổng chi phí tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-008
+    title: Đặt hàng sớm để gộp lô và phần tồn dư tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-009
+    title: Kiểm tra giới hạn sức chứa ở cấp hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-010
+    title: Làm tròn lượng mua sau khi quy đổi đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-reorder-points-011
+    title: So sánh chính sách lô trên cùng một chuỗi nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: periodic-replenishment
+  title: Bổ sung theo chu kỳ
+  childs:
+  - slug: periodic-replenishment-001
+    title: Kiểm tra liên tục và kiểm tra tồn theo định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-replenishment-002
+    title: Mức bổ sung đích trong chu kỳ xem xét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-replenishment-003
+    title: Chính sách tối thiểu tối đa theo mặt hàng và điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-replenishment-004
+    title: Chân trời bảo vệ bằng thời gian chờ cộng chu kỳ xem xét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-replenishment-005
+    title: Lịch đặt hàng cố định và kỳ không được đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-replenishment-006
+    title: Phân biệt đặt lại theo tồn hiện có và vị thế tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-replenishment-007
+    title: Bổ sung khi có đơn hàng tồn đọng chưa được phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-replenishment-008
+    title: Điều chỉnh mức đích trước và sau mùa cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-replenishment-009
+    title: Tránh đặt lặp khi nguồn cung đã đề xuất chưa phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: periodic-replenishment-010
+    title: Kiểm chứng kết quả bổ sung bằng chuỗi giao dịch nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-echelon-replenishment
+  title: Bổ sung nhiều tầng
+  childs:
+  - slug: multi-echelon-replenishment-001
+    title: Hoạch định nhu cầu phân phối từ điểm bán về trung tâm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-002
+    title: Truyền nhu cầu ròng của điểm nhận thành nhu cầu nguồn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-003
+    title: Thời điểm phát hành điều chuyển trong kế hoạch phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-004
+    title: Tránh tính trùng nhu cầu cuối và nhu cầu nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-005
+    title: Gộp rủi ro nhu cầu khi giữ tồn tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-006
+    title: So sánh giữ tồn tại trung tâm và tại điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-007
+    title: Mục tiêu tồn theo từng tầng trong mạng lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-008
+    title: Tác động khuếch đại đơn hàng giữa các tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-009
+    title: Chia sẻ tín hiệu tiêu thụ để giảm biến động bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-010
+    title: Điều phối chính sách khi các tầng dùng chu kỳ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-echelon-replenishment-011
+    title: Kiểm chứng một thay đổi nhu cầu lan qua toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-allocation
+  title: Phân bổ nguồn cung
+  childs:
+  - slug: supply-allocation-001
+    title: Xác định nguồn cung có thể phân bổ tại thời điểm chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-002
+    title: Phân biệt nhu cầu được bảo vệ và nhu cầu còn linh hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-003
+    title: Phân bổ theo mức ưu tiên khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-004
+    title: Phân bổ theo tỷ lệ nhu cầu chưa đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-005
+    title: Phân bổ để cân bằng số ngày bao phủ giữa các điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-006
+    title: Phân bổ theo biên lợi nhuận và giới hạn công bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-007
+    title: Mức phân bổ tối thiểu để duy trì điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-008
+    title: Xử lý phần lẻ khi hàng chỉ cấp theo bội số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-009
+    title: Phân bổ nhiều đợt khi nguồn cung về rải trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-010
+    title: Tái phân bổ phần giữ chỗ không còn nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-011
+    title: Ngăn phân bổ vượt lượng cung hoặc vượt lượng cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-012
+    title: Kiểm chứng thứ tự ưu tiên khi nhu cầu tăng đột biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-rebalancing
+  title: Điều chuyển cân bằng
+  childs:
+  - slug: inventory-rebalancing-001
+    title: Xác định phần tồn dư có thể chuyển tại điểm gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-rebalancing-002
+    title: Xác định thiếu hụt thực sự tại điểm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-rebalancing-003
+    title: Tính lượng điều chuyển theo ngày hàng có thể sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-rebalancing-004
+    title: So sánh điều chuyển nội bộ và mua bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-rebalancing-005
+    title: Giới hạn điều chuyển để bảo vệ nhu cầu điểm gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-rebalancing-006
+    title: Điều chuyển giữa nhiều điểm với nguồn dư hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-rebalancing-007
+    title: Ảnh hưởng của hàng đang chuyển đến cân bằng hai điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-rebalancing-008
+    title: Tránh vòng điều chuyển và chuyển đi rồi mua bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-rebalancing-009
+    title: Đánh giá điều chuyển lại khi dự báo vùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-rebalancing-010
+    title: Kiểm chứng tổng tồn toàn mạng sau tái cân bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-lifecycle-planning
+  title: Vòng đời sản phẩm
+  childs:
+  - slug: product-lifecycle-planning-001
+    title: Kế hoạch cung ứng cho giai đoạn ra mắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-planning-002
+    title: Xác định lượng mua ban đầu khi chưa có lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-planning-003
+    title: Tăng năng lực nguồn cấp theo tốc độ thâm nhập thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-planning-004
+    title: Thay thế mã cũ bằng mã mới trong kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-planning-005
+    title: Phân chia nhu cầu khi hai phiên bản cùng kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-planning-006
+    title: Dùng tồn mã cũ trước khi mua mã mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-planning-007
+    title: Ngừng mua theo ngày kết thúc bán và thời gian cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-planning-008
+    title: Xử lý lượng mua tối thiểu cuối vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-planning-009
+    title: Dự phòng nhu cầu bảo hành và phụ tùng sau ngừng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-planning-010
+    title: Kiểm chứng chuyển đổi sản phẩm không để lại nhu cầu mồ côi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shelf-life-planning
+  title: Hạn sử dụng
+  childs:
+  - slug: shelf-life-planning-001
+    title: Khả dụng theo lô trong quyết định hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-life-planning-002
+    title: Hạn sử dụng còn lại tối thiểu tại thời điểm cần hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-life-planning-003
+    title: Loại hàng sẽ hết hạn trước nhu cầu khỏi nguồn đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-life-planning-004
+    title: Chọn lượng bổ sung khi nhu cầu thấp hơn lô mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-life-planning-005
+    title: Cân đối tồn an toàn với rủi ro hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-life-planning-006
+    title: Phân bổ hàng hạn ngắn cho điểm có khả năng tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-life-planning-007
+    title: Dự kiến hao hụt và hàng không còn bán được theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-life-planning-008
+    title: Tác động của cách ly chất lượng đến nhu cầu ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-life-planning-009
+    title: Đánh giá nguồn thay thế có hạn sử dụng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-life-planning-010
+    title: Kiểm chứng kế hoạch đủ lượng nhưng không đủ hạn bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-costs-and-working-capital
+  title: Chi phí và vốn
+  childs:
+  - slug: supply-costs-and-working-capital-001
+    title: Cấu phần chi phí của một phương án đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-costs-and-working-capital-002
+    title: Chi phí giữ hàng và vốn bị chiếm dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-costs-and-working-capital-003
+    title: Chi phí thiếu hàng, giao muộn và mất doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-costs-and-working-capital-004
+    title: Chi phí mua gấp và tăng năng lực ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-costs-and-working-capital-005
+    title: Chi phí thay nguồn và kiểm tra điều kiện đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-costs-and-working-capital-006
+    title: Định giá tồn dư và nguy cơ giảm giá thanh lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-costs-and-working-capital-007
+    title: Giới hạn ngân sách mua theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-costs-and-working-capital-008
+    title: Phân bổ vốn tồn cho các nhóm mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-costs-and-working-capital-009
+    title: Đường đánh đổi giữa mức phục vụ và vốn tồn kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-costs-and-working-capital-010
+    title: Kiểm tra phương án rẻ theo đơn giá nhưng đắt theo tổng chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-variability-and-disruptions
+  title: Biến động và gián đoạn
+  childs:
+  - slug: supply-variability-and-disruptions-001
+    title: Nhu cầu tăng đột biến vượt biên dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-002
+    title: Nhu cầu giảm mạnh sau khi nguồn cung đã khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-003
+    title: Nhà cung cấp giao trễ một phần đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-004
+    title: Nguồn cấp bị dừng trong nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-005
+    title: Suy giảm năng lực dùng chung vào mùa cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-006
+    title: Vật tư quan trọng thiếu làm nhiều thành phẩm bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-007
+    title: Biến động thời gian cung ứng trên nhiều tuyến cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-008
+    title: Nhiều nguồn cung gián đoạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-009
+    title: Xác định lượng dự trữ cho thời gian phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-010
+    title: Ưu tiên phục hồi phục vụ sau khi nguồn cấp hoạt động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-variability-and-disruptions-011
+    title: Kiểm chứng phương án ứng phó không dồn thiếu hụt sang kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scenarios-and-sensitivity-analysis
+  title: Kịch bản và độ nhạy
+  childs:
+  - slug: scenarios-and-sensitivity-analysis-001
+    title: Chốt dữ liệu gốc để so sánh các phương án công bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-002
+    title: Kịch bản nhu cầu cơ sở, cao và thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-003
+    title: Kịch bản thay đổi thời gian cung ứng và năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-004
+    title: So sánh giữ nguồn cũ với kích hoạt nguồn dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-005
+    title: So sánh dùng tồn an toàn với chấp nhận giao muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-006
+    title: So sánh mua gấp với phân bổ lại toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-007
+    title: Phân tích độ nhạy của chi phí theo mức phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-008
+    title: Ngưỡng nhu cầu làm phương án tối ưu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-009
+    title: Đánh giá kịch bản theo lượng thiếu và thời gian thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-010
+    title: Chọn phương án vững trước nhiều giả định bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scenarios-and-sensitivity-analysis-011
+    title: Giới hạn diễn giải khi mô hình bỏ qua một ràng buộc thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-promising-and-plan-handover
+  title: Cam kết và bàn giao
+  childs:
+  - slug: order-promising-and-plan-handover-001
+    title: Phân biệt tồn có thể hứa giao và lượng có thể đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-promising-and-plan-handover-002
+    title: Ảnh hưởng của giữ chỗ đến nguồn cung chưa cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-promising-and-plan-handover-003
+    title: Ngày hứa giao dựa trên nguồn cung đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-promising-and-plan-handover-004
+    title: Cam kết từng phần khi không đủ toàn bộ đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-promising-and-plan-handover-005
+    title: Chuyển đề xuất mua thành nhu cầu mua được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-promising-and-plan-handover-006
+    title: Chuyển lượng sản xuất đã chốt sang bộ phận điều độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-promising-and-plan-handover-007
+    title: Bàn giao lượng phân bổ và kỳ cần hàng cho kho vận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-promising-and-plan-handover-008
+    title: Đối soát nguồn cung trước khi phát hành hàng loạt đề xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-promising-and-plan-handover-009
+    title: Giữ dấu vết nhu cầu nguồn sau khi chốt kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-promising-and-plan-handover-010
+    title: Phản hồi khả năng thực thi để sửa cam kết hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: planning-alerts-and-replanning
+  title: Cảnh báo và tái hoạch định
+  childs:
+  - slug: planning-alerts-and-replanning-001
+    title: Cảnh báo thiếu hàng trước ngày cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-alerts-and-replanning-002
+    title: Cảnh báo nguồn cung đến muộn và mức ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-alerts-and-replanning-003
+    title: Cảnh báo mua sớm hoặc dư so với nhu cầu hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-alerts-and-replanning-004
+    title: Xếp hạng ngoại lệ theo lượng thiếu và mức ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-alerts-and-replanning-005
+    title: Nhóm nhiều cảnh báo về cùng một nguyên nhân gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-alerts-and-replanning-006
+    title: Chọn ngưỡng kích hoạt chạy lại kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-alerts-and-replanning-007
+    title: Khoảng thời gian ổn định để tránh thay đổi đơn liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-alerts-and-replanning-008
+    title: Phân biệt sửa dữ liệu đầu vào và sửa chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-alerts-and-replanning-009
+    title: Đánh giá tác động dây chuyền trước khi dời một nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-alerts-and-replanning-010
+    title: Đóng ngoại lệ khi đã có phương án đáp ứng được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: planning-metrics-and-improvement
+  title: Đo lường và cải tiến
+  childs:
+  - slug: planning-metrics-and-improvement-001
+    title: Tỷ lệ đáp ứng số lượng trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-metrics-and-improvement-002
+    title: Giao đủ đúng hạn và phạm vi đo trong kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-metrics-and-improvement-003
+    title: Số ngày tồn và vòng quay tồn kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-metrics-and-improvement-004
+    title: Tỷ lệ thiếu hàng theo điểm và theo mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-metrics-and-improvement-005
+    title: Tồn chậm luân chuyển, dư thừa và sắp hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-metrics-and-improvement-006
+    title: Độ bám kế hoạch mua và kế hoạch sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-metrics-and-improvement-007
+    title: Độ ổn định của đề xuất giữa các lần hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-metrics-and-improvement-008
+    title: Đo độ tin cậy nhà cung cấp theo lịch giao đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-metrics-and-improvement-009
+    title: Phân rã chênh lệch do dự báo, dữ liệu và thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-metrics-and-improvement-010
+    title: Rà soát chính sách từ kết quả phục vụ và chi phí thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: planning-rules-and-rationale
+  title: Quy tắc và giải thích
+  childs:
+  - slug: planning-rules-and-rationale-001
+    title: Thứ tự áp dụng ràng buộc cứng và mục tiêu mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-rules-and-rationale-002
+    title: Quy tắc phá hòa khi hai nguồn có cùng ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-rules-and-rationale-003
+    title: Ưu tiên nhu cầu thực so với bổ sung tồn an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-rules-and-rationale-004
+    title: Quyền cho phép vượt giới hạn trong tình huống khẩn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-rules-and-rationale-005
+    title: Giải thích vì sao một nhu cầu chưa được đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-rules-and-rationale-006
+    title: Giải thích vì sao chọn nguồn đắt hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-rules-and-rationale-007
+    title: Giải thích thay đổi lượng và ngày đề xuất giữa hai phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-rules-and-rationale-008
+    title: Ghi nhận lý do ghi đè kết quả hoạch định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-rules-and-rationale-009
+    title: Tái dựng quyết định từ dữ liệu và chính sách đã dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-rules-and-rationale-010
+    title: Kiểm soát tác động của thay đổi tham số hàng loạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-plan-acceptance
+  title: Nghiệm thu hoạch định
+  childs:
+  - slug: supply-plan-acceptance-001
+    title: Bộ dữ liệu tối thiểu cho một tình huống cân đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-002
+    title: Nghiệm thu nhu cầu ròng không tính trùng dự báo và đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-003
+    title: Nghiệm thu số lượng mua theo cỡ lô và đơn vị quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-004
+    title: Nghiệm thu ngày nhận theo lịch và thời gian cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-005
+    title: Nghiệm thu khi đơn mua mở chỉ được xác nhận một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-006
+    title: Nghiệm thu giới hạn năng lực nhà cung cấp dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-007
+    title: Nghiệm thu thay nguồn có ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-008
+    title: Nghiệm thu thiếu hàng khi ưu tiên khách hàng xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-009
+    title: Nghiệm thu phân bổ lại khi một vùng tăng nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-010
+    title: Nghiệm thu hạn sử dụng và tồn bị khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-011
+    title: Nghiệm thu chạy lại không nhân đôi đề xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-plan-acceptance-012
+    title: Đối soát tổng lượng, ngoại lệ và lý do chọn phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-allocation-case-study
+  title: Thực hành xuyên suốt
+  childs:
+  - slug: supply-allocation-case-study-001
+    title: Hồ sơ nhà phân phối An Phú với một trung tâm và hai vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-002
+    title: Bộ dữ liệu tám tuần cho ba mặt hàng A, B và C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-003
+    title: Thiết lập tồn A tại trung tâm 600, Bắc 250 và Nam 100 đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-004
+    title: Lập nhu cầu A mỗi tuần với Bắc 180 và Nam 220 đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-005
+    title: Khai báo S1 giá A 10.000 đồng, giao sau hai tuần và năng lực 500 đơn vị mỗi tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-006
+    title: Khai báo S2 giá A 12.500 đồng, giao sau một tuần và năng lực 200 đơn vị mỗi tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-007
+    title: Tính nhu cầu ròng khi có đơn mua 400 đơn vị A về tuần hai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-008
+    title: Chọn tồn an toàn A tại Bắc 100 và Nam 120 đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-009
+    title: So sánh kế hoạch mua thường và mua gấp trong tám tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-010
+    title: Xử lý Nam tăng nhu cầu A thêm 60 phần trăm từ tuần ba
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-011
+    title: Xử lý đơn mua S1 dời 300 đơn vị A từ tuần ba sang tuần năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-012
+    title: Thay nguồn sang S2 trong giới hạn năng lực còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-013
+    title: Phân bổ lại A giữa Bắc và Nam mà vẫn bảo vệ nhu cầu điểm gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-014
+    title: Kiểm soát lô B 300 đơn vị hết hạn tuần bốn với nhu cầu 30 đơn vị mỗi tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-015
+    title: Dự báo nhu cầu gián đoạn của mặt hàng C từ số bán tám tuần 0, 0, 80, 0, 0, 60, 0, 0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-allocation-case-study-016
+    title: Nghiệm thu phương án bằng lượng thiếu, giao trễ, chi phí và tồn cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,51 @@
+roadmap:
+  - id: mo-hinh-dong-thoi-va-gil
+    title: "Mô hình đồng thời & GIL"
+    purpose: "Phân biệt chạy đồng thời với song song và tác động của GIL để chọn kiến trúc đúng."
+    objectives:
+      - "Phân biệt tác vụ giới hạn I/O (I/O-bound) và giới hạn CPU (CPU-bound)."
+      - "Giải thích vai trò của Global Interpreter Lock (GIL) khi thực thi bytecode Python."
+      - "Lựa chọn phù hợp giữa threading, multiprocessing và asyncio cho từng loại bài toán."
+  - id: luong-va-dong-bo-du-lieu
+    title: "Luồng & Đồng bộ dữ liệu"
+    purpose: "Sử dụng threading an toàn cho tác vụ I/O và bảo vệ trạng thái dùng chung."
+    objectives:
+      - "Khởi tạo luồng, dùng ThreadPoolExecutor và thu nhận kết quả hoặc ngoại lệ an toàn."
+      - "Ngăn ngừa race condition và deadlock bằng Lock, RLock, Event và Condition."
+      - "Nhận diện giới hạn mở rộng của luồng Python khi xử lý tính toán nặng."
+  - id: tien-trinh-va-song-song
+    title: "Tiến trình & Chạy song song"
+    purpose: "Khai thác đa nhân CPU bằng multiprocessing và ProcessPoolExecutor."
+    objectives:
+      - "Khởi chạy tiến trình riêng biệt (spawn/fork) và truyền dữ liệu qua Pipe hoặc Queue."
+      - "Hiểu chi phí khởi tạo tiến trình, tuần tự hóa (pickle) và chia sẻ bộ nhớ (shared_memory)."
+      - "Chọn kích thước pool tiến trình cân đối với số lõi CPU và bộ nhớ hệ thống."
+  - id: asyncio-va-event-loop
+    title: "Asyncio & Event Loop"
+    purpose: "Lập trình bất đồng bộ đơn luồng với coroutine và vòng lặp sự kiện cho I/O quy mô lớn."
+    objectives:
+      - "Viết coroutine với async/await, tạo Task và tránh chặn event loop bằng hàm đồng bộ."
+      - "Gom tác vụ bằng asyncio.gather và asyncio.TaskGroup để kiểm soát lỗi có cấu trúc."
+      - "Tích hợp tác vụ đồng bộ chặn (to_thread) vào quy trình bất đồng bộ khi cần thiết."
+  - id: hang-doi-gioi-han-va-huy-tac-vu
+    title: "Hàng đợi, Giới hạn & Hủy tác vụ"
+    purpose: "Điều phối luồng công việc ổn định dưới tải cao và dừng tác vụ đúng chuẩn."
+    objectives:
+      - "Điều phối mô hình producer-consumer bằng queue.Queue và asyncio.Queue có giới hạn kích thước."
+      - "Giới hạn mức độ đồng thời bằng Semaphore và điều chỉnh kích thước pool để tránh quá tải."
+      - "Xử lý timeout và CancelledError rồi chờ các tác vụ dọn dẹp tài nguyên."
+      - "Giới hạn đọc trước và đóng nguồn dữ liệu bất đồng bộ khi người dùng dừng sớm."
+  - id: do-hieu-qua-va-chan-doan
+    title: "Đo hiệu quả & Chẩn đoán"
+    purpose: "Kiểm chứng thực tế độ tăng tốc, thông lượng và nút thắt cổ chai khi chạy đồng thời."
+    objectives:
+      - "Đo thời gian đồng hồ thực (wall-clock), thời gian CPU, độ trễ và thông lượng trước và sau tối ưu."
+      - "Phát hiện tác vụ chặn event loop, tranh chấp khóa và chi phí điều phối quá mức."
+      - "Đối chiếu kết quả đo với chi phí bộ nhớ và độ phức tạp mã để quyết định phương án phù hợp."
+  - id: du-an-dieu-phoi-va-xu-ly-tep
+    title: "Hai dự án đồng thời"
+    purpose: "Chọn cách điều phối theo kết quả đo và khả năng xử lý lỗi."
+    objectives:
+      - "Tổng hợp phản hồi từ nhiều dịch vụ trong cùng thời hạn và xử lý nguồn trả lời muộn."
+      - "Kiểm tra tài nguyên còn mở sau khi hủy yêu cầu hoặc dừng worker."
+      - "So sánh các cách xử lý tệp với bản tuần tự và báo cáo mức tăng tốc theo số worker."

@@ -1,0 +1,3019 @@
+menu:
+- slug: version-map
+  title: Bản đồ phiên bản
+  childs:
+  - slug: version-map-001
+    title: 'Phạm vi lịch sử TypeScript: bản xem trước, bản ổn định, bản vá và bản phát hành nhỏ đáng chú ý'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-map-002
+    title: Đọc số phiên bản, trạng thái phát hành và thời điểm xuất hiện của từng tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-map-003
+    title: Phân biệt cú pháp mới, thay đổi suy luận kiểu, chẩn đoán, thư viện chuẩn và hành vi phát sinh mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-map-004
+    title: Tra cứu ghi chú phát hành, thay đổi không tương thích, mục bị ngừng khuyến nghị và yêu cầu môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-map-005
+    title: Phân biệt phiên bản trình biên dịch với target, module, lib và phiên bản TypeScript của trình soạn thảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: upgrade-lab
+  title: Phòng thử nâng cấp
+  childs:
+  - slug: upgrade-lab-001
+    title: Chạy cùng một mẫu mã bằng hai phiên bản trình biên dịch được ghim chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-lab-002
+    title: Tách thay đổi phiên bản trình biên dịch khỏi thay đổi tsconfig và thư viện kiểu phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-lab-003
+    title: So sánh kiểu suy luận bằng phép gán kiểm chứng, chú thích kiểu và tệp khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-lab-004
+    title: Đối chiếu chẩn đoán, mã lỗi, vị trí lỗi và các cờ kiểm tra nghiêm ngặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-lab-005
+    title: So sánh JavaScript, .d.ts, source map, helper và thứ tự khởi tạo sau biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-lab-006
+    title: Xây dựng ví dụ trước/sau và kiểm tra hành vi khi chạy để xác nhận khả năng tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v0-8
+  title: TypeScript 0.8
+  childs:
+  - slug: v0-8-001
+    title: Bản xem trước đầu tiên và mục tiêu bổ sung hệ thống kiểu cho JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v0-8-002
+    title: Cú pháp lớp, giao diện, chú thích kiểu và mô hình module ở giai đoạn đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v0-8-003
+    title: Đối chiếu mã nguồn lịch sử với cú pháp TypeScript hiện hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v0-8-004
+    title: Giới hạn tương thích khi tái chạy mẫu mã bằng trình biên dịch và môi trường cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v0-9
+  title: TypeScript 0.9
+  childs:
+  - slug: v0-9-001
+    title: Generics và cách mô hình hóa tập hợp, hàm cùng giao diện có tham số kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v0-9-002
+    title: So sánh API dùng any với API bảo toàn kiểu qua generics
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v0-9-003
+    title: Theo dõi thay đổi trình biên dịch và khai báo kiểu qua các bản 0.9.x
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v0-9-004
+    title: Chuyển mẫu mã thời kỳ xem trước sang nền tảng kiểu của bản 1.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v1-0
+  title: TypeScript 1.0
+  childs:
+  - slug: v1-0-001
+    title: Mốc phát hành ổn định và nền tảng tương thích của hệ thống kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-0-002
+    title: Lớp, giao diện, generics và module trong mã nguồn cùng tệp khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-0-003
+    title: So sánh tệp JavaScript và .d.ts của dự án được biên dịch từ các bản xem trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-0-004
+    title: Xác lập bộ mẫu mã gốc để theo dõi thay đổi của các phiên bản sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v1-1
+  title: TypeScript 1.1
+  childs:
+  - slug: v1-1-001
+    title: Thay đổi kiến trúc trình biên dịch và cải thiện thời gian kiểm tra dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-1-002
+    title: Đo thời gian biên dịch và đối chiếu chẩn đoán trên cùng một tập mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-1-003
+    title: Kiểm tra khả năng tương thích của tệp khai báo và công cụ phụ thuộc trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v1-3
+  title: TypeScript 1.3
+  childs:
+  - slug: v1-3-001
+    title: Kiểu tuple và sự khác biệt với mảng có phần tử union
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-3-002
+    title: Thành viên protected và kiểm tra quyền truy cập trong hệ kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-3-003
+    title: So sánh suy luận, phép gán và lỗi truy cập trước/sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v1-4
+  title: TypeScript 1.4
+  childs:
+  - slug: v1-4-001
+    title: Union types, type aliases và biểu diễn dữ liệu có nhiều dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-4-002
+    title: Thu hẹp union bằng kiểm tra kiểu và tác động đến lời gọi hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-4-003
+    title: const enum và đối chiếu đầu ra với enum thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-4-004
+    title: Thay đổi suy luận generics khi nhiều đối số có kiểu khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-4-005
+    title: Hỗ trợ cú pháp ES2015 bước đầu và phân biệt hỗ trợ cú pháp với khả năng hạ cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v1-5
+  title: TypeScript 1.5
+  childs:
+  - slug: v1-5-001
+    title: Cú pháp import/export ES2015 và chuyển đổi từ mô hình module cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-5-002
+    title: Destructuring, let/const và các cấu trúc ES2015 được mở rộng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-5-003
+    title: Decorators thử nghiệm và yêu cầu cấu hình tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-5-004
+    title: tsconfig.json và chuẩn hóa cách mô tả dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-5-005
+    title: Đối chiếu namespace, module và đầu ra JavaScript khi chuyển mã lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v1-6
+  title: TypeScript 1.6
+  childs:
+  - slug: v1-6-001
+    title: Intersection types và cách ghép nhiều hợp đồng kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-6-002
+    title: User-defined type guards và thu hẹp kiểu qua hàm kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-6-003
+    title: JSX, tệp .tsx và lựa chọn đầu ra JSX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-6-004
+    title: Class expressions, biểu thức extends và kiểm tra lớp cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-6-005
+    title: Kiểm tra thuộc tính thừa trên object literal và sửa lỗi phát sinh khi nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v1-7
+  title: TypeScript 1.7
+  childs:
+  - slug: v1-7-001
+    title: async/await với mục tiêu ES2015 và đối chiếu JavaScript được sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-7-002
+    title: Polymorphic this và API fluent bảo toàn kiểu lớp dẫn xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-7-003
+    title: Đệ quy trong quan hệ kiểu và ảnh hưởng đến kiểm tra tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-7-004
+    title: So sánh môi trường chạy và thư viện Promise cần cho mã bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v1-8
+  title: TypeScript 1.8
+  childs:
+  - slug: v1-8-001
+    title: String literal types và mô hình hóa tập giá trị chuỗi hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-8-002
+    title: Ràng buộc tham số kiểu tham chiếu lẫn nhau trong generics
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-8-003
+    title: Module augmentation và mở rộng khai báo thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-8-004
+    title: Cờ allowJs và đưa JavaScript vào quy trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v1-8-005
+    title: Đối chiếu kiểm tra luồng điều khiển và chẩn đoán trên mã hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-0
+  title: TypeScript 2.0
+  childs:
+  - slug: v2-0-001
+    title: strictNullChecks và chuyển đổi mô hình null/undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-0-002
+    title: Phân tích luồng điều khiển, discriminated unions và kiểu never
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-0-003
+    title: Non-null assertion, thuộc tính readonly và kiểu this cho hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-0-004
+    title: Khai báo kiểu qua @types và thay đổi cách tích hợp thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-0-005
+    title: So sánh lỗi và kiểu suy luận khi bật hoặc tắt kiểm tra null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-1
+  title: TypeScript 2.1
+  childs:
+  - slug: v2-1-001
+    title: keyof, indexed access types và API truy cập thuộc tính an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-1-002
+    title: Mapped types và các phép biến đổi Partial, Readonly, Pick, Record
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-1-003
+    title: Object spread/rest và đối chiếu kiểu với JavaScript được hạ cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-1-004
+    title: async/await cho target ES3/ES5 và chi phí helper phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-1-005
+    title: Suy luận literal cùng kiểu biến thay đổi theo luồng gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-2
+  title: TypeScript 2.2
+  childs:
+  - slug: v2-2-001
+    title: Kiểu object và phân biệt đối tượng với giá trị nguyên thủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-2-002
+    title: Mixin classes và ràng buộc constructor có tham số kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-2-003
+    title: Đối chiếu kiểm tra hàm tạo và kế thừa qua biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-2-004
+    title: Kiểm chứng khả năng tương thích của các mẫu khai báo đối tượng cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-3
+  title: TypeScript 2.3
+  childs:
+  - slug: v2-3-001
+    title: Generic parameter defaults và rút gọn API có tham số kiểu tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-3-002
+    title: Cờ strict và ý nghĩa của nhóm kiểm tra nghiêm ngặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-3-003
+    title: downlevelIteration, iterator và generator cho target cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-3-004
+    title: Async iterators, async generators và yêu cầu thư viện cùng runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-3-005
+    title: So sánh vòng lặp for...of trên mảng, chuỗi và iterable tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-4
+  title: TypeScript 2.4
+  childs:
+  - slug: v2-4-001
+    title: Dynamic import và đối chiếu đầu ra theo lựa chọn module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-4-002
+    title: String enums và biểu diễn giá trị enum khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-4-003
+    title: Suy luận kiểu trả về làm nguồn thông tin cho generics
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-4-004
+    title: Weak type detection và chẩn đoán với kiểu chỉ có thuộc tính tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-4-005
+    title: Kiểm tra tương thích callback chặt hơn và chuyển đổi chữ ký hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-5
+  title: TypeScript 2.5
+  childs:
+  - slug: v2-5-001
+    title: Hợp nhất nhận diện các gói kiểu trùng lặp trong đồ thị phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-5-002
+    title: Chuyển hướng tham chiếu gói và tác động đến bộ nhớ cùng định danh kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-5-003
+    title: So sánh kết quả phân giải module khi nhiều bản phụ thuộc cùng tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-5-004
+    title: Kiểm chứng dự án nhiều gói trước/sau nâng cấp trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-6
+  title: TypeScript 2.6
+  childs:
+  - slug: v2-6-001
+    title: strictFunctionTypes và kiểm tra phương sai của tham số hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-6-002
+    title: Phân biệt hành vi kiểm tra phương thức với thuộc tính chứa hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-6-003
+    title: Chỉ thị @ts-ignore và phạm vi bỏ qua chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-6-004
+    title: Tagged templates và thay đổi cách tái sử dụng template object khi phát sinh mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-6-005
+    title: Chuyển đổi callback bị từ chối sau khi bật strictFunctionTypes
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-7
+  title: TypeScript 2.7
+  childs:
+  - slug: v2-7-001
+    title: unique symbol và khai báo khóa có định danh riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-7-002
+    title: strictPropertyInitialization và kiểm tra khởi tạo thuộc tính lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-7-003
+    title: Definite assignment assertions và so sánh với khởi tạo thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-7-004
+    title: Độ dài tuple cố định và thay đổi tương thích giữa tuple với mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-7-005
+    title: Thu hẹp bằng toán tử in và cải thiện suy luận object literal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-8
+  title: TypeScript 2.8
+  childs:
+  - slug: v2-8-001
+    title: Conditional types, infer và phân phối điều kiện trên union
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-8-002
+    title: Exclude, Extract, NonNullable, ReturnType và InstanceType
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-8-003
+    title: Thêm hoặc loại bỏ readonly và optional bằng mapped type modifiers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-8-004
+    title: Kiểm soát phân phối conditional type để giữ đúng quan hệ giữa các kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-8-005
+    title: So sánh .d.ts và lỗi kiểu của thư viện tận dụng conditional types
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v2-9
+  title: TypeScript 2.9
+  childs:
+  - slug: v2-9-001
+    title: keyof và mapped types với khóa number cùng symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-9-002
+    title: Import types và tham chiếu kiểu mà không tạo import khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-9-003
+    title: Truyền tham số kiểu cho JSX và tagged templates
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-9-004
+    title: resolveJsonModule và suy luận kiểu từ tệp JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v2-9-005
+    title: Declaration maps và điều hướng từ khai báo về mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-0
+  title: TypeScript 3.0
+  childs:
+  - slug: v3-0-001
+    title: Project references, chế độ build và thứ tự biên dịch dự án phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-0-002
+    title: unknown và chuyển đổi an toàn từ các API dùng any
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-0-003
+    title: Tuple trong rest/spread, phần tử tùy chọn và rest tuple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-0-004
+    title: Default props trong JSX và LibraryManagedAttributes
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-0-005
+    title: So sánh khả năng tiêu thụ .d.ts giữa dự án tham chiếu và dự án độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-1
+  title: TypeScript 3.1
+  childs:
+  - slug: v3-1-001
+    title: Mapped types giữ lại cấu trúc tuple và mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-1-002
+    title: Khai báo thuộc tính trên hàm và mô hình API JavaScript phổ biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-1-003
+    title: typesVersions và cung cấp khai báo theo phiên bản trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-1-004
+    title: Đối chiếu kiểu kết quả của cùng một phép ánh xạ trên tuple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-2
+  title: TypeScript 3.2
+  childs:
+  - slug: v3-2-001
+    title: strictBindCallApply và kiểm tra bind, call, apply
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-2-002
+    title: BigInt, bigint và yêu cầu target cùng môi trường chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-2-003
+    title: Object spread/rest trong ngữ cảnh generics
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-2-004
+    title: Kế thừa tsconfig từ gói và chuẩn hóa cấu hình dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-2-005
+    title: So sánh chữ ký hàm và mã xử lý số lớn trước/sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-3
+  title: TypeScript 3.3
+  childs:
+  - slug: v3-3-001
+    title: Gọi union của các kiểu hàm có chữ ký khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-3-002
+    title: Giới hạn của lời gọi union khi có overload hoặc generics
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-3-003
+    title: Cải thiện xây dựng tăng dần khi theo dõi dự án composite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-3-004
+    title: Đối chiếu chẩn đoán lời gọi hàm trên cùng một union
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-4
+  title: TypeScript 3.4
+  childs:
+  - slug: v3-4-001
+    title: Cờ incremental và tệp .tsbuildinfo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-4-002
+    title: Readonly arrays, readonly tuples và mapped types tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-4-003
+    title: Const assertions và giữ literal types cho dữ liệu hằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-4-004
+    title: Suy luận hàm bậc cao và bảo toàn tham số kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-4-005
+    title: So sánh thời gian build, kiểu suy luận và .d.ts trước/sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-5
+  title: TypeScript 3.5
+  childs:
+  - slug: v3-5-001
+    title: Utility type Omit và chuyển đổi các phép loại bỏ thuộc tính tự viết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-5-002
+    title: Kiểm tra thuộc tính thừa tốt hơn trên union
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-5-003
+    title: Phân rã kiểu nguồn khi kiểm tra discriminated unions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-5-004
+    title: Ràng buộc ngầm của tham số kiểu chuyển từ object rỗng sang unknown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-5-005
+    title: Đối chiếu lỗi generics và hiệu năng kiểm tra các kiểu union lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-6
+  title: TypeScript 3.6
+  childs:
+  - slug: v3-6-001
+    title: Kiểm tra generator chặt hơn qua kiểu yield, return và next
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-6-002
+    title: IteratorResult và thu hẹp theo thuộc tính done
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-6-003
+    title: Phát sinh mã spread và iteration chính xác hơn cho target cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-6-004
+    title: Kiểm chứng hành vi iterable cùng khai báo Promise và thư viện chuẩn liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-7
+  title: TypeScript 3.7
+  childs:
+  - slug: v3-7-001
+    title: Optional chaining và thay thế chuỗi kiểm tra truy cập lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-7-002
+    title: Nullish coalescing và khác biệt với toán tử OR trên giá trị falsy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-7-003
+    title: Assertion functions và tác động đến luồng kiểm tra kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-7-004
+    title: Recursive type aliases và mô hình dữ liệu đệ quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-7-005
+    title: Phát sinh declaration từ JavaScript có JSDoc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-7-006
+    title: useDefineForClassFields và đối chiếu ngữ nghĩa trường lớp khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-8
+  title: TypeScript 3.8
+  childs:
+  - slug: v3-8-001
+    title: import type, export type và loại bỏ phụ thuộc chỉ dùng cho kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-8-002
+    title: Trường private theo chuẩn ECMAScript và khác biệt với private của TypeScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-8-003
+    title: export * as và cách sinh mã tái xuất module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-8-004
+    title: Top-level await cùng điều kiện target, module và runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-8-005
+    title: Lựa chọn theo dõi tệp và kiểm chứng hành vi build trong dự án lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v3-9
+  title: TypeScript 3.9
+  childs:
+  - slug: v3-9-001
+    title: Sửa suy luận Promise.all khi một phần tử chứa undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-9-002
+    title: '@ts-expect-error và báo lỗi khi chỉ thị không còn cần thiết'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-9-003
+    title: Kiểm tra giao của các kiểu và trường hợp thuộc tính phân biệt xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-9-004
+    title: Cải thiện tốc độ trên union, intersection và conditional types lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v3-9-005
+    title: Đối chiếu ví dụ hồi quy suy luận kiểu và chẩn đoán sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-0
+  title: TypeScript 4.0
+  childs:
+  - slug: v4-0-001
+    title: Variadic tuple types và thay thế chuỗi overload theo độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-0-002
+    title: Labeled tuples và cải thiện chữ ký hàm hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-0-003
+    title: Suy luận thuộc tính lớp từ constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-0-004
+    title: Logical assignment operators và tác động đến giá trị cùng kiểm tra null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-0-005
+    title: Chú thích unknown cho biến catch và chuyển đổi xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-1
+  title: TypeScript 4.1
+  childs:
+  - slug: v4-1-001
+    title: Template literal types và sinh tập khóa từ mẫu chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-1-002
+    title: Key remapping trong mapped types
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-1-003
+    title: Recursive conditional types và giới hạn độ sâu suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-1-004
+    title: noUncheckedIndexedAccess và bổ sung undefined cho truy cập chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-1-005
+    title: Chế độ JSX tự động và đối chiếu import cùng đầu ra JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-2
+  title: TypeScript 4.2
+  childs:
+  - slug: v4-2-001
+    title: Bảo toàn type aliases trong kiểu hiển thị và declaration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-2-002
+    title: Rest elements ở đầu hoặc giữa tuple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-2-003
+    title: Abstract construct signatures và kiểm tra constructor trừu tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-2-004
+    title: noPropertyAccessFromIndexSignature và lựa chọn truy cập thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-2-005
+    title: Giải thích tệp được đưa vào chương trình bằng explainFiles
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-3
+  title: TypeScript 4.3
+  childs:
+  - slug: v4-3-001
+    title: Kiểu đọc và ghi khác nhau cho accessor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-3-002
+    title: override, noImplicitOverride và phát hiện phương thức lệch lớp cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-3-003
+    title: Suy luận cùng kiểm tra tương thích template literal types
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-3-004
+    title: Thu hẹp giá trị generic theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-3-005
+    title: Private methods, accessors và static members theo chuẩn ECMAScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-4
+  title: TypeScript 4.4
+  childs:
+  - slug: v4-4-001
+    title: Phân tích luồng điều khiển qua alias của điều kiện và discriminant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-4-002
+    title: Index signatures với symbol và mẫu template string
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-4-003
+    title: useUnknownInCatchVariables và ảnh hưởng của strict đến biến catch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-4-004
+    title: exactOptionalPropertyTypes và phân biệt thiếu thuộc tính với gán undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-4-005
+    title: Static blocks trong lớp và đối chiếu thứ tự khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-5
+  title: TypeScript 4.5
+  childs:
+  - slug: v4-5-001
+    title: Awaited và cải thiện suy luận Promise.all
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-5-002
+    title: Thay thế khai báo lib bằng gói thư viện tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-5-003
+    title: Tối ưu đệ quy đuôi cho conditional types
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-5-004
+    title: preserveValueImports và type modifiers trên import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-5-005
+    title: Phân biệt cú pháp được giữ lại với import bị loại bỏ trong JavaScript đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-6
+  title: TypeScript 4.6
+  childs:
+  - slug: v4-6-001
+    title: Thu hẹp discriminated unions sau destructuring
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-6-002
+    title: Phân tích luồng cho tham số có quan hệ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-6-003
+    title: Cho phép mã trước super khi vẫn tuân thủ quy tắc truy cập this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-6-004
+    title: target ES2022 và đối chiếu cú pháp được giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-6-005
+    title: Cải thiện kiểm tra đệ quy và suy luận indexed access
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-7
+  title: TypeScript 4.7
+  childs:
+  - slug: v4-7-001
+    title: module node16/nodenext và mô hình ESM/CommonJS của Node.js
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-7-002
+    title: Đuôi .mts/.cts, .d.mts/.d.cts và yêu cầu phần mở rộng khi import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-7-003
+    title: package.json type, exports, imports và điều kiện phân giải kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-7-004
+    title: moduleDetection và nhận diện tệp script hoặc module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-7-005
+    title: Instantiation expressions, constrained infer và chú thích variance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-7-006
+    title: Đối chiếu đường dẫn import và khả năng chạy gói sau khi chuyển sang Node ESM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-8
+  title: TypeScript 4.8
+  childs:
+  - slug: v4-8-001
+    title: Rút gọn intersection và thay đổi biểu diễn NonNullable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-8-002
+    title: Thu hẹp unknown, generics và các nhánh kiểm tra truthiness
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-8-003
+    title: Suy luận kiểu nguyên thủy từ template literal types
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-8-004
+    title: Kiểm tra tham số kiểu không ràng buộc trong ngữ cảnh không chấp nhận null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-8-005
+    title: Đối chiếu lỗi thư viện và declaration do quan hệ kiểu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v4-9
+  title: TypeScript 4.9
+  childs:
+  - slug: v4-9-001
+    title: satisfies và kiểm tra hợp đồng mà vẫn giữ kiểu biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-9-002
+    title: Thu hẹp đối tượng bằng in khi thuộc tính chưa được khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-9-003
+    title: Auto-accessors và đối chiếu JavaScript được sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-9-004
+    title: Chẩn đoán so sánh trực tiếp với NaN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v4-9-005
+    title: Thay đổi bảo toàn import trong JavaScript và kiểm chứng side effects
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-0
+  title: TypeScript 5.0
+  childs:
+  - slug: v5-0-001
+    title: Decorators theo mô hình mới và đối chiếu với experimentalDecorators
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-0-002
+    title: Const type parameters và suy luận dữ liệu literal cho API generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-0-003
+    title: Mô hình union enums và kiểm tra thành viên enum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-0-004
+    title: moduleResolution bundler và khác biệt với phân giải theo Node.js
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-0-005
+    title: verbatimModuleSyntax, export type * và kiểm soát import/export đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-0-006
+    title: Kế thừa nhiều tsconfig, cờ bị ngừng khuyến nghị và chuyển đổi cấu hình dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-1
+  title: TypeScript 5.1
+  childs:
+  - slug: v5-1-001
+    title: Hàm trả về undefined và việc lược bỏ return
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-1-002
+    title: Kiểu getter/setter không liên quan và yêu cầu chú thích tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-1-003
+    title: JSX.ElementType và tách kiểm tra thẻ JSX khỏi kiểu biểu thức JSX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-1-004
+    title: JSX namespaced attributes và khai báo thuộc tính thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-1-005
+    title: Kiểm chứng yêu cầu môi trường chạy trình biên dịch và ảnh hưởng đến CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-2
+  title: TypeScript 5.2
+  childs:
+  - slug: v5-2-001
+    title: using, await using và quản lý vòng đời tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-2-002
+    title: Symbol.dispose, Symbol.asyncDispose và yêu cầu hỗ trợ runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-2-003
+    title: Decorator metadata và cách truy cập thông tin trong decorator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-2-004
+    title: Kết hợp phần tử tuple có nhãn với phần tử không nhãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-2-005
+    title: Gọi phương thức mảng trên union và so sánh kiểu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-2-006
+    title: Đối chiếu JavaScript được hạ cấp cùng thứ tự giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-3
+  title: TypeScript 5.3
+  childs:
+  - slug: v5-3-001
+    title: Import attributes và chuyển từ cú pháp import assertions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-3-002
+    title: Thuộc tính resolution-mode cho import chỉ dùng kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-3-003
+    title: Thu hẹp trong switch true và các phép so sánh boolean
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-3-004
+    title: Thu hẹp instanceof qua Symbol.hasInstance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-3-005
+    title: Kiểm tra super với trường lớp và đối chiếu lỗi khi truy cập sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-4
+  title: TypeScript 5.4
+  childs:
+  - slug: v5-4-001
+    title: NoInfer và lựa chọn nguồn suy luận cho tham số kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-4-002
+    title: Giữ thu hẹp trong closure sau phép gán cuối cùng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-4-003
+    title: Object.groupBy, Map.groupBy và yêu cầu lib cùng runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-4-004
+    title: module preserve và mô hình trộn cú pháp module trong môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-4-005
+    title: Kiểm tra import attributes và chuẩn bị chuyển cấu hình bị ngừng khuyến nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-5
+  title: TypeScript 5.5
+  childs:
+  - slug: v5-5-001
+    title: Suy luận type predicates và thay đổi kiểu kết quả Array.filter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-5-002
+    title: Thu hẹp truy cập phần tử với chỉ mục được giữ cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-5-003
+    title: Kiểm tra cú pháp và tính hợp lệ của regular expressions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-5-004
+    title: isolatedDeclarations và yêu cầu chú thích để sinh .d.ts độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-5-005
+    title: Biến cấu hình configDir và tái sử dụng tsconfig theo vị trí dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-5-006
+    title: Các phương thức Set mới, khai báo lib và xác minh hỗ trợ khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-6
+  title: TypeScript 5.6
+  childs:
+  - slug: v5-6-001
+    title: Chẩn đoán biểu thức luôn truthy hoặc kiểm tra nullish không có tác dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-6-002
+    title: Iterator helpers, IteratorObject và yêu cầu thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-6-003
+    title: strictBuiltinIteratorReturn và kiểu value của iterator khi kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-6-004
+    title: noUncheckedSideEffectImports và phát hiện import side effect không phân giải được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-6-005
+    title: noCheck và tách bước phát sinh mã khỏi kiểm tra kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-6-006
+    title: Thay đổi build khi dự án có lỗi và lựa chọn dừng chuỗi build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-7
+  title: TypeScript 5.7
+  childs:
+  - slug: v5-7-001
+    title: Kiểm tra biến chưa được khởi tạo khi được dùng trong hàm lồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-7-002
+    title: rewriteRelativeImportExtensions và chuyển đuôi import trong đầu ra JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-7-003
+    title: target/lib ES2024 và đối chiếu các API được khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-7-004
+    title: Typed arrays có tham số kiểu bộ đệm và tác động đến khai báo phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-7-005
+    title: Kiểm chứng đường dẫn import của dự án chạy TypeScript trực tiếp rồi đóng gói JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-8
+  title: TypeScript 5.8
+  childs:
+  - slug: v5-8-001
+    title: Kiểm tra chi tiết các nhánh trong biểu thức return có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-8-002
+    title: erasableSyntaxOnly và phát hiện cú pháp TypeScript cần biến đổi khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-8-003
+    title: module node18 và lựa chọn mô hình module Node.js có hành vi cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-8-004
+    title: require đối với ESM trong nodenext và điều kiện hỗ trợ của runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-8-005
+    title: Thay đổi kiểm tra import assertions trong nodenext và chuyển sang import attributes
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-8-006
+    title: Đối chiếu .d.ts, khai báo thư viện chuẩn và lỗi phát sinh khi nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v5-9
+  title: TypeScript 5.9
+  childs:
+  - slug: v5-9-001
+    title: import defer và điều kiện để trì hoãn đánh giá module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-9-002
+    title: module node20 và đối chiếu với nodenext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-9-003
+    title: Thay đổi mẫu tsconfig do tsc --init tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-9-004
+    title: Phân biệt giá trị có sẵn trong cấu hình mới với giá trị mặc định nội tại của trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-9-005
+    title: Thay đổi khai báo DOM, bộ đệm và typed arrays cần kiểm tra tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v5-9-006
+    title: Đối chiếu thay đổi suy luận generics và hiệu năng trên bộ mẫu nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v6-0
+  title: TypeScript 6.0
+  childs:
+  - slug: v6-0-001
+    title: Mốc phát hành ổn định 6.0 và vai trò chuyển tiếp từ 5.9 sang 7.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v6-0-002
+    title: Đối chiếu cú pháp, kiểu suy luận và chẩn đoán của cùng một mẫu mã trên 5.9 và 6.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v6-0-003
+    title: 'Mặc định strict=true và module=esnext khi chưa khai báo: so sánh lỗi và đầu ra với 5.9'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v6-0-004
+    title: Rà soát tùy chọn bị ngừng khuyến nghị và chuyển đổi cấu hình trước khi nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v6-0-005
+    title: Kiểm tra thư viện chuẩn, khai báo phụ thuộc và yêu cầu môi trường chạy trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v6-0-006
+    title: So sánh JavaScript, .d.ts và kết quả build của dự án trước/sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v6-0-007
+    title: Vai trò dự kiến là bản cuối của trình biên dịch viết bằng JavaScript và chuẩn bị chuyển sang 7.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v7-0
+  title: TypeScript 7.0
+  childs:
+  - slug: v7-0-001
+    title: Mốc phát hành ổn định 7.0 và đối chiếu với nền tảng 6.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-0-002
+    title: Compiler native viết bằng Go và chuyển đổi tích hợp CLI, trình soạn thảo cùng CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-0-003
+    title: Đa luồng dùng chung bộ nhớ và đối chiếu hiệu năng với trình biên dịch JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-0-004
+    title: Đối chiếu tính tương đương của chẩn đoán, suy luận kiểu và quy tắc phân giải module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-0-005
+    title: So sánh đầu ra JavaScript, declaration và tương thích với công cụ xử lý tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-0-006
+    title: Đo thời gian kiểm tra, bộ nhớ, build tăng dần và dự án tham chiếu trên cùng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-0-007
+    title: Chuyển đổi dự án thực tế từ 6.0 sang 7.0 và ghi nhận giới hạn cùng cách xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: v7-1-rc
+  title: TypeScript 7.1 RC
+  childs:
+  - slug: v7-1-rc-001
+    title: Trạng thái release candidate và phân biệt với bản ổn định 7.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-1-rc-002
+    title: Import attributes trong ambient modules và đối chiếu khai báo trên 7.0 với 7.1 RC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-1-rc-003
+    title: Cờ --disableDynamicImportExtensionRewriting và kiểm chứng phần mở rộng dynamic import trong đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-1-rc-004
+    title: Gói WebAssembly thử nghiệm cho trình duyệt/WASI và phân biệt với trạng thái phát hành RC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-1-rc-005
+    title: Chạy mẫu trước/sau để tìm chẩn đoán mới, thay đổi suy luận và hồi quy tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-1-rc-006
+    title: Kiểm tra cấu hình, thư viện chuẩn, JavaScript và .d.ts trên bản RC được ghim chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-1-rc-007
+    title: Thử nghiệm độc lập với cấu hình sản xuất và lưu bằng chứng tái lập vấn đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: v7-1-rc-008
+    title: Theo dõi khác biệt giữa RC, RC cập nhật và bản chính thức khi được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: release-tracking
+  title: Theo dõi phát hành
+  childs:
+  - slug: release-tracking-001
+    title: Xác minh bản ổn định mới nhất và bổ sung mốc mới từ ghi chú phát hành chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-tracking-002
+    title: Phân biệt roadmap, nightly, beta, RC và tính năng đã phát hành ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-tracking-003
+    title: Theo dõi trình biên dịch native và kiểm chứng mức tương đương hành vi qua từng bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-tracking-004
+    title: Ghi nhận phiên bản đầu tiên hỗ trợ tính năng và các bản vá sửa hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-tracking-005
+    title: Mở rộng ma trận so sánh khi một bản mới thay đổi cú pháp, cấu hình hoặc thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compatibility-matrix
+  title: Ma trận tương thích
+  childs:
+  - slug: compatibility-matrix-001
+    title: Đối chiếu phiên bản TypeScript với Node.js dùng để chạy trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-matrix-002
+    title: Đối chiếu target, lib và API thực sự được môi trường chạy hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-matrix-003
+    title: Kiểm tra trình biên dịch mới với khai báo thư viện cũ và chiều ngược lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-matrix-004
+    title: Ma trận ESM/CommonJS, moduleResolution, package exports và phần mở rộng tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-matrix-005
+    title: So sánh decorators, trường lớp, iteration và async/await theo target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-matrix-006
+    title: Tương thích giữa TypeScript CLI, trình soạn thảo, bundler và công cụ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: types-and-diagnostics
+  title: Kiểu và chẩn đoán
+  childs:
+  - slug: types-and-diagnostics-001
+    title: Theo dõi literal widening, contextual typing và suy luận tham số kiểu qua các mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-diagnostics-002
+    title: So sánh thu hẹp union, generics, nullability và tính chắc chắn khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-diagnostics-003
+    title: Theo dõi phương sai hàm, excess property checks và tương thích cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-diagnostics-004
+    title: So sánh strict, cờ độc lập và chẩn đoán mới trên cùng một tsconfig
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-diagnostics-005
+    title: Phân loại lỗi nâng cấp thành lỗi mã thực, thay đổi lib, thay đổi suy luận và hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-diagnostics-006
+    title: Thay thế type assertions hoặc chỉ thị bỏ qua lỗi bằng thay đổi mã có kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: javascript-and-declarations
+  title: JavaScript và khai báo
+  childs:
+  - slug: javascript-and-declarations-001
+    title: So sánh import elision, type-only imports và side effects trước/sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-declarations-002
+    title: Đối chiếu helper nội tuyến, tslib và tùy chọn importHelpers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-declarations-003
+    title: Kiểm tra declaration emit cho generics, conditional types, JSX và API công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-declarations-004
+    title: Đánh giá thay đổi JavaScript ảnh hưởng thứ tự thực thi, quyền truy cập và khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-declarations-005
+    title: Kiểm tra gói xuất bản bằng dự án tiêu thụ độc lập với nhiều phiên bản TypeScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-declarations-006
+    title: Dùng typesVersions hoặc điều chỉnh cú pháp khai báo để hỗ trợ trình biên dịch cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: migration-roadmap
+  title: Lộ trình chuyển đổi
+  childs:
+  - slug: migration-roadmap-001
+    title: Nâng cấp theo từng chặng từ 1.x sang 2.x và xử lý nullability
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-roadmap-002
+    title: Chuyển từ 2.x sang 3.x với strictness, unknown và project references
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-roadmap-003
+    title: Chuyển từ 3.x sang 4.x với tuple, template literal types và các cờ kiểm tra mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-roadmap-004
+    title: Chuyển từ 4.x sang 5.x với module, decorators và cấu hình bị ngừng khuyến nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-roadmap-005
+    title: Chuyển từ 5.9 sang 6.0 với các mặc định strict và module mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-roadmap-006
+    title: Chuyển từ 6.0 sang compiler native 7.0 với đối chiếu chẩn đoán, emit và thời gian build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-roadmap-007
+    title: Tách nâng cấp trình biên dịch, bật cờ nghiêm ngặt và đổi môi trường chạy thành các bước kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-roadmap-008
+    title: Lưu bộ mẫu trước/sau, kết quả build, thay đổi declaration và phương án quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regression-verification
+  title: Kiểm chứng hồi quy
+  childs:
+  - slug: regression-verification-001
+    title: Tạo ví dụ tối giản giữ nguyên phiên bản phụ thuộc và các tùy chọn trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-verification-002
+    title: Dùng kiểm tra kiểu dương và âm để ghi nhận thay đổi hành vi có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-verification-003
+    title: Đối chiếu snapshot JavaScript và .d.ts với kiểm thử hành vi runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-verification-004
+    title: Đo thời gian kiểm tra, bộ nhớ và build tăng dần trên cùng dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-verification-005
+    title: Khoanh vùng bản nhỏ hoặc bản vá đầu tiên gây thay đổi bằng ma trận phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-verification-006
+    title: Ghi lại kết luận tương thích, cách chuyển đổi và bằng chứng tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

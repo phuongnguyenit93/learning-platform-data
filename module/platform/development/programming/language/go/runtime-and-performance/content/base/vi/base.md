@@ -1,0 +1,7 @@
+# Runtime và hiệu năng Go
+
+Module này dành cho người đã viết và kiểm thử được chương trình Go, muốn hiểu nguyên nhân sử dụng CPU, bộ nhớ hoặc thời gian chờ cao. Nội dung kết nối bộ lập lịch goroutine, cấp phát, quyết định của trình biên dịch và thu gom rác với pprof, execution trace và số liệu runtime. Bạn sẽ học cách chọn phép đo phù hợp rồi dùng cơ chế thực thi để giải thích bằng chứng thu được.
+
+Quy trình trọng tâm bắt đầu từ mục tiêu hiệu năng, tải đại diện và dữ liệu trước khi thay đổi. CPU profile giúp tìm nơi tiêu tốn thời gian CPU. Profile bộ nhớ cho phép xem dữ liệu đang giữ hoặc tổng cấp phát. Bản ghi execution trace thể hiện diễn biến lập lịch, chặn và các sự kiện runtime theo thời gian. Các công cụ này phục vụ những câu hỏi khác nhau, như [tài liệu chẩn đoán Go](https://go.dev/doc/diagnostics) hướng dẫn. Việc tối ưu cần được đo lại trong điều kiện tương đương, đồng thời kiểm tra tính đúng đắn và các chi phí có thể chuyển sang tài nguyên khác.
+
+Chi tiết triển khai runtime, quyết định escape và tập chỉ số quan sát cần được đối chiếu với phiên bản Go đang dùng. Khi điều chỉnh GC, hãy hiểu quan hệ giữa tốc độ cấp phát, bộ nhớ còn sống và chi phí CPU. Trong Go, `GOMEMLIMIT` là giới hạn mềm cho bộ nhớ do runtime quản lý theo [hướng dẫn GC](https://go.dev/doc/gc-guide). Kết thúc module, bạn có thể phân biệt vấn đề tính toán, cấp phát, tranh chấp hoặc chờ lập lịch, thu thập bằng chứng phù hợp và đánh giá thay đổi bằng benchmark, benchstat cùng các số liệu của tải thực tế.

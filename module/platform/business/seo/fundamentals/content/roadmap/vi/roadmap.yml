@@ -1,0 +1,70 @@
+roadmap:
+  - id: nen-tang-va-chien-luoc
+    title: "Nền tảng và chiến lược"
+    purpose: "Gắn hoạt động SEO với nhu cầu người dùng và mục tiêu của website."
+    objectives:
+      - "Hiểu các bước phát hiện, thu thập dữ liệu, lập chỉ mục và hiển thị kết quả."
+      - "Xác định đối tượng, mục tiêu kinh doanh và kết quả mong muốn từ tìm kiếm tự nhiên."
+      - "Ưu tiên vấn đề kỹ thuật, nội dung và liên kết theo tác động và nguồn lực."
+  - id: nhu-cau-tim-kiem
+    title: "Nhu cầu tìm kiếm"
+    purpose: "Chọn chủ đề và trang đích dựa trên ý định tìm kiếm có thể kiểm chứng."
+    objectives:
+      - "Nhóm truy vấn theo mục đích tìm hiểu, so sánh, giao dịch hoặc tìm địa điểm."
+      - "Đối chiếu truy vấn thực tế, kết quả tìm kiếm và xu hướng theo thị trường."
+      - "Hiểu dữ liệu xu hướng tương đối và ảnh hưởng của mùa vụ khi đánh giá nhu cầu."
+      - "Ánh xạ nhóm nhu cầu vào trang đích và kế hoạch nội dung phù hợp."
+  - id: thu-thap-va-lap-chi-muc
+    title: "Thu thập và lập chỉ mục"
+    purpose: "Kiểm tra công cụ tìm kiếm có thể truy cập và hiểu các trang quan trọng."
+    objectives:
+      - "Kiểm tra mã trạng thái HTTP, nội dung được kết xuất và khả năng truy cập URL."
+      - "Phân biệt kiểm soát thu thập bằng robots.txt với chỉ thị lập chỉ mục noindex."
+      - "Đối chiếu sitemap, chuyển hướng và URL chính tắc với các trang cần hiển thị."
+      - "Dùng báo cáo lập chỉ mục và công cụ kiểm tra URL để xác minh vấn đề."
+  - id: noi-dung-va-trang-dich
+    title: "Nội dung và trang đích"
+    purpose: "Tạo nội dung hữu ích, đáng tin cậy và phù hợp với nhu cầu tìm kiếm."
+    objectives:
+      - "Xây dựng nội dung có giá trị riêng, nguồn rõ ràng và thông tin được kiểm chứng."
+      - "Tối ưu tiêu đề, mô tả, đề mục và hình ảnh để diễn đạt chính xác nội dung trang."
+      - "Rà soát tính dễ sử dụng trên thiết bị di động và nội dung lỗi thời hoặc trùng lặp."
+  - id: lien-ket-va-uy-tin
+    title: "Liên kết và uy tín"
+    purpose: "Giúp người dùng khám phá nội dung và xây dựng sự ghi nhận từ nguồn liên quan."
+    objectives:
+      - "Tổ chức liên kết nội bộ để các trang quan trọng có thể được tìm thấy."
+      - "Viết văn bản liên kết rõ nghĩa và kiểm tra liên kết hỏng."
+      - "Phát triển liên kết bên ngoài qua nội dung hữu ích và quan hệ phù hợp."
+      - "Nhận diện liên kết thao túng và cách đánh dấu liên kết tài trợ khi cần."
+  - id: toi-uu-theo-thi-truong
+    title: "Tối ưu theo thị trường"
+    purpose: "Điều chỉnh nội dung và khả năng hiển thị theo ngôn ngữ, khu vực và nhu cầu địa phương."
+    objectives:
+      - "Chọn thị trường và bản địa hóa nội dung theo cách người dùng tìm kiếm."
+      - "Thiết kế URL và khai báo hreflang phù hợp cho các phiên bản ngôn ngữ hoặc khu vực."
+      - "Duy trì thông tin doanh nghiệp địa phương chính xác trên website và hồ sơ đủ điều kiện."
+  - id: do-luong-hieu-qua
+    title: "Đo lường hiệu quả"
+    purpose: "Đánh giá khả năng hiển thị và giá trị của lưu lượng tìm kiếm bằng dữ liệu."
+    objectives:
+      - "Thiết lập Search Console và hệ thống phân tích với mục tiêu chuyển đổi rõ ràng."
+      - "Đọc lượt hiển thị, lượt nhấp, CTR và vị trí theo truy vấn, trang, quốc gia, thiết bị."
+      - "Liên hệ lưu lượng tự nhiên với chuyển đổi và kết quả kinh doanh."
+      - "Ghi mốc thay đổi và chọn khoảng so sánh phù hợp để đánh giá tác động."
+  - id: chan-doan-sut-giam
+    title: "Chẩn đoán sụt giảm"
+    purpose: "Khoanh vùng nguyên nhân mất lưu lượng và chọn hành động có căn cứ."
+    objectives:
+      - "Xác định thời điểm, phạm vi và phân khúc bị giảm bằng dữ liệu đối chiếu."
+      - "Kiểm tra lỗi đo lường, truy cập, lập chỉ mục, chuyển website và cảnh báo bảo mật hoặc spam."
+      - "Đối chiếu biến động nhu cầu, mùa vụ, chất lượng nội dung và cập nhật hệ thống tìm kiếm."
+      - "Ưu tiên giả thuyết, ghi lại cách xử lý và theo dõi kết quả sau thay đổi."
+  - id: nghiem-thu-du-an
+    title: "Nghiệm thu dự án SEO"
+    purpose: "Chứng minh tác động của thay đổi và bàn giao kế hoạch theo dõi."
+    objectives:
+      - "Bắt đầu với website cá nhân hoặc cụm nội dung để thực hành quy trình cốt lõi."
+      - "Chọn dự án địa phương, cửa hàng, đa ngôn ngữ hoặc di chuyển website theo nhu cầu."
+      - "Bàn giao bản đồ URL, kết quả kiểm thử và báo cáo KPI trước và sau thay đổi."
+      - "Nêu giới hạn kết luận, việc cần làm tiếp và điều kiện hoàn tác."

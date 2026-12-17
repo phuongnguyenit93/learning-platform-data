@@ -1,0 +1,2573 @@
+menu:
+- slug: performance-decision-framework
+  title: Quyết định hiệu quả
+  childs:
+  - slug: performance-decision-framework-001
+    title: Chọn thước đo để đánh giá quyết định đầu tư và trải nghiệm thực tế của người góp vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-decision-framework-002
+    title: Phân biệt tăng giá trị tài sản với lợi nhuận bằng tiền và tỷ suất sinh lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-decision-framework-003
+    title: Xác định phạm vi danh mục, tiền tệ cơ sở và thời gian đánh giá trước khi tính kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-decision-framework-004
+    title: Tách hiệu quả tài sản khỏi ảnh hưởng của nộp rút vốn, phí và thuế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-decision-framework-005
+    title: Đặt câu hỏi về chênh lệch so với chuẩn theo phân bổ, lựa chọn và tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-decision-framework-006
+    title: Phân biệt đóng góp mô tả với kết luận nhân quả về năng lực của người quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-decision-framework-007
+    title: Thiết kế chuỗi đối soát từ vị thế và giá trị đã xác nhận đến báo cáo hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reconciled-portfolio-data
+  title: Dữ liệu đã đối soát
+  childs:
+  - slug: reconciled-portfolio-data-001
+    title: Sử dụng vị thế, tiền và giá trị tài sản đã đối soát làm đầu vào cho tính lợi suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciled-portfolio-data-002
+    title: Liên kết mã tài sản qua đổi mã, hợp nhất và các quyền phát sinh được nguồn cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciled-portfolio-data-003
+    title: Giữ riêng giá trị thị trường, thu nhập dồn tích và tiền theo cơ sở định giá được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciled-portfolio-data-004
+    title: Ghép giao dịch, dòng tiền và giá trị theo cùng danh mục cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciled-portfolio-data-005
+    title: Theo dõi phiên bản dữ liệu khi nguồn sửa giá trị hoặc giao dịch của kỳ đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciled-portfolio-data-006
+    title: Kiểm tra dữ liệu thiếu và vị thế chưa được phân loại trước khi tổng hợp đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciled-portfolio-data-007
+    title: Đối chiếu tổng tài sản chi tiết với giá trị danh mục ở từng mốc định giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciled-portfolio-data-008
+    title: Xác định trường hợp phải hoãn tính hiệu quả vì đầu vào chưa đủ hoặc chưa khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: external-cash-flow-boundaries
+  title: Ranh giới dòng tiền
+  childs:
+  - slug: external-cash-flow-boundaries-001
+    title: Phân biệt góp vốn và rút vốn với cổ tức, lãi và tiền bán tài sản trong danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-cash-flow-boundaries-002
+    title: Xác định dòng tiền bên ngoài theo ranh giới tài khoản, nhóm tài khoản và toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-cash-flow-boundaries-003
+    title: Triệt tiêu chuyển tiền nội bộ khi tổng hợp nhiều tài khoản của cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-cash-flow-boundaries-004
+    title: Theo dõi góp rút bằng tài sản và giá trị được xác nhận tại thời điểm chuyển giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-cash-flow-boundaries-005
+    title: Phân biệt chuyển đổi tiền tệ nội bộ với dòng vốn mới từ nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-cash-flow-boundaries-006
+    title: Xử lý cổ tức được rút ra ngoài theo cả sự kiện thu nhập và sự kiện rút vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-cash-flow-boundaries-007
+    title: Chọn quy ước dấu dòng tiền nhất quán giữa góc nhìn danh mục và góc nhìn nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-cash-flow-boundaries-008
+    title: Xử lý dòng tiền bị đảo, ghi trùng hoặc sửa ngày hiệu lực sau khi khóa báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-cash-flow-boundaries-009
+    title: Đối chiếu tổng góp rút với biến động tiền mà không coi mọi thay đổi tiền mặt là dòng vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: valuation-timing
+  title: Lịch định giá
+  childs:
+  - slug: valuation-timing-001
+    title: Chọn giờ chốt giá trị và lịch giao dịch thống nhất cho danh mục và chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: valuation-timing-002
+    title: Phân biệt ngày giao dịch, ngày thanh toán và ngày dòng tiền có hiệu lực trong phép tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: valuation-timing-003
+    title: Xác định giá trị ngay trước và ngay sau dòng tiền khi chia kỳ tính lợi suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: valuation-timing-004
+    title: Xử lý nhiều lần góp rút trong một ngày theo thứ tự sự kiện thực tế có thể xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: valuation-timing-005
+    title: Theo dõi thị trường đóng cửa khác múi giờ khi so sánh lợi suất cùng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: valuation-timing-006
+    title: Xử lý ngày nghỉ chỉ một thị trường giao dịch mà không tự động tạo lợi suất bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: valuation-timing-007
+    title: Phân biệt giá trị chưa cập nhật với giá trị không thay đổi do thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: valuation-timing-008
+    title: Giữ lịch sử các lần sửa mốc định giá để tái lập báo cáo đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: valuation-timing-009
+    title: Đánh giá sai số do dùng định giá cuối ngày cho dòng tiền phát sinh giữa ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: portfolio-value-bridge
+  title: Cầu nối giá trị
+  childs:
+  - slug: portfolio-value-bridge-001
+    title: Lập phương trình giá trị cuối kỳ từ giá trị đầu kỳ, dòng vốn và kết quả đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-value-bridge-002
+    title: Tách kết quả đầu tư thành biến động giá, thu nhập, tiền tệ và các khoản chi liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-value-bridge-003
+    title: Đối chiếu lãi lỗ được nguồn cung cấp với biến động tổng giá trị đã loại dòng vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-value-bridge-004
+    title: Phân biệt tiền bán tài sản với lợi nhuận phát sinh từ việc nắm giữ và giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-value-bridge-005
+    title: Xử lý quyền phát sinh trung tính về giá trị mà không tạo lợi nhuận giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-value-bridge-006
+    title: Theo dõi phí hoặc thuế được thanh toán từ tài khoản khác trong phạm vi đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-value-bridge-007
+    title: Dựng bảng đóng góp bằng SQL để truy nguyên từng khoản chênh lệch giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-value-bridge-008
+    title: Tách chênh lệch do làm tròn và cập nhật dữ liệu khỏi kết quả đầu tư thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-value-bridge-009
+    title: Kiểm chứng cầu nối ở từng tài khoản và toàn danh mục trước khi tính tỷ suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subperiod-returns
+  title: Lợi suất kỳ con
+  childs:
+  - slug: subperiod-returns-001
+    title: Tính lợi suất trong khoảng không có dòng vốn bên ngoài từ hai mốc giá trị phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subperiod-returns-002
+    title: Chia kỳ tại từng dòng vốn để loại tác động tăng giảm quy mô đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subperiod-returns-003
+    title: Xử lý quy ước dòng tiền đầu ngày và cuối ngày khi chỉ có dữ liệu theo ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subperiod-returns-004
+    title: Phân biệt lợi suất tổng thu nhập với lợi suất chỉ phản ánh biến động giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subperiod-returns-005
+    title: Tính lợi suất có khoản thu nhập phân phối ra ngoài mà không ghi nhận hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subperiod-returns-006
+    title: Xử lý danh mục mới thành lập hoặc đã rút gần hết vốn ở ranh giới kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subperiod-returns-007
+    title: Kiểm tra mẫu số bằng không hoặc gần không trước khi công bố tỷ suất kỳ con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subperiod-returns-008
+    title: Đánh giá tính có nghĩa của lợi suất khi giá trị tài sản ròng âm hoặc thay đổi dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subperiod-returns-009
+    title: Đối chiếu lợi nhuận bằng tiền của kỳ con với tỷ suất và vốn thực sự tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-weighted-return-linking
+  title: Liên kết theo thời gian
+  childs:
+  - slug: time-weighted-return-linking-001
+    title: Liên kết hình học lợi suất kỳ con thành lợi suất theo thời gian của toàn kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-weighted-return-linking-002
+    title: Phân biệt cộng lợi suất với tăng trưởng của một đơn vị vốn qua nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-weighted-return-linking-003
+    title: Tổng hợp ngày thành tháng, quý và năm mà vẫn khớp chuỗi lợi suất gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-weighted-return-linking-004
+    title: Phân biệt lợi suất tích lũy với lợi suất được quy đổi theo năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-weighted-return-linking-005
+    title: Chọn cơ sở ngày khi quy đổi theo năm và giải thích giới hạn của kỳ quan sát ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-weighted-return-linking-006
+    title: Xử lý chuỗi có kỳ lỗ toàn bộ vốn hoặc khoảng không có giá trị hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-weighted-return-linking-007
+    title: Giữ nhất quán kết quả khi chia một kỳ không có dòng tiền thành nhiều kỳ nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-weighted-return-linking-008
+    title: Theo dõi ảnh hưởng của sửa một lợi suất ngày lên toàn bộ kết quả tích lũy về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: money-weighted-returns
+  title: Lợi suất theo dòng tiền
+  childs:
+  - slug: money-weighted-returns-001
+    title: Dựng chuỗi dòng tiền theo góc nhìn nhà đầu tư cùng giá trị cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: money-weighted-returns-002
+    title: Tính lợi suất theo dòng tiền với ngày thực tế của từng lần góp và rút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: money-weighted-returns-003
+    title: Phân biệt tỷ suất hoàn vốn nội bộ theo năm với lợi suất của đúng kỳ đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: money-weighted-returns-004
+    title: Nhận diện chuỗi dòng tiền có nhiều nghiệm hoặc không có nghiệm phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: money-weighted-returns-005
+    title: Kiểm tra nghiệm tìm được bằng đối chiếu giá trị hiện tại ròng và sai số số học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: money-weighted-returns-006
+    title: Phân tích ảnh hưởng khi phần lớn vốn được nộp trước kỳ lãi hoặc trước kỳ lỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: money-weighted-returns-007
+    title: So sánh lợi suất theo dòng tiền với lợi suất theo thời gian trên cùng phạm vi và ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: money-weighted-returns-008
+    title: Giải thích vì sao chênh lệch hai lợi suất chưa tự tách được tác động chọn thời điểm góp vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: money-weighted-returns-009
+    title: Dựng tài khoản chuẩn giả định nhận cùng dòng tiền để so sánh kết quả của nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: return-approximation
+  title: Xấp xỉ khi thiếu giá trị
+  childs:
+  - slug: return-approximation-001
+    title: Xác định khi nào không đủ định giá để tính lợi suất theo thời gian chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-approximation-002
+    title: Dùng Modified Dietz với trọng số theo thời gian dòng tiền trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-approximation-003
+    title: Phân biệt kết quả xấp xỉ theo Dietz với lợi suất theo thời gian được chia kỳ đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-approximation-004
+    title: Đánh giá sai số khi dòng tiền lớn đi cùng biến động thị trường mạnh trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-approximation-005
+    title: Xử lý mẫu số vốn có trọng số quá nhỏ hoặc đổi dấu trong phép xấp xỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-approximation-006
+    title: So sánh kết quả đầu kỳ, cuối kỳ và ngày thực tế để lượng hóa nhạy cảm về thời điểm dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-approximation-007
+    title: Kiểm chứng phương pháp xấp xỉ trên các kỳ có sẵn định giá chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-approximation-008
+    title: Gắn mức tin cậy và điều kiện không sử dụng cho lợi suất được tính từ dữ liệu thưa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: corporate-actions-and-income
+  title: Thu nhập và quyền
+  childs:
+  - slug: corporate-actions-and-income-001
+    title: Nối cổ tức và lãi vào lợi suất theo cơ sở thu nhập đã được nguồn xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-actions-and-income-002
+    title: Phân biệt thời điểm phát sinh quyền nhận thu nhập với ngày tiền thực về tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-actions-and-income-003
+    title: Ngăn cộng trùng cổ tức khi giá hoặc chỉ số đầu vào đã phản ánh tái đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-actions-and-income-004
+    title: Đối chiếu biến động giá và số lượng sau chia tách mà không tạo lợi nhuận giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-actions-and-income-005
+    title: Theo dõi phân phối bằng tài sản và quyền mua theo giá trị nguồn đã đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-actions-and-income-006
+    title: Xử lý tài sản được chuyển đổi hoặc sáp nhập trong chuỗi đóng góp liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-actions-and-income-007
+    title: Phân biệt tiền hoàn vốn với thu nhập trong các khoản phân phối được nguồn phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-actions-and-income-008
+    title: Truy nguyên chênh lệch lợi suất do sai ngày hoặc thiếu quyền phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fees-and-taxes
+  title: Phí và thuế
+  childs:
+  - slug: fees-and-taxes-001
+    title: Xác định cơ sở lợi suất trước phí và sau phí với phạm vi khoản chi được công bố rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-taxes-002
+    title: Tách phí quản lý, phí giao dịch và phí theo kết quả theo dữ liệu được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-taxes-003
+    title: Phân biệt phí đã dồn tích vào giá trị tài sản với khoản phí chỉ mới thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-taxes-004
+    title: Xử lý phí được nhà đầu tư trả ngoài tài khoản để đo đúng kết quả sau phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-taxes-005
+    title: Đối chiếu chuỗi lợi suất trước phí và sau phí qua nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-taxes-006
+    title: Tách thuế khấu trừ tại nguồn với khoản thuế được hoàn về sau trong số thu nhập thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-taxes-007
+    title: So sánh danh mục và chuẩn trên cùng cơ sở thu nhập trước thuế hoặc sau khấu trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-taxes-008
+    title: Phân tích thời điểm thu phí làm thay đổi kết quả ngắn hạn mà không đổi tổng chi cả kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-taxes-009
+    title: Kiểm chứng phần giảm hiệu quả do phí bằng cầu nối giá trị và giao dịch nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multicurrency-returns
+  title: Lợi suất đa tiền tệ
+  childs:
+  - slug: multicurrency-returns-001
+    title: Phân biệt lợi suất tài sản theo tiền tệ gốc với lợi suất theo tiền tệ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multicurrency-returns-002
+    title: Chọn chiều tỷ giá và thời điểm quy đổi thống nhất cho giá trị và dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multicurrency-returns-003
+    title: Tách lợi suất nội tệ, biến động tỷ giá và phần tương tác theo quy tắc công bố rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multicurrency-returns-004
+    title: Xử lý dòng vốn bằng ngoại tệ khi quy đổi tại ngày phát sinh khác ngày cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multicurrency-returns-005
+    title: Đo đóng góp của tiền mặt ngoại tệ đang chờ đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multicurrency-returns-006
+    title: Ngăn ghi nhận hai lần tác động tiền tệ đã nằm trong giá trị quy đổi của tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multicurrency-returns-007
+    title: Phân biệt tiền tệ niêm yết, tiền tệ giao dịch và mức nhạy kinh tế với ngoại tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multicurrency-returns-008
+    title: Đối chiếu lợi nhuận bằng tiền cơ sở với tổng phần nội tệ và phần tỷ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multicurrency-returns-009
+    title: Đánh giá sai số do dùng tỷ giá khác giờ hoặc khác nguồn giữa danh mục và chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: benchmark-selection
+  title: Chọn chuẩn so sánh
+  childs:
+  - slug: benchmark-selection-001
+    title: Chọn chuẩn phù hợp với phạm vi tài sản và nhiệm vụ quản lý đã được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-selection-002
+    title: Phân biệt chỉ số giá, chỉ số tổng thu nhập và chỉ số có tái đầu tư sau khấu trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-selection-003
+    title: Căn chỉnh chuẩn theo cùng tiền tệ, lịch định giá và cơ sở thu nhập với danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-selection-004
+    title: Xây chuẩn kết hợp từ các thành phần với quy tắc trọng số và tái cân bằng rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-selection-005
+    title: Phân biệt chuẩn trọng số cố định sau tái cân bằng với trọng số trôi theo thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-selection-006
+    title: Theo dõi phần tiền mặt và tài sản không nằm trong chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-selection-007
+    title: Đánh giá tác động của thay chuẩn lên chênh lệch hiệu quả được báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-selection-008
+    title: Tránh chọn lại chuẩn sau khi đã biết kết quả đầu tư của kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-selection-009
+    title: Kiểm chứng lợi suất chuẩn kết hợp từ chuỗi thành phần và lịch trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: benchmark-versioning
+  title: Phiên bản chuẩn
+  childs:
+  - slug: benchmark-versioning-001
+    title: Lưu lịch sử thành phần, trọng số và phân loại của chuẩn theo ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-versioning-002
+    title: Dùng thành phần chuẩn tại kỳ đánh giá thay vì áp danh sách hiện tại cho quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-versioning-003
+    title: Xử lý tài sản vào hoặc ra khỏi chuẩn giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-versioning-004
+    title: Đồng bộ phân loại ngành hoặc nhóm tài sản giữa danh mục với chuẩn tại cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-versioning-005
+    title: Theo dõi sửa dữ liệu chỉ số và giữ dấu phiên bản số đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-versioning-006
+    title: Nối các đoạn chuẩn khi nhiệm vụ quản lý thay đổi mà vẫn giữ lịch sử quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-versioning-007
+    title: Phân biệt thay đổi chuẩn theo chính sách với thay đổi thành phần định kỳ của cùng chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmark-versioning-008
+    title: Đối chiếu tổng trọng số và lợi suất thành phần với lợi suất chuẩn được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asset-return-contributions
+  title: Đóng góp tài sản
+  childs:
+  - slug: asset-return-contributions-001
+    title: Tính đóng góp một kỳ từ trọng số đầu kỳ khi điều kiện nắm giữ cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-return-contributions-002
+    title: Phân biệt tỷ suất của tài sản với phần đóng góp của tài sản vào lợi suất danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-return-contributions-003
+    title: Đối chiếu tổng đóng góp của tài sản, tiền và khoản chi với lợi suất danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-return-contributions-004
+    title: Xử lý tài sản được mua giữa kỳ hoặc bán hết trước ngày cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-return-contributions-005
+    title: Dùng dữ liệu giao dịch và kỳ con để tránh bỏ sót lợi nhuận của vị thế không còn cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-return-contributions-006
+    title: Tách đóng góp bằng tiền khỏi đóng góp tính theo điểm phần trăm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-return-contributions-007
+    title: Phân bổ thu nhập và phí vào đúng cấp tài sản hoặc để thành dòng riêng có đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-return-contributions-008
+    title: Kiểm tra đóng góp của vị thế âm và phần tiền mặt liên quan theo cơ sở vốn nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-return-contributions-009
+    title: Truy nguyên phần dư khi trọng số và lợi suất tài sản không tái lập được lợi suất danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-and-rebalancing
+  title: Giao dịch và tái cân bằng
+  childs:
+  - slug: trading-and-rebalancing-001
+    title: Phân biệt trọng số đầu kỳ, cuối kỳ và trọng số thực tế theo thời gian nắm giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-and-rebalancing-002
+    title: Tách thay đổi trọng số do thị trường với thay đổi do giao dịch tái cân bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-and-rebalancing-003
+    title: Đánh giá sai lệch khi dùng ảnh chụp cuối kỳ để giải thích kết quả của cả kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-and-rebalancing-004
+    title: Nối đóng góp trước và sau giao dịch khi danh mục thay đổi đáng kể trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-and-rebalancing-005
+    title: Đối chiếu kết quả từ vị thế với kết quả có giao dịch để nhận diện tác động trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-and-rebalancing-006
+    title: Phân biệt chi phí giao dịch với phần chênh do giả định thời điểm tái cân bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-and-rebalancing-007
+    title: So sánh lịch tái cân bằng của danh mục và chuẩn trên cùng chuỗi giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-and-rebalancing-008
+    title: Theo dõi dòng vốn chờ đầu tư và ảnh hưởng của thời gian giữ tiền sau góp vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-and-rebalancing-009
+    title: Giải thích phần dư do giao dịch trong kỳ trước khi gán thành hiệu quả lựa chọn tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: allocation-and-selection
+  title: Phân bổ và lựa chọn
+  childs:
+  - slug: allocation-and-selection-001
+    title: Chọn chênh lệch lợi suất số học làm đích đối soát của phân rã một kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-selection-002
+    title: Thiết lập trọng số và lợi suất danh mục cùng chuẩn ở cấp nhóm so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-selection-003
+    title: Tách ảnh hưởng phân bổ theo trọng số chủ động và lợi suất nhóm của chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-selection-004
+    title: Tính ảnh hưởng lựa chọn theo chênh lệch lợi suất trong cùng nhóm tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-selection-005
+    title: Tách phần tương tác giữa trọng số chủ động với chênh lệch lợi suất nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-selection-006
+    title: So sánh quy ước Brinson Hood Beebower với Brinson Fachler khi tính ảnh hưởng phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-selection-007
+    title: Đối chiếu trường hợp gộp tương tác vào lựa chọn với trường hợp trình bày ba thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-selection-008
+    title: Kiểm chứng tổng phân bổ, lựa chọn và tương tác khớp chênh lệch lợi suất một kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-selection-009
+    title: Giải thích dấu đóng góp khi giảm tỷ trọng một nhóm kém hiệu quả hơn chuẩn chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-selection-010
+    title: Truy nguyên đóng góp nhóm về các tài sản có trọng số và lợi suất khác biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: off-benchmark-attribution
+  title: Trường hợp lệch chuẩn
+  childs:
+  - slug: off-benchmark-attribution-001
+    title: Xử lý nhóm danh mục có nắm giữ nhưng chuẩn không có trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: off-benchmark-attribution-002
+    title: Chọn lợi suất tham chiếu cho nhóm ngoài chuẩn thay vì tự động gán bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: off-benchmark-attribution-003
+    title: Xử lý nhóm có trong chuẩn nhưng danh mục hoàn toàn không nắm giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: off-benchmark-attribution-004
+    title: Phân rã khi nhóm có trọng số bằng không nhưng vẫn phát sinh lợi nhuận trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: off-benchmark-attribution-005
+    title: Theo dõi tiền mặt, khoản chi và vị thế phòng hộ như các thành phần có quy tắc riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: off-benchmark-attribution-006
+    title: Kiểm tra khác biệt phân loại làm một tài sản xuất hiện ở hai nhóm so sánh khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: off-benchmark-attribution-007
+    title: Đánh giá giới hạn của phân rã truyền thống khi có đòn bẩy hoặc trọng số âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: off-benchmark-attribution-008
+    title: Công bố lựa chọn phương pháp và phần không phân rã được thay vì cưỡng ép tổng khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: currency-attribution
+  title: Phân rã tiền tệ
+  childs:
+  - slug: currency-attribution-001
+    title: Tách chênh lệch so với chuẩn thành phần tài sản theo nội tệ và phần tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-attribution-002
+    title: Phân biệt phân bổ theo nhóm tài sản với phân bổ theo đồng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-attribution-003
+    title: Chọn thứ tự hoặc quy tắc chia tương tác giữa hiệu quả nội tệ và tỷ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-attribution-004
+    title: Đối chiếu mức tiếp xúc ngoại tệ của danh mục với chuẩn trước và sau phòng hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-attribution-005
+    title: Tách kết quả phòng hộ theo dữ liệu giá trị và lãi lỗ nguồn đã đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-attribution-006
+    title: Xử lý chi phí và dòng tiền liên quan đến phòng hộ mà không cộng hai lần lợi nhuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-attribution-007
+    title: Kiểm tra tài sản niêm yết một đồng tiền nhưng có vị thế phòng hộ sang tiền tệ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-attribution-008
+    title: Liên kết đóng góp tiền tệ với tổng lợi suất quy đổi của danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-attribution-009
+    title: Giải thích phần dư do giờ chốt tỷ giá, cơ sở chuẩn và lịch tái cân bằng tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multiperiod-attribution-linking
+  title: Liên kết phân rã
+  childs:
+  - slug: multiperiod-attribution-linking-001
+    title: Phân biệt chênh lệch lợi suất tích lũy với tổng chênh lệch lợi suất từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiperiod-attribution-linking-002
+    title: Chọn đích đối soát số học hoặc tương đối hình học trước khi liên kết đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiperiod-attribution-linking-003
+    title: Giải thích vì sao cộng đóng góp tháng không tự khớp chênh lệch của cả năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiperiod-attribution-linking-004
+    title: Áp dụng phương pháp liên kết nhiều kỳ với hệ số được xác định nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiperiod-attribution-linking-005
+    title: Đối chiếu cách làm trơn Carino và cách liên kết Menchero trong cùng bộ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiperiod-attribution-linking-006
+    title: Xử lý giới hạn số học khi lợi suất danh mục và chuẩn bằng nhau hoặc rất gần nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiperiod-attribution-linking-007
+    title: Kiểm tra điều kiện không áp dụng được của công thức khi lợi suất chạm mức lỗ toàn bộ vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiperiod-attribution-linking-008
+    title: Đối chiếu riêng tổng đóng góp lợi suất danh mục và tổng đóng góp chênh lệch sau liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiperiod-attribution-linking-009
+    title: Theo dõi tác động của sửa một kỳ lên đóng góp được liên kết của các kỳ còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiperiod-attribution-linking-010
+    title: Phân biệt phần điều chỉnh toán học khi liên kết với nguyên nhân kinh tế của kết quả đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: portfolio-attribution-hierarchy
+  title: Hệ phân cấp danh mục
+  childs:
+  - slug: portfolio-attribution-hierarchy-001
+    title: Tổng hợp đóng góp từ tài sản lên nhóm ngành, lớp tài sản và toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-attribution-hierarchy-002
+    title: Phân biệt đóng góp vào lợi suất nhóm với đóng góp vào lợi suất toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-attribution-hierarchy-003
+    title: Đối chiếu phân rã ở cấp chiến lược với lựa chọn trong từng danh mục thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-attribution-hierarchy-004
+    title: Ngăn đếm trùng ảnh hưởng phân bổ khi trình bày nhiều tầng quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-attribution-hierarchy-005
+    title: Xử lý nhóm thay đổi cấu trúc hoặc chuyển cấp phân loại giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-attribution-hierarchy-006
+    title: Theo dõi danh mục đầu tư qua quỹ mà không cộng trùng cả chứng chỉ quỹ và tài sản cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-attribution-hierarchy-007
+    title: Phân biệt góc nhìn xuyên qua tài sản cơ sở với hiệu quả theo giá trị chứng chỉ quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-attribution-hierarchy-008
+    title: Đối chiếu tổng đóng góp qua các tầng với lợi suất danh mục trên cùng cơ sở phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: instrument-specific-returns
+  title: Công cụ đặc thù
+  childs:
+  - slug: instrument-specific-returns-001
+    title: Tách biến động giá trái phiếu và thu nhập dồn tích theo cơ sở giá trị nguồn cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instrument-specific-returns-002
+    title: Kiểm tra lợi suất khi dùng giá sạch nhưng giá trị danh mục bao gồm lãi dồn tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instrument-specific-returns-003
+    title: Đối chiếu đóng góp của phái sinh theo lãi lỗ thay vì coi giá trị danh nghĩa là vốn đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instrument-specific-returns-004
+    title: Phân biệt ký quỹ và chuyển tiền bảo đảm nội bộ với góp rút vốn của nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instrument-specific-returns-005
+    title: Theo dõi tiền vay và chi phí tài trợ khi đánh giá danh mục có đòn bẩy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instrument-specific-returns-006
+    title: Đánh giá giới hạn tỷ suất theo nhóm khi vị thế mua và bán làm vốn ròng rất nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instrument-specific-returns-007
+    title: Sử dụng giá trị quỹ đã đối soát để đo hiệu quả mà không cộng lại thu nhập đã nằm trong giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instrument-specific-returns-008
+    title: Xử lý công cụ đổi mã hoặc kết thúc tồn tại mà vẫn giữ liên tục chuỗi đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instrument-specific-returns-009
+    title: Công bố phần đóng góp chưa đủ dữ liệu phân rã chi tiết thay vì gán vào lựa chọn tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: risk-and-tracking-error
+  title: Rủi ro và bám chuẩn
+  childs:
+  - slug: risk-and-tracking-error-001
+    title: Căn chỉnh tần suất và lịch lợi suất trước khi tính rủi ro chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-and-tracking-error-002
+    title: Đo sai lệch bám chuẩn từ chuỗi chênh lệch lợi suất theo một cơ sở thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-and-tracking-error-003
+    title: Phân biệt chênh lệch lợi suất tích lũy với độ biến động của chênh lệch từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-and-tracking-error-004
+    title: Đánh giá hiệu quả chủ động tương quan với mức rủi ro đã chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-and-tracking-error-005
+    title: Theo dõi sụt giảm giá trị theo chuỗi đã loại tác động góp rút vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-and-tracking-error-006
+    title: So sánh mức sụt giảm và thời gian phục hồi của danh mục với chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-and-tracking-error-007
+    title: Kiểm tra ảnh hưởng của định giá chậm và lợi suất thiếu lên thước đo rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-and-tracking-error-008
+    title: Xử lý cửa sổ ngắn và ít quan sát khi quy đổi rủi ro theo năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-and-tracking-error-009
+    title: Liên hệ kết quả phân rã với nguồn chênh lệch bám chuẩn mà không đồng nhất đóng góp lợi suất với đóng góp rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-persistence
+  title: Độ bền của kết quả
+  childs:
+  - slug: performance-persistence-001
+    title: So sánh hiệu quả theo nhiều cửa sổ và các giai đoạn thị trường khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-persistence-002
+    title: Tách kết quả thường xuyên khỏi đóng góp của một vài tài sản hoặc kỳ đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-persistence-003
+    title: Phân tích khả năng giữ kết quả sau phí và chi phí giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-persistence-004
+    title: Đánh giá mức ổn định của đóng góp phân bổ và lựa chọn qua thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-persistence-005
+    title: Kiểm tra việc chọn ngày bắt đầu hoặc kết thúc làm thay đổi kết luận hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-persistence-006
+    title: Nhận diện thiên lệch sống sót khi chỉ giữ các danh mục vẫn còn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-persistence-007
+    title: Ước lượng bất định khi chuỗi lợi suất ngắn hoặc có phụ thuộc theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-persistence-008
+    title: Trình bày giới hạn suy luận về kỹ năng quản lý từ kết quả lịch sử đã quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-account-comparisons
+  title: So sánh nhiều tài khoản
+  childs:
+  - slug: multi-account-comparisons-001
+    title: Chọn cùng cơ sở phí, thuế, tiền tệ và chuẩn trước khi so sánh tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-account-comparisons-002
+    title: Phân biệt bình quân lợi suất tài khoản với lợi suất của danh mục gộp thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-account-comparisons-003
+    title: Tổng hợp theo quy mô vốn và xử lý dòng chuyển nội bộ trong tập tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-account-comparisons-004
+    title: Theo dõi tài khoản gia nhập, rời nhóm hoặc chưa có đủ lịch sử trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-account-comparisons-005
+    title: So sánh kết quả người góp vốn khi lịch nộp rút khác nhau nhưng chiến lược đầu tư giống nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-account-comparisons-006
+    title: Tách ảnh hưởng giới hạn đầu tư, số dư tiền và thời điểm giao dịch giữa các tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-account-comparisons-007
+    title: Kiểm tra thiên lệch khi loại tài khoản nhỏ, đã đóng hoặc có kết quả bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-account-comparisons-008
+    title: Đối chiếu lợi suất nhóm tổng hợp với cầu nối giá trị của toàn bộ tài khoản thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: infrequent-valuations
+  title: Định giá thưa
+  childs:
+  - slug: infrequent-valuations-001
+    title: Nhận diện tài sản có giá trị cập nhật không thường xuyên trong danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infrequent-valuations-002
+    title: Phân biệt không có giao dịch với không có định giá đủ mới để đánh giá hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infrequent-valuations-003
+    title: Đo ảnh hưởng của cập nhật giá chậm lên lợi suất ngắn hạn và rủi ro quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infrequent-valuations-004
+    title: Xử lý dòng vốn giữa hai mốc định giá của tài sản kém thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infrequent-valuations-005
+    title: Đối chiếu giá trị nguồn được sửa sau kỳ với số đã dùng tính lợi suất trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infrequent-valuations-006
+    title: Căn chỉnh chuẩn về khoảng thời gian có thể so sánh thay vì ghép cơ học theo ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infrequent-valuations-007
+    title: Kiểm tra dấu hiệu làm trơn lợi suất do mang giá cũ qua nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infrequent-valuations-008
+    title: Công bố mức độ bất định và hạn chế phân rã khi đầu vào định giá chưa đủ chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attribution-residual-diagnostics
+  title: Sai lệch và phần dư
+  childs:
+  - slug: attribution-residual-diagnostics-001
+    title: Lập cây đối soát phần dư giữa lợi suất danh mục với tổng đóng góp tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-residual-diagnostics-002
+    title: Tách sai lệch do dòng tiền sai thời điểm khỏi sai lệch do giá trị đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-residual-diagnostics-003
+    title: Khoanh vùng tác động của thiếu thu nhập, phí hoặc quyền phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-residual-diagnostics-004
+    title: Đối chiếu giờ chốt tiền tệ và cơ sở quy đổi giữa danh mục với chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-residual-diagnostics-005
+    title: Phân biệt dư do giao dịch trong kỳ với dư do phân loại hoặc trọng số không khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-residual-diagnostics-006
+    title: Theo dõi sai lệch do làm tròn ở cấp tài sản và khi liên kết qua nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-residual-diagnostics-007
+    title: Thiết lập ngưỡng phần dư theo quy mô và mức chính xác của dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-residual-diagnostics-008
+    title: Giữ phần chưa giải thích thành dòng riêng thay vì phân bổ tùy ý để làm báo cáo khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-residual-diagnostics-009
+    title: Đánh giá mức tin cậy của kết luận phân bổ và lựa chọn khi phần dư vượt đóng góp chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: return-calculation-validation
+  title: Kiểm chứng phép tính
+  childs:
+  - slug: return-calculation-validation-001
+    title: Kiểm tra bảo toàn giá trị khi chỉ có góp rút và không phát sinh kết quả đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-calculation-validation-002
+    title: Kiểm chứng lợi suất theo thời gian không đổi khi thay quy mô vốn tại đúng mốc định giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-calculation-validation-003
+    title: Đối chiếu lợi suất theo dòng tiền với phương trình tiền vào, tiền ra và giá trị cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-calculation-validation-004
+    title: Kiểm tra phân rã bằng không khi danh mục có cùng trọng số và lợi suất với chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-calculation-validation-005
+    title: Kiểm chứng tổng đóng góp tài sản sau tổng hợp nhóm ngành và liên kết các kỳ lợi suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-calculation-validation-006
+    title: Xây trường hợp giao dịch giữa kỳ, ngoại tệ và phí để phát hiện cộng trùng hoặc sai dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-calculation-validation-007
+    title: Đánh giá sai số số học quanh mẫu số nhỏ và các giới hạn của công thức liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-calculation-validation-008
+    title: Tái lập toàn bộ kết quả từ phiên bản đầu vào và quy ước tính đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-reporting
+  title: Điều hành báo cáo
+  childs:
+  - slug: performance-reporting-001
+    title: Thiết kế trang BI nối giá trị tài sản, dòng vốn, lợi suất và chênh lệch so với chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reporting-002
+    title: Hiển thị rõ lợi suất theo thời gian và theo dòng tiền cùng mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reporting-003
+    title: Cho phép truy nguyên đóng góp nhiều kỳ về tài sản, giao dịch và kỳ con liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reporting-004
+    title: Công bố tiền tệ, cơ sở phí, chuẩn và phương pháp liên kết ngay tại số liệu hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reporting-005
+    title: Đánh dấu số chưa hoàn tất đối soát và khoảng thời gian định giá chưa đủ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reporting-006
+    title: Lưu lịch sử sửa số và giải thích tác động đến báo cáo đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reporting-007
+    title: Phân quyền dữ liệu tài khoản và giao dịch theo nhu cầu phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reporting-008
+    title: Tổ chức rà soát kết quả quanh phần đóng góp đã kiểm chứng và các phần dư còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-reconciliation-cases
+  title: Tình huống đối chiếu
+  childs:
+  - slug: performance-reconciliation-cases-001
+    title: Đề bài danh mục từ 100 lên 110 rồi nhận thêm 50 và kết thúc ở 168
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reconciliation-cases-002
+    title: Đề bài hai nhà đầu tư có cùng chuỗi lợi suất tài sản nhưng nộp vốn ở thời điểm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reconciliation-cases-003
+    title: Đề bài cổ tức vừa được cộng vào lợi suất tổng thu nhập vừa bị ghi thêm thành tiền lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reconciliation-cases-004
+    title: Đề bài dòng rút lớn làm mẫu số vốn có trọng số gần bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reconciliation-cases-005
+    title: Đề bài danh mục và chuẩn dùng cùng tài sản nhưng khác giờ chốt tỷ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reconciliation-cases-006
+    title: Đề bài tài sản đã bán hết tạo lợi nhuận nhưng biến mất khỏi bảng đóng góp cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reconciliation-cases-007
+    title: Đề bài tổng phân bổ và lựa chọn tháng không khớp chênh lệch tích lũy cả năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reconciliation-cases-008
+    title: Đề bài phần dư tăng sau khi danh mục tái cân bằng còn chuẩn giữ nguyên trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reconciliation-cases-009
+    title: Đề bài nhóm mua và bán có vốn ròng rất nhỏ nhưng lãi lỗ và mức tiếp xúc lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: return-series-project
+  title: Dự án chuỗi lợi suất
+  childs:
+  - slug: return-series-project-001
+    title: Đặt đề bài tái lập lợi suất danh mục có góp rút giữa kỳ từ đầu vào đã đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-series-project-002
+    title: Chuẩn bị giá trị trước sau dòng tiền, giao dịch thu nhập, phí và các lần điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-series-project-003
+    title: Phân loại dòng vốn theo ranh giới danh mục và kiểm tra chuyển tiền nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-series-project-004
+    title: Chia kỳ và liên kết lợi suất theo thời gian có đối chiếu cầu nối giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-series-project-005
+    title: Tính lợi suất theo dòng tiền và kiểm tra nghiệm theo ngày thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-series-project-006
+    title: So sánh với tài khoản chuẩn nhận cùng lịch góp rút để giải thích kết quả người đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-series-project-007
+    title: Đánh giá độ nhạy khi chỉ còn định giá cuối ngày hoặc cuối tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-series-project-008
+    title: Bàn giao chuỗi lợi suất tái lập được cùng quy ước, ngoại lệ và giới hạn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-attribution-project
+  title: Dự án phân rã
+  childs:
+  - slug: performance-attribution-project-001
+    title: Đặt đề bài giải thích chênh lệch so với chuẩn qua nhiều kỳ có tái cân bằng và ngoại tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-attribution-project-002
+    title: Chuẩn bị vị thế, lợi suất, trọng số chuẩn và phiên bản phân loại tại từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-attribution-project-003
+    title: Đối chiếu đóng góp tài sản với lợi suất danh mục trước khi phân rã chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-attribution-project-004
+    title: Truy nguyên kỳ lệch từ bảng phân bổ, lựa chọn và tương tác khi đổi nhóm tài sản hoặc áp sai ngày hiệu lực trọng
+      số chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-attribution-project-005
+    title: Đưa phí, tiền tệ và nhóm ngoài chuẩn vào các dòng đóng góp có cơ sở đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-attribution-project-006
+    title: Liên kết đóng góp nhiều kỳ rồi đo phần dư so với chênh lệch lợi suất tích lũy theo đích đối soát đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-attribution-project-007
+    title: Khoanh vùng phần dư do làm tròn, giờ tỷ giá và giao dịch tái cân bằng trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-attribution-project-008
+    title: Kiểm chứng tổng ở cấp tài sản, nhóm và toàn danh mục trên cùng phiên bản dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-attribution-project-009
+    title: Bàn giao giải thích hiệu quả có bằng chứng đóng góp và danh sách phần chưa giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

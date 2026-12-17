@@ -1,0 +1,57 @@
+roadmap:
+  - id: tu-duy-kiem-thu
+    title: "Tư duy kiểm thử"
+    purpose: "Thiết kế kiểm thử từ hành vi và rủi ro của mã Python."
+    objectives:
+      - "Chọn mức unit, integration, contract và end-to-end."
+      - "Xác định đầu vào, kết quả mong đợi và trường hợp biên."
+      - "Tổ chức dự án và môi trường kiểm thử tái lập được."
+  - id: pytest-va-unittest
+    title: "pytest và unittest"
+    purpose: "Viết và chạy các ca kiểm thử rõ ràng với hai công cụ nền tảng."
+    objectives:
+      - "Dùng assertion, kiểm tra ngoại lệ và tham số hóa."
+      - "Quản lý discovery, marker và cấu hình pytest."
+      - "Vận dụng TestCase và vòng đời kiểm thử của unittest."
+  - id: fixture-va-test-double
+    title: "Fixture và test double"
+    purpose: "Cô lập phụ thuộc và kiểm soát vòng đời tài nguyên kiểm thử."
+    objectives:
+      - "Chọn fixture scope và bảo đảm teardown khi có lỗi."
+      - "Phân biệt fake, stub, spy và mock."
+      - "Patch đúng nơi tra cứu và giới hạn mock bằng spec."
+  - id: du-lieu-va-thuoc-tinh
+    title: "Dữ liệu và thuộc tính"
+    purpose: "Mở rộng không gian đầu vào và tái hiện lỗi một cách có kiểm soát."
+    objectives:
+      - "Thiết kế dữ liệu biên và factory độc lập."
+      - "Dùng Hypothesis để kiểm tra thuộc tính và thu nhỏ phản ví dụ."
+      - "Kiểm soát thời gian, ngẫu nhiên, tệp và CLI."
+  - id: kiem-thu-tich-hop
+    title: "Kiểm thử tích hợp"
+    purpose: "Kiểm chứng tương tác với tác vụ bất đồng bộ, cơ sở dữ liệu và dịch vụ."
+    objectives:
+      - "Kiểm thử coroutine với pytest-asyncio hoặc AnyIO."
+      - "Cô lập dữ liệu bằng transaction và môi trường Testcontainers."
+      - "Kiểm thử client, service double và hợp đồng dịch vụ."
+  - id: kiem-thu-trinh-duyet
+    title: "Kiểm thử trình duyệt"
+    purpose: "Tự động hóa hành trình người dùng với trạng thái và đồng bộ hóa rõ ràng."
+    objectives:
+      - "Dùng fixture Playwright riêng cho từng ca và chứng minh phiên đăng nhập được cô lập."
+      - "Kiểm tra form, upload và phản hồi mạng có kiểm soát."
+      - "Vận dụng Selenium WebDriver, explicit wait và Page Object."
+  - id: danh-gia-chat-luong
+    title: "Đánh giá chất lượng"
+    purpose: "Đánh giá khả năng phát hiện lỗi và duy trì bộ kiểm thử đáng tin cậy."
+    objectives:
+      - "Đọc line coverage và branch coverage trong ngữ cảnh rủi ro."
+      - "Chẩn đoán flaky test và phụ thuộc thứ tự chạy."
+      - "Tối ưu thời gian chạy song song mà vẫn cô lập tài nguyên."
+  - id: van-hanh-va-du-an
+    title: "CI và dự án"
+    purpose: "Đưa bộ kiểm thử vào quy trình phát triển và vận hành có phản hồi hữu ích."
+    objectives:
+      - "Thiết lập CI với ma trận Python, hệ điều hành và trình duyệt."
+      - "Lưu báo cáo và trace sau khi lọc thông tin nhạy cảm."
+      - "Hoàn thiện dự án Python có chiến lược kiểm thử nhiều lớp."

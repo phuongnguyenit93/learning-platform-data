@@ -1,0 +1,94 @@
+menu:
+  - title: "Câu hỏi không gian"
+    slug: spatial-questions
+    index: 0
+  - title: "Hệ tọa độ và phép đo"
+    slug: coordinate-systems-and-measurement
+    index: 1
+  - title: "Chất lượng vị trí"
+    slug: location-quality
+    index: 2
+  - title: "Hình học và tô pô"
+    slug: geometry-and-topology
+    index: 3
+  - title: "Nối điểm với vùng"
+    slug: point-in-polygon-joins
+    index: 4
+  - title: "Phiên bản địa giới"
+    slug: boundary-versions
+    index: 5
+  - title: "Phân bổ qua ranh giới"
+    slug: cross-boundary-allocation
+    index: 6
+  - title: "Dân số và mẫu số nền"
+    slug: population-and-denominators
+    index: 7
+  - title: "Khoảng cách và đại diện"
+    slug: distances-and-representative-points
+    index: 8
+  - title: "Mạng đường hợp lệ"
+    slug: road-network-validation
+    index: 9
+  - title: "Thời gian đi lại"
+    slug: travel-times
+    index: 10
+  - title: "Vùng đi lại"
+    slug: travel-time-catchments
+    index: 11
+  - title: "Độ phủ không đếm trùng"
+    slug: coverage-without-double-counting
+    index: 12
+  - title: "Năng lực và cạnh tranh"
+    slug: capacity-and-competition
+    index: 13
+  - title: "Vị trí dịch vụ mới"
+    slug: new-service-locations
+    index: 14
+  - title: "Cách gộp vùng"
+    slug: spatial-aggregation
+    index: 15
+  - title: "Quan hệ lân cận"
+    slug: spatial-neighborhoods
+    index: 16
+  - title: "Tự tương quan toàn cục"
+    slug: global-spatial-autocorrelation
+    index: 17
+  - title: "Cụm và ngoại lệ cục bộ"
+    slug: local-clusters-and-outliers
+    index: 18
+  - title: "Mật độ và mẫu điểm"
+    slug: density-and-point-patterns
+    index: 19
+  - title: "Tỷ lệ vùng nhỏ"
+    slug: small-area-rates
+    index: 20
+  - title: "Ô lưới và nội suy"
+    slug: grids-and-interpolation
+    index: 21
+  - title: "Mô hình có phụ thuộc vùng"
+    slug: spatial-dependence-models
+    index: 22
+  - title: "Kiểm chứng không gian"
+    slug: spatial-validation
+    index: 23
+  - title: "Biến động theo thời gian"
+    slug: spatial-change-over-time
+    index: 24
+  - title: "Sai số và độ nhạy"
+    slug: uncertainty-and-sensitivity
+    index: 25
+  - title: "Tái lập và đối soát"
+    slug: reproducibility-and-reconciliation
+    index: 26
+  - title: "Tình huống đối chiếu"
+    slug: validation-cases
+    index: 27
+  - title: "Dự án đổi địa giới"
+    slug: boundary-change-project
+    index: 28
+  - title: "Dự án điểm dịch vụ"
+    slug: service-location-project
+    index: 29
+  - title: "Dự án chênh lệch vùng"
+    slug: regional-disparities-project
+    index: 30

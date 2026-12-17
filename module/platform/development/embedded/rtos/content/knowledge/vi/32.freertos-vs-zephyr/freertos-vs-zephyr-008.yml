@@ -1,0 +1,4 @@
+menuLevel1: Đối chiếu hai RTOS
+menuLevel2: So sánh tickless idle FreeRTOS và Zephyr trên cùng lịch công việc bằng sai số chu kỳ, độ trễ đánh thức và điện
+  năng
+status: ""

@@ -1,0 +1,38 @@
+roadmap:
+  - id: tong-the-va-khung-mau
+    title: "Tổng thể và khung mẫu"
+    purpose: "Xác định những ai có cơ hội được chọn."
+    objectives:
+      - "Đối chiếu khung mẫu với tổng thể đích."
+      - "Nhận diện đơn vị thiếu, trùng và ngoài phạm vi."
+  - id: thiet-ke-nhieu-bac
+    title: "Thiết kế nhiều bậc"
+    purpose: "Tính xác suất đưa từng đơn vị vào mẫu."
+    objectives:
+      - "Phân bổ theo tầng và chọn cụm theo quy mô."
+      - "Kết hợp xác suất có điều kiện qua từng bậc."
+  - id: trong-so-khao-sat
+    title: "Trọng số khảo sát"
+    purpose: "Khôi phục cơ cấu đại diện của mẫu."
+    objectives:
+      - "Tính trọng số cơ sở và điều chỉnh không phản hồi."
+      - "Hiệu chỉnh theo tổng chuẩn và kiểm tra trọng số cực trị."
+  - id: uoc-luong-theo-mien
+    title: "Ước lượng theo miền"
+    purpose: "Đo chỉ tiêu cho nhóm con trong thiết kế chung."
+    objectives:
+      - "Giữ thông tin tầng và cụm khi tính cho một miền."
+      - "So tỷ lệ có trọng số với tỷ lệ gộp trực tiếp."
+  - id: phuong-sai-theo-thiet-ke
+    title: "Phương sai theo thiết kế"
+    purpose: "Đánh giá mức bất định của từng ước lượng."
+    objectives:
+      - "So tuyến tính hóa với phương pháp trọng số lặp."
+      - "Kiểm chứng sai số chuẩn bằng BRR và biến thể Fay."
+      - "Kiểm tra tầng chỉ có một cụm quan sát."
+  - id: cong-bo-ket-qua
+    title: "Công bố kết quả"
+    purpose: "Xác định giới hạn sử dụng của bảng khảo sát."
+    objectives:
+      - "Kiểm tra tính tương thích khi gộp nhiều đợt."
+      - "Đánh dấu ô kém tin cậy và giải thích tiêu chí công bố."

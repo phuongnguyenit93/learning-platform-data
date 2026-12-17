@@ -1,0 +1,112 @@
+menu:
+- title: Nền tảng HTML
+  slug: html-foundations
+  index: 0
+- title: Cấu trúc tài liệu
+  slug: document-structure
+  index: 1
+- title: Cú pháp và lồng phần tử
+  slug: syntax-and-nesting
+  index: 2
+- title: Thuộc tính toàn cục
+  slug: global-attributes
+  index: 3
+- title: Metadata
+  slug: metadata
+  index: 4
+- title: Ngữ nghĩa trang
+  slug: page-semantics
+  index: 5
+- title: Tiêu đề và văn bản
+  slug: headings-and-text
+  index: 6
+- title: Nội dung chuyên biệt
+  slug: specialized-content
+  index: 7
+- title: Danh sách
+  slug: lists
+  index: 8
+- title: Liên kết và URL
+  slug: links-and-urls
+  index: 9
+- title: Điều hướng tài liệu
+  slug: document-navigation
+  index: 10
+- title: Hình ảnh
+  slug: images
+  index: 11
+- title: Ảnh thích ứng
+  slug: responsive-images
+  index: 12
+- title: Âm thanh và video
+  slug: audio-and-video
+  index: 13
+- title: Nội dung nhúng
+  slug: embedded-content
+  index: 14
+- title: Bảng dữ liệu
+  slug: data-tables
+  index: 15
+- title: Nền tảng biểu mẫu
+  slug: form-basics
+  index: 16
+- title: Điều khiển biểu mẫu
+  slug: form-controls
+  index: 17
+- title: Thiết kế dữ liệu nhập
+  slug: data-entry
+  index: 18
+- title: Xác thực và gửi biểu mẫu
+  slug: form-validation-and-submission
+  index: 19
+- title: Tệp và kết quả biểu mẫu
+  slug: files-and-form-outputs
+  index: 20
+- title: Tương tác khai báo
+  slug: declarative-interactions
+  index: 21
+- title: Template và cấu trúc tái sử dụng
+  slug: templates-and-web-components
+  index: 22
+- title: Khả năng tiếp cận
+  slug: accessibility
+  index: 23
+- title: ARIA trong HTML
+  slug: aria-in-html
+  index: 24
+- title: Ngôn ngữ và quốc tế hóa
+  slug: internationalization
+  index: 25
+- title: Phân tích tài liệu
+  slug: html-parsing
+  index: 26
+- title: DOM và trạng thái tài liệu
+  slug: dom-and-document-state
+  index: 27
+- title: CSS và JavaScript trong HTML
+  slug: styles-and-scripts
+  index: 28
+- title: Tải tài nguyên
+  slug: resource-loading
+  index: 29
+- title: Trang chịu lỗi
+  slug: resilient-pages
+  index: 30
+- title: Ranh giới bảo mật
+  slug: security-boundaries
+  index: 31
+- title: HTML email
+  slug: html-email
+  index: 32
+- title: In và đọc ngoại tuyến
+  slug: print-and-offline
+  index: 33
+- title: Kiểm tra và gỡ lỗi
+  slug: validation-and-debugging
+  index: 34
+- title: Tương thích HTML
+  slug: html-compatibility
+  index: 35
+- title: Mẫu trang và thực hành
+  slug: page-projects
+  index: 36

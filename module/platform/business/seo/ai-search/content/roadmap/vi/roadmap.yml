@@ -1,0 +1,52 @@
+roadmap:
+  - id: hanh-vi-tim-kiem
+    title: "Hành vi tìm kiếm"
+    purpose: "Nhận diện cách người dùng nhận câu trả lời và chọn nguồn để đọc tiếp."
+    objectives:
+      - "Phân biệt tìm kiếm truyền thống, câu trả lời trực tiếp và câu trả lời tổng hợp."
+      - "Xác định mục tiêu của SEO, AEO và GEO cho cùng một truy vấn."
+      - "Phân biệt được nhắc tên, được dẫn nguồn và có lượt truy cập."
+  - id: truy-xuat-va-nguon
+    title: "Truy xuất và nguồn dẫn"
+    purpose: "Giải thích cách một câu trả lời có thể dựa trên nhiều tài liệu."
+    objectives:
+      - "Phân biệt dữ liệu huấn luyện với thông tin truy xuất khi trả lời."
+      - "Tách câu hỏi phức tạp thành các nhu cầu thông tin nhỏ."
+      - "Kiểm tra nguồn dẫn có thực sự hỗ trợ từng nhận định."
+  - id: nen-tang-va-quyen
+    title: "Nền tảng và quyền truy cập"
+    purpose: "Chọn cách cho phép sử dụng nội dung theo mục tiêu của chủ website."
+    objectives:
+      - "So sánh Google, Bing, Copilot, ChatGPT Search và Perplexity."
+      - "Phân biệt thu thập tự động, truy cập theo yêu cầu và huấn luyện."
+      - "Kiểm tra khả năng tải trang, lập chỉ mục và hiển thị đoạn trích."
+      - "Kiểm tra điều hướng và điểm cần người dùng xác nhận khi tác nhân thao tác trên trang."
+  - id: thiet-ke-cau-tra-loi
+    title: "Thiết kế câu trả lời"
+    purpose: "Viết nội dung có thể hiểu đúng khi người đọc chỉ thấy một phần."
+    objectives:
+      - "Xác định ý định, ngữ cảnh và ngoại lệ của câu hỏi."
+      - "Chọn đoạn văn, bảng hay danh sách phù hợp với dạng câu trả lời."
+      - "Kiểm tra thông tin quan trọng có còn đúng khi tách khỏi trang."
+  - id: bang-chung-va-thuc-the
+    title: "Bằng chứng và thực thể"
+    purpose: "Giúp người đọc xác minh thông tin và phân biệt đúng đối tượng."
+    objectives:
+      - "Bổ sung dữ liệu gốc, phương pháp, thời điểm và phạm vi áp dụng."
+      - "Đối chiếu tên, thuộc tính và phiên bản sản phẩm giữa các nguồn."
+      - "Sửa mâu thuẫn giữa nội dung, hình ảnh và dữ liệu có cấu trúc."
+  - id: do-luong-hien-dien
+    title: "Đo lường hiện diện"
+    purpose: "Đánh giá khả năng được tìm thấy và giá trị sau lượt truy cập."
+    objectives:
+      - "Chọn mẫu câu hỏi và ghi điều kiện quan sát để so sánh nhiều lần."
+      - "Đọc đúng đơn vị đo của báo cáo Google và Bing."
+      - "Phân biệt các phiên từ kênh AI Assistant với tìm kiếm tự nhiên trong GA4."
+      - "Đối chiếu trích dẫn, lưu lượng giới thiệu và chuyển đổi trong giới hạn dữ liệu."
+  - id: thu-nghiem-va-danh-gia
+    title: "Thử nghiệm và đánh giá"
+    purpose: "Kiểm tra một đề xuất cải thiện trên nhóm trang cụ thể."
+    objectives:
+      - "Đặt giả thuyết, chọn nhóm so sánh và ghi mốc thay đổi."
+      - "Phân biệt biến động của câu trả lời với tác động có thể đo được."
+      - "Bàn giao khuyến nghị, bằng chứng và điều kiện cần đánh giá lại."

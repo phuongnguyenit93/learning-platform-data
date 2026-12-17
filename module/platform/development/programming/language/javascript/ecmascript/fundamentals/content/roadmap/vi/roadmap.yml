@@ -1,0 +1,43 @@
+roadmap:
+  - id: nguon-dac-ta
+    title: "Chọn đúng tài liệu"
+    purpose: "Xác định tài liệu có thể trả lời một câu hỏi về JavaScript."
+    objectives:
+      - "Phân biệt ngôn ngữ, quốc tế hóa và API do môi trường cung cấp."
+      - "Chọn bản công bố, bản thảo hay đề xuất phù hợp với câu hỏi."
+  - id: ky-phap
+    title: "Đọc ký pháp"
+    purpose: "Chuyển một đoạn mã nhỏ thành các bước tra cứu."
+    objectives:
+      - "Nhận diện mục tiêu phân tích cú pháp và các nhánh sinh."
+      - "Đọc điều kiện, tham số và liên kết đến thuật toán liên quan."
+  - id: gia-tri
+    title: "Theo dõi giá trị"
+    purpose: "Phân biệt dữ liệu JavaScript với công cụ mô tả của đặc tả."
+    objectives:
+      - "Nhận diện kiểu ngôn ngữ, bản ghi và tham chiếu."
+      - "Theo dõi kết quả bình thường hoặc kết thúc đột ngột."
+  - id: thuat-toan
+    title: "Lần theo thuật toán"
+    purpose: "Giải thích kết quả biểu thức từ các bước quy định trong ECMA-262."
+    objectives:
+      - "Ghép quy tắc đánh giá với phép toán trừu tượng."
+      - "Kiểm tra thứ tự đọc giá trị, chuyển kiểu và phát sinh lỗi."
+  - id: doi-tuong
+    title: "Quan sát hành vi"
+    purpose: "Nối các phương thức nội bộ với hành vi có thể quan sát."
+    objectives:
+      - "Theo dõi một lần đọc thuộc tính qua chuỗi nguyên mẫu."
+      - "Dùng getter hoặc Proxy để ghi nhận thứ tự truy cập."
+  - id: ranh-gioi
+    title: "Xác định giới hạn"
+    purpose: "Nhận ra phần kết quả phụ thuộc môi trường chạy."
+    objectives:
+      - "Tìm điểm chuyển giao giữa thuật toán chuẩn và host."
+      - "Đối chiếu tùy chọn Intl với dữ liệu ngôn ngữ sẵn có."
+  - id: kiem-chung
+    title: "Kiểm chứng kết luận"
+    purpose: "Bảo vệ một kết luận bằng điều khoản và ca thử có thể lặp lại."
+    objectives:
+      - "Tối giản ví dụ, dự đoán kết quả và kiểm tra trên các môi trường."
+      - "Đọc ca Test262 và ghi rõ điều kiện khiến kết quả khác nhau."

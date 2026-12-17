@@ -1,0 +1,3 @@
+menuLevel1: Dữ liệu theo request
+menuLevel2: Tránh truy vấn ngầm và N+1 trong quá trình tạo response
+status: ""

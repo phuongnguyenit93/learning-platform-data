@@ -1,0 +1,4 @@
+menuLevel1: Tích hợp API bên ngoài
+menuLevel2: Phân biệt mở mạch với retry, phối hợp ngân sách thử lại cùng deadline để tránh khuếch đại lưu lượng khi dịch vụ
+  ngoài lỗi
+status: WRITTEN

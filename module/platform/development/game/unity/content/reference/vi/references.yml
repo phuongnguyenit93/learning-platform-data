@@ -1,0 +1,70 @@
+references:
+- title: Unity 6.3 Manual — Scenes
+  url: https://docs.unity.com/en-us/engine/6000.3/manual/working-with-scenes
+  description: Tài liệu tổ chức nội dung theo scene, quản lý GameObject, tạo, lưu và làm việc với nhiều scene.
+- title: Unity 6.3 Manual — Create prefabs
+  url: https://docs.unity.com/en-us/engine/6000.3/manual/working-with-gameobjects/prefabs/creating
+  description: Hướng dẫn tạo prefab asset và instance, giữ các component, đối tượng con và quản lý cấu hình ghi đè.
+- title: Unity 6.3 Manual — Event function execution order
+  url: https://docs.unity.com/en-us/engine/6000.3/manual/scripting/managing-update-order/execution-order
+  description: Giải thích trình tự hàm sự kiện trong vòng đời MonoBehaviour và các giới hạn về thứ tự thực thi.
+- title: Unity 6.3 Manual — Physics
+  url: https://docs.unity.com/en-us/engine/6000.3/manual/physics-section
+  description: Giới thiệu các lựa chọn mô phỏng vật lý và tài liệu về chuyển động, lực, trọng lực và va chạm.
+- title: Unity 6.3 Manual — Render pipelines
+  url: https://docs.unity.com/en-us/engine/6000.3/manual/render-pipelines
+  description: Tài liệu lựa chọn render pipeline và các quy trình dựng hình phù hợp với yêu cầu đồ họa của dự án.
+- title: Unity 6.3 Manual — Audio
+  url: https://docs.unity.com/en-us/engine/6000.3/manual/audio
+  description: Tài liệu về audio clip, nguồn phát, bộ nghe, nhập âm thanh, Audio Mixer và các thiết lập liên quan.
+- title: Unity 6.3 Manual — Assets and media
+  url: https://docs.unity.com/en-us/engine/6000.3/manual/assets-and-media
+  description: Hướng dẫn tổ chức, nhập, tối ưu tài nguyên và quản lý cách đóng gói, tải nội dung khi chạy.
+- title: Unity 6.3 Manual — Unity Profiler
+  url: https://docs.unity.com/en-us/engine/6000.3/manual/analysis/profiler
+  description: Tài liệu thu thập và phân tích hiệu năng trong Editor hoặc trên thiết bị thuộc nền tảng phát hành.
+- title: Unity 6.3 Manual — Introduction to build profiles
+  url: https://docs.unity.com/en-us/engine/6000.3/manual/building-and-publishing/build-settings/build-profiles
+  description: Giải thích cấu hình bản dựng theo nền tảng và cách lưu riêng cấu hình phát triển, phát hành cùng danh sách scene.
+- title: "Unity Input System — Actions"
+  url: "https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html"
+  description: "Đối chiếu cách đọc giá trị với cách đăng ký sự kiện và vòng đời của từng hành động."
+- title: "Unity Multiplayer — Build a session with Netcode for GameObjects"
+  url: "https://docs.unity.com/en-us/mps-sdk/tutorials/build-your-first-session"
+  description: "Dựng phiên thử để kiểm tra luồng tạo phòng, tham gia và khởi tạo kết nối."
+- title: "Unity Addressables — Build a content update"
+  url: "https://docs.unity3d.com/Packages/com.unity.addressables@2.3/manual/content-update-build-create.html"
+  description: "Chuẩn bị dữ liệu trạng thái của lần dựng trước và chọn nội dung cần cập nhật."
+- title: "Unity ML-Agents — Agents"
+  url: "https://unity-technologies.github.io/ml-agents/Learning-Environment-Design-Agents/"
+  description: "Thiết lập quan sát, hành động, phần thưởng và điều kiện kết thúc lượt huấn luyện."
+- title: "Unity — Inference Engine overview"
+  url: "https://docs.unity3d.com/Packages/com.unity.ai.inference@2.2/manual/index.html"
+  description: "Đối chiếu định dạng mô hình, cách chạy suy luận và các lựa chọn phần cứng trong Unity."
+- title: "Unity — Scriptable Render Pipeline fundamentals"
+  url: "https://docs.unity.com/en-us/engine/6000.3/manual/render-pipelines/scriptable-render-pipeline-introduction"
+  description: "Theo dõi cách Unity chuyển quyền điều khiển quá trình kết xuất cho mã C# của dự án."
+- title: "Unity — Native plug-ins"
+  url: "https://docs.unity.com/en-us/engine/6000.3/manual/programming-environment/plug-ins/native"
+  description: "Kiểm tra cách đóng gói thư viện và gọi hàm native từ mã C# trên từng nền tảng."
+- title: "Unity — Create Neighbor Terrains"
+  url: "https://docs.unity.com/en-us/engine/6000.3/manual/creating-environments/script-terrain/terrain-create-neighbor-terrains"
+  description: "Ghép các vùng địa hình liền kề và kiểm tra cách nối độ cao tại biên."
+- title: "Unity — Write a render pass using the render graph system in URP"
+  url: "https://docs.unity.com/en-us/engine/6000.3/manual/render-pipelines/universal-render-pipeline/customizing-urp/render-graph/write-render-pass"
+  description: "Thực hành khai báo dữ liệu và lệnh kết xuất cho một lượt xử lý tùy chỉnh trong URP."
+- title: "Unity — Introduction to multiplayer sessions"
+  url: "https://docs.unity.com/en-us/mps-sdk/sessions-overview"
+  description: "Xem vai trò của phiên, sảnh và đường kết nối khi ghép người chơi bằng Multiplayer Services."
+- title: "Unity — Matchmaker Session Building Block"
+  url: "https://docs.unity.com/en-us/engine/6000.0/manual/building-blocks/multiplayer/matchmaking"
+  description: "Theo dõi quá trình tạo yêu cầu ghép trận và các trạng thái khi tìm phiên."
+- title: "Unity — Gradle for Android"
+  url: "https://docs.unity.com/en-us/engine/6000.3/manual/platform-specific/android/introducing/gradle-overview"
+  description: "Đối chiếu tệp cấu hình Gradle với các bước dựng ứng dụng Android."
+- title: "Unity — Build an iOS application"
+  url: "https://docs.unity.com/en-us/engine/6000.3/manual/platform-specific/iphone/ios-building-and-delivering/build-process"
+  description: "Phân biệt giai đoạn Unity tạo dự án Xcode và giai đoạn tạo bản cài thử trên iOS."
+- title: "Unity — Deploy a Web application"
+  url: "https://docs.unity.com/en-us/engine/6000.3/manual/platform-specific/webgl/building-distribution/deploying"
+  description: "Kiểm tra cấu hình máy chủ, định dạng nén và tải nội dung bản Web."

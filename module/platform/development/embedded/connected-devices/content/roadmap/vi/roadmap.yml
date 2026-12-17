@@ -1,0 +1,60 @@
+roadmap:
+  - id: yeu-cau-ket-noi
+    title: "Yêu cầu kết nối"
+    purpose: "Xác định cách thiết bị vận hành khi có mạng và khi mất mạng."
+    objectives:
+      - "Mô tả luồng số đo, cấu hình và trạng thái giữa thiết bị với dịch vụ."
+      - "Lập ngân sách năng lượng, băng thông, độ trễ và thời gian ngoại tuyến cần hỗ trợ."
+      - "So sánh Wi-Fi, Ethernet và mạng di động theo điều kiện triển khai."
+  - id: giao-thuc-du-lieu
+    title: "Giao thức và dữ liệu"
+    purpose: "Chọn giao thức và hợp đồng dữ liệu phù hợp với thiết bị."
+    objectives:
+      - "So sánh MQTT, HTTPS và CoAP theo mô hình trao đổi, tài nguyên và bảo vệ đường truyền."
+      - "Thiết kế bản ghi nhiệt độ có đơn vị đo, mã thiết bị, mã bản ghi và phiên bản định dạng."
+      - "Phân biệt QoS, phiên MQTT và retained message với lịch sử số đo của ứng dụng."
+  - id: dinh-danh-bao-ve
+    title: "Định danh và bảo vệ"
+    purpose: "Thiết lập giao tiếp được xác thực và quyền truy cập phù hợp từng thiết bị."
+    objectives:
+      - "Cấp danh tính riêng cho thiết bị bằng quy trình provisioning được ủy quyền."
+      - "Xác minh máy chủ bằng TLS và bảo vệ khóa bí mật trên thiết bị."
+      - "Giới hạn quyền gửi, nhận dữ liệu và lập kế hoạch thay hoặc thu hồi thông tin xác thực."
+  - id: hang-doi-ngoai-tuyen
+    title: "Hàng đợi ngoại tuyến"
+    purpose: "Tiếp tục ghi số đo trong giới hạn bộ nhớ khi mạng gián đoạn."
+    objectives:
+      - "Tách việc lấy mẫu khỏi trạng thái kết nối và bộ đệm của thư viện mạng."
+      - "Thiết kế hàng đợi lưu bền có kiểm tra toàn vẹn và khôi phục sau reset."
+      - "Tính dung lượng từ tốc độ lấy mẫu, kích thước bản ghi và thời gian mất mạng."
+      - "Chọn chính sách khi đầy, giới hạn tuổi dữ liệu và kiểm soát hao mòn Flash."
+  - id: ket-noi-lai-dong-bo
+    title: "Kết nối lại và đồng bộ"
+    purpose: "Gửi dữ liệu tồn đọng có kiểm soát khi đường truyền hoạt động trở lại."
+    objectives:
+      - "Đặt timeout và khoảng chờ thử lại tăng dần có thành phần ngẫu nhiên."
+      - "Giới hạn tốc độ gửi bù để cân bằng dữ liệu cũ với số đo mới."
+      - "Dùng mã bản ghi ổn định để bên nhận xử lý dữ liệu gửi lại mà không ghi trùng."
+      - "Xác định mức xác nhận cần đạt trước khi xóa dữ liệu cục bộ và ghi rõ chất lượng dấu thời gian."
+  - id: quan-ly-thiet-bi
+    title: "Quản lý thiết bị"
+    purpose: "Theo dõi và thay đổi cấu hình thiết bị qua kênh quản lý được cấp quyền."
+    objectives:
+      - "Theo dõi danh tính, phiên bản firmware, trạng thái kết nối và mức đầy hàng đợi."
+      - "Đối chiếu cấu hình mong muốn với cấu hình đã áp dụng, kèm phiên bản thay đổi."
+      - "Kiểm tra giới hạn cấu hình và xử lý yêu cầu lặp hoặc đã hết hiệu lực."
+  - id: ota-phuc-hoi
+    title: "OTA có phục hồi"
+    purpose: "Cập nhật firmware được xác thực mà vẫn giữ khả năng vận hành khi có lỗi."
+    objectives:
+      - "Xác minh chữ ký, tính toàn vẹn và khả năng tương thích của ảnh trước khi kích hoạt."
+      - "Tải vào vùng cập nhật phù hợp, giữ bản đang chạy và xử lý tải gián đoạn theo SDK."
+      - "Kiểm tra sức khỏe sau khởi động rồi xác nhận hoặc phục hồi về bản còn được chính sách bảo mật cho phép."
+      - "Triển khai theo nhóm nhỏ và theo dõi kết quả trước khi mở rộng."
+  - id: kiem-chung-phuc-hoi
+    title: "Kiểm chứng phục hồi"
+    purpose: "Đánh giá bộ ghi nhiệt độ bằng lỗi mạng và nguồn trong môi trường thử nghiệm."
+    objectives:
+      - "Thử mất mạng kéo dài, reset và mất nguồn khi ghi dữ liệu hoặc cập nhật."
+      - "Kiểm tra từ chối máy chủ không tin cậy, yêu cầu sai quyền và ảnh cập nhật không hợp lệ."
+      - "Đối chiếu bản ghi xác nhận, dữ liệu trùng, mất mẫu và thời gian khôi phục."

@@ -1,0 +1,84 @@
+references:
+  - title: "npm Docs: Scripts"
+    url: "https://docs.npmjs.com/cli/v11/using-npm/scripts/"
+    description: "Cách khai báo và chạy scripts cùng các bước trong vòng đời gói npm."
+
+  - title: "npm Docs: npm ci"
+    url: "https://docs.npmjs.com/cli/v11/commands/npm-ci/"
+    description: "Cài đặt dự án từ lockfile để kiểm chứng môi trường tự động nhất quán."
+
+  - title: "pnpm: Workspace"
+    url: "https://pnpm.io/workspaces"
+    description: "Khai báo workspace và quản lý liên kết phụ thuộc giữa các gói nội bộ."
+
+  - title: "Yarn: Workspaces"
+    url: "https://yarnpkg.com/features/workspaces"
+    description: "Tổ chức dự án nhiều gói và thực hiện công việc trong workspace của Yarn."
+
+  - title: "ESLint: Getting Started"
+    url: "https://eslint.org/docs/latest/use/getting-started"
+    description: "Thiết lập ESLint, cấu hình kiểm tra và tích hợp linter vào dự án JavaScript."
+
+  - title: "Prettier: Integrating with Linters"
+    url: "https://prettier.io/docs/integrating-with-linters"
+    description: "Phân chia trách nhiệm định dạng và kiểm tra chất lượng mã, tránh quy tắc xung đột."
+
+  - title: "Vite: Getting Started"
+    url: "https://vite.dev/guide/"
+    description: "Thiết lập máy chủ phát triển, sử dụng cấu hình và tạo bản dựng ứng dụng."
+
+  - title: "Rollup: Introduction"
+    url: "https://rollupjs.org/introduction/"
+    description: "Nền tảng đóng gói mô-đun, định dạng đầu ra và tree shaking."
+
+  - title: "webpack: Getting Started"
+    url: "https://webpack.js.org/guides/getting-started/"
+    description: "Thiết lập entry point, bundle và cấu hình build trong dự án JavaScript."
+
+  - title: "esbuild: Getting Started"
+    url: "https://esbuild.github.io/getting-started/"
+    description: "Cài đặt esbuild và tạo bản dựng cho trình duyệt hoặc Node.js."
+
+  - title: "Babel: What is Babel?"
+    url: "https://babeljs.io/docs/"
+    description: "Vai trò của chuyển đổi cú pháp, plugin và polyfill trong chuỗi xử lý JavaScript."
+
+  - title: "SWC: Getting Started"
+    url: "https://swc.rs/docs/getting-started"
+    description: "Cài đặt SWC và thực hiện chuyển đổi mã bằng công cụ dòng lệnh."
+
+  - title: "Vitest: Getting Started"
+    url: "https://vitest.dev/guide/"
+    description: "Thiết lập Vitest, chạy kiểm thử và tích hợp với cấu hình dự án."
+
+  - title: "Jest: Getting Started"
+    url: "https://jestjs.io/docs/getting-started"
+    description: "Cài đặt Jest, viết kiểm thử đầu tiên và lựa chọn cấu hình chuyển đổi mã."
+
+  - title: "Node.js: Modules, Packages"
+    url: "https://nodejs.org/api/packages.html"
+    description: "Quy tắc định dạng mô-đun, entry point và exports khi xây dựng gói cho Node.js."
+
+  - title: "npm Docs: npm pack"
+    url: "https://docs.npmjs.com/cli/v11/commands/npm-pack/"
+    description: "Tạo gói nén và kiểm tra danh sách tệp sẽ đưa vào gói phát hành."
+
+  - title: "DOM Testing Library — Introduction"
+    url: "https://testing-library.com/docs/dom-testing-library/intro/"
+    description: "Viết kiểm thử DOM dựa trên nội dung và thao tác mà người dùng có thể quan sát."
+
+  - title: "Browserslist"
+    url: "https://github.com/browserslist/browserslist"
+    description: "Thống nhất truy vấn chọn trình duyệt đích và kiểm tra cấu hình được các công cụ sử dụng."
+
+  - title: "Cache Task Results — Nx"
+    url: "https://nx.dev/docs/features/cache-task-results"
+    description: "Chọn tác vụ có thể lưu kết quả và kiểm tra cách Nx khôi phục đầu ra."
+
+  - title: "Caching — Turborepo"
+    url: "https://turborepo.dev/docs/crafting-your-repository/caching"
+    description: "Xác định đầu vào, đầu ra và nguyên nhân khiến Turborepo phải chạy lại một tác vụ."
+
+  - title: "Vite 8 — Chuyển từ Vite 7"
+    url: "https://vite.dev/guide/migration.html"
+    description: "Đối chiếu cấu hình tối ưu phụ thuộc, plugin và tùy chọn tạo bản dựng khi chuyển sang Rolldown và Oxc."

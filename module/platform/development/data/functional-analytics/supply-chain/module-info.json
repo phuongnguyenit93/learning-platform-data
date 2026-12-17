@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Tái dựng tồn khả dụng theo ngày, nhận diện nhu cầu bị che khuất khi hết hàng và đo thời gian cung ứng với đơn giao từng phần. So sánh chính sách đặt hàng bằng cùng một chuỗi nhu cầu, kiểm tra chi phí giữ hàng và thiếu hàng ở nhiều tầng kho. FORECASTING_ANALYTICS cung cấp phân phối nhu cầu. LOGISTICS_ANALYTICS theo dõi kiện hàng và chặng giao."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "SUPPLY_CHAIN_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đánh giá chính sách bổ sung hàng, tồn an toàn và mức đáp ứng nhu cầu theo mã hàng, điểm lưu kho và mạng lưới phân phối."
+  }
+}

@@ -1,0 +1,88 @@
+menu:
+  - title: "Quyết định thị trường"
+    slug: market-decisions
+    index: 0
+  - title: "Định danh tài sản"
+    slug: property-identity
+    index: 1
+  - title: "Đặc tính theo thời gian"
+    slug: property-attribute-history
+    index: 2
+  - title: "Đợt chào bán"
+    slug: listing-episodes
+    index: 3
+  - title: "Trạng thái và kết quả"
+    slug: listing-status-and-outcomes
+    index: 4
+  - title: "Thời điểm và độ trễ"
+    slug: event-timing-and-reporting-lags
+    index: 5
+  - title: "Kiểm tra dữ liệu thị trường"
+    slug: market-data-validation
+    index: 6
+  - title: "Tồn cung và luồng vào ra"
+    slug: inventory-and-listing-flows
+    index: 7
+  - title: "Thời gian tìm người mua"
+    slug: time-to-sale
+    index: 8
+  - title: "Tốc độ hấp thụ"
+    slug: absorption-rates
+    index: 9
+  - title: "Đường giá chào"
+    slug: asking-price-paths
+    index: 10
+  - title: "Giá giao dịch"
+    slug: transaction-prices
+    index: 11
+  - title: "Giá và thay đổi cơ cấu"
+    slug: prices-and-composition-shifts
+    index: 12
+  - title: "Chỉ số phân tầng"
+    slug: stratified-price-indexes
+    index: 13
+  - title: "Cặp giao dịch lặp"
+    slug: repeat-sales-pairs
+    index: 14
+  - title: "Chỉ số giao dịch lặp"
+    slug: repeat-sales-indexes
+    index: 15
+  - title: "Giá điều chỉnh đặc tính"
+    slug: hedonic-price-adjustment
+    index: 16
+  - title: "Đối chiếu chỉ số giá"
+    slug: price-index-comparisons
+    index: 17
+  - title: "Thị trường ít giao dịch"
+    slug: thin-markets
+    index: 18
+  - title: "So sánh khu vực"
+    slug: regional-comparisons
+    index: 19
+  - title: "Sơ cấp và thứ cấp"
+    slug: primary-and-secondary-markets
+    index: 20
+  - title: "Chu kỳ và mùa vụ"
+    slug: cycles-and-seasonality
+    index: 21
+  - title: "Chọn mẫu giao dịch"
+    slug: transaction-selection-bias
+    index: 22
+  - title: "Cập nhật và sửa đổi"
+    slug: data-updates-and-revisions
+    index: 23
+  - title: "Độ vững của kết luận"
+    slug: conclusion-robustness
+    index: 24
+  - title: "Điều hành thông tin thị trường"
+    slug: market-information-monitoring
+    index: 25
+  - title: "Dự án chỉ số giá"
+    slug: price-index-project
+    index: 26
+  - title: "Dự án tồn cung và thời gian"
+    slug: inventory-and-time-to-sale-project
+    index: 27
+  - title: "Dự án thị trường ít giao dịch"
+    slug: thin-market-project
+    index: 28

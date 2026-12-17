@@ -1,0 +1,3 @@
+menuLevel1: CMake thực hành
+menuLevel2: Dùng find_package để nhận imported target và chẩn đoán package thiếu hoặc chọn sai vị trí
+status: ""

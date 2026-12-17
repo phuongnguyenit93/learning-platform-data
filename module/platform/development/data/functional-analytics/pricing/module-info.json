@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Gắn giá chào, giá thực trả, tình trạng còn hàng và nhóm so sánh theo thời điểm. Tách đổi cơ cấu mua khỏi thay đổi lượng mua trong cùng nhóm. Phân tích độ co giãn theo giá của chính sản phẩm và sản phẩm liên quan, kiểm tra biên lợi nhuận cả danh mục. Nêu rõ khi dữ liệu quan sát chỉ cho phép mô tả. Thiết kế nhận diện tác động thuộc EXPERIMENTATION_AND_CAUSAL_INFERENCE."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "PRICING_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đo phản ứng của nhu cầu với thay đổi giá và đánh giá phương án giá theo lợi nhuận đóng góp, hàng thay thế và giới hạn công suất."
+  }
+}

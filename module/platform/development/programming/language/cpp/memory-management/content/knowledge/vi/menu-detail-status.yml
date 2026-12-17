@@ -1,0 +1,2617 @@
+menu:
+- slug: memory-foundations
+  title: Nền tảng bộ nhớ
+  childs:
+  - slug: memory-foundations-001
+    title: Phân biệt vùng lưu trữ, đối tượng, giá trị và tài nguyên trong C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-foundations-002
+    title: Thời hạn lưu trữ tự động, tĩnh, theo luồng và động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-foundations-003
+    title: 'Stack và heap trong triển khai thực tế: giới hạn và giả định cần tránh'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-foundations-004
+    title: Kích thước, biểu diễn đối tượng, padding và yêu cầu căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-foundations-005
+    title: Khởi tạo mặc định, khởi tạo giá trị và trạng thái chưa khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-foundations-006
+    title: Con trỏ null, địa chỉ hợp lệ và điều kiện truy cập bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-foundations-007
+    title: Hành vi không xác định và tác động của tối ưu hóa trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-foundations-008
+    title: Phân biệt rò rỉ, treo giữ bộ nhớ, phân mảnh và mức sử dụng bộ nhớ cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-foundations-009
+    title: Vai trò của chuẩn C++ và khác biệt giữa các nền tảng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-lifetime
+  title: Vòng đời đối tượng
+  childs:
+  - slug: object-lifetime-001
+    title: Quan hệ giữa cấp phát vùng lưu trữ, khởi tạo và bắt đầu vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetime-002
+    title: Hàm dựng, hàm hủy và thời điểm kết thúc vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetime-003
+    title: Thứ tự khởi tạo lớp cơ sở và thành viên dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetime-004
+    title: Thứ tự hủy biến cục bộ, thành viên, lớp cơ sở và phần tử mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetime-005
+    title: Vòng đời đối tượng tạm và các trường hợp kéo dài vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetime-006
+    title: Vòng đời đối tượng tĩnh và vấn đề thứ tự khởi tạo giữa đơn vị biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetime-007
+    title: Biến thread_local và thời điểm thu hồi tài nguyên theo luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetime-008
+    title: 'Phạm vi tên, thời hạn lưu trữ và vòng đời: những khái niệm không đồng nhất'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetime-009
+    title: Vòng đời lớp dẫn xuất khi truy cập hoặc hủy qua lớp cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetime-010
+    title: Giới hạn truy cập đối tượng trong quá trình dựng và hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pointers-and-references
+  title: Con trỏ và tham chiếu
+  childs:
+  - slug: pointers-and-references-001
+    title: Con trỏ thô, tham chiếu lvalue và tham chiếu rvalue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-references-002
+    title: Phép lấy địa chỉ, giải tham chiếu và điều kiện sử dụng an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-references-003
+    title: Con trỏ một phần tử, con trỏ mảng và giới hạn số học con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-references-004
+    title: Con trỏ one-past-the-end và các phép toán được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-references-005
+    title: const cho đối tượng, con trỏ và giao diện mượn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-references-006
+    title: Phân biệt con trỏ không sở hữu với con trỏ chịu trách nhiệm giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-references-007
+    title: Alias giữa nhiều con trỏ và tác động đến thay đổi trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-references-008
+    title: Ép kiểu con trỏ, void* và giới hạn bảo toàn kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-references-009
+    title: Truyền địa chỉ hoặc tham chiếu qua tham số và giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-references-010
+    title: Biểu diễn đối tượng tùy chọn bằng con trỏ, reference_wrapper và optional
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ownership
+  title: Quyền sở hữu
+  childs:
+  - slug: ownership-001
+    title: Quyền sở hữu duy nhất, quyền sở hữu chia sẻ và quan sát không sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-002
+    title: Phân biệt chủ sở hữu vùng lưu trữ với chủ sở hữu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-003
+    title: Chuyển quyền sở hữu, mượn và thời hạn sử dụng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-004
+    title: Biểu diễn hợp đồng ownership trong kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-005
+    title: Xác định một điểm chịu trách nhiệm giải phóng cho mỗi tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-006
+    title: Thiết kế cây sở hữu, đồ thị tham chiếu và quan hệ cha con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-007
+    title: Đối tượng bất biến và quyền truy cập dữ liệu chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-008
+    title: Ownership trong callback, hàng đợi công việc và tác vụ bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-009
+    title: Quản lý tài nguyên có ràng buộc thứ tự đóng hoặc luồng giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-010
+    title: Lựa chọn kiểu giá trị, unique_ptr, shared_ptr hoặc tham chiếu theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: allocation-and-deallocation
+  title: Cấp phát và giải phóng
+  childs:
+  - slug: allocation-and-deallocation-001
+    title: 'Biểu thức new: cấp phát vùng lưu trữ kết hợp gọi hàm dựng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-002
+    title: 'Biểu thức delete: gọi hàm hủy và trả vùng lưu trữ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-003
+    title: Phân biệt new/delete với new[]/delete[]
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-004
+    title: malloc, calloc, realloc và free trong tương quan với vòng đời C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-005
+    title: Xử lý std::bad_alloc và dạng cấp phát std::nothrow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-006
+    title: Giải phóng vùng nhớ khi hàm dựng ném ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-007
+    title: Kiểm tra tràn số khi tính kích thước cấp phát và số lượng phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-008
+    title: Cấp phát cho kiểu over-aligned và cặp giải phóng tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-009
+    title: Cấp phát kích thước bằng không và những giả định không được bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-010
+    title: Hủy đối tượng đa hình qua con trỏ cơ sở và destructor ảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-deallocation-011
+    title: Những rủi ro của delete this, giải phóng lặp và cặp API không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: raii
+  title: RAII
+  childs:
+  - slug: raii-001
+    title: Nguyên tắc gắn vòng đời tài nguyên với vòng đời đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-002
+    title: Bất biến của lớp RAII và trạng thái tài nguyên hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-003
+    title: Nhận tài nguyên trong hàm dựng và giải phóng trong hàm hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-004
+    title: Thiết kế destructor không để ngoại lệ thoát ra ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-005
+    title: Quản lý nhiều tài nguyên và xử lý khởi tạo thành công một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-006
+    title: Đối tượng bảo vệ phạm vi cho dọn dẹp, rollback và commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-007
+    title: RAII cho tệp, socket, khóa, transaction và tài nguyên hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-008
+    title: Phân biệt thao tác close có thể báo lỗi với dọn dẹp trong destructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-009
+    title: Trạng thái rỗng, reset và release trong lớp bao tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-010
+    title: Chuyển đổi các nhánh return sớm và xử lý lỗi sang RAII
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: raii-011
+    title: Giới hạn của RAII khi tiến trình kết thúc bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: copying-and-destruction
+  title: Sao chép và hủy
+  childs:
+  - slug: copying-and-destruction-001
+    title: Sao chép nông, sao chép sâu và lỗi chia sẻ sở hữu ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-and-destruction-002
+    title: Hàm dựng sao chép và toán tử gán sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-and-destruction-003
+    title: Rule of Three, Rule of Five và Rule of Zero
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-and-destruction-004
+    title: Ảnh hưởng của destructor do người dùng khai báo đến sinh hàm đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-and-destruction-005
+    title: Sử dụng = default và = delete để thể hiện chính sách sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-and-destruction-006
+    title: Tự gán và bảo toàn bất biến khi toán tử gán thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-and-destruction-007
+    title: Copy-and-swap và đánh đổi về chi phí cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-and-destruction-008
+    title: Thiết kế lớp chỉ sao chép, chỉ di chuyển và không thể di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-and-destruction-009
+    title: Clone đối tượng đa hình và tránh object slicing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-and-destruction-010
+    title: Ưu tiên thành viên RAII để loại bỏ quản lý bộ nhớ thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: move-semantics
+  title: Ngữ nghĩa di chuyển
+  childs:
+  - slug: move-semantics-001
+    title: Phân loại lvalue, xvalue và prvalue liên quan đến chuyển tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-002
+    title: std::move là phép chuyển kiểu và thời điểm thực sự gọi move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-003
+    title: Hàm dựng di chuyển và toán tử gán di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-004
+    title: Chuyển giao tài nguyên và thiết lập trạng thái nguồn sau di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-005
+    title: Trạng thái hợp lệ nhưng không xác định của đối tượng thư viện sau move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-006
+    title: noexcept và lựa chọn copy hoặc move khi container tái cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-007
+    title: std::move_if_noexcept và bảo đảm ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-008
+    title: Move từ đối tượng const và các trường hợp dẫn đến sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-009
+    title: Tự gán di chuyển và bảo toàn khả năng hủy an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-010
+    title: Copy elision, RVO và tránh std::move làm mất tối ưu hóa trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-011
+    title: Perfect forwarding, std::forward và bảo toàn loại giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-semantics-012
+    title: Chuyển quyền sở hữu qua tham số, giá trị trả về và thành viên lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unique-ptr
+  title: unique_ptr
+  childs:
+  - slug: unique-ptr-001
+    title: Quyền sở hữu duy nhất và cơ chế hủy tự động của std::unique_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-002
+    title: Khởi tạo bằng std::make_unique và nhận con trỏ từ API bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-003
+    title: Di chuyển unique_ptr qua hàm, lớp và container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-004
+    title: 'get, release, reset và swap: hợp đồng và rủi ro sử dụng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-005
+    title: unique_ptr<T[]> và quản lý mảng động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-006
+    title: Custom deleter cho tài nguyên có API giải phóng riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-007
+    title: Ảnh hưởng của kiểu deleter đến kích thước và khả năng di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-008
+    title: unique_ptr với kiểu chưa hoàn chỉnh và mẫu PImpl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-009
+    title: Chuyển unique_ptr của lớp dẫn xuất sang lớp cơ sở an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-010
+    title: Trả về unique_ptr từ factory và biểu diễn kết quả có thể rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unique-ptr-011
+    title: Tránh tạo nhiều unique_ptr từ cùng một con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-ptr
+  title: shared_ptr
+  childs:
+  - slug: shared-ptr-001
+    title: Quyền sở hữu chia sẻ, strong count và control block
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-002
+    title: Tạo shared_ptr bằng make_shared, allocate_shared và con trỏ có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-003
+    title: Đánh đổi giữa đồng cấp phát đối tượng với control block và cấp phát riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-004
+    title: Sao chép, di chuyển, reset và thời điểm hủy đối tượng được quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-005
+    title: Custom deleter và bảo toàn cách giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-006
+    title: 'Aliasing constructor: địa chỉ quan sát khác đối tượng sở hữu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-007
+    title: enable_shared_from_this và điều kiện gọi shared_from_this hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-008
+    title: Nguy cơ tạo nhiều control block cho cùng một đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-009
+    title: Ép kiểu shared_ptr bằng các hàm cast phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-010
+    title: use_count và lý do không dùng làm điều kiện đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-011
+    title: Chi phí tham chiếu chia sẻ, vòng đời khó dự đoán và quyền hủy cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ptr-012
+    title: shared_ptr với mảng và giới hạn hỗ trợ theo phiên bản C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: weak-ptr
+  title: weak_ptr
+  childs:
+  - slug: weak-ptr-001
+    title: Quan sát đối tượng chia sẻ mà không kéo dài vòng đời đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-ptr-002
+    title: Strong count, weak count và vòng đời của control block
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-ptr-003
+    title: Chuyển từ weak_ptr sang shared_ptr bằng lock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-ptr-004
+    title: expired và khoảng đua giữa kiểm tra với sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-ptr-005
+    title: Phá vòng tham chiếu trong quan hệ cha con và đồ thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-ptr-006
+    title: Callback giữ weak_ptr để tránh kéo dài vòng đời chủ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-ptr-007
+    title: Thiết kế cache dùng weak_ptr và dọn các mục đã hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-ptr-008
+    title: weak_from_this và đăng ký callback có kiểm soát vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-ptr-009
+    title: Ảnh hưởng của weak_ptr đến thời điểm trả vùng lưu trữ đồng cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-ptr-010
+    title: Lựa chọn weak_ptr, con trỏ thô hoặc định danh đối tượng theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: containers-and-views
+  title: Container và view
+  childs:
+  - slug: containers-and-views-001
+    title: Quyền sở hữu phần tử và vùng lưu trữ trong container chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-002
+    title: size, capacity, reserve và resize trong std::vector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-003
+    title: Vô hiệu hóa con trỏ, tham chiếu và iterator khi container thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-004
+    title: Khác biệt về độ ổn định địa chỉ giữa vector, deque, list và map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-005
+    title: Container chứa unique_ptr để kết hợp ownership với địa chỉ đối tượng ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-006
+    title: std::string, c_str và thời hạn hợp lệ của con trỏ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-007
+    title: std::span cho vùng nhớ liên tiếp không sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-008
+    title: std::string_view và nguy cơ quan sát chuỗi tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-009
+    title: Range view, iterator và giới hạn bảo đảm của borrowed_range
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-010
+    title: optional, variant và vòng đời đối tượng được chứa trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-011
+    title: Mảng trên stack, std::array và container cấp phát động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-views-012
+    title: Tác động của swap, move và thao tác xóa đến đối tượng đang được mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interface-design
+  title: Thiết kế giao diện
+  childs:
+  - slug: interface-design-001
+    title: Chọn truyền giá trị, tham chiếu hoặc con trỏ theo hợp đồng vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-002
+    title: Nhận unique_ptr để biểu đạt việc tiếp nhận quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-003
+    title: Nhận shared_ptr khi hàm thực sự cần giữ quyền sở hữu chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-004
+    title: Mượn đối tượng qua T&, const T& và T* thay vì sao chép smart pointer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-005
+    title: Trả về giá trị và khai thác copy elision cho API an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-006
+    title: Factory, dependency injection và ranh giới sở hữu giữa các thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-007
+    title: Output parameter, buffer do bên gọi cấp và hợp đồng kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-008
+    title: 'API bất đồng bộ: giữ đối tượng sống đến khi hoàn thành hoặc hủy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-009
+    title: Callback capture theo giá trị, theo tham chiếu và capture this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-010
+    title: Biểu đạt dữ liệu tùy chọn và thời hạn hợp lệ của kết quả trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-design-011
+    title: Tài liệu hóa invalidation, ownership transfer và cách giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exception-safety
+  title: An toàn ngoại lệ
+  childs:
+  - slug: exception-safety-001
+    title: 'Các mức bảo đảm ngoại lệ: không ném, mạnh và cơ bản'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-safety-002
+    title: Stack unwinding và dọn dẹp tài nguyên bằng destructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-safety-003
+    title: Ngăn rò rỉ khi một chuỗi thao tác cấp phát thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-safety-004
+    title: Xây dựng đối tượng khi hàm dựng thành viên hoặc lớp cơ sở ném lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-safety-005
+    title: Thiết kế cập nhật trạng thái theo bước chuẩn bị và commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-safety-006
+    title: Vai trò của noexcept trong destructor, swap và phép di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-safety-007
+    title: Đảm bảo rollback khi sao chép hoặc tái cấp phát container thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-safety-008
+    title: Thu hồi tài nguyên khi đăng ký callback hoặc khởi chạy tác vụ thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-safety-009
+    title: Xử lý lỗi close, flush và commit trước khi destructor chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-safety-010
+    title: Kiểm chứng đường lỗi bằng mô phỏng thất bại cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-object-lifetime
+  title: Vòng đời nâng cao
+  childs:
+  - slug: advanced-object-lifetime-001
+    title: Placement new và phân biệt cấp phát với dựng đối tượng tại chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-002
+    title: std::construct_at, std::destroy_at và quản lý vùng lưu trữ thô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-003
+    title: Căn chỉnh vùng đệm khi dựng đối tượng tại một địa chỉ có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-004
+    title: Tái sử dụng vùng lưu trữ và điều kiện thay thế đối tượng minh bạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-005
+    title: 'std::launder: trường hợp áp dụng và giới hạn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-006
+    title: Kiểu implicit-lifetime và khởi tạo vòng đời ngầm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-007
+    title: std::start_lifetime_as trong C++23 và điều kiện sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-008
+    title: Union, thành viên đang hoạt động và chuyển đổi vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-009
+    title: Quy tắc aliasing và truy cập biểu diễn qua char hoặc std::byte
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-010
+    title: memcpy, memmove và giới hạn với kiểu trivially copyable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-011
+    title: std::bit_cast và phân biệt chuyển biểu diễn với kéo dài vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-object-lifetime-012
+    title: Địa chỉ đối tượng, std::addressof và tác động của operator& tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: custom-allocators
+  title: Bộ cấp phát tùy biến
+  childs:
+  - slug: custom-allocators-001
+    title: Phân biệt hàm operator new với biểu thức new
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-002
+    title: Nạp chồng operator new/delete ở cấp lớp và toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-003
+    title: Các dạng cấp phát mảng, có căn chỉnh và giải phóng có kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-004
+    title: Cặp placement allocation/deallocation khi hàm dựng thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-005
+    title: Thiết kế pool theo kích thước cố định và danh sách ô trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-006
+    title: Arena và cấp phát theo lô với thời điểm thu hồi chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-007
+    title: Phân biệt trả vùng lưu trữ với gọi destructor của từng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-008
+    title: Theo dõi nguồn cấp phát và ngăn giải phóng bằng sai bộ cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-009
+    title: Chính sách xử lý cạn vùng nhớ và giới hạn dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-010
+    title: Căn chỉnh, tràn kích thước và đồng thời trong bộ cấp phát tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-011
+    title: Đánh giá nhu cầu trước khi thay thế bộ cấp phát mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: standard-allocators
+  title: Allocator chuẩn
+  childs:
+  - slug: standard-allocators-001
+    title: Vai trò của Allocator trong quản lý vùng lưu trữ của container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocators-002
+    title: std::allocator và std::allocator_traits
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocators-003
+    title: allocate, deallocate, construct và destroy trong vòng đời phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocators-004
+    title: Rebind allocator cho kiểu phần tử nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocators-005
+    title: Bình đẳng allocator và khả năng giải phóng bộ nhớ của nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocators-006
+    title: Propagation khi copy assignment, move assignment và swap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocators-007
+    title: is_always_equal và ảnh hưởng đến hiệu năng hoặc noexcept
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocators-008
+    title: std::scoped_allocator_adaptor cho container lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocators-009
+    title: std::allocate_shared và allocator dùng cho control block
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocators-010
+    title: Kiểm tra hợp đồng allocator và các trường hợp container tái cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pmr-memory-resources
+  title: Tài nguyên PMR
+  childs:
+  - slug: pmr-memory-resources-001
+    title: std::pmr::memory_resource và cấp phát đa hình từ C++17
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-002
+    title: polymorphic_allocator và các alias container trong std::pmr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-003
+    title: new_delete_resource, null_memory_resource và default resource
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-004
+    title: monotonic_buffer_resource cho vòng đời cấp phát theo vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-005
+    title: unsynchronized_pool_resource và synchronized_pool_resource
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-006
+    title: Vùng đệm ban đầu, upstream resource và giới hạn sử dụng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-007
+    title: Thứ tự sống giữa memory_resource, container và phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-008
+    title: release và nguy cơ làm mất hiệu lực dữ liệu còn được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-009
+    title: Copy, move và truyền resource qua container lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-010
+    title: Theo dõi lưu lượng cấp phát bằng memory_resource tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pmr-memory-resources-011
+    title: Lựa chọn PMR cho xử lý theo request, theo frame và theo phiên làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-performance
+  title: Hiệu năng bộ nhớ
+  childs:
+  - slug: memory-performance-001
+    title: Đo số lần cấp phát, kích thước và thời gian giữ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-002
+    title: Phân mảnh nội bộ, phân mảnh bên ngoài và chi phí bộ cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-003
+    title: Locality, cache line và bố trí dữ liệu liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-004
+    title: Tái sử dụng buffer, reserve và giảm cấp phát trong vòng lặp nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-005
+    title: Small string optimization và những chi tiết không được chuẩn bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-006
+    title: Chi phí copy, move và đếm tham chiếu của shared_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-007
+    title: Tác động của make_shared đến locality và thời điểm trả vùng lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-008
+    title: Pool hoặc arena và đánh đổi giữa tốc độ với mức giữ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-009
+    title: Phân biệt RSS, dung lượng heap và lượng bộ nhớ còn truy cập được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-010
+    title: Đo đỉnh bộ nhớ, hành vi dài hạn và sai lệch do cấu hình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-011
+    title: Giới hạn bộ nhớ và backpressure trong pipeline hoặc hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-leaks
+  title: Rò rỉ tài nguyên
+  childs:
+  - slug: resource-leaks-001
+    title: Rò rỉ bộ nhớ do mất con trỏ sở hữu cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-leaks-002
+    title: Rò rỉ trên nhánh return sớm và đường ném ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-leaks-003
+    title: Vòng tham chiếu shared_ptr và tài nguyên còn được giữ gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-leaks-004
+    title: Cache tăng vô hạn, hàng đợi tồn đọng và đối tượng bị giữ quá lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-leaks-005
+    title: Rò rỉ tệp, socket, handle và khóa ngoài phạm vi heap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-leaks-006
+    title: Phân biệt tài nguyên chưa thu hồi với cấp phát được giữ để tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-leaks-007
+    title: Truy nguồn chuỗi sở hữu từ đối tượng còn sống về điểm giữ tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-leaks-008
+    title: So sánh heap snapshot trước và sau một chu kỳ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-leaks-009
+    title: Thiết lập vòng lặp tái hiện rò rỉ và tiêu chí ổn định bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-leaks-010
+    title: Sửa nguyên nhân bằng RAII, ownership rõ ràng và chính sách giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dangling-references
+  title: Tham chiếu hết hiệu lực
+  childs:
+  - slug: dangling-references-001
+    title: Use-after-free sau delete, reset hoặc giải phóng vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-002
+    title: Trả về con trỏ hoặc tham chiếu đến biến cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-003
+    title: Tham chiếu đến đối tượng tạm và các giới hạn kéo dài vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-004
+    title: Iterator, con trỏ phần tử và view bị vô hiệu hóa khi container đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-005
+    title: Capture tham chiếu hoặc this trong callback chạy muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-006
+    title: Con trỏ tới thành viên khi đối tượng chủ đã bị hủy hoặc di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-007
+    title: span và string_view sống lâu hơn vùng dữ liệu được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-008
+    title: Địa chỉ được tái sử dụng và lỗi tưởng nhầm đối tượng cũ còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-009
+    title: Nguy cơ dangling trong coroutine và tác vụ bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-010
+    title: Chọn ownership, bản sao dữ liệu hoặc weak_ptr để sửa hợp đồng vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dangling-references-011
+    title: Phân tích đường đi từ nơi lấy tham chiếu đến nơi sử dụng sau cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-violations
+  title: Sai phạm bộ nhớ
+  childs:
+  - slug: memory-violations-001
+    title: Double-free và nhiều chủ sở hữu giải phóng cùng một tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-002
+    title: Truy cập vượt giới hạn heap, stack và mảng thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-003
+    title: Đọc dữ liệu chưa khởi tạo và dùng giá trị bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-004
+    title: Giải phóng địa chỉ nằm giữa vùng cấp phát hoặc địa chỉ trên stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-005
+    title: Ghép sai malloc/free, new/delete và new[]/delete[]
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-006
+    title: Tràn số nguyên dẫn tới buffer cấp phát nhỏ hơn yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-007
+    title: Truy cập sai căn chỉnh và vi phạm quy tắc aliasing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-008
+    title: Hủy qua lớp cơ sở thiếu destructor ảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-009
+    title: Sao chép byte của đối tượng có ownership và phá hỏng bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-010
+    title: Hiểu triệu chứng hỏng heap xuất hiện xa vị trí gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-violations-011
+    title: Phân biệt lỗi bộ nhớ với data race và lỗi logic vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostic-tools
+  title: Công cụ chẩn đoán
+  childs:
+  - slug: diagnostic-tools-001
+    title: AddressSanitizer để phát hiện vượt biên và truy cập sau giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-002
+    title: LeakSanitizer để phát hiện cấp phát bị rò rỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-003
+    title: MemorySanitizer để phát hiện sử dụng dữ liệu chưa khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-004
+    title: UndefinedBehaviorSanitizer cho lỗi liên quan đến hành vi không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-005
+    title: ThreadSanitizer để tìm data race gây sai lệch vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-006
+    title: Valgrind Memcheck và đọc báo cáo cấp phát hoặc truy cập không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-007
+    title: Heap profiler, allocation profiler và so sánh snapshot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-008
+    title: 'Debugger: backtrace, breakpoint cấp phát và watchpoint vùng nhớ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-009
+    title: Visual Studio Diagnostic Tools và CRT debug heap trên Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-010
+    title: Cảnh báo trình biên dịch, static analyzer và kiểm tra C++ Core Guidelines
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-011
+    title: Tạo build có symbol, frame pointer và cấu hình sanitizer phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-tools-012
+    title: Diễn giải stack trace, tối giản ca tái hiện và xác nhận sau sửa lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multithreaded-memory
+  title: Bộ nhớ đa luồng
+  childs:
+  - slug: multithreaded-memory-001
+    title: Quyền sở hữu tài nguyên giữa các luồng và giới hạn của con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-002
+    title: Chuyển unique_ptr qua hàng đợi có đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-003
+    title: An toàn của control block shared_ptr và đồng bộ đối tượng được trỏ tới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-004
+    title: Truy cập cùng một biến shared_ptr và std::atomic<std::shared_ptr<T>>
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-005
+    title: weak_ptr::lock trong ngữ cảnh cạnh tranh kết thúc vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-006
+    title: Đồng bộ việc công bố đối tượng và bảo đảm thấy trạng thái đã khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-007
+    title: Destructor chạy trên luồng giảm strong count cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-008
+    title: Data race giữa truy cập tài nguyên với thao tác reset hoặc hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-009
+    title: RAII cho mutex, lock_guard, unique_lock và scoped_lock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-010
+    title: 'Thu hồi bộ nhớ trong cấu trúc không khóa: hazard pointer và epoch theo khái niệm'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-011
+    title: ABA, tái sử dụng địa chỉ và sự khác biệt giữa đồng bộ với thu hồi an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-memory-012
+    title: Shutdown nhiều luồng theo thứ tự để tránh tài nguyên sống quá chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-integration
+  title: Tích hợp tài nguyên
+  childs:
+  - slug: resource-integration-001
+    title: Bao API C bằng lớp RAII hoặc unique_ptr có custom deleter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-integration-002
+    title: Hợp đồng cấp phát và giải phóng buffer giữa thư viện với bên gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-integration-003
+    title: Quản lý file descriptor, FILE*, socket và handle hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-integration-004
+    title: Giải phóng mảng hoặc cấu trúc được API bên ngoài cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-integration-005
+    title: Tránh ném ngoại lệ qua ranh giới ABI và callback C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-integration-006
+    title: Truyền context pointer vào callback và bảo đảm vòng đời context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-integration-007
+    title: Ràng buộc cặp cấp phát/giải phóng giữa module động và runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-integration-008
+    title: Quản lý vùng nhớ ánh xạ và hiệu lực của view trỏ vào vùng ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-integration-009
+    title: Thiết kế thao tác đóng tường minh cho tài nguyên có lỗi giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-integration-010
+    title: Quản lý tài nguyên có thread affinity và bộ giải phóng được trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-and-practice
+  title: Kiểm thử và thực hành
+  childs:
+  - slug: testing-and-practice-001
+    title: Lập sơ đồ ownership và bảng vòng đời trước khi thiết kế lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-002
+    title: Xây dựng lớp RAII chỉ di chuyển cho tài nguyên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-003
+    title: Chuyển lớp quản lý mảng thủ công sang vector hoặc unique_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-004
+    title: Tái hiện và sửa vòng tham chiếu shared_ptr bằng weak_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-005
+    title: Thực hành lỗi dangling từ vector, string_view và lambda capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-006
+    title: Kiểm thử đếm số đối tượng sống, số lần cấp phát và số lần giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-007
+    title: Kiểm thử copy, move, tự gán và trạng thái nguồn sau di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-008
+    title: Tiêm lỗi ở từng bước cấp phát và xác minh không rò rỉ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-009
+    title: Stress test, fuzzing và chạy sanitizer trong quy trình tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-010
+    title: Rà soát hợp đồng trả về, callback và thứ tự hủy giữa các thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-011
+    title: Di chuyển mã C++ cũ sang Rule of Zero theo từng phạm vi sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-practice-012
+    title: Đánh giá trước và sau sửa bằng báo cáo lỗi cùng phép đo bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

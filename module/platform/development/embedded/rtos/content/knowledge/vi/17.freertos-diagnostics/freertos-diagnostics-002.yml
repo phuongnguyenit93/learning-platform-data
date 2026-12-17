@@ -1,0 +1,3 @@
+menuLevel1: Chẩn đoán FreeRTOS
+menuLevel2: Dùng configASSERT để bắt lỗi API, ưu tiên ngắt và đối tượng kernel không hợp lệ
+status: ""

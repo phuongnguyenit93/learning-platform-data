@@ -1,0 +1,29 @@
+roadmap:
+- id: components
+  title: Component và trạng thái
+  purpose: Tạo thành phần có đầu vào và sự kiện rõ ràng.
+  objectives:
+  - Theo dõi vòng đời component.
+  - Tách trạng thái cha và bản nháp cục bộ.
+  - Dùng EventCallback thông báo thay đổi mà vẫn giữ bản nháp riêng.
+- id: rendering
+  title: Chọn chế độ render
+  purpose: Xác định nơi mã được chạy và dữ liệu cần truyền.
+  objectives:
+  - So sánh Static SSR, Server, WebAssembly và Auto.
+  - Chọn vị trí đăng ký dịch vụ cho mã chạy ở máy chủ và trình duyệt.
+  - Đếm số lần gọi API khi trang chuyển từ HTML ban đầu sang tương tác.
+- id: forms
+  title: Biểu mẫu và kết nối
+  purpose: Bảo toàn tiến độ chỉnh sửa khi có gián đoạn.
+  objectives:
+  - Đưa lỗi API về đúng trường.
+  - Xác định dữ liệu chỉ cần trong circuit và dữ liệu cần lưu bền vững.
+  - Khôi phục nội dung chưa lưu khi phải tạo circuit mới.
+- id: testing
+  title: Kiểm thử bảng theo dõi
+  purpose: Xác nhận hành vi thực tế trên trình duyệt.
+  objectives:
+  - Kiểm tra callback bằng bUnit.
+  - Thử luồng mất mạng và khôi phục bằng Playwright.
+  - Kiểm tra hai người cùng mở một đơn có bản nháp độc lập.

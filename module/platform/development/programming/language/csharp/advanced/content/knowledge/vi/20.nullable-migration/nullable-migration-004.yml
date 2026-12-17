@@ -1,0 +1,3 @@
+menuLevel1: Chuyển đổi sang nullable
+menuLevel2: Thử dữ liệu thiếu trường khi đọc qua serializer và thư viện chưa chú thích nullable
+status: ""

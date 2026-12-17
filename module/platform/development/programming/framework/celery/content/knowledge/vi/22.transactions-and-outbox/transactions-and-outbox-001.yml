@@ -1,0 +1,3 @@
+menuLevel1: Giao dịch và outbox
+menuLevel2: Tái hiện worker đọc dữ liệu trước khi giao dịch commit
+status: ""

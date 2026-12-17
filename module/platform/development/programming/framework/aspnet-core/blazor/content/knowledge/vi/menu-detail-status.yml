@@ -1,0 +1,2374 @@
+menu:
+- slug: blazor-fundamentals
+  title: Nền tảng Blazor
+  childs:
+  - slug: blazor-fundamentals-001
+    title: Blazor Web App và vai trò của Razor component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-fundamentals-002
+    title: Cấu trúc dự án và điểm khởi động của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-fundamentals-003
+    title: Phân biệt component, trang, layout và Razor Class Library
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-fundamentals-004
+    title: Đường đi của một yêu cầu từ máy chủ đến component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-fundamentals-005
+    title: Biên dịch Razor, render tree và cập nhật giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-fundamentals-006
+    title: Ranh giới giữa giao diện Blazor và API nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-fundamentals-007
+    title: Công cụ phát triển, Hot Reload và trình gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-fundamentals-008
+    title: Xây dựng màn hình đầu tiên có dữ liệu và tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: razor-syntax
+  title: Cú pháp Razor
+  childs:
+  - slug: razor-syntax-001
+    title: Kết hợp HTML và biểu thức C# trong tệp Razor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-002
+    title: Tổ chức khối mã, directive và tệp code-behind
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-003
+    title: Điều khiển nội dung bằng điều kiện và vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-004
+    title: Xử lý giá trị null, định dạng dữ liệu và văn bản nhiều dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-005
+    title: Sinh thuộc tính HTML có điều kiện và hợp nhất thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-006
+    title: Hiển thị nội dung HTML với MarkupString và kiểm soát nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-007
+    title: Quản lý namespace, using và phạm vi của tệp _Imports.razor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-008
+    title: Cô lập CSS và định kiểu nội dung con bằng deep selector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-009
+    title: Đóng gói component và tài nguyên tĩnh trong Razor Class Library
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: component-contracts
+  title: Hợp đồng component
+  childs:
+  - slug: component-contracts-001
+    title: Thiết kế tham số đầu vào với Parameter và EditorRequired
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-contracts-002
+    title: Chọn kiểu tham số và giá trị mặc định cho component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-contracts-003
+    title: Truyền thay đổi từ component con bằng EventCallback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-contracts-004
+    title: Thiết kế cặp tham số Value và ValueChanged cho binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-contracts-005
+    title: Truyền nội dung con bằng ChildContent và RenderFragment
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-contracts-006
+    title: Chia sẻ ngữ cảnh qua CascadingValue và CascadingParameter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-contracts-007
+    title: Thu nhận thuộc tính HTML chưa khai báo bằng CaptureUnmatchedValues
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-contracts-008
+    title: Giữ danh tính component và phần tử bằng chỉ thị @key
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-contracts-009
+    title: Dùng tham chiếu component và giới hạn của lời gọi trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-contracts-010
+    title: Thiết kế quyền sở hữu dữ liệu giữa component cha và con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reusable-components
+  title: Component tái sử dụng
+  childs:
+  - slug: reusable-components-001
+    title: Thiết kế component generic bằng type parameter và ràng buộc kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-components-002
+    title: Xây dựng template có dữ liệu bằng RenderFragment có kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-components-003
+    title: Tạo bảng dữ liệu với template hàng, cột và trạng thái rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-components-004
+    title: Thiết kế nhiều vùng nội dung cho hộp thoại và khung trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-components-005
+    title: Chia sẻ tham số kiểu cho cây component generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-components-006
+    title: Kết xuất component động bằng DynamicComponent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-components-007
+    title: Tổ chức layout lồng nhau và nội dung dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-components-008
+    title: Tổ chức composition và giới hạn kế thừa component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-components-009
+    title: Xây dựng thư viện giao diện với hợp đồng và phiên bản ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: events-and-binding
+  title: Sự kiện và binding
+  childs:
+  - slug: events-and-binding-001
+    title: Xử lý sự kiện DOM bằng delegate đồng bộ và bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-binding-002
+    title: Đọc dữ liệu sự kiện và truyền đối số vào callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-binding-003
+    title: Điều khiển hành vi mặc định và lan truyền sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-binding-004
+    title: Liên kết dữ liệu hai chiều trên phần tử HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-binding-005
+    title: Chọn sự kiện kích hoạt cập nhật dữ liệu nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-binding-006
+    title: Kiểm soát giá trị binding bằng hàm đọc và hàm ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-binding-007
+    title: Chạy xử lý sau khi giá trị binding thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-binding-008
+    title: Liên kết nhiều giá trị trên component tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-binding-009
+    title: Ngăn gửi lặp và quản lý trạng thái nút khi xử lý bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-binding-010
+    title: Xử lý tìm kiếm có debounce và bỏ kết quả đã lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: component-lifecycle
+  title: Vòng đời component
+  childs:
+  - slug: component-lifecycle-001
+    title: Thứ tự chạy vòng đời khi tạo và cập nhật component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-lifecycle-002
+    title: Tiếp nhận tham số qua SetParametersAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-lifecycle-003
+    title: Khởi tạo trạng thái bằng OnInitialized và OnInitializedAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-lifecycle-004
+    title: Phản ứng với tham số thay đổi bằng OnParametersSetAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-lifecycle-005
+    title: Đồng bộ với DOM qua OnAfterRenderAsync và firstRender
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-lifecycle-006
+    title: Yêu cầu kết xuất bằng StateHasChanged và InvokeAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-lifecycle-007
+    title: Bảo vệ trạng thái hợp lệ trước mỗi điểm await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-lifecycle-008
+    title: Xử lý tác vụ hoàn thành sau khi tham số đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-lifecycle-009
+    title: Cập nhật giao diện từ timer và sự kiện ngoài component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-lifecycle-010
+    title: Nhận diện vòng lặp kết xuất do callback và lifecycle
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: routing-and-navigation
+  title: Định tuyến và điều hướng
+  childs:
+  - slug: routing-and-navigation-001
+    title: Khai báo tuyến trang và tham số đường dẫn bằng chỉ thị @page
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-and-navigation-002
+    title: Dùng ràng buộc, tham số tùy chọn và tuyến catch-all
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-and-navigation-003
+    title: Đồng bộ bộ lọc với query string bằng SupplyParameterFromQuery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-and-navigation-004
+    title: Xây dựng menu bằng NavLink và trạng thái tuyến hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-and-navigation-005
+    title: Điều hướng bằng NavigationManager và quản lý lịch sử trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-and-navigation-006
+    title: Chuẩn bị dữ liệu và hủy công việc trong OnNavigateAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-and-navigation-007
+    title: Cảnh báo rời trang có thay đổi chưa lưu bằng NavigationLock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-and-navigation-008
+    title: Xử lý trang không tìm thấy và tuyến không được phép truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-and-navigation-009
+    title: Hiểu enhanced navigation và vòng đời DOM khi chuyển trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-and-navigation-010
+    title: Phân biệt điều hướng nội bộ, tải lại toàn trang và liên kết ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: services-and-lifetimes
+  title: Dịch vụ và phạm vi sống
+  childs:
+  - slug: services-and-lifetimes-001
+    title: Đăng ký và tiêm dịch vụ vào Razor component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-lifetimes-002
+    title: So sánh lifetime trong HTTP request, circuit và WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-lifetimes-003
+    title: Tách trạng thái người dùng khỏi dịch vụ singleton
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-lifetimes-004
+    title: Chọn triển khai dịch vụ bằng keyed dependency injection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-lifetimes-005
+    title: Quản lý scope riêng cho component bằng OwningComponentBase
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-lifetimes-006
+    title: Dùng factory khi tài nguyên cần sống ngắn hơn circuit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-lifetimes-007
+    title: Giới hạn việc dùng HttpContext trong component tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-lifetimes-008
+    title: Thiết kế dịch vụ giao diện có thể thay thế trong kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-lifetimes-009
+    title: Tách dịch vụ dữ liệu, trạng thái và điều phối giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: render-modes
+  title: Chế độ kết xuất
+  childs:
+  - slug: render-modes-001
+    title: So sánh Static SSR, Interactive Server, WebAssembly và Auto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-modes-002
+    title: Cấu hình dịch vụ và endpoint cho từng chế độ kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-modes-003
+    title: Áp dụng render mode cho trang, component và toàn ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-modes-004
+    title: Xác định ranh giới tương tác và quy tắc kế thừa render mode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-modes-005
+    title: Kiểm soát tham số có thể tuần tự hóa qua ranh giới kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-modes-006
+    title: Thiết kế trang Static SSR với liên kết và HTTP form
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-modes-007
+    title: Cập nhật từng phần nội dung bằng streaming rendering
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-modes-008
+    title: Kết hợp trang tĩnh và vùng tương tác trong cùng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-modes-009
+    title: Phân biệt streaming rendering, prerender và enhanced navigation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-modes-010
+    title: Chọn render mode theo độ trễ, dữ liệu và yêu cầu vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prerendering-and-initialization
+  title: Prerender và khởi tạo
+  childs:
+  - slug: prerendering-and-initialization-001
+    title: Theo dõi hai lần khởi tạo khi prerender rồi bắt đầu tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-initialization-002
+    title: Thiết kế giao diện nhất quán trước và sau khi có tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-initialization-003
+    title: Tránh gọi dữ liệu lặp bằng PersistentComponentState
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-initialization-004
+    title: Đếm số lần gọi API từ prerender đến tương tác trước và sau khi lưu trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-initialization-005
+    title: Đăng ký lưu trạng thái prerender và quản lý registration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-initialization-006
+    title: Thiết kế khóa trạng thái cho nhiều component cùng kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-initialization-007
+    title: Phân loại dữ liệu được phép đưa vào trạng thái prerender
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-initialization-008
+    title: Trì hoãn thao tác DOM và browser storage đến giai đoạn tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-initialization-009
+    title: Cung cấp dependency cho cả prerender trên server và chạy trên client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-initialization-010
+    title: Quyết định tắt prerender và đánh giá ảnh hưởng trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interactive-server
+  title: Interactive Server
+  childs:
+  - slug: interactive-server-001
+    title: Kiến trúc circuit và trao đổi render batch qua SignalR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-server-002
+    title: Quan hệ giữa circuit, tab trình duyệt và phạm vi dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-server-003
+    title: Mô hình đồng bộ hóa và tính tái nhập trong circuit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-server-004
+    title: Theo dõi kết nối bằng CircuitHandler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-server-005
+    title: Thiết kế giao diện reconnect và phản hồi khi mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-server-006
+    title: Phân biệt khôi phục circuit cũ và tạo circuit mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-server-007
+    title: Đối soát dữ liệu sau reconnect trước khi cho phép ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-server-008
+    title: Cấu hình timeout, keep-alive và giới hạn thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-server-009
+    title: Kiểm soát circuit nhàn rỗi, thời gian giữ và mức dùng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-server-010
+    title: Ngăn lỗi không xử lý làm kết thúc circuit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: webassembly-and-auto
+  title: WebAssembly và Auto
+  childs:
+  - slug: webassembly-and-auto-001
+    title: Vòng khởi động WebAssembly và tải runtime xuống trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-and-auto-002
+    title: Tổ chức dự án client và giới hạn của môi trường trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-and-auto-003
+    title: Gọi dịch vụ từ component khi mã chạy trên WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-and-auto-004
+    title: Thiết kế trạng thái tải ứng dụng và xử lý lỗi khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-and-auto-005
+    title: Hiểu lần chạy đầu và lần chạy sau của Interactive Auto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-and-auto-006
+    title: Giữ hành vi nhất quán khi Auto chọn server hoặc client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-and-auto-007
+    title: Tránh phụ thuộc vào việc đổi render mode giữa một phiên tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-and-auto-008
+    title: Phân tích tải xuống, cache và cập nhật tài nguyên WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-and-auto-009
+    title: Đánh giá AOT, trimming và thư viện không tương thích trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-and-auto-010
+    title: Xử lý mất mạng và giới hạn làm việc ngoại tuyến ở phía client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-management
+  title: Quản lý trạng thái
+  childs:
+  - slug: state-management-001
+    title: Phân loại trạng thái trang, phiên người dùng và dữ liệu nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-002
+    title: Xây dựng state container với thông báo thay đổi có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-003
+    title: Quản lý quyền cập nhật bằng snapshot và trạng thái bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-004
+    title: Chọn URL, bộ nhớ, session storage hoặc local storage
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-005
+    title: Thiết kế lưu và phục hồi trạng thái có phiên bản dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-006
+    title: Đồng bộ thay đổi giữa nhiều tab và xử lý xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-007
+    title: Phân tách dữ liệu đã lưu, dữ liệu đang sửa và trạng thái giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-008
+    title: Hủy trạng thái khi đổi tài khoản hoặc thay đổi phạm vi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-009
+    title: Phục hồi sau tải lại trang mà không phụ thuộc circuit còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-010
+    title: Đánh giá mô hình reducer khi luồng cập nhật trở nên phức tạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms-and-editcontext
+  title: Biểu mẫu và EditContext
+  childs:
+  - slug: forms-and-editcontext-001
+    title: Xây dựng EditForm bằng Model hoặc EditContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-002
+    title: Nhận diện trường nhập và chủ sở hữu bằng FieldIdentifier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-003
+    title: Sử dụng InputText, InputNumber, InputDate và InputSelect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-004
+    title: Thiết kế input tùy chỉnh kế thừa InputBase
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-005
+    title: Xử lý chuyển đổi kiểu và lỗi phân tích giá trị nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-006
+    title: Theo dõi thay đổi bằng IsModified và NotifyFieldChanged
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-007
+    title: Tùy biến CSS trạng thái trường bằng FieldCssClassProvider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-008
+    title: Phân biệt OnSubmit, OnValidSubmit và OnInvalidSubmit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-009
+    title: Tổ chức nhiều biểu mẫu và quản lý EditContext khi đổi model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-010
+    title: Đặt FormName và ánh xạ dữ liệu cho biểu mẫu Static SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-editcontext-011
+    title: Dùng SupplyParameterFromForm và FormMappingScope đúng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: input-validation
+  title: Kiểm tra dữ liệu nhập
+  childs:
+  - slug: input-validation-001
+    title: Kích hoạt DataAnnotationsValidator và hiển thị thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-002
+    title: Viết quy tắc kiểm tra liên trường và quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-003
+    title: Kiểm tra mô hình lồng nhau và tập hợp phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-004
+    title: Quản lý lỗi tùy chỉnh bằng ValidationMessageStore
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-005
+    title: Theo dõi OnFieldChanged và OnValidationRequested
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-006
+    title: Thực hiện kiểm tra bất đồng bộ có hủy và chống kết quả cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-007
+    title: Ánh xạ lỗi API về từng trường và toàn biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-008
+    title: Kiểm tra biểu mẫu nhiều bước mà vẫn giữ trạng thái nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-009
+    title: Kiểm soát thời điểm xóa lỗi khi giá trị hoặc dữ liệu nền thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-010
+    title: Giữ quy tắc kiểm tra nhất quán giữa client và server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-and-apis
+  title: Dữ liệu và API
+  childs:
+  - slug: data-and-apis-001
+    title: Thiết kế dịch vụ truy cập dữ liệu cho component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-apis-002
+    title: Cấu hình HttpClient theo nơi component thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-apis-003
+    title: Truyền thông tin xác thực theo người dùng khi gọi API từ server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-apis-004
+    title: Quản lý trạng thái đang tải, rỗng, thành công và thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-apis-005
+    title: Hủy yêu cầu khi đổi tham số, chuyển trang hoặc giải phóng component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-apis-006
+    title: Đồng bộ phân trang, sắp xếp và bộ lọc với truy vấn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-apis-007
+    title: Thiết kế cache dữ liệu giao diện và cơ chế làm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-apis-008
+    title: Thực hiện cập nhật lạc quan và hoàn tác khi ghi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-apis-009
+    title: Nhận cập nhật thời gian thực và hợp nhất với dữ liệu đang sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-apis-010
+    title: Tải lên và tải xuống tệp phù hợp với render mode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-and-authorization
+  title: Xác thực và phân quyền
+  childs:
+  - slug: authentication-and-authorization-001
+    title: Luồng xác thực trong Static SSR và component tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-002
+    title: Cung cấp AuthenticationState và truyền trạng thái xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-003
+    title: Bảo vệ trang bằng AuthorizeRouteView và thuộc tính Authorize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-004
+    title: Hiển thị nội dung theo quyền bằng AuthorizeView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-005
+    title: Kiểm tra quyền tại API và dịch vụ thực thi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-006
+    title: Thiết kế đăng nhập, đăng xuất và điều hướng qua HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-007
+    title: Đồng bộ danh tính giữa prerender, Interactive Server và WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-008
+    title: Xử lý phiên hết hạn và kiểm tra lại danh tính trong circuit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-009
+    title: Bảo vệ biểu mẫu HTTP bằng antiforgery và xử lý yêu cầu bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-010
+    title: Ngăn lộ bí mật qua mã client, trạng thái lưu và thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: javascript-interop
+  title: JavaScript interop
+  childs:
+  - slug: javascript-interop-001
+    title: Gọi JavaScript bất đồng bộ bằng IJSRuntime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-interop-002
+    title: Nạp ES module và đóng gói JavaScript cùng component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-interop-003
+    title: Truyền dữ liệu và xử lý giới hạn tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-interop-004
+    title: Thao tác DOM qua ElementReference sau khi kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-interop-005
+    title: Cho JavaScript gọi C# bằng JSInvokable và object reference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-interop-006
+    title: Phân biệt lời gọi interop trên server và WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-interop-007
+    title: Truyền luồng dữ liệu lớn bằng stream reference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-interop-008
+    title: Bọc thư viện JavaScript với hợp đồng component rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-interop-009
+    title: Kiểm soát timeout, hủy và lỗi JSException
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-interop-010
+    title: Dùng MutationObserver khi JavaScript cần dọn DOM đã bị loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-disposal
+  title: Giải phóng tài nguyên
+  childs:
+  - slug: resource-disposal-001
+    title: Chọn IDisposable hoặc IAsyncDisposable cho component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-disposal-002
+    title: Hủy tác vụ nền và ngăn cập nhật sau khi component kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-disposal-003
+    title: Gỡ đăng ký event từ dịch vụ và EditContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-disposal-004
+    title: Dừng timer, bộ lắng nghe và luồng dữ liệu thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-disposal-005
+    title: Giải phóng JS module và object reference đúng chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-disposal-006
+    title: Xử lý JSDisconnectedException khi dọn tài nguyên trên server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-disposal-007
+    title: Quản lý giải phóng dependency theo scope sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-disposal-008
+    title: Thiết kế Dispose an toàn khi khởi tạo chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-disposal-009
+    title: Phát hiện đối tượng bị giữ lại bởi closure và subscription
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-experience
+  title: Trải nghiệm giao diện
+  childs:
+  - slug: user-experience-001
+    title: Thiết kế skeleton, trạng thái chờ và thông báo kết quả tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-experience-002
+    title: Quản lý focus sau điều hướng, mở hộp thoại và gửi biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-experience-003
+    title: Hỗ trợ bàn phím và thứ tự tab trong component tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-experience-004
+    title: Liên kết nhãn, mô tả và lỗi nhập cho trình đọc màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-experience-005
+    title: Thông báo cập nhật động bằng vùng live phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-experience-006
+    title: Bản địa hóa nội dung component bằng tài nguyên ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-experience-007
+    title: Đồng bộ culture giữa server, trình duyệt và prerender
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-experience-008
+    title: Xử lý ngày giờ, múi giờ và định dạng số trong biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-experience-009
+    title: Kiểm soát PageTitle, HeadContent và metadata theo trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-scaling
+  title: Hiệu năng và quy mô
+  childs:
+  - slug: performance-and-scaling-001
+    title: Đo chi phí kết xuất, độ trễ tương tác và mức dùng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-002
+    title: Giảm kết xuất dư bằng thiết kế tham số và ShouldRender
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-003
+    title: Ổn định cascading value và giới hạn phạm vi thông báo thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-004
+    title: Phân trang và ảo hóa danh sách bằng Virtualize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-005
+    title: Cài đặt ItemsProvider có phân trang và hỗ trợ hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-006
+    title: Giảm tần suất sự kiện và kích thước thông điệp của Interactive Server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-007
+    title: Giảm thời gian khởi động và dung lượng tải WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-008
+    title: Phân chia component theo chi phí kết xuất thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-009
+    title: Giới hạn dữ liệu và tài nguyên được giữ trong mỗi circuit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-010
+    title: Đánh giá tải đồng thời và công suất theo render mode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: component-testing
+  title: Kiểm thử component
+  childs:
+  - slug: component-testing-001
+    title: Thiết lập bUnit và tổ chức kiểm thử Razor component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-002
+    title: Kết xuất component với tham số và nội dung template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-003
+    title: Mô phỏng sự kiện và xác minh binding qua hành vi giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-004
+    title: Chờ cập nhật bất đồng bộ bằng WaitForAssertion và WaitForState
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-005
+    title: Thay thế dịch vụ và kiểm tra các trạng thái tải dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-006
+    title: Kiểm thử EditContext, quy tắc kiểm tra và gửi biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-007
+    title: Kiểm thử điều hướng và query string bằng NavigationManager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-008
+    title: Mô phỏng AuthenticationState và các nhánh phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-009
+    title: Mô phỏng JavaScript interop và xác minh hợp đồng lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-010
+    title: Xác minh hủy tác vụ và dọn subscription khi unmount
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: browser-testing
+  title: Kiểm thử trình duyệt
+  childs:
+  - slug: browser-testing-001
+    title: Thiết lập Playwright với dữ liệu và tài khoản kiểm thử riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-002
+    title: Kiểm tra Static SSR, enhanced navigation và HTTP form
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-003
+    title: Kiểm tra chuyển tiếp từ prerender sang tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-004
+    title: Chạy cùng kịch bản với Interactive Server, WebAssembly và Auto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-005
+    title: Kiểm thử nhập liệu, gửi lặp và lỗi kiểm tra từ API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-006
+    title: Mô phỏng mất kết nối, reconnect và circuit không còn tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-007
+    title: Kiểm thử khôi phục trạng thái sau tải lại trang và mở tab mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-008
+    title: Kiểm tra đăng nhập, hết phiên và thay đổi quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-009
+    title: Kiểm thử bàn phím, focus và thông báo lỗi có thể truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-010
+    title: Thu trace, ảnh lỗi và kết quả kiểm thử trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostics-and-error-handling
+  title: Chẩn đoán và xử lý lỗi
+  childs:
+  - slug: diagnostics-and-error-handling-001
+    title: Đặt ErrorBoundary theo vùng chức năng và thiết kế giao diện lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-error-handling-002
+    title: Khôi phục ErrorBoundary khi người dùng đổi ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-error-handling-003
+    title: Phân biệt lỗi lifecycle, event handler và tác vụ chạy nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-error-handling-004
+    title: Ghi log có liên kết giữa yêu cầu, người dùng và circuit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-error-handling-005
+    title: Theo dõi kết nối SignalR và nguyên nhân reconnect thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-error-handling-006
+    title: Chẩn đoán lỗi tải runtime, assembly và tài nguyên WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-error-handling-007
+    title: Theo vết lỗi interop bằng công cụ phát triển trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-error-handling-008
+    title: Phân tích rò rỉ bộ nhớ và circuit tăng bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-error-handling-009
+    title: Phân biệt lỗi phát sinh ở prerender và giai đoạn tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment-and-operations
+  title: Triển khai và vận hành
+  childs:
+  - slug: deployment-and-operations-001
+    title: Chọn mô hình triển khai theo các render mode đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-002
+    title: Cấu hình môi trường và thông tin kết nối cho server và client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-003
+    title: Đặt ứng dụng sau reverse proxy với WebSocket và timeout phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-004
+    title: Triển khai dưới đường dẫn con và cấu hình base path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-005
+    title: Quản lý cache, nén và phiên bản tài nguyên tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-006
+    title: Bố trí nhiều replica với affinity và giới hạn circuit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-007
+    title: Chia sẻ khóa Data Protection cho các máy chủ dùng chung danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-008
+    title: Lập kế hoạch cập nhật ứng dụng khi circuit đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-009
+    title: Thiết lập health check, chỉ số và cảnh báo vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-010
+    title: Kiểm tra khôi phục dữ liệu người dùng sau restart và rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-tracking-project
+  title: Dự án theo dõi đơn hàng
+  childs:
+  - slug: order-tracking-project-001
+    title: Xác định luồng theo dõi đơn hàng và tiêu chí khôi phục bản nháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-002
+    title: Chọn render mode và ranh giới tương tác cho từng màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-003
+    title: Xây dựng danh sách đơn hàng có bộ lọc gắn với URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-004
+    title: Thiết kế trang chi tiết và component trạng thái đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-005
+    title: Tạo biểu mẫu chỉnh sửa với EditContext và quy tắc liên trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-006
+    title: Lưu bản nháp có phiên bản và phục hồi khi tải lại trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-007
+    title: Phát hiện xung đột giữa bản nháp và đơn hàng trên máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-008
+    title: Hợp nhất cập nhật thời gian thực mà vẫn giữ nội dung đang sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-009
+    title: Khôi phục sau mất kết nối và ngăn gửi thay đổi lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-010
+    title: Áp dụng quyền xem, chỉnh sửa và cô lập dữ liệu theo tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-011
+    title: Kiểm thử hai người dùng cùng mở một đơn hàng với hai bản nháp độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-tracking-project-012
+    title: Kiểm thử luồng hoàn chỉnh và triển khai bảng theo dõi đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

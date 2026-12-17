@@ -1,0 +1,3 @@
+menuLevel1: Coverage
+menuLevel2: Tạo hồ sơ bằng -coverprofile và đọc bằng go tool cover
+status: ""

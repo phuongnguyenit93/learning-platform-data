@@ -1,0 +1,100 @@
+menu:
+  - title: "Đích suy rộng"
+    slug: inference-targets
+    index: 0
+  - title: "Khung mẫu và độ phủ"
+    slug: sampling-frames-and-coverage
+    index: 1
+  - title: "Hồ sơ thiết kế mẫu"
+    slug: sample-design-records
+    index: 2
+  - title: "Xác suất qua nhiều bậc"
+    slug: multistage-selection-probabilities
+    index: 3
+  - title: "Phân tầng và phân bổ"
+    slug: stratification-and-allocation
+    index: 4
+  - title: "Chọn cụm theo quy mô"
+    slug: size-proportional-cluster-sampling
+    index: 5
+  - title: "Trọng số cơ sở"
+    slug: base-weights
+    index: 6
+  - title: "Không phản hồi đơn vị"
+    slug: unit-nonresponse
+    index: 7
+  - title: "Mô hình khả năng phản hồi"
+    slug: response-propensity-models
+    index: 8
+  - title: "Hiệu chỉnh theo tổng chuẩn"
+    slug: calibration-to-benchmark-totals
+    index: 9
+  - title: "Trọng số cực trị"
+    slug: extreme-weights
+    index: 10
+  - title: "Thiếu câu trả lời"
+    slug: item-nonresponse
+    index: 11
+  - title: "Ước lượng có thiết kế"
+    slug: design-based-estimation
+    index: 12
+  - title: "Phương sai theo thiết kế"
+    slug: design-based-variance
+    index: 13
+  - title: "Tuyến tính hóa"
+    slug: taylor-linearization
+    index: 14
+  - title: "Trọng số lặp"
+    slug: replicate-weights
+    index: 15
+  - title: "Tầng chỉ một cụm"
+    slug: single-cluster-strata
+    index: 16
+  - title: "Ước lượng theo miền"
+    slug: domain-estimation
+    index: 17
+  - title: "So sánh và liên hệ"
+    slug: comparisons-and-associations
+    index: 18
+  - title: "Hiệu ứng thiết kế"
+    slug: design-effects
+    index: 19
+  - title: "Khoảng tin cậy và ô hiếm"
+    slug: confidence-intervals-and-rare-cells
+    index: 20
+  - title: "Gộp nhiều đợt khảo sát"
+    slug: pooling-survey-waves
+    index: 21
+  - title: "Mẫu lặp và thay đổi"
+    slug: repeated-samples-and-change
+    index: 22
+  - title: "Miền nhỏ và mô hình hỗ trợ"
+    slug: small-area-estimation
+    index: 23
+  - title: "Sai lệch còn lại"
+    slug: residual-bias
+    index: 24
+  - title: "Tiêu chí công bố"
+    slug: publication-criteria
+    index: 25
+  - title: "Tính toán và đối soát"
+    slug: computation-and-reconciliation
+    index: 26
+  - title: "Mô phỏng suy rộng"
+    slug: inference-simulation
+    index: 27
+  - title: "Báo cáo suy rộng"
+    slug: survey-inference-reporting
+    index: 28
+  - title: "Tình huống kiểm chứng"
+    slug: validation-cases
+    index: 29
+  - title: "Dự án bảng theo miền"
+    slug: domain-tables-project
+    index: 30
+  - title: "Dự án không phản hồi"
+    slug: nonresponse-project
+    index: 31
+  - title: "Dự án gộp đợt"
+    slug: wave-pooling-project
+    index: 32

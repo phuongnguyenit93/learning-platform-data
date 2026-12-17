@@ -1,0 +1,7 @@
+references:
+  - title: "NHS England – KH03, Quarterly Bed Availability and Occupancy"
+    url: "https://digital.nhs.uk/data-and-information/keeping-data-safe-and-benefitting-the-public/how-we-look-after-your-health-and-care-information/directions-and-data-provision-notices/data-provision-notices-dpns/kh03-quarterly-bed-availability-and-occupancy-data-provision-notice"
+    description: "Đối chiếu tổng số ngày giường sẵn sàng và ngày giường đã sử dụng theo chuyên khoa trong kỳ báo cáo."
+  - title: "NHS England – Emergency Care Data Set"
+    url: "https://digital.nhs.uk/data-and-information/data-collections-and-data-sets/data-sets/emergency-care-data-set-ecds"
+    description: "Tra cứu cấu trúc dữ liệu lượt cấp cứu, các mốc thời gian và phạm vi ghi nhận hoạt động trong ngày."

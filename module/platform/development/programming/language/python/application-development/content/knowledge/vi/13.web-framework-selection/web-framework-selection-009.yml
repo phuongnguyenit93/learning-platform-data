@@ -1,0 +1,3 @@
+menuLevel1: Lựa chọn framework web
+menuLevel2: Ghép APIRouter, tham số yêu cầu, Pydantic và response model vào hợp đồng OpenAPI của FastAPI
+status: WRITTEN

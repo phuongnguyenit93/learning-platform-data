@@ -1,0 +1,56 @@
+roadmap:
+  - id: nen-tang-va-cau-truc-nuxt
+    title: "Nền tảng và cấu trúc Nuxt"
+    purpose: "Hiểu mô hình full-stack của Nuxt trên nền Vue và quy ước cấu trúc thư mục."
+    objectives:
+      - "Phân biệt vai trò của Nuxt so với ứng dụng Vue thuần phía trình duyệt."
+      - "Nắm quy ước tổ chức mã nguồn và cơ chế auto-import trong Nuxt."
+      - "Khởi tạo và cấu hình dự án cơ bản qua tệp nuxt.config.ts."
+
+  - id: dinh-tuyen-layout-va-middleware
+    title: "Định tuyến, layout và middleware"
+    purpose: "Tổ chức điều hướng trang, khung giao diện dùng chung và kiểm soát luồng truy cập."
+    objectives:
+      - "Xây dựng định tuyến tĩnh, động và lồng nhau theo cấu trúc tệp trong pages."
+      - "Tái sử dụng bố cục trang bằng layouts và điều hướng mượt với NuxtLink."
+      - "Kiểm tra quyền hoặc chuyển hướng trước khi vào trang bằng route middleware."
+
+  - id: quan-ly-du-lieu-theo-yeu-cau
+    title: "Quản lý dữ liệu với useAsyncData"
+    purpose: "Nạp và đồng bộ dữ liệu an toàn giữa máy chủ và trình duyệt cho từng yêu cầu."
+    objectives:
+      - "Sử dụng useAsyncData và useFetch để tránh gọi trùng lặp khi hydrate từ SSR sang CSR."
+      - "Quản lý khóa cache, trạng thái pending, error và làm mới dữ liệu theo ngữ cảnh."
+      - "Phân biệt khi nào dùng useAsyncData, useFetch và $fetch cho tương tác người dùng."
+
+  - id: api-may-chu-voi-nitro
+    title: "API máy chủ với Nitro"
+    purpose: "Xây dựng endpoint backend, xử lý yêu cầu và logic phía máy chủ ngay trong dự án Nuxt."
+    objectives:
+      - "Tạo API route và server handler theo quy ước tệp và phương thức HTTP trong server."
+      - "Đọc tham số, body, cookie và xử lý lỗi chuẩn hóa trên engine Nitro."
+      - "Tách biệt dữ liệu nhạy cảm phía máy chủ trước khi trả về phía giao diện."
+
+  - id: che-do-ket-xuat-va-bo-nho-dem
+    title: "Chế độ kết xuất và bộ nhớ đệm"
+    purpose: "Lựa chọn chiến lược kết xuất và caching phù hợp cho từng nhóm tuyến đường."
+    objectives:
+      - "So sánh SSR, CSR, SSG và mô hình kết xuất lai (Hybrid Rendering)."
+      - "Cấu hình routeRules để áp dụng chế độ kết xuất và bộ nhớ đệm theo đường dẫn."
+      - "Thiết kế cache ở tầng Nitro và trang nhằm cân bằng tốc độ với độ tươi dữ liệu."
+
+  - id: toi-uu-seo-va-sieu-du-lieu
+    title: "Tối ưu SEO và siêu dữ liệu"
+    purpose: "Cải thiện khả năng lập chỉ mục và chia sẻ nội dung trên công cụ tìm kiếm."
+    objectives:
+      - "Quản lý tiêu đề, thẻ meta động và Open Graph bằng useHead và useSeoMeta."
+      - "Tận dụng HTML kết xuất sẵn từ máy chủ để bảo đảm nội dung rõ ràng cho crawler."
+      - "Kiểm soát liên kết chuẩn (canonical) và dữ liệu mô tả theo từng trang động."
+
+  - id: trien-khai-va-van-hanh
+    title: "Triển khai và vận hành ứng dụng"
+    purpose: "Đóng gói, chọn môi trường chạy và theo dõi ứng dụng Nuxt khi đưa vào thực tế."
+    objectives:
+      - "Biên dịch ứng dụng cho Node.js, static hosting hoặc nền tảng serverless/edge qua Nitro preset."
+      - "Quản lý biến môi trường và runtimeConfig an toàn giữa máy chủ và trình duyệt."
+      - "Kiểm tra cấu hình cache, lỗi hydration và nhật ký máy chủ sau khi triển khai."

@@ -1,0 +1,3 @@
+menuLevel1: Bộ nhớ dùng chung và IPC
+menuLevel2: Dùng semaphore có tên và quản lý vòng đời bằng sem_unlink
+status: ""

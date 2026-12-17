@@ -1,0 +1,3 @@
+menuLevel1: Giải mã JSON chặt chẽ
+menuLevel2: Từ chối trường lạ bằng DisallowUnknownFields của encoding/json v1
+status: ""

@@ -1,0 +1,3 @@
+menuLevel1: Giải mã JSON chặt chẽ
+menuLevel2: Kiểm chứng encoding/json/v2 mặc định từ chối khóa trùng mà encoding/json v1 chấp nhận
+status: ""

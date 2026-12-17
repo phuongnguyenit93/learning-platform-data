@@ -1,0 +1,37 @@
+references:
+- title: Angular — Signals
+  url: https://angular.dev/guide/signals
+  description: Hướng dẫn writable signals, computed, theo dõi phụ thuộc, ngữ cảnh phản ứng và liên kết với template.
+- title: RxJS — Glossary and Semantics
+  url: https://rxjs.dev/guide/glossary-and-semantics
+  description: Định nghĩa các khái niệm Observable, subscription, thông báo, operator và vòng đời thực thi trong RxJS.
+- title: Angular — RxJS interop with Angular signals
+  url: https://angular.dev/ecosystem/rxjs-interop
+  description: Hướng dẫn chuyển đổi bằng toSignal, toObservable, quản lý đăng ký và dùng rxResource với nguồn Observable.
+- title: Angular — Unsubscribing with takeUntilDestroyed
+  url: https://angular.dev/ecosystem/rxjs-interop/take-until-destroyed
+  description: Hướng dẫn tự động hủy đăng ký Observable theo vòng đời component hoặc directive với DestroyRef.
+- title: Angular — Making HTTP requests
+  url: https://angular.dev/guide/http/making-requests
+  description: Tài liệu về Observable từ HttpClient, xử lý lỗi, đăng ký và hủy yêu cầu đang chạy khi ngừng theo dõi.
+- title: NgRx — SignalStore
+  url: https://ngrx.io/guide/signals/signal-store
+  description: Hướng dẫn xây dựng store dựa trên Signals với trạng thái, giá trị suy ra, phương thức và tích hợp RxJS.
+- title: NgRx — Store
+  url: https://ngrx.io/guide/store
+  description: Giới thiệu mô hình quản lý trạng thái qua actions, reducers, selectors và cách sử dụng Store trong Angular.
+- title: NgRx — Effects
+  url: https://ngrx.io/guide/effects
+  description: Hướng dẫn tách tác dụng phụ, điều phối luồng bất đồng bộ và xử lý lỗi trong ứng dụng dùng NgRx Store.
+- title: RxJS — Testing RxJS Code with Marble Diagrams
+  url: https://rxjs.dev/guide/testing/marble-testing
+  description: Hướng dẫn TestScheduler, thời gian ảo và kiểm tra giá trị cùng thời điểm đăng ký, hủy đăng ký của Observable.
+- title: Angular — Dependent state with linkedSignal
+  url: https://angular.dev/guide/signals/linked-signal
+  description: Minh họa cách giữ lựa chọn trước đó nếu vẫn hợp lệ khi danh sách nguồn thay đổi.
+- title: Angular — Async reactivity with resources
+  url: https://angular.dev/guide/signals/resource
+  description: Giải thích params, loader, abortSignal và cách đọc trạng thái hoặc tải lại tài nguyên.
+- title: Angular — Reactive data fetching with httpResource
+  url: https://angular.dev/guide/http/http-resource
+  description: Trình bày truy vấn HTTP phụ thuộc Signals, kiểm tra phản hồi và lựa chọn HttpClient khi ghi dữ liệu.

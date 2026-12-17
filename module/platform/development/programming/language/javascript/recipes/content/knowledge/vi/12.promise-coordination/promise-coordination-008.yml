@@ -1,0 +1,3 @@
+menuLevel1: Điều phối Promise
+menuLevel2: Hủy tác vụ dùng chung khi bên chờ cuối cùng rời đi và giải phóng các listener còn lại
+status: ""

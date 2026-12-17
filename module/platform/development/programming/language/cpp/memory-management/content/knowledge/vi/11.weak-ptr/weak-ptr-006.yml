@@ -1,0 +1,3 @@
+menuLevel1: weak_ptr
+menuLevel2: Callback giữ weak_ptr để tránh kéo dài vòng đời chủ thể
+status: ""

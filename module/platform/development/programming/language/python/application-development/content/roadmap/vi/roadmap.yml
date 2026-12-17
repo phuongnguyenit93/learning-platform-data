@@ -1,0 +1,74 @@
+roadmap:
+  - id: moi-truong-va-phu-thuoc
+    title: "Môi trường và phụ thuộc"
+    purpose: "Thiết lập môi trường cô lập, quản lý phiên bản Python và khóa phụ thuộc tái lập được."
+    objectives:
+      - "Phân tách môi trường ảo và tệp khai báo phụ thuộc cho từng dự án Python."
+      - "Sử dụng tệp khóa phiên bản (lockfile) để đồng nhất môi trường phát triển và sản xuất."
+      - "Quản lý cấu hình ứng dụng theo biến môi trường và tách biệt thông tin nhạy cảm."
+
+  - id: cong-cu-dong-lenh
+    title: "Công cụ dòng lệnh"
+    purpose: "Xây dựng ứng dụng CLI rõ ràng về tham số, đầu ra, nhật ký và mã thoát."
+    objectives:
+      - "Thiết kế lệnh, lệnh con, tùy chọn và thông báo trợ giúp chuẩn mực."
+      - "Ghi nhận nhật ký (logging) có cấu trúc và phân luồng chuẩn đầu ra, chuẩn lỗi."
+      - "Trả về mã thoát hợp lệ và xử lý tín hiệu ngắt để tích hợp tốt trong tự động hóa."
+
+  - id: dich-vu-web-va-api
+    title: "Chọn một framework web"
+    purpose: "Xây dựng cùng một chức năng quản lý công việc bằng Flask, Django hoặc FastAPI."
+    objectives:
+      - "Chọn một framework theo yêu cầu về giao diện, dữ liệu và triển khai."
+      - "Nối chức năng nghiệp vụ với định tuyến, xác thực và hợp đồng API."
+      - "Kiểm tra quyền truy cập, phản hồi thành công và lỗi đầu vào."
+
+  - id: tich-hop-co-so-du-lieu
+    title: "Tích hợp dữ liệu"
+    purpose: "Giữ cho dữ liệu nhất quán khi một thao tác thất bại hoặc được gửi lại."
+    objectives:
+      - "Thử nhập, xuất và khôi phục dữ liệu trong ứng dụng SQLite."
+      - "Chọn Django ORM hoặc SQLAlchemy theo dự án và xác định phạm vi giao dịch."
+      - "Kiểm chứng rollback và nâng cấp lược đồ trên dữ liệu mẫu."
+
+  - id: tac-vu-nen-va-hang-doi
+    title: "Dịch vụ và tác vụ nền"
+    purpose: "Giữ cho ứng dụng phản hồi đúng khi dịch vụ phụ trợ chậm hoặc gián đoạn."
+    objectives:
+      - "Thiết kế HTTP client với thời hạn, giới hạn thử lại và tiêu chí ngắt mạch."
+      - "Chọn xử lý trong tiến trình hoặc đưa việc sang hàng đợi Celery."
+      - "Kiểm tra kết quả khi một tác vụ chạy lại sau lỗi."
+
+  - id: may-chu-wsgi-va-asgi
+    title: "Máy chủ WSGI và ASGI"
+    purpose: "Vận hành ứng dụng web Python đúng mô hình đồng thời trên máy chủ sản xuất."
+    objectives:
+      - "Phân biệt giao thức WSGI đồng bộ với ASGI bất đồng bộ theo đặc thù tải I/O."
+      - "Cấu hình số tiến trình worker, luồng xử lý, thời gian chờ và giới hạn kết nối."
+      - "Thiết lập kiểm tra sức khỏe (health check) và tắt máy chủ êm ái (graceful shutdown)."
+
+  - id: kiem-thu-va-chat-luong-ma
+    title: "Chất lượng và chẩn đoán"
+    purpose: "Thu thập bằng chứng để phát hiện lỗi và kiểm chứng bản sửa."
+    objectives:
+      - "Kiểm thử một luồng xuyên suốt từ CLI hoặc API đến dữ liệu và tác vụ nền."
+      - "Dùng Ruff và pre-commit để áp dụng cùng quy tắc trên máy phát triển và CI."
+      - "Lần theo yêu cầu qua API và worker bằng OpenTelemetry."
+      - "Tái hiện sự cố, xác định nguyên nhân và thêm kiểm thử hồi quy."
+
+  - id: dong-goi-va-phat-hanh
+    title: "Đóng gói và phát hành"
+    purpose: "Tạo bản cài đặt có thể tái lập cho môi trường đích."
+    objectives:
+      - "Khai báo điểm vào CLI, phiên bản và phụ thuộc trong cấu hình dự án."
+      - "Tạo và kiểm tra bản phân phối hoặc ảnh container trên môi trường sạch."
+      - "Dùng CI để phát hành có kiểm soát và thử quay lại bản trước."
+
+  - id: do-an-ban-giao
+    title: "Đồ án và bàn giao"
+    purpose: "Kết nối CLI và API với cùng dữ liệu, quy tắc nghiệp vụ và tác vụ nền."
+    objectives:
+      - "Luyện thêm với SDK HTTP, CLI SQLite, ứng dụng desktop hoặc bài chẩn đoán tùy nhu cầu."
+      - "Hoàn thành đồ án tích hợp và kiểm thử hợp đồng, quyền truy cập, cập nhật đồng thời và xử lý lỗi."
+      - "Đo hiệu năng, bộ nhớ và đối chiếu dữ liệu sau khi diễn tập phục hồi."
+      - "Bàn giao wheel, ảnh container và hướng dẫn vận hành đã được người nhận chạy thử."

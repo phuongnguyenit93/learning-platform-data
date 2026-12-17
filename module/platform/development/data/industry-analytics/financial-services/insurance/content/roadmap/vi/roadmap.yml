@@ -1,0 +1,31 @@
+roadmap:
+  - id: tu-bao-gia-den-hieu-luc
+    title: "Từ báo giá đến hiệu lực"
+    purpose: "Xác định cơ cấu danh mục hình thành qua từng bước."
+    objectives:
+      - "Nối nhiều báo giá với hợp đồng được chọn."
+      - "So sánh nhóm được xét nhận với nhóm tham gia."
+  - id: thoi-gian-bao-hiem
+    title: "Thời gian bảo hiểm"
+    purpose: "Đưa các hợp đồng về cùng đơn vị phơi nhiễm."
+    objectives:
+      - "Cắt khoảng hiệu lực theo thay đổi và hủy sớm."
+      - "Đối chiếu phí đã phân bổ với thời gian được bảo hiểm."
+  - id: tan-suat-va-thiet-hai
+    title: "Tần suất và thiệt hại"
+    purpose: "Giải thích thay đổi chi phí bồi thường."
+    objectives:
+      - "Tính số vụ theo năm hợp đồng."
+      - "Tách số vụ khỏi chi phí bình quân mỗi vụ."
+  - id: do-tre-boi-thuong
+    title: "Độ trễ bồi thường"
+    purpose: "So sánh những lứa đã có thời gian ghi nhận tương đương."
+    objectives:
+      - "Dựng tam giác theo kỳ xảy ra và kỳ báo."
+      - "Theo dõi khoản chi thêm và hồ sơ mở lại."
+  - id: doi-chieu-danh-muc
+    title: "Đối chiếu danh mục"
+    purpose: "Phân tích nguyên nhân chênh lệch giữa các nhóm hợp đồng."
+    objectives:
+      - "Chuẩn hóa cơ cấu rủi ro và thời gian quan sát."
+      - "Kiểm tra mức chi phối của vài vụ tổn thất lớn."

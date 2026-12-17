@@ -1,0 +1,3 @@
+menuLevel1: Ranh giới unsafe
+menuLevel2: Tạo lát byte bằng unsafe.Slice và ràng buộc độ dài với vùng nhớ
+status: ""

@@ -1,0 +1,16 @@
+references:
+- title: ISO WG21 — The C++ Standards Committee
+  url: https://www.open-std.org/jtc1/sc22/wg21/
+  description: Các chuẩn, tài liệu và đề xuất được xem xét trong quá trình phát triển C++.
+- title: GCC — C++ Standards Support
+  url: https://gcc.gnu.org/projects/cxx-status.html
+  description: Mức hỗ trợ từng đề xuất và cờ chọn chuẩn của GCC.
+- title: Clang — C++ Language Status
+  url: https://clang.llvm.org/cxx_status.html
+  description: Tra phiên bản Clang triển khai từng tính năng ngôn ngữ.
+- title: cppreference — Feature testing
+  url: https://en.cppreference.com/w/cpp/feature_test.html
+  description: Các macro kiểm tra tính năng của ngôn ngữ và thư viện chuẩn.
+- title: Microsoft Learn — Microsoft C/C++ language conformance
+  url: https://learn.microsoft.com/en-us/cpp/overview/visual-cpp-language-conformance
+  description: Đối chiếu phiên bản MSVC hỗ trợ từng tính năng C++ với kết quả biên dịch trên GCC và Clang.

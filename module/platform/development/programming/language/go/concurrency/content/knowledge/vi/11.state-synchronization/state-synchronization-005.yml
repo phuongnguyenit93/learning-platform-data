@@ -1,0 +1,3 @@
+menuLevel1: Đồng bộ trạng thái
+menuLevel2: Chờ điều kiện bằng sync.Cond trong vòng lặp kiểm tra vị từ
+status: ""

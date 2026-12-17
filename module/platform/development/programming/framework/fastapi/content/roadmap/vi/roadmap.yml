@@ -1,0 +1,56 @@
+roadmap:
+  - id: kieu-du-lieu-va-pydantic
+    title: "Kiểu dữ liệu và Pydantic"
+    purpose: "Mô tả dữ liệu API bằng kiểu Python và các quy tắc kiểm tra rõ ràng."
+    objectives:
+      - "Khai báo kiểu, mô hình lồng nhau và ràng buộc trường bằng Pydantic."
+      - "Phân biệt trường bắt buộc, giá trị mặc định và khả năng nhận null."
+      - "Kiểm soát chuyển đổi kiểu, kiểm tra dữ liệu và tuần tự hóa."
+  - id: endpoint-va-openapi
+    title: "Endpoint và OpenAPI"
+    purpose: "Xây dựng hợp đồng request, response và tài liệu API nhất quán."
+    objectives:
+      - "Khai báo đường dẫn, phương thức, tham số, header và nội dung request."
+      - "Tách mô hình đầu vào với mô hình trả về và chọn mã trạng thái phù hợp."
+      - "Tổ chức APIRouter theo tính năng và tách xử lý nghiệp vụ."
+      - "Đối chiếu schema OpenAPI, ví dụ và tài liệu tương tác với hành vi thực tế."
+  - id: phu-thuoc-va-vong-doi
+    title: "Phụ thuộc và vòng đời"
+    purpose: "Quản lý cấu hình và tài nguyên theo đúng phạm vi sử dụng."
+    objectives:
+      - "Dùng dependency injection để cung cấp cấu hình, dịch vụ và tài nguyên."
+      - "Phân biệt tài nguyên theo request với tài nguyên tồn tại suốt vòng đời ứng dụng."
+      - "Khởi tạo và giải phóng tài nguyên qua cơ chế lifespan và dependency phù hợp."
+      - "Xử lý dọn tài nguyên khi thao tác thất bại hoặc ứng dụng dừng."
+  - id: dong-bo-va-bat-dong-bo
+    title: "Đồng bộ và bất đồng bộ"
+    purpose: "Phối hợp mã xử lý theo đặc tính I/O và giới hạn thực thi."
+    objectives:
+      - "Chọn def hoặc async def theo thư viện và công việc được gọi."
+      - "Đặt mã I/O chặn vào ngữ cảnh thực thi phù hợp để tránh chặn event loop."
+      - "Phân biệt đồng thời với song song và đánh giá công việc nặng CPU."
+      - "Giới hạn mức đồng thời, thời gian chờ và xử lý hủy công việc."
+  - id: xu-ly-loi-va-truy-cap
+    title: "Xử lý lỗi và truy cập"
+    purpose: "Giữ phản hồi nhất quán và bảo vệ các thao tác theo quyền người dùng."
+    objectives:
+      - "Ánh xạ lỗi dữ liệu, nghiệp vụ và dịch vụ phụ thuộc sang phản hồi phù hợp."
+      - "Tổ chức xử lý ngoại lệ và middleware cho nhu cầu dùng chung."
+      - "Tích hợp xác thực và kiểm tra quyền bằng dependency phù hợp."
+      - "Ghi log có ngữ cảnh và kiểm soát thông tin nhạy cảm trong phản hồi."
+  - id: kiem-thu-api
+    title: "Kiểm thử API"
+    purpose: "Xác minh hợp đồng và hành vi tích hợp trong điều kiện kiểm soát được."
+    objectives:
+      - "Kiểm thử mã trạng thái, cấu trúc phản hồi và dữ liệu không hợp lệ."
+      - "Thay thế dependency để cô lập dịch vụ ngoài và dữ liệu kiểm thử."
+      - "Kiểm tra xác thực, quyền truy cập và các nhánh lỗi nghiệp vụ."
+      - "Kiểm thử khởi tạo, dọn tài nguyên và các tương tác bất đồng bộ."
+  - id: trien-khai-asgi
+    title: "Triển khai ASGI"
+    purpose: "Chạy ứng dụng trong môi trường sử dụng và theo dõi độ ổn định."
+    objectives:
+      - "Phân biệt ứng dụng FastAPI, giao diện ASGI và máy chủ như Uvicorn."
+      - "Cấu hình môi trường, HTTPS, proxy và cách khởi động tiến trình."
+      - "Chọn số worker theo tải, bộ nhớ và tài nguyên khởi tạo ở từng tiến trình."
+      - "Xác minh sau triển khai, theo dõi lỗi và tổ chức dừng hoặc khởi động lại an toàn."

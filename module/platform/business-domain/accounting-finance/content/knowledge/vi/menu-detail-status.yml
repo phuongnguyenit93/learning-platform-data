@@ -1,0 +1,3553 @@
+menu:
+- slug: accounting-scope
+  title: Bối cảnh kế toán
+  childs:
+  - slug: accounting-scope-001
+    title: Đơn vị báo cáo và ranh giới tài sản của doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-scope-002
+    title: Cơ sở dồn tích và sự khác biệt giữa lợi nhuận với tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-scope-003
+    title: Kỳ kế toán, kỳ quản trị và ngày lập báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-scope-004
+    title: Chuẩn mực áp dụng và phiên bản có hiệu lực trong từng tình huống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-scope-005
+    title: Chính sách kế toán và lựa chọn cần được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-scope-006
+    title: Tài sản, nợ phải trả, vốn chủ sở hữu và kết quả kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-scope-007
+    title: Trọng yếu và sai sót ảnh hưởng đến quyết định tài chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-scope-008
+    title: Phân biệt ghi nhận kế toán với xử lý nghĩa vụ thuế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-scope-009
+    title: Ranh giới giữa nghiệp vụ kế toán và cấu hình phân hệ ERP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-scope-010
+    title: Nghiệm thu giao dịch có cách xử lý khác nhau theo chính sách đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accounts-and-accounting-dimensions
+  title: Đối tượng kế toán
+  childs:
+  - slug: accounts-and-accounting-dimensions-001
+    title: Tài khoản kế toán và bản chất số dư Nợ Có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-accounting-dimensions-002
+    title: Đối tượng công nợ và nhận diện một đối tác có nhiều vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-accounting-dimensions-003
+    title: Đơn vị pháp nhân, chi nhánh và bộ phận hạch toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-accounting-dimensions-004
+    title: Trung tâm chi phí, trung tâm lợi nhuận và đối tượng chịu phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-accounting-dimensions-005
+    title: Hợp đồng, đơn hàng và dự án trong theo dõi kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-accounting-dimensions-006
+    title: Mặt hàng, đơn vị tính và thuộc tính quyết định cách tính giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-accounting-dimensions-007
+    title: Mã tài sản và quan hệ giữa tài sản với bộ phận sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-accounting-dimensions-008
+    title: Đồng tiền giao dịch, đồng tiền chức năng và đơn vị trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-accounting-dimensions-009
+    title: Thay đổi danh mục và khả năng so sánh số liệu qua kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-accounting-dimensions-010
+    title: Nghiệm thu hợp nhất mã đối tác mà không mất lịch sử công nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: source-documents-and-evidence
+  title: Chứng từ và bằng chứng
+  childs:
+  - slug: source-documents-and-evidence-001
+    title: Bộ chứng từ cho một sự kiện kinh tế và căn cứ ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-documents-and-evidence-002
+    title: Ngày phát sinh, ngày chứng từ, ngày ghi sổ và ngày đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-documents-and-evidence-003
+    title: Quan hệ giữa hợp đồng, giao nhận, hóa đơn và thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-documents-and-evidence-004
+    title: Chứng từ nhiều dòng và phân tách đối tượng kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-documents-and-evidence-005
+    title: Chứng từ thay thế, bổ sung và quan hệ với bản gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-documents-and-evidence-006
+    title: Tình trạng đầy đủ, hợp lệ và phê duyệt của bộ chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-documents-and-evidence-007
+    title: Kiểm soát số chứng từ theo loại, đơn vị và kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-documents-and-evidence-008
+    title: Chứng từ thiếu bằng chứng và khoản chờ xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-documents-and-evidence-009
+    title: Lưu vết chỉnh sửa chứng từ sau khi đã ghi sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-documents-and-evidence-010
+    title: Nghiệm thu truy ngược từ số báo cáo đến chứng từ gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: journal-entries
+  title: Định khoản và nhật ký
+  childs:
+  - slug: journal-entries-001
+    title: Ảnh hưởng kép của giao dịch lên phương trình kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journal-entries-002
+    title: Định khoản đơn, định khoản phức hợp và điều kiện cân đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journal-entries-003
+    title: Phân biệt bút toán gốc, điều chỉnh, đảo và kết chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journal-entries-004
+    title: Định khoản theo bản chất giao dịch thay vì theo hình thức thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journal-entries-005
+    title: Tách tiền hàng, thuế và chi phí phụ trên cùng chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journal-entries-006
+    title: Bút toán nhiều đối tượng và kiểm tra chiều phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journal-entries-007
+    title: Chứng từ đã duyệt nhưng chưa ghi sổ và số liệu được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journal-entries-008
+    title: Ghi sổ một lần khi chứng từ được gửi hoặc xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journal-entries-009
+    title: Sửa bút toán sai tài khoản mà vẫn giữ dấu vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journal-entries-010
+    title: Nghiệm thu bút toán cân Nợ Có nhưng sai bản chất nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subledgers-and-general-ledger
+  title: Sổ chi tiết và sổ cái
+  childs:
+  - slug: subledgers-and-general-ledger-001
+    title: Vai trò của nhật ký, sổ chi tiết và sổ cái trong chuỗi số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subledgers-and-general-ledger-002
+    title: Đối chiếu số dư đầu kỳ, phát sinh Nợ và Có với số dư cuối kỳ trên sổ cái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subledgers-and-general-ledger-003
+    title: Quan hệ giữa dòng định khoản và dòng sổ chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subledgers-and-general-ledger-004
+    title: Tổng hợp sổ chi tiết vào tài khoản kiểm soát trên sổ cái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subledgers-and-general-ledger-005
+    title: Sổ theo đối tượng và số dư bù trừ trên tài khoản tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subledgers-and-general-ledger-006
+    title: Điều chỉnh trực tiếp sổ cái và rủi ro lệch sổ chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subledgers-and-general-ledger-007
+    title: Số liệu ghi sổ, số liệu tạm tính và thời điểm chốt báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subledgers-and-general-ledger-008
+    title: Truy vết chênh lệch giữa bảng cân đối tài khoản và sổ cái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subledgers-and-general-ledger-009
+    title: Số dư chuyển kỳ và tính liên tục khi mở kỳ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subledgers-and-general-ledger-010
+    title: Nghiệm thu chuyển số dư đầu kỳ theo tài khoản và đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accounting-cutoff
+  title: Ghi nhận đúng kỳ
+  childs:
+  - slug: accounting-cutoff-001
+    title: Sự kiện làm phát sinh tài sản, nghĩa vụ, doanh thu và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cutoff-002
+    title: Giao hàng, nghiệm thu, xuất hóa đơn và thu tiền khác kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cutoff-003
+    title: Hàng đã nhận nhưng chưa có hóa đơn cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cutoff-004
+    title: Hóa đơn đã nhận nhưng hàng chưa thuộc quyền kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cutoff-005
+    title: Dịch vụ đã sử dụng nhưng nhà cung cấp chưa quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cutoff-006
+    title: Khoản thu trước và điều kiện chuyển thành doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cutoff-007
+    title: Chứng từ đến muộn và lựa chọn kỳ ghi nhận có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cutoff-008
+    title: Đối chiếu giao nhận quanh ngày cuối tháng và cuối năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cutoff-009
+    title: Điều chỉnh ghi nhận sai kỳ và tác động đến số so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cutoff-010
+    title: Nghiệm thu lô hàng nhận ngày 31/12 và hóa đơn đến tháng 1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: purchases-and-payables
+  title: Mua hàng và phải trả
+  childs:
+  - slug: purchases-and-payables-001
+    title: Vòng đời khoản phải trả từ nhận hàng đến tất toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchases-and-payables-002
+    title: Đối chiếu đơn mua, giao nhận và hóa đơn theo từng dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchases-and-payables-003
+    title: Chênh lệch số lượng nhận, đơn giá và giá trị phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchases-and-payables-004
+    title: Nhận hàng nhiều lần và hóa đơn cho một phần đơn mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchases-and-payables-005
+    title: Chi phí vận chuyển, bảo hiểm và chi phí mua phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchases-and-payables-006
+    title: Ứng trước nhà cung cấp và chuyển ứng trước sang công nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchases-and-payables-007
+    title: Trả hàng, giảm giá và giảm nghĩa vụ phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchases-and-payables-008
+    title: Công nợ đang tranh chấp và phần giá trị được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchases-and-payables-009
+    title: Đối chiếu xác nhận công nợ với nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchases-and-payables-010
+    title: Nghiệm thu phải trả khi nhận thiếu hàng và hóa đơn ghi đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: duplicate-invoice-controls
+  title: Hóa đơn và trùng lặp
+  childs:
+  - slug: duplicate-invoice-controls-001
+    title: Phân biệt hóa đơn với bằng chứng hoàn thành nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-invoice-controls-002
+    title: Dữ liệu nhận diện hóa đơn và phạm vi duy nhất của số hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-invoice-controls-003
+    title: Hóa đơn trùng do khác khoảng trắng, dấu phân cách và cách viết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-invoice-controls-004
+    title: Một hóa đơn gắn nhiều lần nhận hàng và phân bổ giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-invoice-controls-005
+    title: Nhiều hóa đơn cho một lần giao nhận hoặc một hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-invoice-controls-006
+    title: Hóa đơn điều chỉnh và theo dõi số chênh lệch được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-invoice-controls-007
+    title: Hóa đơn thay thế và tránh ghi nhận đồng thời hai bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-invoice-controls-008
+    title: Hóa đơn bị hủy và các bút toán đã phát sinh liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-invoice-controls-009
+    title: Chênh lệch làm tròn giữa dòng hóa đơn và tổng thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-invoice-controls-010
+    title: Nghiệm thu hóa đơn nghi trùng nhưng thực tế khác nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supplier-payments
+  title: Chi trả nhà cung cấp
+  childs:
+  - slug: supplier-payments-001
+    title: Đề nghị thanh toán và xác định khoản nợ đủ điều kiện chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-payments-002
+    title: Lịch đến hạn, ưu tiên chi và chiết khấu thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-payments-003
+    title: Một khoản thanh toán cho nhiều hóa đơn và thứ tự phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-payments-004
+    title: Nhiều lần thanh toán cho cùng một hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-payments-005
+    title: Thanh toán dư, thanh toán thiếu và số dư còn treo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-payments-006
+    title: Phí chuyển tiền và phần tiền thực nhận của nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-payments-007
+    title: Thanh toán bị từ chối, hoàn trả và khôi phục khoản nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-payments-008
+    title: Đổi thông tin tài khoản nhận tiền và bằng chứng xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-payments-009
+    title: Đối trừ khoản phải trả với ứng trước hoặc khoản phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-payments-010
+    title: Nghiệm thu đề nghị chi lặp khi giao dịch trước đang chờ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contract-revenue-recognition
+  title: Doanh thu hợp đồng
+  childs:
+  - slug: contract-revenue-recognition-001
+    title: Điều khoản hợp đồng quyết định bản chất doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-revenue-recognition-002
+    title: Nhận diện hàng hóa và dịch vụ cần theo dõi riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-revenue-recognition-003
+    title: Giá giao dịch cố định, biến đổi và khoản giảm trừ dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-revenue-recognition-004
+    title: Phân bổ giá hợp đồng cho các phần hàng hóa và dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-revenue-recognition-005
+    title: Thời điểm chuyển giao quyền kiểm soát trong giả định IFRS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-revenue-recognition-006
+    title: Doanh thu theo tiến độ và bằng chứng hoàn thành nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-revenue-recognition-007
+    title: Tài sản hợp đồng, phải thu và nghĩa vụ hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-revenue-recognition-008
+    title: Sửa đổi hợp đồng và thay đổi phạm vi công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-revenue-recognition-009
+    title: Bán qua đại lý và phân tích doanh thu gộp hay thuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-revenue-recognition-010
+    title: Nghiệm thu hợp đồng bán máy kèm lắp đặt và bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-receivables
+  title: Phải thu khách hàng
+  childs:
+  - slug: trade-receivables-001
+    title: Vòng đời khoản phải thu từ ghi nhận đến thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-receivables-002
+    title: Điều khoản tín dụng, hạn thanh toán và hạn mức công nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-receivables-003
+    title: Lịch trả nợ nhiều đợt của một hợp đồng bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-receivables-004
+    title: Tuổi nợ theo ngày đến hạn và thời điểm lập báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-receivables-005
+    title: Phải thu chưa lập hóa đơn và điều kiện chuyển khoản mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-receivables-006
+    title: Trả hàng, giảm giá và điều chỉnh số phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-receivables-007
+    title: Tranh chấp công nợ và phần doanh thu cần xem xét lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-receivables-008
+    title: Xác nhận số dư khách hàng và chênh lệch cần giải trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-receivables-009
+    title: Xóa nợ đã phê duyệt và khoản thu hồi sau xóa nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-receivables-010
+    title: Nghiệm thu tuổi nợ khi gia hạn chỉ một phần khoản phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cash-receipts-and-clearing
+  title: Thu tiền và bù trừ
+  childs:
+  - slug: cash-receipts-and-clearing-001
+    title: Khoản tiền thu và bằng chứng xác định người nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-receipts-and-clearing-002
+    title: Tiền khách ứng trước và chuyển sang thanh toán hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-receipts-and-clearing-003
+    title: Phân bổ một khoản thu cho nhiều khoản phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-receipts-and-clearing-004
+    title: Thu từng phần và xác định số nợ còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-receipts-and-clearing-005
+    title: Tiền về chưa xác định khách hàng hoặc hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-receipts-and-clearing-006
+    title: Khách khấu trừ phí, chiết khấu và khoản đang tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-receipts-and-clearing-007
+    title: Hoàn tiền cho khách và liên kết giao dịch thu ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-receipts-and-clearing-008
+    title: Bù trừ công nợ hai chiều với cùng một đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-receipts-and-clearing-009
+    title: Thu qua bên trung gian và đối chiếu khoản đang chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-receipts-and-clearing-010
+    title: Đối chiếu công nợ khi thu tiền hai lần rồi hoàn lại một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cash-and-advances
+  title: Tiền mặt và tạm ứng
+  childs:
+  - slug: cash-and-advances-001
+    title: Quỹ tiền mặt, người giữ quỹ và trách nhiệm ghi sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-and-advances-002
+    title: Phiếu thu, phiếu chi và thời điểm xác nhận tiền thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-and-advances-003
+    title: Kiểm kê quỹ và đối chiếu số thực đếm với sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-and-advances-004
+    title: Tiền thừa thiếu quỹ và khoản chờ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-and-advances-005
+    title: Tạm ứng nhân viên và hạn hoàn ứng theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-and-advances-006
+    title: Quyết toán tạm ứng với nhiều chứng từ chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-and-advances-007
+    title: Hoàn lại tiền thừa và thanh toán bổ sung khi chi vượt ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-and-advances-008
+    title: Khoản chi không đủ chứng từ và số còn phải thu nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-and-advances-009
+    title: Chuyển tiền giữa các quỹ và khoản đang luân chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-and-advances-010
+    title: Nghiệm thu quyết toán tạm ứng qua hai kỳ kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: corporate-bank-reconciliation
+  title: Tiền gửi doanh nghiệp
+  childs:
+  - slug: corporate-bank-reconciliation-001
+    title: Sổ tiền gửi doanh nghiệp và quan hệ với sao kê ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-bank-reconciliation-002
+    title: Ngày ghi sổ doanh nghiệp, ngày báo Có Nợ và ngày giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-bank-reconciliation-003
+    title: Chuyển tiền giữa tài khoản của cùng doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-bank-reconciliation-004
+    title: Tiền đang chuyển và thời điểm xác nhận hai đầu giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-bank-reconciliation-005
+    title: Phí, lãi tiền gửi và khoản ngân hàng trích tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-bank-reconciliation-006
+    title: Ghép một giao dịch sao kê với nhiều bút toán doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-bank-reconciliation-007
+    title: Ghép nhiều giao dịch sao kê với một khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-bank-reconciliation-008
+    title: Khoản thu chi có trên sao kê nhưng chưa có trên sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-bank-reconciliation-009
+    title: Séc hoặc lệnh chi chưa hoàn tất tại ngày đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-bank-reconciliation-010
+    title: Nghiệm thu bảng đối chiếu tiền gửi có phí và tiền đang chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: foreign-currency-accounting
+  title: Ngoại tệ và tỷ giá
+  childs:
+  - slug: foreign-currency-accounting-001
+    title: Giao dịch ngoại tệ và đồng tiền dùng để ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-accounting-002
+    title: Tỷ giá giao dịch theo chính sách và bằng chứng nguồn tỷ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-accounting-003
+    title: Phải thu ngoại tệ từ ghi nhận đến ngày thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-accounting-004
+    title: Phải trả ngoại tệ từ nhận hóa đơn đến ngày thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-accounting-005
+    title: Ứng trước ngoại tệ và bản chất khoản mục tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-accounting-006
+    title: Chênh lệch tỷ giá đã thực hiện khi tất toán công nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-accounting-007
+    title: Đánh giá lại khoản mục tiền tệ tại ngày cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-accounting-008
+    title: Phân biệt đánh giá lại ngoại tệ và chuyển đổi báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-accounting-009
+    title: Làm tròn tỷ giá và xử lý phần chênh lệch còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-accounting-010
+    title: Nghiệm thu thanh toán từng phần bằng ngoại tệ qua hai kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-and-cost-of-sales
+  title: Hàng tồn kho và giá vốn
+  childs:
+  - slug: inventory-and-cost-of-sales-001
+    title: Quyền kiểm soát hàng tồn kho và thời điểm ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-cost-of-sales-002
+    title: Hàng mua đang đi đường và hàng nhận giữ hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-cost-of-sales-003
+    title: Giá gốc hàng mua và chi phí đưa hàng về trạng thái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-cost-of-sales-004
+    title: Tính giá theo đích danh, nhập trước xuất trước và bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-cost-of-sales-005
+    title: Giá vốn xuất bán và quan hệ với doanh thu cùng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-cost-of-sales-006
+    title: Trả hàng sau khi đã xuất bán và khôi phục giá vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-cost-of-sales-007
+    title: Kiểm kê, hao hụt và chênh lệch tồn kho cần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-cost-of-sales-008
+    title: Hàng chậm luân chuyển và giá trị thuần có thể thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-cost-of-sales-009
+    title: Hóa đơn chi phí về muộn làm thay đổi giá trị hàng đã xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-cost-of-sales-010
+    title: Nghiệm thu thay đổi đơn giá nhập ảnh hưởng tồn kho và giá vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: manufacturing-costs
+  title: Chi phí sản xuất
+  childs:
+  - slug: manufacturing-costs-001
+    title: Đối tượng tập hợp chi phí và đối tượng tính giá thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-costs-002
+    title: Nguyên vật liệu trực tiếp và theo dõi mức tiêu hao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-costs-003
+    title: Nhân công trực tiếp và căn cứ phân bổ thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-costs-004
+    title: Chi phí sản xuất chung và công suất bình thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-costs-005
+    title: Chi phí bất thường và phần không được tính vào hàng tồn kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-costs-006
+    title: Sản phẩm dở dang và cách xác định mức độ hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-costs-007
+    title: Tính giá thành theo đơn hàng, công đoạn và quá trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-costs-008
+    title: Sản phẩm phụ, phế liệu thu hồi và sản phẩm hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-costs-009
+    title: Chênh lệch giá thành định mức với chi phí thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-costs-010
+    title: Nghiệm thu giá thành khi còn dở dang và công suất thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expense-allocation
+  title: Chi phí và phân bổ
+  childs:
+  - slug: expense-allocation-001
+    title: Chi phí bán hàng, quản lý và chi phí gắn với sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-allocation-002
+    title: Tập hợp chi phí theo trung tâm, dự án và đối tượng hưởng lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-allocation-003
+    title: Chi phí trực tiếp, gián tiếp, cố định và biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-allocation-004
+    title: Tiêu thức phân bổ theo diện tích, nhân sự và mức sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-allocation-005
+    title: Phân bổ chi phí bộ phận phục vụ cho bộ phận nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-allocation-006
+    title: Phân bổ nhiều bước và tránh phân bổ lặp cùng chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-allocation-007
+    title: Chi phí dùng chung giữa hoạt động kinh doanh và đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-allocation-008
+    title: Điều chỉnh tiêu thức phân bổ giữa kỳ có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-allocation-009
+    title: Đối chiếu tổng chi phí nguồn với kết quả đã phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-allocation-010
+    title: Nghiệm thu phân bổ tiền thuê khi bộ phận chuyển địa điểm giữa tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prepayments-and-accruals
+  title: Trả trước và trích trước
+  childs:
+  - slug: prepayments-and-accruals-001
+    title: Phân biệt chi phí trả trước, tài sản và chi phí trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepayments-and-accruals-002
+    title: Kỳ hưởng lợi và lịch phân bổ khoản chi trả trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepayments-and-accruals-003
+    title: Phân bổ theo ngày, theo tháng và theo mức sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepayments-and-accruals-004
+    title: Khoản trả trước bắt đầu hoặc kết thúc giữa tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepayments-and-accruals-005
+    title: Chấm dứt hợp đồng và xử lý phần chưa phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepayments-and-accruals-006
+    title: Điều kiện ghi nhận chi phí trích trước khi chưa có hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepayments-and-accruals-007
+    title: Ước tính trích trước và bằng chứng phục vụ rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepayments-and-accruals-008
+    title: Hóa đơn thực tế khác số trích trước của kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepayments-and-accruals-009
+    title: Đối chiếu số dư trả trước và trích trước theo từng khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepayments-and-accruals-010
+    title: Nghiệm thu bảo hiểm trả trước và điện tháng cuối năm chưa có hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fixed-asset-recognition
+  title: Ghi nhận tài sản cố định
+  childs:
+  - slug: fixed-asset-recognition-001
+    title: Điều kiện ghi nhận tài sản cố định theo khuôn khổ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-asset-recognition-002
+    title: Đơn vị tài sản và tách bộ phận có thời gian sử dụng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-asset-recognition-003
+    title: Nguyên giá mua sắm và chi phí trực tiếp liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-asset-recognition-004
+    title: Thuế không được hoàn lại và chi phí được tính vào nguyên giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-asset-recognition-005
+    title: Chi phí chạy thử và mốc tài sản sẵn sàng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-asset-recognition-006
+    title: Tài sản mua theo lô và phân chia nguyên giá từng đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-asset-recognition-007
+    title: Tài sản tự hình thành và chuyển từ chi phí đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-asset-recognition-008
+    title: Chi phí sửa chữa thường xuyên và khoản cải tạo được vốn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-asset-recognition-009
+    title: Tài sản nhận góp vốn, biếu tặng và giả định đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-asset-recognition-010
+    title: Nghiệm thu mua máy có vận chuyển, lắp đặt và chạy thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: depreciation-and-asset-changes
+  title: Khấu hao và biến động tài sản
+  childs:
+  - slug: depreciation-and-asset-changes-001
+    title: Giá trị phải khấu hao, giá trị còn lại và thời gian sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: depreciation-and-asset-changes-002
+    title: Lịch khấu hao theo đường thẳng và theo sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: depreciation-and-asset-changes-003
+    title: Bắt đầu khấu hao khi tài sản sẵn sàng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: depreciation-and-asset-changes-004
+    title: Thay đổi ước tính thời gian sử dụng và khấu hao các kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: depreciation-and-asset-changes-005
+    title: Điều chuyển tài sản giữa bộ phận và phân bổ chi phí khấu hao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: depreciation-and-asset-changes-006
+    title: Tạm ngừng sử dụng và kiểm tra chính sách khấu hao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: depreciation-and-asset-changes-007
+    title: Thay thế bộ phận tài sản và ghi giảm bộ phận cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: depreciation-and-asset-changes-008
+    title: Dấu hiệu suy giảm giá trị và tác động đến giá trị ghi sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: depreciation-and-asset-changes-009
+    title: Thanh lý, nhượng bán và xác định lãi lỗ ghi giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: depreciation-and-asset-changes-010
+    title: Nghiệm thu tài sản tăng giữa tháng rồi điều chuyển và thanh lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: investments-and-intangible-assets
+  title: Đầu tư và tài sản vô hình
+  childs:
+  - slug: investments-and-intangible-assets-001
+    title: Chi phí đầu tư xây dựng và đối tượng công trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: investments-and-intangible-assets-002
+    title: Tạm ứng nhà thầu, khối lượng nghiệm thu và khoản giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: investments-and-intangible-assets-003
+    title: Tập hợp chi phí chung của nhiều hạng mục đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: investments-and-intangible-assets-004
+    title: Bàn giao từng phần và chuyển tài sản vào sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: investments-and-intangible-assets-005
+    title: Quyết toán công trình làm thay đổi nguyên giá đã ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: investments-and-intangible-assets-006
+    title: Chi phí đi vay và điều kiện vốn hóa trong bối cảnh đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: investments-and-intangible-assets-007
+    title: Tài sản vô hình và bằng chứng về khả năng kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: investments-and-intangible-assets-008
+    title: Chi phí nghiên cứu, phát triển và căn cứ ghi nhận tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: investments-and-intangible-assets-009
+    title: Phần mềm, quyền sử dụng và thời gian phân bổ lợi ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: investments-and-intangible-assets-010
+    title: Nghiệm thu công trình bàn giao trước khi nhận đủ hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lease-accounting
+  title: Thuê tài sản
+  childs:
+  - slug: lease-accounting-001
+    title: Phân biệt thuê tài sản với hợp đồng cung cấp dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-accounting-002
+    title: Thời hạn thuê và quyền gia hạn hoặc chấm dứt hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-accounting-003
+    title: Khoản thanh toán cố định, biến đổi và tiền đặt cọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-accounting-004
+    title: Quyền sử dụng tài sản và nợ thuê trong giả định IFRS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-accounting-005
+    title: Đo lường ban đầu theo lịch thanh toán và tỷ lệ chiết khấu giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-accounting-006
+    title: Lãi nợ thuê, thanh toán tiền thuê và khấu hao quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-accounting-007
+    title: Miễn tiền thuê, ưu đãi và chi phí trực tiếp ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-accounting-008
+    title: Thay đổi thời hạn hoặc tiền thuê và đo lường lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-accounting-009
+    title: Đối chiếu lịch thuê với sổ kế toán và báo cáo dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-accounting-010
+    title: Nghiệm thu hợp đồng thuê có kỳ miễn tiền và thay đổi diện tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payroll-and-employee-liabilities
+  title: Lương và nghĩa vụ nhân sự
+  childs:
+  - slug: payroll-and-employee-liabilities-001
+    title: Kỳ công, kỳ tính lương và kỳ thanh toán tiền lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-and-employee-liabilities-002
+    title: Bảng lương và các khoản phải trả cho từng nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-and-employee-liabilities-003
+    title: Phân bổ lương vào chi phí, sản xuất dở dang và dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-and-employee-liabilities-004
+    title: Các khoản khấu trừ lương theo giả định chính sách được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-and-employee-liabilities-005
+    title: Khoản doanh nghiệp đóng góp và nghĩa vụ với bên thứ ba
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-and-employee-liabilities-006
+    title: Thưởng, phép chưa sử dụng và chi phí phải trả cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-and-employee-liabilities-007
+    title: Truy lĩnh, truy thu và điều chỉnh lương của kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-and-employee-liabilities-008
+    title: Chi lương qua nhiều đợt và khoản chưa trả cho nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-and-employee-liabilities-009
+    title: Đối chiếu bảng lương, công nợ nhân sự và lệnh chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-and-employee-liabilities-010
+    title: Nghiệm thu nhân viên nghỉ việc còn tạm ứng và lương chưa thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tax-accounting
+  title: Thuế trong số liệu kế toán
+  childs:
+  - slug: tax-accounting-001
+    title: Phân biệt số liệu kế toán, căn cứ tính thuế và tờ khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-accounting-002
+    title: Thuế gián thu được khấu trừ và không được khấu trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-accounting-003
+    title: Giá đã gồm thuế, chưa gồm thuế và cách tách theo dữ liệu cho trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-accounting-004
+    title: Thuế trên hóa đơn điều chỉnh và ảnh hưởng đến công nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-accounting-005
+    title: Thuế khấu trừ tại nguồn và phần nghĩa vụ trả thay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-accounting-006
+    title: Thuế thu nhập hiện hành và khoản tạm nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-accounting-007
+    title: Chênh lệch vĩnh viễn và chênh lệch tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-accounting-008
+    title: Thuế hoãn lại trong tình huống có giả định chuẩn mực rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-accounting-009
+    title: Đối chiếu tài khoản thuế với bảng kê và nghĩa vụ đã thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-accounting-010
+    title: Nghiệm thu đổi giả định thuế suất theo thời điểm áp dụng của bài tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debt-and-equity
+  title: Vay nợ và vốn chủ sở hữu
+  childs:
+  - slug: debt-and-equity-001
+    title: Khoản vay, lịch giải ngân và phân loại nghĩa vụ trả nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debt-and-equity-002
+    title: Gốc vay, lãi vay, phí vay và chi phí giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debt-and-equity-003
+    title: Lãi phải trả dồn tích giữa hai ngày trả lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debt-and-equity-004
+    title: Vay lãi suất thay đổi và cập nhật lịch nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debt-and-equity-005
+    title: Trả nợ trước hạn và phí liên quan đến tất toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debt-and-equity-006
+    title: Điều khoản vay và nguy cơ vi phạm cam kết tài chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debt-and-equity-007
+    title: Nợ ngắn hạn, dài hạn và phần đến hạn trong kỳ tới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debt-and-equity-008
+    title: Góp vốn, tăng giảm vốn và bằng chứng hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debt-and-equity-009
+    title: Phân phối lợi nhuận và khoản phải trả chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debt-and-equity-010
+    title: Nghiệm thu lịch vay có giải ngân nhiều đợt và kỳ trả lãi lệch tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: provisions-and-estimates
+  title: Dự phòng và ước tính
+  childs:
+  - slug: provisions-and-estimates-001
+    title: Phân biệt khoản phải trả, dự phòng và nghĩa vụ tiềm tàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provisions-and-estimates-002
+    title: Bằng chứng nghĩa vụ hiện tại và độ không chắc chắn của ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provisions-and-estimates-003
+    title: Dự phòng bảo hành từ lịch sử lỗi và cam kết hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provisions-and-estimates-004
+    title: Nghĩa vụ tháo dỡ, hoàn nguyên và giả định chiết khấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provisions-and-estimates-005
+    title: Hợp đồng có chi phí không tránh khỏi vượt lợi ích dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provisions-and-estimates-006
+    title: Tổn thất tín dụng của phải thu theo khuôn khổ đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provisions-and-estimates-007
+    title: Phân nhóm khách hàng và dữ liệu phục vụ ước tính tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provisions-and-estimates-008
+    title: Cập nhật, sử dụng và hoàn nhập dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provisions-and-estimates-009
+    title: Phân biệt thay đổi ước tính với sửa sai số liệu đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provisions-and-estimates-010
+    title: Nghiệm thu dự phòng thay đổi khi có thêm bằng chứng sau cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: intercompany-and-consolidation
+  title: Giao dịch nội bộ và hợp nhất
+  childs:
+  - slug: intercompany-and-consolidation-001
+    title: Giao dịch giữa bộ phận cùng pháp nhân và giữa các pháp nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intercompany-and-consolidation-002
+    title: Phải thu phải trả nội bộ và nhận diện cặp đối ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intercompany-and-consolidation-003
+    title: Điều chuyển tiền, hàng và tài sản giữa đơn vị nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intercompany-and-consolidation-004
+    title: Chênh lệch thời điểm ghi nhận hai bên giao dịch nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intercompany-and-consolidation-005
+    title: Chính sách kế toán thống nhất và kỳ báo cáo của tập đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intercompany-and-consolidation-006
+    title: Phạm vi hợp nhất và dữ liệu cần thu thập theo giả định kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intercompany-and-consolidation-007
+    title: Loại trừ số dư công nợ và doanh thu chi phí nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intercompany-and-consolidation-008
+    title: Lợi nhuận nội bộ chưa thực hiện trong hàng tồn kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intercompany-and-consolidation-009
+    title: Điều chỉnh hợp nhất và tách khỏi sổ riêng pháp nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intercompany-and-consolidation-010
+    title: Nghiệm thu đối chiếu nội bộ có hàng đi đường cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: budget-planning-and-management
+  title: Lập và quản lý ngân sách
+  childs:
+  - slug: budget-planning-and-management-001
+    title: Mục tiêu ngân sách và các giả định hoạt động chủ yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-planning-and-management-002
+    title: Ngân sách theo đơn vị, khoản mục, dự án và kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-planning-and-management-003
+    title: Liên kết ngân sách doanh thu với sản lượng và đơn giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-planning-and-management-004
+    title: Ngân sách chi phí theo định mức và động lực phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-planning-and-management-005
+    title: Ngân sách đầu tư và tiến độ giải ngân dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-planning-and-management-006
+    title: Phối hợp ngân sách kết quả kinh doanh với bảng cân đối dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-planning-and-management-007
+    title: Phiên bản ngân sách, dự toán bổ sung và lịch sử phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-planning-and-management-008
+    title: Ngân sách gốc, dự báo cập nhật và số thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-planning-and-management-009
+    title: Điều chuyển hạn mức giữa khoản mục hoặc giữa bộ phận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-planning-and-management-010
+    title: Nghiệm thu thay đổi ngân sách giữa năm và báo cáo so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: commitments-and-spending-controls
+  title: Cam kết chi và kiểm soát chi
+  childs:
+  - slug: commitments-and-spending-controls-001
+    title: Cam kết chi, nghĩa vụ phải trả và chi tiền thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commitments-and-spending-controls-002
+    title: Ngân sách khả dụng khi đã có đơn mua chưa nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commitments-and-spending-controls-003
+    title: Giữ hạn mức theo đề nghị mua và giải phóng khi hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commitments-and-spending-controls-004
+    title: Chuyển cam kết thành chi phí thực tế mà không tính trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commitments-and-spending-controls-005
+    title: Nhận hàng hoặc nghiệm thu từng phần của cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commitments-and-spending-controls-006
+    title: Chi vượt ngân sách và thẩm quyền chấp thuận ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commitments-and-spending-controls-007
+    title: Chênh lệch tỷ giá làm thay đổi giá trị cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commitments-and-spending-controls-008
+    title: Phân bổ một khoản chi vào nhiều nguồn ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commitments-and-spending-controls-009
+    title: Đối chiếu số cam kết còn lại với hợp đồng chưa hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commitments-and-spending-controls-010
+    title: Nghiệm thu hủy phần còn lại của đơn mua đã thanh toán một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cash-flow-forecasting
+  title: Dự báo dòng tiền
+  childs:
+  - slug: cash-flow-forecasting-001
+    title: Số dư tiền đầu kỳ dự báo và giới hạn sử dụng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-forecasting-002
+    title: Dự báo thu từ tuổi nợ và xác suất thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-forecasting-003
+    title: Dự báo chi theo lịch phải trả và khoản chi đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-forecasting-004
+    title: Lịch thuế, lương, lãi vay và nghĩa vụ định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-forecasting-005
+    title: Dòng tiền đầu tư và tác động của chậm tiến độ dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-forecasting-006
+    title: Dự báo theo tuần và nhu cầu vốn ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-forecasting-007
+    title: Kịch bản cơ sở, chậm thu và tăng chi bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-forecasting-008
+    title: Thặng dư tiền, thiếu hụt tiền và phương án tài trợ giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-forecasting-009
+    title: Đối chiếu dự báo với thực thu thực chi và cập nhật giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-forecasting-010
+    title: Nghiệm thu dự báo có hóa đơn quá hạn và khoản tiền bị hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ledger-reconciliation
+  title: Đối chiếu và xử lý sai lệch
+  childs:
+  - slug: ledger-reconciliation-001
+    title: Ma trận đối chiếu giữa chứng từ, sổ chi tiết, sổ cái và báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ledger-reconciliation-002
+    title: Đối chiếu tổng phát sinh và số dư theo cùng phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ledger-reconciliation-003
+    title: Phân tích số chênh lệch theo ngày, đối tượng và loại chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ledger-reconciliation-004
+    title: Chênh lệch do thiếu giao dịch và do ghi nhận trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ledger-reconciliation-005
+    title: Chênh lệch do ánh xạ tài khoản hoặc đối tượng sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ledger-reconciliation-006
+    title: Khoản chờ xử lý và thời hạn giải quyết theo trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ledger-reconciliation-007
+    title: Sai sót có cùng giá trị nhưng bù trừ nhau trong tổng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ledger-reconciliation-008
+    title: Bút toán điều chỉnh và kiểm tra tác động trên mọi lớp sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ledger-reconciliation-009
+    title: Xác nhận chênh lệch đã xử lý và bằng chứng đóng việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ledger-reconciliation-010
+    title: Nghiệm thu sổ cái khớp tổng nhưng lệch công nợ từng khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: period-end-entries
+  title: Bút toán cuối kỳ
+  childs:
+  - slug: period-end-entries-001
+    title: Danh mục bút toán định kỳ và căn cứ cho từng khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-entries-002
+    title: Trích trước chi phí cuối kỳ và xác định số cần ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-entries-003
+    title: Bút toán đảo đầu kỳ và liên kết bút toán đã trích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-entries-004
+    title: Hóa đơn đến trước hoặc sau thời điểm chạy bút toán đảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-entries-005
+    title: Ngăn đảo hai lần và xử lý bút toán đảo thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-entries-006
+    title: Chạy lại phân bổ hoặc khấu hao và kiểm tra phần chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-entries-007
+    title: Kết chuyển doanh thu, chi phí và xác định kết quả kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-entries-008
+    title: Kết chuyển lãi lỗ và số dư tài khoản sau kết chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-entries-009
+    title: Thứ tự bút toán cuối kỳ và phụ thuộc giữa các phép tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-entries-010
+    title: Nghiệm thu đảo trích trước rồi nhận hóa đơn có giá trị khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: book-closing-and-adjustments
+  title: Khóa sổ và điều chỉnh
+  childs:
+  - slug: book-closing-and-adjustments-001
+    title: Điều kiện hoàn tất từng phần hành trước khi khóa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: book-closing-and-adjustments-002
+    title: Lịch khóa tháng, quý, năm và trách nhiệm xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: book-closing-and-adjustments-003
+    title: Khóa nhập chứng từ, khóa ghi sổ và chốt phiên bản báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: book-closing-and-adjustments-004
+    title: Chứng từ được lập trước nhưng gửi ghi sổ sau thời điểm khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: book-closing-and-adjustments-005
+    title: Điều chỉnh trong kỳ đang mở và đề nghị mở lại kỳ cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: book-closing-and-adjustments-006
+    title: Phê duyệt mở kỳ và phạm vi bút toán được phép sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: book-closing-and-adjustments-007
+    title: Sai sót phát hiện sau khóa và sau khi báo cáo đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: book-closing-and-adjustments-008
+    title: Sự kiện sau kỳ báo cáo và mốc phê duyệt phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: book-closing-and-adjustments-009
+    title: Chốt lại báo cáo sau điều chỉnh và giải thích số thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: book-closing-and-adjustments-010
+    title: Nghiệm thu mở lại tháng đã khóa mà số đầu kỳ sau vẫn liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: financial-statements
+  title: Báo cáo tài chính
+  childs:
+  - slug: financial-statements-001
+    title: Bộ báo cáo tài chính và phạm vi số liệu của từng báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-statements-002
+    title: Ánh xạ tài khoản vào chỉ tiêu và căn cứ trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-statements-003
+    title: Trình bày tài sản, nợ phải trả và vốn chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-statements-004
+    title: Phân loại ngắn hạn dài hạn và số dư có bản chất ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-statements-005
+    title: Doanh thu, chi phí và kết quả kinh doanh theo chính sách trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-statements-006
+    title: Báo cáo lưu chuyển tiền tệ theo phương pháp trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-statements-007
+    title: Báo cáo lưu chuyển tiền tệ theo phương pháp gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-statements-008
+    title: Biến động vốn chủ sở hữu và giao dịch với chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-statements-009
+    title: Thuyết minh chính sách, ước tính và biến động khoản mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-statements-010
+    title: Nghiệm thu cân đối báo cáo và truy vết chỉ tiêu về sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: financial-analysis-for-management
+  title: Phân tích tài chính quản trị
+  childs:
+  - slug: financial-analysis-for-management-001
+    title: Lợi nhuận gộp theo sản phẩm, khách hàng và kênh bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-analysis-for-management-002
+    title: Biên lợi nhuận thay đổi do giá bán, sản lượng và cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-analysis-for-management-003
+    title: Chênh lệch ngân sách do giá, lượng và hiệu suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-analysis-for-management-004
+    title: Chi phí kiểm soát được và trách nhiệm của từng bộ phận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-analysis-for-management-005
+    title: Vốn lưu động và chu kỳ chuyển đổi tiền mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-analysis-for-management-006
+    title: Khả năng thanh toán từ tài sản lưu động và lịch nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-analysis-for-management-007
+    title: Đòn bẩy tài chính và khả năng đáp ứng chi phí lãi vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-analysis-for-management-008
+    title: Dòng tiền hoạt động khác lợi nhuận kế toán ở điểm nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-analysis-for-management-009
+    title: Chỉ tiêu quản trị điều chỉnh và bảng nối về số liệu kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-analysis-for-management-010
+    title: Nghiệm thu báo cáo lãi theo dự án khi chi phí chung được phân bổ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accounting-controls-and-acceptance
+  title: Kiểm soát và nghiệm thu
+  childs:
+  - slug: accounting-controls-and-acceptance-001
+    title: Phân tách lập, duyệt, ghi sổ và chi tiền trong chu trình kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-controls-and-acceptance-002
+    title: Thẩm quyền phê duyệt theo giá trị và loại giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-controls-and-acceptance-003
+    title: Thay đổi chính sách kế toán và hiệu lực áp dụng có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-controls-and-acceptance-004
+    title: Số kiểm soát bảo đảm đủ chứng từ và đủ giá trị chuyển sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-controls-and-acceptance-005
+    title: Lịch sử sửa đổi và khả năng tái dựng số liệu tại ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-controls-and-acceptance-006
+    title: Tiếp nhận chứng từ từ bán hàng, kho và nhân sự mà không bỏ sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-controls-and-acceptance-007
+    title: Tính lại số kỳ vọng độc lập cho công nợ, khấu hao và phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-controls-and-acceptance-008
+    title: Nghiệm thu xử lý lại chứng từ mà số liệu không phát sinh thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-controls-and-acceptance-009
+    title: Nghiệm thu làm tròn và sai lệch nhỏ theo ngưỡng được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-controls-and-acceptance-010
+    title: Nghiệm thu phân quyền sửa chứng từ và mở kỳ kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accounting-cycle-case-study
+  title: Thực hành xuyên suốt
+  childs:
+  - slug: accounting-cycle-case-study-001
+    title: 'Doanh nghiệp An Minh: kỳ 12/2026, VND, giả định IFRS và chưa xét thuế'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-002
+    title: 'Bộ số liệu An Minh: hai khách hàng, hai nhà cung cấp, số dư và chính sách phân bổ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-003
+    title: Mua 100 bộ thiết bị giá 2 triệu đồng mỗi bộ và nhận trước 60 bộ ngày 28/12
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-004
+    title: Hóa đơn 200 triệu đồng nhập hai lần dưới số AM-001 và AM001
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-005
+    title: Bán 40 bộ giá 3 triệu đồng mỗi bộ kèm lắp đặt và nghiệm thu ngày 05/01/2027
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-006
+    title: Thu trước 50 triệu đồng và phân bổ cho phần nghĩa vụ đã hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-007
+    title: Máy đóng gói 120 triệu đồng, sẵn sàng ngày 16/12 và khấu hao 60 tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-008
+    title: Bảo hiểm 24 triệu đồng cho 12 tháng và phân bổ chi phí hai bộ phận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-009
+    title: Trích trước điện tháng 12 là 8 triệu đồng rồi đảo và nhận hóa đơn 9 triệu đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-010
+    title: Sao kê có phí 200 nghìn đồng và khoản chuyển 30 triệu đồng chưa đến người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-011
+    title: Khóa tháng 12 rồi phát hiện chứng từ nhận hàng ngày 31/12 bị ghi tháng 1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounting-cycle-case-study-012
+    title: Đối chiếu toàn bộ chứng từ, công nợ, tài sản, dòng tiền và bộ báo cáo An Minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

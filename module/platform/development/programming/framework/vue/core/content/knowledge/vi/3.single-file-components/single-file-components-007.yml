@@ -1,0 +1,3 @@
+menuLevel1: Tệp .vue
+menuLevel2: Chuyển data, computed và methods từ Options API sang <script setup> và kiểm tra hành vi
+status: ""

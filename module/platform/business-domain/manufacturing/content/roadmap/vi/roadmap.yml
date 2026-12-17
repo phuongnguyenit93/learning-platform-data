@@ -1,0 +1,57 @@
+roadmap:
+  - id: dong-chay-san-xuat
+    title: "Dòng chảy sản xuất"
+    purpose: "Hiểu đối tượng và quyết định nghiệp vụ từ nhu cầu đến thành phẩm."
+    objectives:
+      - "Phân biệt sản xuất rời rạc, theo mẻ và liên tục."
+      - "Xác định trách nhiệm của kế hoạch, phân xưởng, chất lượng và kho."
+      - "Theo dõi quan hệ giữa sản phẩm, lệnh, công đoạn và lô."
+  - id: du-lieu-ky-thuat
+    title: "Định mức và quy trình"
+    purpose: "Xác định bộ dữ liệu kỹ thuật có hiệu lực cho từng lệnh sản xuất."
+    objectives:
+      - "Đọc cấu trúc định mức nguyên vật liệu và quy trình công nghệ."
+      - "Đối chiếu phiên bản, ngày hiệu lực, đơn vị tính và tỷ lệ hao hụt."
+      - "Kiểm soát thay đổi kỹ thuật và vật tư thay thế."
+  - id: ke-hoach-nang-luc
+    title: "Kế hoạch và năng lực"
+    purpose: "Đánh giá khả năng đáp ứng sản lượng trong giới hạn vật tư và nguồn lực."
+    objectives:
+      - "Chuyển nhu cầu thành kế hoạch sản xuất và nhu cầu vật tư."
+      - "Đối chiếu tải máy, nhân lực, khuôn dụng cụ và lịch ca."
+      - "Xử lý điểm nghẽn, thiếu vật tư và thay đổi ưu tiên."
+  - id: lenh-va-vat-tu
+    title: "Lệnh và cấp phát"
+    purpose: "Làm rõ điều kiện phát hành lệnh và luồng vật tư đến phân xưởng."
+    objectives:
+      - "Xác định trạng thái, quyền quyết định và điều kiện khởi công."
+      - "Theo dõi cấp phát, tiêu hao, trả lại và thay vật tư theo lô."
+      - "Đối soát lượng dự kiến, lượng xuất kho và lượng thực dùng."
+  - id: thuc-thi-cong-doan
+    title: "Thực thi công đoạn"
+    purpose: "Ghi nhận diễn biến thực tế của sản xuất và số lượng đang chế biến."
+    objectives:
+      - "Liên kết nhật ký công đoạn với lệnh, ca, máy và người thực hiện."
+      - "Theo dõi chuyển công đoạn, dừng máy và bàn giao ca."
+      - "Cân đối sản lượng đạt, phế phẩm, làm lại và dở dang."
+  - id: chat-luong-va-truy-xuat
+    title: "Chất lượng và truy xuất"
+    purpose: "Kiểm soát quyết định chất lượng và nguồn gốc lô trong toàn bộ quá trình."
+    objectives:
+      - "Xác định điểm kiểm tra, cách ly và điều kiện chấp nhận sản phẩm."
+      - "Theo dõi xử lý không phù hợp, làm lại và phê duyệt sử dụng."
+      - "Truy ngược vật tư và truy xuôi thành phẩm để khoanh vùng thu hồi."
+  - id: hoan-tat-va-ban-giao
+    title: "Hoàn tất và bàn giao"
+    purpose: "Khép kín dữ liệu sản xuất với kho, kế toán và hệ thống điều hành sản xuất."
+    objectives:
+      - "Đối soát nhập thành phẩm, vật tư thừa, phế liệu và dở dang."
+      - "Giải thích chênh lệch tiêu hao, sản lượng và thời gian thực tế."
+      - "Xác định điều kiện đóng lệnh và xử lý giao dịch đến muộn."
+  - id: thuc-hanh-nghiem-thu
+    title: "Thực hành nghiệm thu"
+    purpose: "Vận dụng dữ liệu lô và ngoại lệ phân xưởng để kiểm chứng yêu cầu nghiệp vụ."
+    objectives:
+      - "Dựng tình huống từ phiên bản định mức đến nhập kho thành phẩm."
+      - "Kiểm chứng thay vật tư, làm lại, thiếu số lượng và thu hồi."
+      - "Đánh giá chỉ số và bằng chứng nghiệm thu bằng dữ liệu đối soát."

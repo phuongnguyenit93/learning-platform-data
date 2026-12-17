@@ -1,0 +1,4 @@
+menuLevel1: Hiện đại hóa dự án Python
+menuLevel2: Thực hành nâng cú pháp bằng quy tắc UP của Ruff hoặc pyupgrade, xem diff từng nhóm và chạy kiểm thử hành vi để
+  phát hiện thay đổi runtime
+status: WRITTEN

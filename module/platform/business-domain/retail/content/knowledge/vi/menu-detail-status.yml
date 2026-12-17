@@ -1,0 +1,3634 @@
+menu:
+- slug: store-operations
+  title: Mô hình vận hành cửa hàng
+  childs:
+  - slug: store-operations-001
+    title: Phân biệt cửa hàng, quầy bán, kho sau và điểm nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-002
+    title: Dòng hàng, dòng tiền và chứng từ trong một ngày bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-003
+    title: Vai trò thu ngân, tư vấn bán hàng, thủ kho và quản lý ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-004
+    title: Phân biệt giao dịch bán ngay với đơn nhận tiền trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-005
+    title: Quan hệ giữa cửa hàng bán, cửa hàng giao và cửa hàng nhận trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-006
+    title: Ranh giới xử lý giữa điểm bán, hệ thống tồn và đơn vị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-007
+    title: Ngày kinh doanh khi cửa hàng hoạt động qua nửa đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-008
+    title: Doanh thu, tiền thu và hàng giao ở các thời điểm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-009
+    title: Quyền sở hữu hàng ký gửi và hàng do cửa hàng tự mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-010
+    title: Phạm vi chính sách theo chuỗi, cửa hàng và nhóm hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: registers-and-shifts
+  title: Quầy bán và ca làm việc
+  childs:
+  - slug: registers-and-shifts-001
+    title: Định danh quầy, thiết bị bán hàng và ngăn kéo tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-shifts-002
+    title: Ca nhân viên khác với phiên sử dụng két tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-shifts-003
+    title: Quầy có một thu ngân và quầy dùng chung trong ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-shifts-004
+    title: Điều kiện mở quầy trước khi phục vụ khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-shifts-005
+    title: Nhận ca khi còn giao dịch treo từ ca trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-shifts-006
+    title: Chuyển nhân viên phụ trách khi quầy đang có khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-shifts-007
+    title: Tạm dừng quầy, khóa màn hình và quay lại phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-shifts-008
+    title: Chuyển giao dịch sang quầy khác khi thiết bị hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-shifts-009
+    title: Một nhân viên bán ở nhiều quầy trong cùng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-shifts-010
+    title: Ngừng bán và bàn giao tài sản tại quầy cuối ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retail-assortment
+  title: Danh mục hàng bán
+  childs:
+  - slug: retail-assortment-001
+    title: Mã hàng và biến thể theo màu, cỡ hoặc dung tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-002
+    title: Đơn vị bán, đơn vị nhập và tỷ lệ quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-003
+    title: Bộ hàng đóng sẵn khác với bộ ghép tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-004
+    title: Nhóm hàng có và không theo dõi tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-005
+    title: Hàng mẫu, hàng dùng thử và hàng tặng không bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-006
+    title: Mã dịch vụ và phí phát sinh tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-007
+    title: Danh mục được phép bán theo từng cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-008
+    title: Thời điểm mở bán, ngừng bán và thay thế mã hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-009
+    title: Thuộc tính bắt buộc khi bán hàng có số sê-ri
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-010
+    title: Phân biệt hàng bán, bao bì hoàn lại và tiền đặt cọc bao bì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-assortment-011
+    title: Nghiệm thu biến thể gần giống nhưng giá và tồn khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: barcodes-and-weighed-goods
+  title: Mã vạch và hàng cân
+  childs:
+  - slug: barcodes-and-weighed-goods-001
+    title: Quan hệ giữa mã vạch, mã hàng và biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcodes-and-weighed-goods-002
+    title: Nhiều mã vạch cùng nhận diện một mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcodes-and-weighed-goods-003
+    title: Mã vạch trùng giữa hai mặt hàng và cách chặn bán sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcodes-and-weighed-goods-004
+    title: Quét mã một chiều và mã hai chiều trên cùng bao bì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcodes-and-weighed-goods-005
+    title: Phân biệt quét hai sản phẩm với quét lặp một sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcodes-and-weighed-goods-006
+    title: Mã hàng cân chứa khối lượng hoặc số tiền bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcodes-and-weighed-goods-007
+    title: Trừ bì và làm tròn khối lượng khi cân tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcodes-and-weighed-goods-008
+    title: Đơn vị cân không khớp đơn vị trên bảng giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcodes-and-weighed-goods-009
+    title: Tra cứu hàng khi mã vạch mờ hoặc không nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcodes-and-weighed-goods-010
+    title: Nghiệm thu cân lại hàng sau khi giỏ đã tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retail-price-validity
+  title: Giá bán và hiệu lực
+  childs:
+  - slug: retail-price-validity-001
+    title: Giá niêm yết và giá thực thu trên một đơn vị hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-price-validity-002
+    title: Giá theo cửa hàng và vùng kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-price-validity-003
+    title: Giá theo thành viên và nhóm khách được hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-price-validity-004
+    title: Khoảng hiệu lực giá và thời điểm chốt giá giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-price-validity-005
+    title: Đổi giá khi giỏ hàng đang mở hoặc đang treo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-price-validity-006
+    title: Giá theo đơn vị bán và quy đổi thùng sang lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-price-validity-007
+    title: Giá đã gồm thuế và giá chưa gồm thuế trong bối cảnh áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-price-validity-008
+    title: Làm tròn tiền ở dòng hàng và tổng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-price-validity-009
+    title: Giá bán thủ công và giới hạn cho phép sửa giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-price-validity-010
+    title: Giải thích chênh lệch giữa giá tra cứu và giá thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pos-promotions
+  title: Ưu đãi tại điểm bán
+  childs:
+  - slug: pos-promotions-001
+    title: Giảm theo tỷ lệ và giảm một số tiền cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-002
+    title: Ưu đãi theo số lượng của cùng mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-003
+    title: Mua kèm theo nhóm hàng và chọn món được giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-004
+    title: Mua hàng tặng hàng và giới hạn số quà
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-005
+    title: Ưu đãi theo ngưỡng tổng tiền đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-006
+    title: Mã phiếu giảm giá dùng một lần và nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-007
+    title: Điều kiện cửa hàng, thời gian và đối tượng hưởng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-008
+    title: Ưu tiên, cộng dồn và loại trừ giữa các ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-009
+    title: Phân bổ giảm giá toàn đơn về từng dòng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-010
+    title: Tính lại ưu đãi khi xóa hàng hoặc thay số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-011
+    title: Quà tặng hết tồn và phương án xử lý tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-promotions-012
+    title: Nghiệm thu giỏ chạm ngưỡng sau làm tròn và loại trừ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shelf-labels-and-displays
+  title: Tem giá và trưng bày
+  childs:
+  - slug: shelf-labels-and-displays-001
+    title: Liên kết vị trí kệ với mặt hàng và tem giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-labels-and-displays-002
+    title: In tem giá khi thay đổi giá có lịch hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-labels-and-displays-003
+    title: Tem giá theo khối lượng và đơn vị so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-labels-and-displays-004
+    title: Kiểm tra giá trên kệ khác giá trên máy bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-labels-and-displays-005
+    title: Thu hồi tem ưu đãi sau khi chương trình kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-labels-and-displays-006
+    title: Trưng bày chung nhưng áp dụng các điều kiện giảm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-labels-and-displays-007
+    title: Niêm yết điều kiện mua kèm và giới hạn số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-labels-and-displays-008
+    title: Thay vị trí hàng mà vẫn giữ đúng liên kết tem giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-labels-and-displays-009
+    title: Nghiệm thu đổi giá đồng thời trên kệ và tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pos-baskets
+  title: Giỏ hàng bán tại quầy
+  childs:
+  - slug: pos-baskets-001
+    title: Khởi tạo giỏ gắn với cửa hàng, quầy và nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-002
+    title: Thêm hàng bằng quét mã, tìm kiếm hoặc nhập mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-003
+    title: Gộp dòng hàng giống nhau và giữ riêng dòng khác điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-004
+    title: Sửa số lượng và kiểm soát đơn vị lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-005
+    title: Xóa dòng hàng trước và sau khi bắt đầu thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-006
+    title: Gắn khách thành viên vào giỏ đang có ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-007
+    title: Áp dụng ghi chú cho hàng cần giao hoặc xử lý riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-008
+    title: Giới hạn số lượng mua theo khách và theo giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-009
+    title: Treo giỏ và khôi phục khi giá hoặc tồn đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-010
+    title: Chuyển giỏ sang thu ngân khác và giữ dấu vết xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-baskets-011
+    title: Nghiệm thu thêm cùng mã qua máy quét và thao tác thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: checkout-operations
+  title: Thao tác phục vụ khách
+  childs:
+  - slug: checkout-operations-001
+    title: Kiểm tra giá mà chưa tạo giao dịch bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-operations-002
+    title: Tách giỏ cho hai người thanh toán riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-operations-003
+    title: Gộp nhu cầu mua trước khi chốt giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-operations-004
+    title: Khách bỏ bớt hàng khi đã chọn phương thức thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-operations-005
+    title: Đổi hàng tương đương trước khi hoàn tất bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-operations-006
+    title: Hủy giao dịch chưa thu tiền và ghi nhận lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-operations-007
+    title: Xin duyệt sửa giá khi quản lý đang xử lý quầy khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-operations-008
+    title: Phục hồi giỏ sau khi ứng dụng đóng đột ngột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-operations-009
+    title: Ghi nhận nhân viên tư vấn khác người thu ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-operations-010
+    title: Nghiệm thu thao tác quay lại khi giao dịch đang hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cash-payments
+  title: Thu tiền mặt
+  childs:
+  - slug: cash-payments-001
+    title: Tiền phải thu, tiền khách đưa và tiền thối lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-payments-002
+    title: Khách đưa thêm tiền sau khi đã tính tiền thối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-payments-003
+    title: Thanh toán bằng nhiều mệnh giá và kiểm đếm tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-payments-004
+    title: Thiếu tiền lẻ và quy tắc xử lý phần làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-payments-005
+    title: Nhận nhiều loại tiền trong cửa hàng có chính sách cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-payments-006
+    title: Tiền khách đưa không khớp số nhập trên máy bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-payments-007
+    title: Mở ngăn kéo tiền khi chưa có giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-payments-008
+    title: Thu tiền xong nhưng chưa xác nhận hoàn tất bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-payments-009
+    title: Nhận diện tiền nghi vấn và bàn giao xử lý theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-payments-010
+    title: Nghiệm thu giao dịch tiền mặt khi máy in không hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: card-and-bank-transfer-payments
+  title: Thẻ và chuyển khoản
+  childs:
+  - slug: card-and-bank-transfer-payments-001
+    title: Trạng thái yêu cầu, chấp nhận và thất bại của thanh toán thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-002
+    title: Đối chiếu mã giao dịch máy bán hàng với thiết bị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-003
+    title: Thanh toán thẻ đã trừ tiền nhưng quầy chưa nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-004
+    title: Hủy yêu cầu thẻ trước khi khách xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-005
+    title: Yêu cầu thanh toán lặp khi thu ngân bấm nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-006
+    title: Quét mã chuyển khoản tĩnh và mã theo số tiền giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-007
+    title: Xác nhận chuyển khoản bằng thông báo từ nguồn được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-008
+    title: Khách chuyển thiếu, chuyển thừa hoặc chuyển sai nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-009
+    title: Thông báo thanh toán đến sau khi giỏ đã bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-010
+    title: Phân biệt hoàn tác thanh toán với hoàn tiền sau bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-and-bank-transfer-payments-011
+    title: Nghiệm thu khách đổi từ thẻ sang tiền mặt khi kết quả chưa rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pos-split-payments
+  title: Thanh toán kết hợp
+  childs:
+  - slug: pos-split-payments-001
+    title: Tách số tiền phải thu thành nhiều phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-split-payments-002
+    title: Thứ tự dùng tiền mặt, thẻ và quyền lợi thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-split-payments-003
+    title: Phần thanh toán thành công khi phần còn lại bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-split-payments-004
+    title: Hủy giao dịch đang thu dở qua nhiều phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-split-payments-005
+    title: Thay phương thức cho số tiền còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-split-payments-006
+    title: Tiền thối khi giao dịch có cả tiền mặt và thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-split-payments-007
+    title: Giới hạn thanh toán cho từng loại hàng trong giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-split-payments-008
+    title: Chốt chứng từ khi còn phần thanh toán chưa được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-split-payments-009
+    title: Nghiệm thu tổng các khoản thu bằng đúng giá trị giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sales-receipts-and-invoices
+  title: Chứng từ bán hàng
+  childs:
+  - slug: sales-receipts-and-invoices-001
+    title: Phân biệt biên nhận bán hàng với hóa đơn theo bối cảnh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-receipts-and-invoices-002
+    title: Mã giao dịch duy nhất theo cửa hàng, quầy và ngày kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-receipts-and-invoices-003
+    title: Thông tin dòng hàng, giảm giá và phương thức thu trên biên nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-receipts-and-invoices-004
+    title: Thông tin người mua cần thu trước khi phát hành hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-receipts-and-invoices-005
+    title: Thời điểm lập chứng từ và liên kết giao dịch bán gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-receipts-and-invoices-006
+    title: In lại chứng từ và phân biệt bản in lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-receipts-and-invoices-007
+    title: Gửi biên nhận điện tử khi khách đồng ý nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-receipts-and-invoices-008
+    title: In thất bại sau khi giao dịch đã ghi nhận thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-receipts-and-invoices-009
+    title: Điều chỉnh thông tin chứng từ theo quy trình áp dụng tại địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-receipts-and-invoices-010
+    title: Nghiệm thu chứng từ có hàng tặng, trả lại và thanh toán kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-store-orders
+  title: Đặt hàng tại cửa hàng
+  childs:
+  - slug: in-store-orders-001
+    title: Đặt giữ hàng trước khi khách quyết định mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-orders-002
+    title: Đặt cọc và phần tiền còn phải thu khi giao hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-orders-003
+    title: Giữ tồn cho khách khác với cam kết có hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-orders-004
+    title: Thời hạn giữ hàng và giải phóng hàng chưa nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-orders-005
+    title: Đặt hàng không có sẵn tại cửa hàng đang phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-orders-006
+    title: Nhận hàng một phần và theo dõi phần chưa giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-orders-007
+    title: Đổi mặt hàng đã đặt trước khi giao cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-orders-008
+    title: Hủy đặt hàng và xử lý khoản tiền đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-orders-009
+    title: Nghiệm thu hai khách cùng đặt mặt hàng còn một đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-store-customer-profiles
+  title: Hồ sơ khách tại quầy
+  childs:
+  - slug: in-store-customer-profiles-001
+    title: Nhận diện khách vãng lai và khách đã có hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-customer-profiles-002
+    title: Tìm khách theo số điện thoại mà không ghép nhầm người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-customer-profiles-003
+    title: Khách dùng chung số liên hệ nhưng có quyền lợi riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-customer-profiles-004
+    title: Tạo hồ sơ tối thiểu trong lúc phục vụ tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-customer-profiles-005
+    title: Xác nhận thông tin khi đổi chủ số điện thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-customer-profiles-006
+    title: Gắn nhầm khách vào giao dịch và cách sửa có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-customer-profiles-007
+    title: Quyền xem lịch sử mua tại cửa hàng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-customer-profiles-008
+    title: Đồng ý nhận tin khác với nhu cầu lấy biên nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-customer-profiles-009
+    title: Nghiệm thu che thông tin khách trên màn hình và chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loyalty-points-and-tiers
+  title: Điểm thưởng và hạng thành viên
+  childs:
+  - slug: loyalty-points-and-tiers-001
+    title: Điểm tích lũy, điểm khả dụng và điểm chờ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-002
+    title: Cơ sở tích điểm trước hoặc sau giảm giá theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-003
+    title: Làm tròn điểm theo dòng hàng hoặc theo giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-004
+    title: Hàng và phương thức thanh toán không được tích điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-005
+    title: Giới hạn dùng điểm theo số dư và giá trị đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-006
+    title: Dùng điểm đồng thời với mã giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-007
+    title: Điểm hết hạn và thứ tự trừ các khoản điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-008
+    title: Nâng hạng, giữ hạng và thời điểm quyền lợi có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-009
+    title: Thu hồi điểm đã tích khi khách trả một phần hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-010
+    title: Hoàn lại điểm đã dùng khi giao dịch được hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-points-and-tiers-011
+    title: Nghiệm thu số dư điểm khi hai quầy cùng phục vụ một khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gift-vouchers-and-store-credit
+  title: Phiếu quà tặng và tín dụng
+  childs:
+  - slug: gift-vouchers-and-store-credit-001
+    title: Phân biệt phiếu giảm giá với thẻ quà tặng có số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gift-vouchers-and-store-credit-002
+    title: Phát hành thẻ quà tặng sau khi nhận đủ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gift-vouchers-and-store-credit-003
+    title: Sử dụng một phần số dư thẻ quà tặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gift-vouchers-and-store-credit-004
+    title: Nạp thêm số dư và theo dõi nguồn tiền nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gift-vouchers-and-store-credit-005
+    title: Khóa thẻ thất lạc và cấp lại theo chính sách cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gift-vouchers-and-store-credit-006
+    title: Tín dụng cửa hàng phát sinh từ một giao dịch trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gift-vouchers-and-store-credit-007
+    title: Điều kiện dùng tín dụng tại cửa hàng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gift-vouchers-and-store-credit-008
+    title: Đổi hàng đã mua bằng thẻ quà tặng và phương thức hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gift-vouchers-and-store-credit-009
+    title: Hủy phát hành khi thanh toán nạp tiền bị thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gift-vouchers-and-store-credit-010
+    title: Nghiệm thu gửi lại yêu cầu trừ số dư mà chỉ ghi nhận một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: return-and-exchange-eligibility
+  title: Điều kiện đổi trả
+  childs:
+  - slug: return-and-exchange-eligibility-001
+    title: Xác định giao dịch gốc từ biên nhận hoặc lịch sử mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-eligibility-002
+    title: Thời hạn trả hàng tính từ mua hay từ nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-eligibility-003
+    title: Nhóm hàng không nhận trả và trường hợp cần duyệt riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-eligibility-004
+    title: Trả không có chứng từ và bằng chứng thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-eligibility-005
+    title: Lượng hàng còn được trả sau các lần trả trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-eligibility-006
+    title: Tình trạng hàng, phụ kiện và bao bì khi tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-eligibility-007
+    title: Hàng quà tặng và hàng thuộc bộ trong yêu cầu trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-eligibility-008
+    title: Trả hàng từng có sửa giá hoặc ưu đãi đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-eligibility-009
+    title: Giữ yêu cầu trả để kiểm tra trước khi xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-eligibility-010
+    title: Nghiệm thu hai nhân viên cùng yêu cầu trả một dòng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-store-refunds-and-exchanges
+  title: Hoàn tiền và đổi hàng
+  childs:
+  - slug: in-store-refunds-and-exchanges-001
+    title: Tính tiền hoàn theo giá thực thu của từng dòng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-002
+    title: Trả một phần làm thay đổi điều kiện ưu đãi ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-003
+    title: Thu hồi quà tặng hoặc giá trị quà khi trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-004
+    title: Đổi sang mặt hàng có giá cao hơn và thu chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-005
+    title: Đổi sang mặt hàng có giá thấp hơn và hoàn chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-006
+    title: Chọn phương thức hoàn theo khoản thanh toán gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-007
+    title: Hoàn giao dịch đã thanh toán bằng nhiều phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-008
+    title: Tiền hoàn đang chờ xử lý và trạng thái trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-009
+    title: Hoàn thất bại sau khi hàng đã được tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-010
+    title: Phân loại hàng trả để bán lại, kiểm tra hoặc cách ly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-refunds-and-exchanges-011
+    title: Nghiệm thu đổi hàng đồng thời có thu hồi và hoàn điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-store-returns
+  title: Đổi trả khác cửa hàng
+  childs:
+  - slug: cross-store-returns-001
+    title: Điều kiện tiếp nhận hàng mua tại cửa hàng cùng chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-store-returns-002
+    title: Tra cứu giao dịch gốc khi cửa hàng bán đang mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-store-returns-003
+    title: Phân biệt nơi nhận hàng trả với nơi chịu khoản hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-store-returns-004
+    title: Nhập lại tồn tại cửa hàng nhận trả theo tình trạng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-store-returns-005
+    title: Chênh lệch danh mục và giá giữa hai cửa hàng khi đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-store-returns-006
+    title: Đổi trả giữa cửa hàng khác đơn vị pháp nhân theo phạm vi cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-store-returns-007
+    title: Hàng không được kinh doanh tại cửa hàng tiếp nhận trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-store-returns-008
+    title: Chuyển hàng trả về cửa hàng bán và theo dõi hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-store-returns-009
+    title: Đối chiếu trả hàng liên cửa hàng theo giao dịch gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-store-returns-010
+    title: Nghiệm thu hàng mua ở cửa hàng A được hoàn và nhập tồn tại B
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sellable-store-stock
+  title: Tồn hàng có thể bán
+  childs:
+  - slug: sellable-store-stock-001
+    title: Tồn thực tế và tồn ghi nhận tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sellable-store-stock-002
+    title: Phân biệt lượng hàng trong kho cửa hàng, trên kệ và tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sellable-store-stock-003
+    title: Hàng giữ cho khách và lượng còn có thể bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sellable-store-stock-004
+    title: Hàng đang chuyển và thời điểm ghi nhận vào tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sellable-store-stock-005
+    title: Hàng lỗi, hàng chờ kiểm tra và hàng tạm khóa bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sellable-store-stock-006
+    title: Thời điểm trừ tồn theo trạng thái giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sellable-store-stock-007
+    title: Bán âm tồn và giới hạn phê duyệt theo cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sellable-store-stock-008
+    title: Trả hàng vào tồn khả dụng sau kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sellable-store-stock-009
+    title: Sổ biến động tồn gắn với chứng từ và nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sellable-store-stock-010
+    title: Nghiệm thu bán đơn vị cuối khi còn một đơn đang giữ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: store-receiving
+  title: Nhận hàng vào cửa hàng
+  childs:
+  - slug: store-receiving-001
+    title: Nhận hàng từ kho trung tâm theo phiếu điều chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-receiving-002
+    title: Nhận trực tiếp từ nhà cung cấp tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-receiving-003
+    title: Đếm hàng thực nhận theo kiện và đơn vị bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-receiving-004
+    title: Nhận thiếu, nhận thừa và nhận sai mặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-receiving-005
+    title: Tách hàng hỏng phát hiện khi mở kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-receiving-006
+    title: Nhận từng phần và theo dõi phần còn chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-receiving-007
+    title: Đối chiếu lô, hạn dùng hoặc số sê-ri lúc nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-receiving-008
+    title: Thời điểm hàng nhận được phép bán tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-receiving-009
+    title: Hủy phiếu nhận hàng đã xác nhận nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-receiving-010
+    title: Kiểm tra tồn kho khi nhân viên quét cùng một kiện hai lần lúc nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: store-stock-transfers
+  title: Điều chuyển hàng
+  childs:
+  - slug: store-stock-transfers-001
+    title: Yêu cầu chuyển giữa hai cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stock-transfers-002
+    title: Giữ hàng cho phiếu chuyển và ảnh hưởng tồn bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stock-transfers-003
+    title: Xuất chuyển theo từng kiện hoặc từng đơn vị hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stock-transfers-004
+    title: Bàn giao đơn vị vận chuyển và xác nhận số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stock-transfers-005
+    title: Nhận chuyển thiếu so với lượng đã xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stock-transfers-006
+    title: Nhận nhầm hàng của một phiếu chuyển khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stock-transfers-007
+    title: Hàng đang chuyển bị hỏng hoặc thất lạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stock-transfers-008
+    title: Hủy yêu cầu trước và sau khi xuất hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stock-transfers-009
+    title: Đối chiếu chênh lệch giữa cửa hàng gửi và nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stock-transfers-010
+    title: Nghiệm thu phiếu xuất ngày trước nhưng nhận vào ngày kinh doanh sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shelf-replenishment
+  title: Bổ sung hàng lên quầy
+  childs:
+  - slug: shelf-replenishment-001
+    title: Nhu cầu bổ sung theo lượng trên kệ và mức tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-replenishment-002
+    title: Đề nghị lấy hàng từ kho sau ra quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-replenishment-003
+    title: Xác nhận lấy đúng biến thể và vị trí trưng bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-replenishment-004
+    title: Bổ sung một phần khi kho sau không đủ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-replenishment-005
+    title: Chuyển hàng giữa hai quầy trong cùng cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-replenishment-006
+    title: Hàng đang bổ sung có được phép bán tại quầy hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-replenishment-007
+    title: Ưu tiên lấy lô cần bán trước theo chính sách hàng hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-replenishment-008
+    title: Chênh lệch giữa người giao và người nhận tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shelf-replenishment-009
+    title: Nghiệm thu bán xen kẽ trong lúc bổ sung hàng lên kệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: store-stocktaking
+  title: Kiểm kê cửa hàng
+  childs:
+  - slug: store-stocktaking-001
+    title: Kiểm kê toàn cửa hàng và kiểm đếm luân phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-002
+    title: Chốt phạm vi theo vị trí, nhóm hàng và thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-003
+    title: Khóa bán hoặc tiếp tục bán trong thời gian kiểm kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-004
+    title: Đếm không hiển thị số tồn hệ thống cho người đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-005
+    title: Ghi nhận số lượng theo đơn vị và quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-006
+    title: Xử lý đếm trùng mặt hàng ở nhiều vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-007
+    title: Hàng đang chuyển, hàng giữ chỗ và hàng trả chờ kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-008
+    title: Đếm lại khi chênh lệch vượt ngưỡng quy định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-009
+    title: Phê duyệt điều chỉnh tồn từ kết quả kiểm kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-010
+    title: Đối chiếu biến động phát sinh giữa lúc đếm và lúc chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-stocktaking-011
+    title: Nghiệm thu quầy bán hai đơn vị trong khi nhóm kiểm kê đang đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lots-expiry-dates-and-serial-numbers
+  title: Lô, hạn dùng và số sê-ri
+  childs:
+  - slug: lots-expiry-dates-and-serial-numbers-001
+    title: Theo dõi lô khác với theo dõi từng số sê-ri
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lots-expiry-dates-and-serial-numbers-002
+    title: Hạn dùng ảnh hưởng quyền được bán tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lots-expiry-dates-and-serial-numbers-003
+    title: Chọn lô khi cùng mặt hàng có nhiều hạn dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lots-expiry-dates-and-serial-numbers-004
+    title: Bán hàng gần hạn với mức giá riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lots-expiry-dates-and-serial-numbers-005
+    title: Ghi nhận số sê-ri khi giao hàng cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lots-expiry-dates-and-serial-numbers-006
+    title: Trả đúng mặt hàng nhưng khác số sê-ri đã bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lots-expiry-dates-and-serial-numbers-007
+    title: Chuyển vị trí mà vẫn giữ thông tin lô hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lots-expiry-dates-and-serial-numbers-008
+    title: Xử lý sai hạn dùng do nhập liệu lúc nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lots-expiry-dates-and-serial-numbers-009
+    title: Truy tìm giao dịch có hàng thuộc lô cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lots-expiry-dates-and-serial-numbers-010
+    title: Nghiệm thu ngăn bán lô bị khóa dù mã hàng vẫn đang mở bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shrinkage-and-recalls
+  title: Hao hụt và thu hồi
+  childs:
+  - slug: shrinkage-and-recalls-001
+    title: Phân loại hao hụt do vỡ hỏng, hết hạn và mất mát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shrinkage-and-recalls-002
+    title: Xuất hàng dùng nội bộ khác với hàng tặng khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shrinkage-and-recalls-003
+    title: Hủy hàng và bằng chứng thực hiện tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shrinkage-and-recalls-004
+    title: Điều chỉnh nhầm tồn do sai đơn vị quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shrinkage-and-recalls-005
+    title: Hàng thất lạc được tìm lại sau khi đã ghi giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shrinkage-and-recalls-006
+    title: Khóa bán mặt hàng hoặc lô có thông báo thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shrinkage-and-recalls-007
+    title: Thu gom hàng bị thu hồi từ quầy và kho sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shrinkage-and-recalls-008
+    title: Tiếp nhận hàng khách trả thuộc đợt thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shrinkage-and-recalls-009
+    title: Nghiệm thu hàng thu hồi không được cộng vào tồn khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: buy-online-pick-up-in-store
+  title: Nhận đơn trực tuyến tại cửa hàng
+  childs:
+  - slug: buy-online-pick-up-in-store-001
+    title: Tiếp nhận đơn khách chọn lấy tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-002
+    title: Giữ tồn cho đơn trực tuyến trước khi soạn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-003
+    title: Phân công nhân viên soạn và theo dõi thời hạn chuẩn bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-004
+    title: Quét xác nhận đúng hàng, biến thể và số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-005
+    title: Thiếu hàng thực tế dù hệ thống đã giữ đủ tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-006
+    title: Thay thế hàng khi khách và chính sách cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-007
+    title: Đóng gói và quản lý vị trí chờ khách nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-008
+    title: Xác thực người nhận và trường hợp nhận thay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-009
+    title: Nhận một phần, từ chối một phần và số tiền cần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-010
+    title: Khách không đến nhận và giải phóng hàng quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buy-online-pick-up-in-store-011
+    title: Nghiệm thu quét mã nhận hàng hai lần mà chỉ giao một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ship-from-store
+  title: Giao hàng từ cửa hàng
+  childs:
+  - slug: ship-from-store-001
+    title: Đơn được phân cho cửa hàng để giao đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-002
+    title: Chấp nhận hoặc từ chối khả năng thực hiện tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-003
+    title: Soạn đơn giao đi đồng thời với bán trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-004
+    title: Tách kiện khi cửa hàng chỉ giao một phần đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-005
+    title: Đối chiếu hàng đóng gói với danh sách phải giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-006
+    title: Bàn giao cho nhân viên giao hàng hoặc đối tác vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-007
+    title: Đơn thu tiền khi giao và trách nhiệm đối soát khoản thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-008
+    title: Hủy đơn sau đóng gói nhưng trước bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-009
+    title: Giao thất bại và kiểm tra hàng hoàn về cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-010
+    title: Nghiệm thu hai lần báo bàn giao cho cùng một kiện hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-store-returns-of-online-orders
+  title: Trả đơn trực tuyến tại cửa hàng
+  childs:
+  - slug: in-store-returns-of-online-orders-001
+    title: Nhận diện đơn trực tuyến đủ điều kiện trả tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-returns-of-online-orders-002
+    title: Xác minh yêu cầu trả đã được tạo trước khi khách đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-returns-of-online-orders-003
+    title: Tiếp nhận một phần hàng của đơn đã giao nhiều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-returns-of-online-orders-004
+    title: Phí giao hàng và ưu đãi trực tuyến trong tiền hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-returns-of-online-orders-005
+    title: Chọn nơi nhập lại hàng khi đơn xuất từ địa điểm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-returns-of-online-orders-006
+    title: Hoàn về phương thức trả trước mà cửa hàng không trực tiếp thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-returns-of-online-orders-007
+    title: Xử lý yêu cầu hoàn đã khởi tạo ở kênh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-returns-of-online-orders-008
+    title: Khách đổi sang hàng tại quầy sau khi trả đơn trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-store-returns-of-online-orders-009
+    title: Nghiệm thu không hoàn lặp khi quầy và kênh trực tuyến cùng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-pos-sales
+  title: Bán hàng khi mất mạng
+  childs:
+  - slug: offline-pos-sales-001
+    title: Phát hiện mất kết nối và thông báo khả năng tiếp tục bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-002
+    title: Dữ liệu hàng, giá và ưu đãi được lưu để bán ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-003
+    title: Quyền nhân viên còn hiệu lực khi không xác minh trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-004
+    title: Phương thức thu được phép dùng trong thời gian mất mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-005
+    title: Giới hạn nhận thẻ ngoại tuyến theo nhà cung cấp và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-006
+    title: Tồn hiển thị cũ và nguy cơ nhiều quầy cùng bán đơn vị cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-007
+    title: Tra cứu khách và dùng điểm khi số dư không cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-008
+    title: Giới hạn đổi trả khi không tra được giao dịch gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-009
+    title: Mã giao dịch và chứng từ phát hành trong chế độ ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-010
+    title: Ứng dụng khởi động lại khi còn giao dịch chưa gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-pos-sales-011
+    title: Nghiệm thu tiếp tục bán tiền mặt trong đợt mất mạng 30 phút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pos-synchronization-and-recovery
+  title: Đồng bộ và phục hồi giao dịch
+  childs:
+  - slug: pos-synchronization-and-recovery-001
+    title: Phân biệt giao dịch lưu tại quầy, đã gửi và được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-002
+    title: Giữ nguyên mã giao dịch khi gửi lại sau mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-003
+    title: Nhận xác nhận muộn sau khi quầy đã gửi lại giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-004
+    title: Thứ tự đồng bộ giao dịch bán và giao dịch trả liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-005
+    title: Xử lý giao dịch cục bộ dùng giá cũ đã hết hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-006
+    title: Xung đột tồn khi các quầy cùng bán hàng trong lúc mất mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-007
+    title: Đồng bộ điểm thưởng mà không cộng hoặc trừ lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-008
+    title: Giao dịch bị từ chối và hàng đợi cần xử lý thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-009
+    title: Đối chiếu số lượng giao dịch giữa thiết bị và hệ thống trung tâm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-010
+    title: Phục hồi sau mất điện ở thời điểm giao dịch đang ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-synchronization-and-recovery-011
+    title: Nghiệm thu gửi lại ba lần nhưng chỉ ghi một doanh thu và một lần trừ tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cash-drawers-and-shift-handover
+  title: Tiền két và bàn giao ca
+  childs:
+  - slug: cash-drawers-and-shift-handover-001
+    title: Khai báo tiền đầu ca và người xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-002
+    title: Quỹ tiền lẻ khác với doanh thu tiền mặt trong ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-003
+    title: Nộp bớt tiền khỏi két trong khi quầy vẫn bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-004
+    title: Bổ sung tiền lẻ vào két và ghi nhận người giao nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-005
+    title: Chi tiền được phép tại quầy và chứng từ kèm theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-006
+    title: Tiền hoàn cho khách làm giảm tiền kỳ vọng trong két
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-007
+    title: Đếm tiền cuối ca theo mệnh giá và phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-008
+    title: Bàn giao két dùng chung khi đổi người chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-009
+    title: Tính thừa thiếu khi số đếm khác số tiền kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-010
+    title: Xác nhận chênh lệch chưa giải quyết và người tiếp nhận theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-drawers-and-shift-handover-011
+    title: Nghiệm thu giao dịch phát sinh đúng thời điểm hai nhân viên bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shift-end-reconciliation
+  title: Đối soát cuối ca
+  childs:
+  - slug: shift-end-reconciliation-001
+    title: Tổng hợp hóa đơn theo quầy, ca và nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-002
+    title: Đối chiếu doanh thu với hủy bán và hàng trả trong ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-003
+    title: Đối chiếu tiền thu theo từng phương thức thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-004
+    title: Đối chiếu tổng thanh toán thẻ theo ca và máy bán hàng với bảng kê của đơn vị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-005
+    title: Đối chiếu chuyển khoản với thông báo và khoản tiền thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-006
+    title: Đối chiếu tồn kho tại quầy với giao dịch bán, trả và điều chuyển nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-007
+    title: Đối chiếu điểm thưởng với hóa đơn và giao dịch hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-008
+    title: Xử lý giao dịch chưa đồng bộ trước khi khóa ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-009
+    title: Phân biệt thời điểm khóa ca và ngày đơn vị thanh toán quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-010
+    title: Mở lại hoặc điều chỉnh ca đã chốt theo quyền và lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-end-reconciliation-011
+    title: Nghiệm thu hóa đơn khớp doanh thu nhưng tiền két thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: store-permissions-and-controls
+  title: Quyền hạn và kiểm soát
+  childs:
+  - slug: store-permissions-and-controls-001
+    title: Phân quyền bán, sửa giá, hủy hàng và hoàn tiền theo vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-permissions-and-controls-002
+    title: Giới hạn số tiền cần quản lý phê duyệt tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-permissions-and-controls-003
+    title: Người yêu cầu khác người duyệt đối với thao tác nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-permissions-and-controls-004
+    title: Định danh người thực hiện khi thiết bị và két dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-permissions-and-controls-005
+    title: Cấp quyền tạm thời cho ca hỗ trợ cửa hàng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-permissions-and-controls-006
+    title: Nhật ký trước và sau khi sửa giao dịch hoặc điều chỉnh tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-permissions-and-controls-007
+    title: Theo dõi hoàn tiền bất thường và hủy bán sau thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-permissions-and-controls-008
+    title: Giới hạn dữ liệu thẻ được lưu và hiển thị tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-permissions-and-controls-009
+    title: Khóa quyền nhân viên nghỉ việc khi còn ca chưa đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-permissions-and-controls-010
+    title: Kiểm tra quyền phê duyệt khi thu ngân yêu cầu hoàn tiền vượt hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pos-devices-and-incidents
+  title: Thiết bị và sự cố tại quầy
+  childs:
+  - slug: pos-devices-and-incidents-001
+    title: Liên kết máy quét, cân, máy in và thiết bị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-devices-and-incidents-002
+    title: Máy quét gửi ký tự lặp và phân biệt lỗi thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-devices-and-incidents-003
+    title: Cân không ổn định hoặc sai đơn vị đo khi bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-devices-and-incidents-004
+    title: Máy in hết giấy trước và sau khi xác nhận giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-devices-and-incidents-005
+    title: Ngăn kéo không mở dù thanh toán tiền mặt đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-devices-and-incidents-006
+    title: Thiết bị thẻ báo thành công khi máy bán hàng mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-devices-and-incidents-007
+    title: Đổi thiết bị trong ca mà vẫn giữ giao dịch cần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-devices-and-incidents-008
+    title: Mất điện và quy trình xác minh giao dịch đang dang dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-devices-and-incidents-009
+    title: Chế độ bán tạm khi thiết bị ngoại vi ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pos-devices-and-incidents-010
+    title: Nghiệm thu chuyển quầy khi còn một thanh toán chưa rõ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: store-operations-reporting
+  title: Báo cáo vận hành cửa hàng
+  childs:
+  - slug: store-operations-reporting-001
+    title: Doanh số gộp, giảm giá và doanh số sau trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-reporting-002
+    title: Số giao dịch và giá trị giỏ bình quân theo khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-reporting-003
+    title: Ghi nhận doanh số theo nhân viên tư vấn và thu ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-reporting-004
+    title: Tốc độ phục vụ và thời gian chờ tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-reporting-005
+    title: Tỷ lệ hủy dòng, hủy giao dịch và sửa giá thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-reporting-006
+    title: Hàng bán nhanh nhưng thường xuyên thiếu trên kệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-reporting-007
+    title: Tỷ lệ trả hàng theo lý do và nơi phát sinh bán gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-reporting-008
+    title: Chênh lệch tiền theo ca, két và người bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-reporting-009
+    title: Tồn sai lệch sau kiểm kê và khoản hao hụt đã phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-operations-reporting-010
+    title: Đọc báo cáo khi còn giao dịch ngoại tuyến chưa đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retail-chain-case-study
+  title: Thực hành chuỗi An Phú
+  childs:
+  - slug: retail-chain-case-study-001
+    title: Bối cảnh hai cửa hàng A, B và hai ca của thu ngân Lan, Minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-002
+    title: Dữ liệu S01 giá 50.000 đồng và S02 giá 120.000 đồng tại cả hai cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-003
+    title: Tồn đầu A có 20 S01, 5 S02 và B có 10 S01, 3 S02
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-004
+    title: Ưu đãi từ hai S01 giảm 10% và tích một điểm mỗi 10.000 đồng sau giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-005
+    title: Ca A1 mở với 1.000.000 đồng và giao dịch bán ba S01 bằng tiền mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-006
+    title: Quét lặp S02 rồi sửa giỏ trước khi thanh toán kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-007
+    title: Đơn S02 đã trừ 120.000 đồng qua thẻ nhưng quầy chưa nhận xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-008
+    title: Mất mạng 30 phút và lưu ba giao dịch bằng mã ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-009
+    title: Kết nối lại rồi gửi mỗi giao dịch hai lần để kiểm tra ghi nhận trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-010
+    title: Khách mang một S01 mua tại A sang B trả và thu hồi điểm tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-011
+    title: Đơn trực tuyến giữ S02 cuối cùng trong lúc nhân viên A đang bán tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-012
+    title: Kiểm kê S01 khi có một giao dịch bán và một phiếu bổ sung chưa chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-013
+    title: Nộp két 500.000 đồng rồi bàn giao Lan sang Minh với khoản thiếu 20.000 đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-014
+    title: Lập bảng kỳ vọng hóa đơn, tồn, điểm và tiền theo từng ca, nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-chain-case-study-015
+    title: Chốt bộ nghiệm thu xuyên suốt và bằng chứng giải thích mọi chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ vận tải hành khách. Phân biệt yêu cầu đặt chuyến, chuyến xe, ghế, hành khách, tài xế và phương tiện. Xây dựng tiêu chí nghiệm thu khi nhiều khách đặt cùng ghế, hai tài xế cùng nhận chuyến, khách vắng mặt, đổi xe hoặc mất tín hiệu định vị. Tập trung vào năng lực vận chuyển và dịch vụ hành khách, để nghiệp vụ vận đơn và thu hộ hàng hóa cho Logistics."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_TRANSPORTATION"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích vận tải hành khách theo tuyến và theo yêu cầu, từ lập lịch, quản lý phương tiện, bán vé hoặc đặt chuyến đến điều phối, đón trả khách, tính giá và đối soát chuyến."
+  }
+}

@@ -1,0 +1,38 @@
+roadmap:
+  - id: dang-ky-va-quyen-hoc
+    title: "Đăng ký và quyền học"
+    purpose: "Xác định phạm vi cơ hội học của từng người."
+    objectives:
+      - "Tách học lại khỏi lần đăng ký ban đầu."
+      - "Dựng lịch mở bài và thời hạn truy cập theo lớp."
+  - id: hanh-trinh-hoc
+    title: "Hành trình học"
+    purpose: "Phân biệt hoạt động truy cập với thực hiện nhiệm vụ."
+    objectives:
+      - "Nối lượt xem, bài nộp và phản hồi theo phiên bản."
+      - "Xác định bước người học bị gián đoạn."
+  - id: bang-chung-ky-nang
+    title: "Bằng chứng kỹ năng"
+    purpose: "Chọn quan sát phù hợp để đo kết quả."
+    objectives:
+      - "Ánh xạ câu hỏi và tiêu chí chấm với kỹ năng."
+      - "So lần làm đầu tiên và kết quả tốt nhất sau làm lại."
+      - "Ước lượng năng lực từ phản hồi từng câu bằng Rasch hoặc 2PL."
+  - id: tien-bo-co-the-so-sanh
+    title: "Tiến bộ có thể so sánh"
+    purpose: "Đo thay đổi trên cùng đối tượng và thang đánh giá."
+    objectives:
+      - "Kiểm tra độ ổn định của câu hỏi neo trước khi nối hai đề."
+      - "So điểm ghép cặp với trung bình toàn lớp."
+  - id: bo-do-va-quay-lai
+    title: "Bỏ dở và quay lại"
+    purpose: "Xác định ảnh hưởng của việc thiếu kết quả cuối kỳ."
+    objectives:
+      - "Đối chiếu nhóm hoàn thành và nhóm mất theo dõi."
+      - "Thử các giả định về kết quả chưa quan sát."
+  - id: danh-gia-hoc-lieu
+    title: "Đánh giá học liệu"
+    purpose: "Kiểm chứng đề xuất thay đổi nội dung hoặc lịch hỗ trợ."
+    objectives:
+      - "So các phiên bản theo thời lượng được tiếp cận."
+      - "Báo cáo mức tiến bộ cùng giới hạn suy rộng."

@@ -1,0 +1,2537 @@
+menu:
+- slug: production-ai-fundamentals
+  title: AI trong sản xuất
+  childs:
+  - slug: production-ai-fundamentals-001
+    title: Vòng đời hệ thống AI từ thử nghiệm đến vận hành và ngừng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-ai-fundamentals-002
+    title: Phân biệt MLOps, LLMOps và trách nhiệm của đội sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-ai-fundamentals-003
+    title: Đặc điểm vận hành mô hình học máy và ứng dụng AI tạo sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-ai-fundamentals-004
+    title: Chuyển mục tiêu kinh doanh thành tiêu chí chất lượng và rủi ro chấp nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-ai-fundamentals-005
+    title: Xác định đối tượng sử dụng, phạm vi ứng dụng và giới hạn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-ai-fundamentals-006
+    title: Phân loại lỗi mô hình, lỗi dữ liệu, lỗi ứng dụng và lỗi hạ tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-ai-fundamentals-007
+    title: Phân chia trách nhiệm giữa dữ liệu, mô hình, nền tảng và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-ai-fundamentals-008
+    title: Lập kế hoạch đưa thử nghiệm thành dịch vụ có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: architecture-and-requirements
+  title: Kiến trúc và yêu cầu
+  childs:
+  - slug: architecture-and-requirements-001
+    title: Lựa chọn suy luận trực tuyến, theo lô, bất đồng bộ hoặc trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-requirements-002
+    title: Thiết kế luồng dữ liệu từ tiếp nhận yêu cầu đến kết quả dự đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-requirements-003
+    title: Tách huấn luyện, đánh giá và phục vụ suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-requirements-004
+    title: Lựa chọn mô hình tự triển khai, API bên ngoài hoặc kiến trúc kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-requirements-005
+    title: Xác định SLI, SLO và ngân sách lỗi cho dịch vụ AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-requirements-006
+    title: Xác định yêu cầu độ trễ, thông lượng, chất lượng và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-requirements-007
+    title: Thiết kế đa khách hàng, cô lập tài nguyên và giới hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-requirements-008
+    title: Lập bản đồ phụ thuộc và xác định điểm lỗi đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-requirements-009
+    title: Thiết kế khả năng thay thế mô hình và duy trì tương thích ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-data-management
+  title: Dữ liệu sản xuất
+  childs:
+  - slug: production-data-management-001
+    title: Xây dựng hợp đồng dữ liệu cho nguồn huấn luyện và suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-data-management-002
+    title: Kiểm tra schema, kiểu dữ liệu, giá trị thiếu và phạm vi hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-data-management-003
+    title: Đánh giá độ mới, độ đầy đủ, trùng lặp và tính nhất quán của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-data-management-004
+    title: Quản lý thu thập, gán nhãn và kiểm tra chất lượng nhãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-data-management-005
+    title: Ngăn rò rỉ dữ liệu giữa tập huấn luyện, đánh giá và tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-data-management-006
+    title: Xử lý dữ liệu đến muộn, dữ liệu sai và thay đổi schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-data-management-007
+    title: Thiết kế luồng cách ly dữ liệu lỗi và cơ chế xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-data-management-008
+    title: Quản lý dữ liệu nhạy cảm trong pipeline và môi trường thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-data-management-009
+    title: Thiết lập quyền sở hữu dữ liệu và quy trình xử lý sự cố nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: versioning-and-lineage
+  title: Phiên bản và truy xuất
+  childs:
+  - slug: versioning-and-lineage-001
+    title: Quản lý phiên bản mã nguồn, dữ liệu, nhãn và cấu hình huấn luyện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-lineage-002
+    title: Tạo snapshot dữ liệu và định danh tập dữ liệu có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-lineage-003
+    title: Ghi nhận tham số, seed, môi trường và phụ thuộc của từng thí nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-lineage-004
+    title: Liên kết lần huấn luyện với mô hình, chỉ số và dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-lineage-005
+    title: Quản lý phiên bản prompt, công cụ, embedding và chỉ mục truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-lineage-006
+    title: Tạo manifest cho một bản phát hành AI gồm nhiều thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-lineage-007
+    title: Truy xuất từ dự đoán sản xuất về mô hình và dữ liệu liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-lineage-008
+    title: So sánh phiên bản và xác định nguyên nhân khác biệt kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-lineage-009
+    title: Đặt chính sách lưu giữ để cân bằng khả năng truy xuất với chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: features-and-embeddings
+  title: Đặc trưng và embedding
+  childs:
+  - slug: features-and-embeddings-001
+    title: Thiết kế pipeline đặc trưng dùng chung cho huấn luyện và suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: features-and-embeddings-002
+    title: Phòng tránh sai lệch đặc trưng giữa môi trường huấn luyện và phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: features-and-embeddings-003
+    title: Quản lý kho đặc trưng trực tuyến và ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: features-and-embeddings-004
+    title: Bảo đảm tính đúng theo thời điểm khi kết hợp đặc trưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: features-and-embeddings-005
+    title: Kiểm soát độ mới, giá trị mặc định và đặc trưng không khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: features-and-embeddings-006
+    title: Quản lý phiên bản mô hình embedding và cấu trúc vector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: features-and-embeddings-007
+    title: Tạo embedding theo lô, cập nhật tăng dần và xử lý lại có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: features-and-embeddings-008
+    title: Di chuyển embedding hoặc chỉ mục khi thay đổi mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: features-and-embeddings-009
+    title: Theo dõi chi phí, độ trễ và chất lượng của tầng đặc trưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ml-pipelines
+  title: Pipeline học máy
+  childs:
+  - slug: ml-pipelines-001
+    title: Thiết kế các bước chuẩn bị dữ liệu, huấn luyện, đánh giá và đăng ký mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ml-pipelines-002
+    title: Biểu diễn phụ thuộc và điều phối pipeline theo lịch hoặc sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ml-pipelines-003
+    title: Thiết kế bước chạy lũy đẳng, checkpoint và khả năng tiếp tục sau lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ml-pipelines-004
+    title: Quản lý tài nguyên CPU, GPU, bộ nhớ và thời gian thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ml-pipelines-005
+    title: Cố định môi trường chạy và tái lập kết quả huấn luyện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ml-pipelines-006
+    title: Sử dụng cache và tái sử dụng artifact theo nguồn dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ml-pipelines-007
+    title: Đặt cổng kiểm tra dữ liệu và chất lượng trước khi chuyển bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ml-pipelines-008
+    title: Xử lý lỗi tạm thời, retry và thất bại một phần trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ml-pipelines-009
+    title: Theo dõi thời lượng, chi phí và lịch sử chạy của pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-evaluation
+  title: Đánh giá mô hình
+  childs:
+  - slug: model-evaluation-001
+    title: Chọn chỉ số phù hợp với bài toán và tổn thất khi dự đoán sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-002
+    title: Thiết kế tập đánh giá đại diện cho phân phối sử dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-003
+    title: Đánh giá theo nhóm người dùng, phân khúc và tình huống hiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-004
+    title: So sánh mô hình ứng viên với baseline và mô hình đang phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-005
+    title: Đánh giá hiệu chuẩn, ngưỡng quyết định và độ bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-006
+    title: Kiểm tra độ bền vững trước nhiễu, dữ liệu thiếu và đầu vào ngoài phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-007
+    title: Phân tích lỗi và xác định giới hạn triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-008
+    title: Xác định ngưỡng chấp nhận và mức tin cậy của kết quả đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-evaluation-009
+    title: Lập báo cáo đánh giá và bằng chứng phê duyệt mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-registry-and-artifacts
+  title: Registry và artifact
+  childs:
+  - slug: model-registry-and-artifacts-001
+    title: Đăng ký mô hình với metadata, chủ sở hữu và nguồn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-registry-and-artifacts-002
+    title: Quản lý trọng số, tokenizer, bộ tiền xử lý và cấu hình đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-registry-and-artifacts-003
+    title: Kiểm tra tính toàn vẹn và độ tin cậy của artifact mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-registry-and-artifacts-004
+    title: Lựa chọn định dạng lưu trữ và kiểm tra khả năng tải mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-registry-and-artifacts-005
+    title: Quản lý trạng thái ứng viên, được duyệt và đang phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-registry-and-artifacts-006
+    title: Thăng cấp artifact giữa các môi trường mà không huấn luyện lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-registry-and-artifacts-007
+    title: Kiểm soát quyền truy cập và thay đổi nhãn phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-registry-and-artifacts-008
+    title: Lưu trữ, thu hồi và dọn dẹp artifact theo chính sách vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inference-infrastructure
+  title: Hạ tầng suy luận
+  childs:
+  - slug: inference-infrastructure-001
+    title: Lựa chọn CPU, GPU hoặc bộ tăng tốc theo tải và đặc điểm mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-infrastructure-002
+    title: Đóng gói runtime, driver và thư viện phục vụ tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-infrastructure-003
+    title: Ước lượng bộ nhớ trọng số, cache và bộ nhớ tạm khi suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-infrastructure-004
+    title: Lập lịch tài nguyên và cô lập tải giữa mô hình hoặc khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-infrastructure-005
+    title: Thiết kế autoscaling theo hàng đợi, độ trễ và mức sử dụng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-infrastructure-006
+    title: Xử lý khởi động chậm, tải trọng số và làm nóng mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-infrastructure-007
+    title: Phục vụ nhiều mô hình và quản lý vòng đời nạp hoặc gỡ mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-infrastructure-008
+    title: Tổ chức lưu trữ artifact và cache trên nút phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-infrastructure-009
+    title: Hoạch định dung lượng và dự phòng cho đột biến lưu lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inference-services
+  title: Dịch vụ suy luận
+  childs:
+  - slug: inference-services-001
+    title: Thiết kế API dự đoán và schema yêu cầu, phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-services-002
+    title: Xác thực đầu vào và giới hạn kích thước yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-services-003
+    title: Tổ chức tiền xử lý, suy luận và hậu xử lý nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-services-004
+    title: Thiết kế timeout, deadline và hủy yêu cầu xuyên suốt chuỗi gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-services-005
+    title: Quản lý hàng đợi, backpressure và giới hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-services-006
+    title: Xử lý suy luận theo lô và lưu kết quả có thể đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-services-007
+    title: Phục vụ kết quả dạng streaming và xử lý kết nối bị ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-services-008
+    title: Thiết kế health check, readiness và kiểm tra khả năng suy luận thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-services-009
+    title: Quản lý lỗi, mã trạng thái và tương thích phiên bản API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inference-performance
+  title: Tối ưu hiệu năng
+  childs:
+  - slug: inference-performance-001
+    title: Đo độ trễ đầu cuối và phân rã thời gian từng công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-performance-002
+    title: Benchmark tải thực tế với phân vị độ trễ và mức đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-performance-003
+    title: Tối ưu batching và dynamic batching theo ngân sách độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-performance-004
+    title: Lượng tử hóa, pruning và distillation cùng đánh đổi chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-performance-005
+    title: Tối ưu đồ thị, định dạng mô hình và runtime suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-performance-006
+    title: Sử dụng cache kết quả, cache tiền tố và điều kiện vô hiệu hóa cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-performance-007
+    title: Đánh giá time to first token, tốc độ sinh token và thông lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-performance-008
+    title: Tối ưu độ dài ngữ cảnh, số token đầu ra và bộ nhớ KV cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-performance-009
+    title: Đo lại chất lượng và chi phí sau từng thay đổi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment-and-releases
+  title: Triển khai và phát hành
+  childs:
+  - slug: deployment-and-releases-001
+    title: Thiết lập môi trường phát triển, kiểm thử và sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-002
+    title: Kiểm tra tương thích giữa mô hình, schema và mã phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-003
+    title: Triển khai shadow để quan sát ứng viên bằng lưu lượng thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-004
+    title: Triển khai canary với ngưỡng chất lượng, độ trễ và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-005
+    title: Lựa chọn blue-green, rolling hoặc thay thế toàn bộ theo ràng buộc hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-006
+    title: Điều phối phát hành đồng bộ mã, mô hình, prompt và chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-007
+    title: Quản lý cấu hình, feature flag và định tuyến theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-008
+    title: Thiết kế rollback và kiểm chứng sau khi quay về bản trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-009
+    title: Triển khai canary cho agent harness và kiểm tra khả năng đọc checkpoint của bản cũ trước khi quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-010
+    title: Nâng cấp agent harness bằng cách chờ phiên cũ kết thúc hoặc chuyển đổi checkpoint để tiếp tục trên bản mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-011
+    title: Ghi nhận quyết định phát hành và kết quả theo dõi sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: models-and-prompts
+  title: Mô hình và prompt
+  childs:
+  - slug: models-and-prompts-001
+    title: Lựa chọn mô hình ngôn ngữ theo chất lượng, khả năng hỗ trợ và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: models-and-prompts-002
+    title: Quản lý prompt hệ thống, mẫu lời nhắc và biến đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: models-and-prompts-003
+    title: Tách chỉ dẫn tin cậy khỏi dữ liệu người dùng và nội dung truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: models-and-prompts-004
+    title: Quản lý lịch sử hội thoại, bộ nhớ và ngân sách ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: models-and-prompts-005
+    title: Thiết kế đầu ra có cấu trúc và xác thực kết quả theo schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: models-and-prompts-006
+    title: Quản lý tham số sinh và biến động kết quả giữa các lần gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: models-and-prompts-007
+    title: Chuẩn hóa adapter khi sử dụng nhiều nhà cung cấp mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: models-and-prompts-008
+    title: Xử lý hạn mức API, phiên bản mô hình và thay đổi hành vi của nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: models-and-prompts-009
+    title: Kiểm soát nâng cấp, ngừng hỗ trợ và chuyển đổi mô hình nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-rag
+  title: RAG trong sản xuất
+  childs:
+  - slug: production-rag-001
+    title: Thiết kế luồng nhập tài liệu, phân đoạn, embedding và lập chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-rag-002
+    title: Quản lý metadata, nguồn gốc và độ mới của tri thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-rag-003
+    title: Lựa chọn truy xuất từ khóa, vector hoặc kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-rag-004
+    title: Tối ưu lọc metadata, reranking và lựa chọn ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-rag-005
+    title: Áp dụng quyền truy cập tài liệu theo người dùng ngay trong truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-rag-006
+    title: Kiểm tra chất lượng truy xuất độc lập với chất lượng câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-rag-007
+    title: Cung cấp trích dẫn và kiểm chứng mức độ hỗ trợ của bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-rag-008
+    title: Xử lý nội dung thiếu, mâu thuẫn hoặc không còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-rag-009
+    title: Cập nhật, xóa và xây dựng lại chỉ mục với khả năng rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-rag-010
+    title: Bảo vệ trước nội dung độc hại và chỉ dẫn được cài trong tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tools-and-agents
+  title: Công cụ và tác tử
+  childs:
+  - slug: tools-and-agents-001
+    title: Xác định khi nào dùng workflow cố định hoặc tác tử tự quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-002
+    title: Thiết kế hợp đồng công cụ và xác thực đối số trước thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-003
+    title: Giới hạn quyền, phạm vi dữ liệu và tài khoản mà tác tử được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-004
+    title: Tách đề xuất hành động khỏi thực thi thay đổi có tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-005
+    title: Thiết kế phê duyệt của con người cho hành động nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-006
+    title: Giới hạn vòng lặp, số lần gọi công cụ, thời gian và ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-007
+    title: Bảo đảm thao tác có tác dụng phụ được chống trùng và có thể đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-008
+    title: Cô lập môi trường thực thi mã và kiểm soát truy cập mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-009
+    title: Lưu vết quyết định, kết quả công cụ và xử lý tác vụ dở dang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-010
+    title: Vận hành agent runtime với trạng thái lưu bền và cấp quyền xử lý tác vụ có thời hạn cho từng worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-011
+    title: Xử lý đồng thời nhiều phiên tác tử và sắp thứ tự yêu cầu trong từng phiên để tránh ghi đè trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-012
+    title: Cô lập lịch sử, vùng làm việc và thông tin xác thực giữa các phiên tác tử chạy đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-013
+    title: Xác minh worker không thể ghi kết quả hay gọi công cụ sau khi bị thu hồi quyền xử lý tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-014
+    title: Khôi phục phiên tác tử từ checkpoint và đối soát với hệ thống đích trước khi lặp lại thao tác ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-and-agents-015
+    title: Tạm dừng, hủy hoặc cho tác tử chạy tiếp và ghi nhận quyết định của người vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generative-ai-evaluation
+  title: Đánh giá AI tạo sinh
+  childs:
+  - slug: generative-ai-evaluation-001
+    title: Xây dựng bộ tình huống đánh giá từ nhu cầu và lưu lượng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-002
+    title: Định nghĩa rubric cho tính đúng, liên quan, đầy đủ và tuân thủ chỉ dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-003
+    title: Đánh giá thông tin bịa đặt và mức độ bám sát nguồn bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-004
+    title: Đánh giá đầu ra có cấu trúc, gọi công cụ và hoàn thành tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-005
+    title: Đánh giá đa ngôn ngữ, hội thoại nhiều lượt và ngữ cảnh dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-006
+    title: Kết hợp chỉ số tự động với đánh giá của chuyên gia hoặc người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-007
+    title: Sử dụng mô hình làm giám khảo và hiệu chuẩn với đánh giá của con người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-008
+    title: Kiểm soát thiên lệch, rò rỉ bộ đề và biến động của quá trình chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-009
+    title: Xây dựng bộ kiểm thử hồi quy cho prompt, RAG và tác tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-010
+    title: Đặt ngưỡng chặn phát hành agent harness theo tỷ lệ hoàn thành, lỗi công cụ và chi phí trên cùng mô hình và bộ kiểm
+      thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generative-ai-evaluation-011
+    title: Đặt cổng phát hành dựa trên chất lượng, an toàn, độ trễ và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-observability
+  title: Quan sát hệ thống
+  childs:
+  - slug: system-observability-001
+    title: Thu thập metrics, logs và traces xuyên suốt chuỗi xử lý AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-002
+    title: Liên kết yêu cầu với phiên bản mô hình, prompt và bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-003
+    title: Theo dõi độ trễ, thông lượng, lỗi và tình trạng hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-004
+    title: Theo dõi GPU, bộ nhớ, tài nguyên tính toán và hiệu quả batching
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-005
+    title: Theo dõi token, cache hit, lần retry và lời gọi công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-006
+    title: Dùng mã tác vụ để lần theo các phiên, worker, lời gọi mô hình và công cụ trong một lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-007
+    title: Cảnh báo khi tác tử lặp lại cùng hành động hoặc quá lâu không hoàn thành thêm bước nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-008
+    title: Thiết kế lấy mẫu và che dữ liệu nhạy cảm trong trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-009
+    title: Xây dựng dashboard theo SLO và trải nghiệm người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-010
+    title: Thiết kế cảnh báo có ngưỡng, độ ưu tiên và hướng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-011
+    title: Quản lý chi phí quan sát và thời hạn lưu giữ dữ liệu vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quality-and-drift-monitoring
+  title: Chất lượng và drift
+  childs:
+  - slug: quality-and-drift-monitoring-001
+    title: Phân biệt data drift, concept drift và suy giảm chất lượng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-drift-monitoring-002
+    title: Thiết lập đường cơ sở và cửa sổ so sánh phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-drift-monitoring-003
+    title: Theo dõi phân phối đầu vào, đặc trưng và đầu ra dự đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-drift-monitoring-004
+    title: Đo chất lượng khi nhãn thật đến trễ hoặc chỉ có một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-drift-monitoring-005
+    title: Theo dõi chất lượng theo nhóm, mùa vụ và bối cảnh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-drift-monitoring-006
+    title: Phát hiện thay đổi tri thức, hành vi truy xuất và phản hồi AI tạo sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-drift-monitoring-007
+    title: Phân biệt drift với lỗi pipeline, thay đổi sản phẩm hoặc vấn đề quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-drift-monitoring-008
+    title: Thiết lập ngưỡng điều tra, tái đánh giá và can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-drift-monitoring-009
+    title: Tổ chức phản hồi người dùng và lấy mẫu cho đánh giá thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: online-experimentation
+  title: Thử nghiệm trực tuyến
+  childs:
+  - slug: online-experimentation-001
+    title: Thiết kế A/B test với giả thuyết và chỉ số thành công rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-experimentation-002
+    title: Phân nhóm ổn định và tránh nhiễu giữa người dùng hoặc phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-experimentation-003
+    title: Đặt guardrail cho an toàn, độ trễ, chi phí và trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-experimentation-004
+    title: Xác định cỡ mẫu, thời gian chạy và điều kiện kết thúc thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-experimentation-005
+    title: Phân biệt tương quan, tác động nhân quả và thiên lệch chọn mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-experimentation-006
+    title: Đối chiếu kết quả ngoại tuyến với tác động trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-experimentation-007
+    title: Phân tích đánh đổi giữa chất lượng mô hình và kết quả sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-experimentation-008
+    title: Quyết định mở rộng, điều chỉnh hoặc dừng dựa trên bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cost-management
+  title: Quản lý chi phí
+  childs:
+  - slug: cost-management-001
+    title: Xây dựng mô hình chi phí huấn luyện, suy luận, lưu trữ và quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-management-002
+    title: Đo chi phí theo yêu cầu, token, tác vụ thành công và khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-management-003
+    title: Thiết lập ngân sách, quota và cảnh báo chi phí bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-management-004
+    title: Định tuyến yêu cầu theo độ khó, chất lượng yêu cầu và giá mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-management-005
+    title: Tối ưu cache, batching và số lần gọi mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-management-006
+    title: Giảm ngữ cảnh, số token sinh và bước suy luận không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-management-007
+    title: So sánh tự triển khai với API thuê ngoài theo tải sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-management-008
+    title: Tối ưu dung lượng dự phòng và mức sử dụng tài nguyên tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-management-009
+    title: Đánh giá tổng chi phí sở hữu cùng chất lượng và công sức vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: availability-and-incident-response
+  title: Khả dụng và sự cố
+  childs:
+  - slug: availability-and-incident-response-001
+    title: Thiết kế timeout, retry có backoff và circuit breaker cho phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: availability-and-incident-response-002
+    title: Xây dựng fallback mô hình và chế độ giảm chức năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: availability-and-incident-response-003
+    title: Xử lý nhà cung cấp ngừng hoạt động hoặc hạn mức bị cạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: availability-and-incident-response-004
+    title: Bảo vệ dịch vụ trước tải đột biến và yêu cầu tiêu tốn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: availability-and-incident-response-005
+    title: Thu hồi và giao lại tác vụ khi worker mất tín hiệu rồi kiểm tra chỉ một worker còn quyền thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: availability-and-incident-response-006
+    title: Thiết kế khôi phục registry, cấu hình và chỉ mục tri thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: availability-and-incident-response-007
+    title: Xác định mức độ sự cố, chủ sở hữu và quy trình phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: availability-and-incident-response-008
+    title: Điều tra sự cố bằng phiên bản, trace và dữ liệu có thể truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: availability-and-incident-response-009
+    title: Diễn tập lỗi hạ tầng, suy giảm chất lượng và rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: availability-and-incident-response-010
+    title: Viết báo cáo sau sự cố và kiểm chứng biện pháp phòng ngừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ai-system-security
+  title: Bảo mật hệ thống AI
+  childs:
+  - slug: ai-system-security-001
+    title: Lập mô hình đe dọa cho dữ liệu, mô hình, API và công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-system-security-002
+    title: Xác thực người dùng và phân quyền truy cập suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-system-security-003
+    title: Quản lý bí mật, khóa API và tài khoản dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-system-security-004
+    title: Bảo vệ artifact và ngăn thực thi mã khi tải mô hình không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-system-security-005
+    title: Kiểm soát chuỗi cung ứng thư viện, dữ liệu và mô hình bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-system-security-006
+    title: Phòng chống prompt injection trực tiếp và gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-system-security-007
+    title: Ngăn lộ dữ liệu qua truy xuất, đầu ra và lời gọi công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-system-security-008
+    title: Đánh giá đầu độc dữ liệu, đánh cắp mô hình và tấn công đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-system-security-009
+    title: Kiểm soát truy cập mạng, môi trường thực thi và cô lập khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-system-security-010
+    title: Tổ chức kiểm thử đối kháng và xử lý phát hiện bảo mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ai-safety-and-responsibility
+  title: An toàn và trách nhiệm
+  childs:
+  - slug: ai-safety-and-responsibility-001
+    title: Xác định tác hại có thể xảy ra trong từng bối cảnh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-safety-and-responsibility-002
+    title: Xây dựng chính sách nội dung và ranh giới hành vi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-safety-and-responsibility-003
+    title: Thiết kế kiểm tra đầu vào, đầu ra và hành động của tác tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-safety-and-responsibility-004
+    title: Xử lý yêu cầu ngoài phạm vi và chuyển tới người có chuyên môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-safety-and-responsibility-005
+    title: Thiết kế mức tự động hóa theo rủi ro và cơ chế giám sát của con người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-safety-and-responsibility-006
+    title: Đánh giá công bằng, thiên lệch và tác động lên các nhóm người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-safety-and-responsibility-007
+    title: Truyền đạt độ bất định, giới hạn và nguồn thông tin cho người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-safety-and-responsibility-008
+    title: Kiểm tra hiệu quả và lỗi từ chối nhầm của guardrail
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-safety-and-responsibility-009
+    title: Theo dõi sự cố an toàn và cập nhật biện pháp giảm thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-privacy
+  title: Quyền riêng tư dữ liệu
+  childs:
+  - slug: data-privacy-001
+    title: Phân loại dữ liệu cá nhân, dữ liệu nhạy cảm và quyền sử dụng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-privacy-002
+    title: Giảm thiểu dữ liệu gửi tới mô hình hoặc nhà cung cấp bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-privacy-003
+    title: Ẩn danh, giả danh và che thông tin nhạy cảm theo mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-privacy-004
+    title: Quản lý sự đồng ý, thời hạn lưu giữ và giới hạn tái sử dụng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-privacy-005
+    title: Mã hóa dữ liệu khi lưu trữ và truyền giữa các thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-privacy-006
+    title: Đồng bộ yêu cầu xóa với bản sao, log, embedding và chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-privacy-007
+    title: Kiểm soát vị trí xử lý dữ liệu và điều kiện sử dụng của nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-privacy-008
+    title: Đánh giá rò rỉ dữ liệu từ mô hình và giới hạn của cơ chế xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: governance-and-auditing
+  title: Quản trị và kiểm toán
+  childs:
+  - slug: governance-and-auditing-001
+    title: Thiết lập danh mục hệ thống AI, chủ sở hữu và mức rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-auditing-002
+    title: Quản lý hồ sơ mô hình, dữ liệu và mục đích sử dụng được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-auditing-003
+    title: Thiết kế cổng phê duyệt và phân tách trách nhiệm theo mức tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-auditing-004
+    title: Lưu bằng chứng đánh giá, quyết định phát hành và thay đổi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-auditing-005
+    title: Kiểm soát giấy phép mô hình, dữ liệu và quyền phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-auditing-006
+    title: Đối chiếu yêu cầu tuân thủ áp dụng với quy trình kỹ thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-auditing-007
+    title: Rà soát định kỳ nhà cung cấp, phụ thuộc và hệ thống đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-auditing-008
+    title: Chuẩn bị bằng chứng kiểm toán và xử lý ngoại lệ có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: improvement-and-retraining
+  title: Cải tiến và tái huấn luyện
+  childs:
+  - slug: improvement-and-retraining-001
+    title: Thu thập phản hồi và lựa chọn dữ liệu có giá trị để gán nhãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-and-retraining-002
+    title: Kiểm soát vòng lặp phản hồi và dữ liệu do mô hình tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-and-retraining-003
+    title: Xác định lịch, sự kiện hoặc ngưỡng kích hoạt tái huấn luyện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-and-retraining-004
+    title: Phân biệt sửa dữ liệu, chỉnh prompt, cải thiện RAG và huấn luyện mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-and-retraining-005
+    title: Quản lý fine-tuning và artifact adapter theo phiên bản mô hình nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-and-retraining-006
+    title: Đánh giá ứng viên trên dữ liệu mới cùng bộ hồi quy lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-and-retraining-007
+    title: Ngăn suy giảm phân khúc cũ khi tối ưu cho dữ liệu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-and-retraining-008
+    title: Tự động hóa pipeline cải tiến với cổng đánh giá và phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-and-retraining-009
+    title: Đo lợi ích thực tế và chi phí của mỗi vòng cải tiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ci-cd-automation
+  title: Tự động hóa CI/CD
+  childs:
+  - slug: ci-cd-automation-001
+    title: Kiểm tra mã, cấu hình và hợp đồng dữ liệu trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-automation-002
+    title: Kiểm thử đơn vị cho tiền xử lý, hậu xử lý và adapter mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-automation-003
+    title: Kiểm thử tích hợp API, registry, kho đặc trưng và chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-automation-004
+    title: Quản lý dữ liệu kiểm thử đại diện và tách biệt thông tin nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-automation-005
+    title: Chạy đánh giá hồi quy mô hình, prompt và an toàn trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-automation-006
+    title: Xây dựng image và artifact có thể truy xuất về mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-automation-007
+    title: Tự động hóa hạ tầng và cấu hình theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-automation-008
+    title: Tách bước xây dựng, phê duyệt và triển khai artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-automation-009
+    title: Kiểm thử tải, kiểm tra sau phát hành và tự động dừng khi vi phạm ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lifecycle-operations
+  title: Vận hành vòng đời
+  childs:
+  - slug: lifecycle-operations-001
+    title: Xây dựng runbook cho phát hành, sự cố, rollback và khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-operations-002
+    title: Phân công trực vận hành và đường chuyển cấp theo thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-operations-003
+    title: Quản lý thay đổi schema, API, mô hình và phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-operations-004
+    title: Rà soát SLO, chất lượng và ngân sách theo chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-operations-005
+    title: Lập kế hoạch nâng cấp runtime, driver và mô hình nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-operations-006
+    title: Quản lý nợ kỹ thuật, tài nguyên không sử dụng và phiên bản hết hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-operations-007
+    title: Ngừng mô hình hoặc dịch vụ với kế hoạch chuyển đổi người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-operations-008
+    title: Thu hồi quyền, xóa dữ liệu và lưu hồ sơ khi kết thúc vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-exercises
+  title: Thực hành tổng hợp
+  childs:
+  - slug: integration-exercises-001
+    title: Xây dựng pipeline có phiên bản dữ liệu, thí nghiệm và registry mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-002
+    title: Triển khai API suy luận với kiểm tra đầu vào và quan sát đầu cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-003
+    title: Tổ chức canary cho mô hình mới và rollback khi vi phạm SLO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-004
+    title: Triển khai ứng dụng RAG có phân quyền và trích dẫn nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-005
+    title: Xây dựng tác tử dùng công cụ với giới hạn quyền và ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-006
+    title: Thiết kế bộ đánh giá hồi quy cho chất lượng và an toàn AI tạo sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-007
+    title: Phát hiện drift và thực hiện một vòng tái huấn luyện có kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-008
+    title: Tối ưu độ trễ và chi phí dựa trên benchmark trước và sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-009
+    title: Diễn tập sự cố nhà cung cấp, dữ liệu lỗi và khôi phục dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-010
+    title: Diễn tập khôi phục khi worker dừng ngay sau khi công cụ ghi dữ liệu và xác minh thay đổi chỉ xảy ra một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-011
+    title: Hoàn thiện hồ sơ phát hành, dashboard, runbook và bằng chứng kiểm toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

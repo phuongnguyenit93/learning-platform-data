@@ -1,0 +1,3 @@
+menuLevel1: Gửi yêu cầu với reqwest
+menuLevel2: Tái sử dụng reqwest::Client để dùng pool kết nối
+status: ""

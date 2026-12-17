@@ -1,0 +1,118 @@
+menu:
+  - title: "Nền tảng JavaScript"
+    slug: javascript-basics
+    index: 0
+  - title: "Cú pháp cơ bản"
+    slug: syntax
+    index: 1
+  - title: "Biến và hằng"
+    slug: variables-and-constants
+    index: 2
+  - title: "Kiểu dữ liệu"
+    slug: data-types
+    index: 3
+  - title: "Chuyển kiểu"
+    slug: type-coercion
+    index: 4
+  - title: "Toán tử"
+    slug: operators
+    index: 5
+  - title: "Số và toán học"
+    slug: numbers-and-math
+    index: 6
+  - title: "Chuỗi và Unicode"
+    slug: strings-and-unicode
+    index: 7
+  - title: "Điều kiện"
+    slug: conditionals
+    index: 8
+  - title: "Vòng lặp"
+    slug: loops
+    index: 9
+  - title: "Hàm"
+    slug: functions
+    index: 10
+  - title: "Tham số và kết quả"
+    slug: parameters-and-returns
+    index: 11
+  - title: "Phạm vi và closure"
+    slug: scope-and-closures
+    index: 12
+  - title: "this và ngữ cảnh gọi"
+    slug: this-and-call-context
+    index: 13
+  - title: "Mảng"
+    slug: arrays
+    index: 14
+  - title: "Xử lý mảng"
+    slug: array-processing
+    index: 15
+  - title: "Đối tượng"
+    slug: objects
+    index: 16
+  - title: "Thuộc tính đối tượng"
+    slug: object-properties
+    index: 17
+  - title: "Destructuring và spread"
+    slug: destructuring-and-spread
+    index: 18
+  - title: "Tham chiếu và sao chép"
+    slug: references-and-copying
+    index: 19
+  - title: "Prototype"
+    slug: prototypes
+    index: 20
+  - title: "Lớp"
+    slug: classes
+    index: 21
+  - title: "Symbol"
+    slug: symbols
+    index: 22
+  - title: "Map và Set"
+    slug: maps-and-sets
+    index: 23
+  - title: "Thuật toán trên dữ liệu"
+    slug: data-algorithms
+    index: 24
+  - title: "Iterator và generator"
+    slug: iterators-and-generators
+    index: 25
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 26
+  - title: "Mô hình thực thi"
+    slug: execution-model
+    index: 27
+  - title: "Promise"
+    slug: promises
+    index: 28
+  - title: "Async và await"
+    slug: async-await
+    index: 29
+  - title: "JSON"
+    slug: json
+    index: 30
+  - title: "Ngày và giờ"
+    slug: dates-and-times
+    index: 31
+  - title: "Thời gian với Temporal"
+    slug: temporal
+    index: 32
+  - title: "Biểu thức chính quy"
+    slug: regular-expressions
+    index: 33
+  - title: "Quốc tế hóa"
+    slug: internationalization
+    index: 34
+  - title: "Dữ liệu nhị phân"
+    slug: binary-data
+    index: 35
+  - title: "Mô-đun ECMAScript"
+    slug: es-modules
+    index: 36
+  - title: "Tổ chức mã"
+    slug: code-organization
+    index: 37
+  - title: "Gỡ lỗi và thực hành"
+    slug: debugging-and-practice
+    index: 38

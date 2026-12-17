@@ -1,0 +1,60 @@
+roadmap:
+  - id: nguyen-tac-clean-core
+    title: "Nguyên tắc clean core"
+    purpose: "Hiểu chiến lược clean core để tách biệt phần mở rộng khỏi lõi SAP và nâng cấp hệ thống an toàn."
+    objectives:
+      - "Phân tích rủi ro của việc sửa đổi trực tiếp mã nguồn chuẩn SAP trong quá trình nâng cấp."
+      - "Phân biệt mô hình mở rộng tại chỗ (on-stack) và tách rời (side-by-side) theo bài toán."
+      - "Áp dụng quy tắc sử dụng API công bố sẵn và mức độ tuân thủ clean core."
+      - "Đọc luồng xử lý ABAP cũ và so sánh hành vi trước và sau khi thay một phụ thuộc."
+
+  - id: abap-cloud-va-cds
+    title: "ABAP Cloud và CDS"
+    purpose: "Sử dụng mô hình lập trình ABAP Cloud và Core Data Services để mô hình hóa dữ liệu chuẩn nâng cấp."
+    objectives:
+      - "Viết mã ABAP Cloud trong phạm vi ngôn ngữ được phép và hợp đồng API ổn định."
+      - "Xây dựng mô hình dữ liệu ngữ nghĩa bằng CDS View, liên kết và phần mở rộng siêu dữ liệu."
+      - "Kiểm soát phân quyền truy cập dữ liệu và tối ưu truy vấn trên nền tảng SAP HANA."
+
+  - id: dich-vu-voi-rap
+    title: "Dịch vụ với RAP"
+    purpose: "Xây dựng đối tượng nghiệp vụ, logic hành vi và dịch vụ OData theo mô hình RAP."
+    objectives:
+      - "Thiết kế luồng phát triển từ mô hình dữ liệu CDS đến định nghĩa và thực thi hành vi (BDEF)."
+      - "Phân biệt kịch bản managed và unmanaged để triển khai thao tác CRUD, kiểm tra và hành động."
+      - "Xuất bản dịch vụ OData V2/V4 qua Service Definition và Service Binding để dùng cho UI hoặc API."
+
+  - id: sap-fiori-va-sapui5
+    title: "SAP Fiori và SAPUI5"
+    purpose: "Thiết kế và phát triển giao diện doanh nghiệp nhất quán theo hướng dẫn SAP Fiori với SAPUI5."
+    objectives:
+      - "Áp dụng nguyên tắc thiết kế SAP Fiori và các mẫu bố cục phổ biến cho ứng dụng nghiệp vụ."
+      - "Xây dựng ứng dụng SAPUI5 theo mô hình MVC, điều khiển giao diện và ràng buộc dữ liệu OData."
+      - "Phân biệt khi nào dùng SAP Fiori elements dựa trên annotation và khi nào tùy biến bằng SAPUI5."
+
+  - id: ket-noi-api-va-su-kien
+    title: "Kết nối API và sự kiện"
+    purpose: "Khám phá và tích hợp API chuẩn, dịch vụ OData/REST và sự kiện nghiệp vụ giữa các hệ thống."
+    objectives:
+      - "Tra cứu, đánh giá và thử nghiệm API chuẩn trên SAP Business Accelerator Hub."
+      - "Thiết lập kết nối an toàn từ ứng dụng mở rộng đến hệ thống SAP qua Destination và xác thực."
+      - "Kết hợp gọi API đồng bộ với trao đổi sự kiện bất đồng bộ để giảm phụ thuộc chặt giữa các dịch vụ."
+      - "Kiểm chứng dữ liệu CDS được công bố và đối chiếu kết quả xử lý đơn sau khi gửi lại."
+
+  - id: mo-rong-tren-sap-btp
+    title: "Mở rộng trên SAP BTP"
+    purpose: "Phát triển và triển khai ứng dụng mở rộng tách rời trên nền tảng SAP Business Technology Platform."
+    objectives:
+      - "Hiểu cấu trúc tài khoản, môi trường thực thi (Cloud Foundry, Kyma, ABAP) và dịch vụ dùng chung trên BTP."
+      - "Xây dựng dịch vụ đám mây với mô hình lập trình SAP (CAP) hoặc môi trường BTP ABAP."
+      - "Cấu hình xác thực người dùng, phân quyền vai trò và định tuyến ứng dụng qua BTP."
+      - "Thử đăng ký, phân tách dữ liệu, nâng cấp và ngừng dịch vụ cho từng tenant của ứng dụng CAP."
+
+  - id: kiem-tra-va-van-hanh
+    title: "Kiểm tra và vận hành"
+    purpose: "Kiểm định mức độ tuân thủ clean core, kiểm thử dịch vụ và quản lý triển khai phần mở rộng."
+    objectives:
+      - "Sử dụng công cụ phân tích tĩnh và kiểm tra ABAP (ATC) để phát hiện phụ thuộc vi phạm clean core."
+      - "Viết kiểm thử đơn vị cho logic nghiệp vụ RAP/CAP và kiểm thử tích hợp dịch vụ OData."
+      - "Đóng gói, vận chuyển thay đổi và giám sát nhật ký vận hành sau khi phát hành."
+      - "Thử hai phiên sửa cùng một đơn và xác minh trạng thái sau khi mất phản hồi lưu."

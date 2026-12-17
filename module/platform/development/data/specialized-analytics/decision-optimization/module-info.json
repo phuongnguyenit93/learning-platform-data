@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Xây biến quyết định, hàm mục tiêu, chi phí và ràng buộc từ dữ liệu phân ca, phân xe và ngân sách. Phân biệt điều kiện bắt buộc với điều kiện có thể đánh đổi, tìm nguyên nhân vô nghiệm và kiểm tra tính khả thi sau làm tròn. So sánh với phương án hiện hành trên cùng kịch bản, đánh giá độ nhạy và chi phí thực thi. Thuật toán giải và lập trình ràng buộc nằm ngoài phạm vi."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "DECISION_OPTIMIZATION"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Chuyển bài toán phân bổ nguồn lực thành phương án khả thi và đo giá trị cải thiện so với chính sách đang áp dụng."
+  }
+}

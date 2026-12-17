@@ -1,0 +1,7 @@
+# Angular nâng cao
+
+Khi ứng dụng Angular lớn dần, các quyết định về biên dịch, cập nhật trạng thái, tải mã và kết xuất ảnh hưởng trực tiếp đến tốc độ hiển thị cũng như khả năng bảo trì. Module này giúp bạn phân tích những cơ chế đó để giải thích vì sao một view được kiểm tra, một tính năng bị tải sớm hoặc một trang kết xuất phía máy chủ gặp lỗi khi chuyển sang trình duyệt. Nền tảng của việc tối ưu là hiểu công việc thực tế mà ứng dụng đang thực hiện và đo được tác động của thay đổi.
+
+Bạn sẽ tìm hiểu biên dịch và kết xuất, phát hiện thay đổi, OnPush và zoneless, rồi áp dụng tải trì hoãn, SSR và hydration theo nhu cầu từng phần ứng dụng. Nội dung cũng bao gồm cách dùng công cụ đo hiệu năng, thiết kế và phát hành thư viện dùng chung, cùng quy trình nâng cấp dự án có nhiều ứng dụng và phụ thuộc. Những kỹ thuật này cần được xem xét trong quan hệ với nhau: giảm mã tải ban đầu có thể làm xuất hiện yêu cầu mạng ở lần tương tác đầu, còn SSR đòi hỏi mã và dữ liệu tương thích giữa hai môi trường thực thi.
+
+Nội dung phù hợp với người đã xây dựng ứng dụng Angular, hiểu TypeScript, component, template, dependency injection và routing. Sau khi học, bạn có thể chẩn đoán vấn đề bằng dấu vết thực thi, lựa chọn cách cải thiện phù hợp, xây dựng hợp đồng thư viện ổn định và chia việc nâng cấp thành các bước có thể kiểm chứng. Mỗi quyết định cần đi cùng bằng chứng về chức năng, khả năng tương thích và hiệu năng trên các luồng sử dụng đại diện của dự án.

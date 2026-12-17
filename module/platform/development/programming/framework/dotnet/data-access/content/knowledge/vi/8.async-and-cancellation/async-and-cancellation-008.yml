@@ -1,0 +1,3 @@
+menuLevel1: Bất đồng bộ và hủy tác vụ
+menuLevel2: Tránh chia sẻ kết nối, reader và DbContext giữa tác vụ song song
+status: ""

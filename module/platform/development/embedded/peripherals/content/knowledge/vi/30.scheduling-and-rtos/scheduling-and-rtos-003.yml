@@ -1,0 +1,3 @@
+menuLevel1: Lập lịch và RTOS
+menuLevel2: Thông báo từ ISR đến task bằng semaphore, queue và event flag
+status: ""

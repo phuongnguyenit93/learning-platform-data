@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Lưu thời điểm lập, kỳ đích, phiên bản dự báo và phiên bản số thực tế. Kiểm tra rò rỉ dữ liệu khi đánh giá cuốn chiếu, nhu cầu gián đoạn, độ phủ khoảng dự báo và sai số sau điều hòa các cấp. So sánh phương án bằng tổn thất khi dự báo cao hoặc thấp. DATA_ANALYTICS dạy dự báo cơ bản. SUPPLY_CHAIN_ANALYTICS áp dụng phân phối nhu cầu vào đặt hàng."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "FORECASTING_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đánh giá dự báo nhiều kỳ, dự báo xác suất và tính nhất quán giữa các cấp tổng hợp theo chi phí của quyết định sử dụng dự báo."
+  }
+}

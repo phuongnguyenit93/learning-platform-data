@@ -1,0 +1,2990 @@
+menu:
+- slug: flutter-overview
+  title: Tổng quan Flutter
+  childs:
+  - slug: flutter-overview-001
+    title: Mô hình giao diện khai báo và vai trò của Dart
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flutter-overview-002
+    title: Thành phần framework, engine và nền tảng chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flutter-overview-003
+    title: Tư duy giao diện là hàm của trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flutter-overview-004
+    title: Phân biệt widget, element và render object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flutter-overview-005
+    title: Vai trò của Material, Cupertino và thư viện widgets
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flutter-overview-006
+    title: Các giai đoạn từ mã Dart đến khung hình hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flutter-overview-007
+    title: Phạm vi kiến thức cốt lõi và lộ trình thực hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flutter-overview-008
+    title: Phân tích cấu trúc một ứng dụng Flutter tối giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-environment
+  title: Môi trường phát triển
+  childs:
+  - slug: development-environment-001
+    title: Cài đặt SDK và kiểm tra cấu hình công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-002
+    title: Thiết lập trình soạn thảo, thiết bị thật và trình giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-003
+    title: Tạo dự án và tìm hiểu cấu trúc thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-004
+    title: Quản lý package, assets và phông chữ trong pubspec
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-005
+    title: Chạy ứng dụng ở chế độ debug, profile và release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-006
+    title: Phân biệt hot reload, hot restart và khởi động lại đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-007
+    title: Sử dụng công cụ định dạng, phân tích tĩnh và lints
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-008
+    title: Tổ chức mã nguồn cho các bài thực hành widget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dart-fundamentals
+  title: Dart nền tảng
+  childs:
+  - slug: dart-fundamentals-001
+    title: Biến, hằng số và khác biệt giữa final với const
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-fundamentals-002
+    title: Kiểu dữ liệu, suy luận kiểu và chuyển đổi kiểu tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-fundamentals-003
+    title: Null safety, kiểu nullable và thao tác với giá trị có thể rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-fundamentals-004
+    title: Toán tử, biểu thức và điều khiển luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-fundamentals-005
+    title: Hàm, tham số có tên, tham số tùy chọn và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-fundamentals-006
+    title: Closure, callback và hàm làm giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-fundamentals-007
+    title: List, Set, Map và các phép biến đổi collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-fundamentals-008
+    title: Collection if, collection for và toán tử trải phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-fundamentals-009
+    title: Pattern, record và biểu thức switch trong xử lý dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-fundamentals-010
+    title: Xử lý ngoại lệ và lựa chọn kiểu dữ liệu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-oriented-dart
+  title: Dart hướng đối tượng
+  childs:
+  - slug: object-oriented-dart-001
+    title: Lớp, đối tượng, thuộc tính và phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-oriented-dart-002
+    title: Constructor thường, có tên, const và factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-oriented-dart-003
+    title: Getter, setter và thiết kế đối tượng bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-oriented-dart-004
+    title: Kế thừa, interface, lớp trừu tượng và mixin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-oriented-dart-005
+    title: Generic và ràng buộc kiểu cho thành phần tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-oriented-dart-006
+    title: Enum và mô hình hóa tập trạng thái hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-oriented-dart-007
+    title: Extension và tổ chức tiện ích theo phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-oriented-dart-008
+    title: Định danh đối tượng, so sánh giá trị và hashCode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-oriented-dart-009
+    title: Library, import, export và quyền riêng tư theo thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asynchronous-dart
+  title: Dart bất đồng bộ
+  childs:
+  - slug: asynchronous-dart-001
+    title: Event loop, microtask và cách tác vụ được lập lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-dart-002
+    title: Future, async-await và chuỗi xử lý kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-dart-003
+    title: Truyền lỗi bất đồng bộ và xử lý bằng try-catch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-dart-004
+    title: Stream, subscription và dữ liệu phát theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-dart-005
+    title: Timer, trì hoãn và hủy tác vụ có thể hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-dart-006
+    title: Phân biệt tác vụ bất đồng bộ với tính toán chạy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-dart-007
+    title: Khái quát isolate cho tác vụ tính toán nặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-dart-008
+    title: Quản lý tài nguyên bất đồng bộ theo vòng đời giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-dart-009
+    title: Tránh cập nhật giao diện từ kết quả đã lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dart-package-testing
+  title: Kiểm thử package Dart
+  childs:
+  - slug: dart-package-testing-001
+    title: Tách quy tắc lọc ghi chú thành package Dart không phụ thuộc Flutter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-package-testing-002
+    title: Tổ chức bộ dữ liệu kiểm thử với package:test và chạy riêng một nhóm bằng dart test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-package-testing-003
+    title: Viết test theo bảng cho từ khóa rỗng, tiêu đề trùng và ghi chú đã lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-package-testing-004
+    title: Dùng Completer điều khiển thứ tự hai Future và kiểm tra kết quả tìm kiếm đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-package-testing-005
+    title: Kiểm tra chuỗi sự kiện và lỗi của Stream rồi xác nhận subscription được hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-package-testing-006
+    title: Kiểm tra cùng một số nguyên lớn trên Dart VM và bản web biên dịch sang JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dart-package-testing-007
+    title: Tách thời gian khởi động khỏi thời gian tính toán khi so sánh bản JIT và AOT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: widget-tree
+  title: Cây widget
+  childs:
+  - slug: widget-tree-001
+    title: Widget bất biến và phương thức build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-tree-002
+    title: Kết hợp widget nhỏ để tạo giao diện phức tạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-tree-003
+    title: Phân biệt StatelessWidget và StatefulWidget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-tree-004
+    title: Cấu trúc widget cha, con và danh sách con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-tree-005
+    title: Thiết kế thuộc tính đầu vào và callback đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-tree-006
+    title: Sử dụng const constructor và cấu hình có thể tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-tree-007
+    title: Nhận diện widget bằng kiểu và key
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-tree-008
+    title: LocalKey, ValueKey, ObjectKey và UniqueKey
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-tree-009
+    title: GlobalKey, truy cập State và giới hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-tree-010
+    title: Giữ đúng trạng thái khi thêm, xóa hoặc sắp xếp widget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lifecycle-and-build-context
+  title: Vòng đời và ngữ cảnh
+  childs:
+  - slug: lifecycle-and-build-context-001
+    title: Quan hệ giữa StatefulWidget, State và Element
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-build-context-002
+    title: Khởi tạo trong initState và giải phóng trong dispose
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-build-context-003
+    title: Phản ứng với phụ thuộc trong didChangeDependencies
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-build-context-004
+    title: Xử lý cấu hình widget mới bằng didUpdateWidget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-build-context-005
+    title: Hiểu deactivate, gắn lại cây và kết thúc vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-build-context-006
+    title: Vai trò của BuildContext và vị trí trong cây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-build-context-007
+    title: Tra cứu ancestor, Theme và dữ liệu kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-build-context-008
+    title: Sử dụng Builder để có ngữ cảnh tại vị trí phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-build-context-009
+    title: Kiểm tra mounted sau ranh giới bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-build-context-010
+    title: Quản lý listener, controller và subscription theo vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: layout-constraints
+  title: Ràng buộc bố cục
+  childs:
+  - slug: layout-constraints-001
+    title: Nguyên tắc constraints đi xuống, kích thước đi lên và cha đặt vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-002
+    title: BoxConstraints với giới hạn tối thiểu và tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-003
+    title: Phân biệt ràng buộc chặt, lỏng và không bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-004
+    title: Lựa chọn kích thước trong phạm vi được cha cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-005
+    title: Ảnh hưởng của Container, SizedBox và ConstrainedBox
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-006
+    title: Thay đổi ràng buộc bằng UnconstrainedBox và OverflowBox
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-007
+    title: Phân tích lỗi kích thước vô hạn và tràn bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-008
+    title: Hiểu intrinsic size và chi phí đo bố cục bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-009
+    title: Phân biệt kích thước, phần đệm, lề và vùng vẽ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-010
+    title: Đọc thông báo lỗi để tìm widget gây ràng buộc không phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-011
+    title: Thiết kế RenderBox tùy biến và dùng RenderObjectWidget để tạo, cập nhật đối tượng render từ cấu hình widget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-constraints-012
+    title: Triển khai performLayout và computeDryLayout nhất quán với constraints, kích thước con và vị trí trong parent data
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rows-columns-and-flex
+  title: Bố cục tuyến tính
+  childs:
+  - slug: rows-columns-and-flex-001
+    title: Xếp widget theo Row và Column
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rows-columns-and-flex-002
+    title: Trục chính, trục phụ và hướng bố trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rows-columns-and-flex-003
+    title: Điều chỉnh mainAxisAlignment, crossAxisAlignment và mainAxisSize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rows-columns-and-flex-004
+    title: Phân bổ không gian bằng Expanded, Flexible và Spacer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rows-columns-and-flex-005
+    title: Kết hợp nội dung co giãn với nội dung có kích thước cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rows-columns-and-flex-006
+    title: Xử lý văn bản dài và giới hạn chiều rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rows-columns-and-flex-007
+    title: Sử dụng Wrap khi nội dung cần xuống dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rows-columns-and-flex-008
+    title: Căn chỉnh baseline giữa văn bản và thành phần khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rows-columns-and-flex-009
+    title: Giải quyết xung đột flex trong vùng cuộn không bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stacks-and-alignment
+  title: Bố cục chồng và căn chỉnh
+  childs:
+  - slug: stacks-and-alignment-001
+    title: Sắp xếp lớp bằng Stack và thứ tự vẽ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-alignment-002
+    title: Định vị phần tử bằng Positioned
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-alignment-003
+    title: Căn chỉnh widget bằng Align và Center
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-alignment-004
+    title: Điều khiển kích thước với FractionallySizedBox và AspectRatio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-alignment-005
+    title: Co giãn nội dung bằng FittedBox và lựa chọn BoxFit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-alignment-006
+    title: Xử lý nội dung vượt biên và chính sách clipping
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-alignment-007
+    title: Phân biệt Transform khi vẽ với thay đổi kích thước bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-alignment-008
+    title: Kết hợp bố cục cho thẻ nội dung, huy hiệu và lớp phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lists-and-scrolling
+  title: Danh sách và vùng cuộn
+  childs:
+  - slug: lists-and-scrolling-001
+    title: Lựa chọn SingleChildScrollView, ListView và GridView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-scrolling-002
+    title: Tạo phần tử theo nhu cầu bằng builder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-scrolling-003
+    title: Thiết kế danh sách có phân cách và nhiều loại phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-scrolling-004
+    title: Quản lý ScrollController và vị trí cuộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-scrolling-005
+    title: Hiểu ScrollPhysics và hành vi theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-scrolling-006
+    title: Xử lý danh sách lồng nhau và xác định vùng cuộn chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-scrolling-007
+    title: Đánh đổi của shrinkWrap và giới hạn bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-scrolling-008
+    title: Giữ vị trí cuộn và trạng thái phần tử phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-scrolling-009
+    title: Thiết kế danh sách rỗng, cập nhật dữ liệu và tải thêm mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-scrolling-010
+    title: Kiểm tra hiệu năng với danh sách dài và nội dung kích thước thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sliver-layouts
+  title: Bố cục Sliver
+  childs:
+  - slug: sliver-layouts-001
+    title: Khái niệm sliver và khác biệt với bố cục dạng box
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sliver-layouts-002
+    title: Kết hợp nhiều phần cuộn trong CustomScrollView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sliver-layouts-003
+    title: Hiển thị nội dung bằng SliverList và SliverGrid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sliver-layouts-004
+    title: Kết nối widget dạng box với SliverToBoxAdapter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sliver-layouts-005
+    title: Thiết kế thanh đầu trang bằng SliverAppBar
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sliver-layouts-006
+    title: Phân biệt pinned, floating và snap trong hành vi cuộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sliver-layouts-007
+    title: Bổ sung khoảng cách và vùng điền không gian bằng sliver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sliver-layouts-008
+    title: Phân tích ràng buộc và tránh lồng vùng cuộn không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: adaptive-interfaces
+  title: Giao diện thích ứng
+  childs:
+  - slug: adaptive-interfaces-001
+    title: Đọc kích thước và thông tin màn hình bằng MediaQuery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-002
+    title: Dùng LayoutBuilder theo ràng buộc tại vị trí widget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-003
+    title: Thiết kế breakpoint dựa trên nhu cầu nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-004
+    title: Thích ứng bố cục một cột, nhiều cột và vùng chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-005
+    title: Xử lý SafeArea, thanh hệ thống và vùng bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-006
+    title: Hỗ trợ đổi hướng, thay đổi kích thước và nhiều tỷ lệ màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-007
+    title: Thích ứng văn bản phóng lớn mà không mất nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-008
+    title: Phân biệt responsive theo không gian và adaptive theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-009
+    title: Kiểm tra bố cục trên điện thoại, máy tính bảng và desktop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-010
+    title: Giữ ghi chú đang chọn khi bố cục đổi giữa danh sách một cột và hai khung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-interfaces-011
+    title: Kiểm tra màn hình gập để nút lưu không nằm trên vùng bản lề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-and-images
+  title: Văn bản và hình ảnh
+  childs:
+  - slug: text-and-images-001
+    title: Hiển thị Text, TextSpan và nội dung định dạng phong phú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-images-002
+    title: Điều khiển kiểu chữ, chiều cao dòng và khoảng cách ký tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-images-003
+    title: Xử lý xuống dòng, giới hạn dòng và tràn văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-images-004
+    title: Sử dụng phông chữ tài nguyên và phông chữ dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-images-005
+    title: Hiển thị icon và truyền đạt ý nghĩa bằng nhãn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-images-006
+    title: Nạp ảnh từ assets, bộ nhớ và nguồn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-images-007
+    title: Chọn kích thước, BoxFit và vùng căn chỉnh hình ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-images-008
+    title: Hiển thị trạng thái đang tải và lỗi ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-images-009
+    title: Tối ưu độ phân giải giải mã và bộ nhớ ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-images-010
+    title: Chuẩn bị nội dung cho nhiều ngôn ngữ và hướng đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: themes-and-styling
+  title: Chủ đề và phong cách
+  childs:
+  - slug: themes-and-styling-001
+    title: Thiết kế ThemeData và phạm vi áp dụng Theme
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: themes-and-styling-002
+    title: Tổ chức ColorScheme và vai trò ngữ nghĩa của màu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: themes-and-styling-003
+    title: Quản lý TextTheme và hệ thống phân cấp chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: themes-and-styling-004
+    title: Áp dụng chế độ sáng, tối và lựa chọn theo hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: themes-and-styling-005
+    title: Tùy biến giao diện của từng nhóm thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: themes-and-styling-006
+    title: Giải quyết kiểu hiển thị theo trạng thái tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: themes-and-styling-007
+    title: Tạo theme cục bộ mà vẫn giữ nhất quán toàn ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: themes-and-styling-008
+    title: Mở rộng dữ liệu chủ đề cho thành phần tự xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: themes-and-styling-009
+    title: Phối hợp chủ đề Material và thành phần Cupertino
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: themes-and-styling-010
+    title: Kiểm tra tương phản, trạng thái vô hiệu và thay đổi chủ đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ui-components
+  title: Thành phần giao diện
+  childs:
+  - slug: ui-components-001
+    title: Tạo khung ứng dụng với MaterialApp và Scaffold
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-components-002
+    title: Sử dụng thanh ứng dụng, vùng nội dung và thanh điều hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-components-003
+    title: Lựa chọn nút và thiết kế trạng thái tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-components-004
+    title: Checkbox, Radio, Switch và lựa chọn đơn hoặc nhiều giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-components-005
+    title: Slider, chỉ báo tiến trình và phản hồi trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-components-006
+    title: Hiển thị Card, ListTile, Divider và nhóm nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-components-007
+    title: Thiết kế thành phần tùy biến với API đầu vào rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-components-008
+    title: Kết hợp thành phần nền tảng với cấu trúc bố cục riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms-and-input
+  title: Biểu mẫu và nhập liệu
+  childs:
+  - slug: forms-and-input-001
+    title: Phân biệt TextField với TextFormField
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-input-002
+    title: Quản lý nội dung bằng TextEditingController
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-input-003
+    title: Thiết kế Form và kiểm tra hợp lệ theo trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-input-004
+    title: Hiển thị lỗi, gợi ý và hướng dẫn nhập liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-input-005
+    title: Điều khiển bàn phím, text input action và kiểu dữ liệu nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-input-006
+    title: Định dạng đầu vào và xử lý bộ gõ nhiều giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-input-007
+    title: Quản lý focus, chuyển trường và thao tác gửi biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-input-008
+    title: Xử lý mật khẩu, nội dung nhiều dòng và giới hạn ký tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-input-009
+    title: Giữ dữ liệu biểu mẫu khi widget dựng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-input-010
+    title: Giải phóng controller, FocusNode và kiểm thử hành vi nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-state
+  title: Trạng thái cục bộ
+  childs:
+  - slug: local-state-001
+    title: Phân biệt cấu hình widget và trạng thái thay đổi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-002
+    title: Sử dụng setState với phạm vi thay đổi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-003
+    title: Giữ callback setState đồng bộ và tách tác vụ bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-004
+    title: Đặt trạng thái tại ancestor thấp nhất đáp ứng nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-005
+    title: Truyền dữ liệu xuống và thông báo thay đổi bằng callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-006
+    title: Thiết kế một nguồn dữ liệu cho trạng thái liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-007
+    title: Tránh lưu lặp dữ liệu có thể suy ra từ giá trị khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-008
+    title: Tách phần giao diện dựng lại để giảm phạm vi ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-009
+    title: Đặt lại trạng thái khi cấu hình hoặc định danh thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-010
+    title: Giữ trạng thái đúng khi phần tử di chuyển trong danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sharing-state
+  title: Chia sẻ trạng thái cơ bản
+  childs:
+  - slug: sharing-state-001
+    title: Sử dụng ValueNotifier và ValueListenableBuilder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-002
+    title: Sử dụng ChangeNotifier cho mô hình trạng thái đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-003
+    title: Lắng nghe thay đổi bằng ListenableBuilder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-004
+    title: Hiểu InheritedWidget và đăng ký phụ thuộc theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-005
+    title: Thiết kế updateShouldNotify phù hợp dữ liệu chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-006
+    title: Kết hợp InheritedNotifier với đối tượng có thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-007
+    title: Tách sở hữu, cập nhật và tiêu thụ trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-008
+    title: Quản lý vòng đời đối tượng dùng chung trong cây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-009
+    title: Lựa chọn công cụ cốt lõi theo phạm vi của ví dụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-010
+    title: Đặt ChangeNotifierProvider đúng phạm vi để hai màn hình dùng chung một bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-011
+    title: So sánh Consumer và Selector khi một ghi chú đổi tiêu đề trong danh sách dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-state-012
+    title: Kiểm tra vòng đời notifier khi dùng đối tượng có sẵn và khi tạo mới trong Provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gestures-and-events
+  title: Cử chỉ và sự kiện
+  childs:
+  - slug: gestures-and-events-001
+    title: Phân biệt pointer event với cử chỉ đã được nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gestures-and-events-002
+    title: Nhận tap, double tap và long press
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gestures-and-events-003
+    title: Xử lý kéo, pan và thay đổi tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gestures-and-events-004
+    title: Hiểu gesture arena khi nhiều bộ nhận diện cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gestures-and-events-005
+    title: Lựa chọn GestureDetector, InkWell và Listener
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gestures-and-events-006
+    title: Điều khiển hit testing và phạm vi nhận tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gestures-and-events-007
+    title: Phân biệt tọa độ cục bộ và toàn cục của sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gestures-and-events-008
+    title: Xử lý chuột, hover và con trỏ trên desktop hoặc web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gestures-and-events-009
+    title: Thiết kế kéo thả với Draggable và DragTarget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gestures-and-events-010
+    title: Phối hợp cử chỉ tùy biến với vùng cuộn và khả năng tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: implicit-animations
+  title: Hoạt ảnh ngầm định
+  childs:
+  - slug: implicit-animations-001
+    title: Nguyên lý nội suy giữa giá trị cũ và giá trị mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implicit-animations-002
+    title: Sử dụng AnimatedContainer cho thuộc tính bố cục và trang trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implicit-animations-003
+    title: Thay đổi độ mờ, căn chỉnh, khoảng cách và vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implicit-animations-004
+    title: Thiết kế chuyển đổi với AnimatedSwitcher
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implicit-animations-005
+    title: Làm mượt thay đổi kích thước bằng AnimatedSize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implicit-animations-006
+    title: Tạo nội suy tùy biến bằng TweenAnimationBuilder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implicit-animations-007
+    title: Lựa chọn duration, curve và callback hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implicit-animations-008
+    title: Giữ định danh widget đúng khi chuyển đổi nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implicit-animations-009
+    title: Chọn hoạt ảnh ngầm định theo mức kiểm soát cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: explicit-animations
+  title: Hoạt ảnh tường minh
+  childs:
+  - slug: explicit-animations-001
+    title: AnimationController, Animation và nguồn tick
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: explicit-animations-002
+    title: Sử dụng TickerProvider phù hợp số bộ điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: explicit-animations-003
+    title: Ánh xạ giá trị bằng Tween và CurvedAnimation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: explicit-animations-004
+    title: Điều khiển forward, reverse, repeat và reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: explicit-animations-005
+    title: Lắng nghe giá trị và trạng thái hoạt ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: explicit-animations-006
+    title: Xây dựng giao diện bằng AnimatedBuilder và AnimatedWidget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: explicit-animations-007
+    title: Phối hợp nhiều thuộc tính và hoạt ảnh theo giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: explicit-animations-008
+    title: Kết hợp chuyển động theo vận tốc và mô phỏng vật lý cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: explicit-animations-009
+    title: Quản lý dispose, TickerMode và hoạt ảnh khi widget không hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: explicit-animations-010
+    title: Kiểm thử hoạt ảnh theo thời gian xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: navigation-and-overlays
+  title: Điều hướng và lớp phủ
+  childs:
+  - slug: navigation-and-overlays-001
+    title: Tổ chức màn hình với Navigator và ngăn xếp route
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-overlays-002
+    title: Đẩy, đóng màn hình và nhận kết quả trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-overlays-003
+    title: Truyền dữ liệu qua constructor và quản lý vòng đời màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-overlays-004
+    title: Thiết kế phản hồi cho thao tác quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-overlays-005
+    title: Hiển thị dialog, bottom sheet và thông báo ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-overlays-006
+    title: Hiểu phạm vi context khi mở route hoặc lớp phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-overlays-007
+    title: Tùy biến chuyển cảnh bằng route và animation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-overlays-008
+    title: Sử dụng Hero cho chuyển tiếp phần tử giữa màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-overlays-009
+    title: Phân biệt điều hướng cơ bản với nhu cầu định tuyến nâng cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: painting-and-effects
+  title: Vẽ và hiệu ứng
+  childs:
+  - slug: painting-and-effects-001
+    title: Trang trí nền, viền, góc bo và bóng đổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-002
+    title: Sử dụng CustomPaint và CustomPainter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-003
+    title: Vẽ hình, đường dẫn, màu chuyển và văn bản trên Canvas
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-004
+    title: Thiết kế shouldRepaint theo dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-005
+    title: Cắt hình bằng các widget Clip và hình dạng tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-006
+    title: Áp dụng Transform và hiểu ảnh hưởng đến hit testing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-007
+    title: Kết hợp painter với hoạt ảnh và dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-008
+    title: Cân nhắc chi phí opacity, clipping và hiệu ứng ngoài màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-009
+    title: Triển khai paint cho RenderObject tùy biến với Canvas, offset và hệ tọa độ của phần tử con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-010
+    title: Thiết kế hitTestSelf và hitTestChildren để vùng nhận tương tác khớp hình vẽ, biến đổi và thứ tự hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-011
+    title: Cung cấp semantics cho RenderObject bằng nhãn, giá trị và hành động phù hợp với thành phần tự vẽ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: painting-and-effects-012
+    title: Nạp FragmentProgram và truyền uniform cho fragment shader rồi so sánh hiệu quả với cách vẽ bằng Canvas
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asynchronous-ui
+  title: Giao diện bất đồng bộ
+  childs:
+  - slug: asynchronous-ui-001
+    title: Biểu diễn trạng thái khởi tạo, đang tải, thành công và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-ui-002
+    title: Hiển thị Future bằng FutureBuilder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-ui-003
+    title: Hiển thị Stream bằng StreamBuilder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-ui-004
+    title: Khởi tạo tác vụ ngoài build để tránh chạy lại ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-ui-005
+    title: Giữ dữ liệu trước đó khi tải lại và đổi đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-ui-006
+    title: Ngăn phản hồi cũ ghi đè kết quả mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-ui-007
+    title: Xử lý thử lại và thao tác người dùng trong lúc chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-ui-008
+    title: Tách trạng thái giao diện khỏi cơ chế lấy dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-ui-009
+    title: Kiểm thử tải, lỗi và hoàn tất sau khi widget đã bị gỡ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: focus-and-shortcuts
+  title: Focus và phím tắt
+  childs:
+  - slug: focus-and-shortcuts-001
+    title: Hiểu cây focus và quản lý FocusNode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: focus-and-shortcuts-002
+    title: Điều khiển thứ tự di chuyển focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: focus-and-shortcuts-003
+    title: Thiết kế trạng thái focus dễ nhận biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: focus-and-shortcuts-004
+    title: Nhận sự kiện bàn phím ở phạm vi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: focus-and-shortcuts-005
+    title: Ánh xạ Shortcuts, Intent và Actions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: focus-and-shortcuts-006
+    title: Quản lý focus trong dialog và lớp phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: focus-and-shortcuts-007
+    title: Giữ hành vi nhất quán giữa bàn phím, chuột và cảm ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: focus-and-shortcuts-008
+    title: Kiểm thử nhập liệu và điều hướng khi không dùng chuột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility
+  title: Khả năng tiếp cận
+  childs:
+  - slug: accessibility-001
+    title: Xây dựng cây ngữ nghĩa với Semantics
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-002
+    title: Đặt nhãn, giá trị, gợi ý và trạng thái cho thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-003
+    title: Tránh ngữ nghĩa trùng lặp hoặc thiếu trong widget tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-004
+    title: Hỗ trợ trình đọc màn hình và thứ tự đọc hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-005
+    title: Thiết kế vùng tương tác và độ tương phản phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-006
+    title: Hỗ trợ tăng cỡ chữ và không phụ thuộc riêng màu sắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-007
+    title: Tôn trọng tùy chọn giảm chuyển động và phản hồi thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-008
+    title: Kiểm tra ngữ nghĩa cùng thao tác người dùng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: frame-pipeline
+  title: Pipeline khung hình
+  childs:
+  - slug: frame-pipeline-001
+    title: Phân biệt widget tree, element tree và render tree
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-002
+    title: Cách setState đánh dấu phần tử cần dựng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-003
+    title: Đối chiếu widget mới với element và giữ trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-004
+    title: Các giai đoạn build, layout, paint và compositing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-005
+    title: Phân biệt rebuild, relayout và repaint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-006
+    title: Vai trò của layer và rasterization trong hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-007
+    title: Lập lịch khung hình và callback sau khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-008
+    title: Đọc thời gian xử lý giao diện và thời gian raster
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-009
+    title: Phân tích nguyên nhân bỏ lỡ ngân sách khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-010
+    title: Liên hệ thay đổi trạng thái với phạm vi công việc thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-011
+    title: Cập nhật thuộc tính RenderObject bằng markNeedsLayout, markNeedsPaint hoặc markNeedsSemanticsUpdate theo phần thực
+      sự thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-012
+    title: Lần theo một khung hình từ thao tác cuộn đến lúc hiển thị và xác định renderer đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frame-pipeline-013
+    title: Phân tích vệt thời gian UI và raster trên thiết bị dùng Impeller trước khi sửa hiệu ứng chuyển cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debugging-and-performance
+  title: Gỡ lỗi và hiệu năng
+  childs:
+  - slug: debugging-and-performance-001
+    title: Đọc lỗi framework và tìm nguyên nhân từ cây widget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-002
+    title: Khám phá widget, kích thước và thuộc tính bằng Inspector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-003
+    title: Kiểm tra ràng buộc, padding và vùng nhận tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-004
+    title: Theo dõi rebuild và các tác vụ tốn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-005
+    title: Đo hiệu năng bằng DevTools trong chế độ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-006
+    title: Giảm công việc trong build và tách widget theo trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-007
+    title: Dùng RepaintBoundary khi có bằng chứng cần cô lập vùng vẽ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-008
+    title: Phát hiện cấp phát, tài nguyên ảnh và listener không được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-009
+    title: Đánh giá danh sách lười, hoạt ảnh và hiệu ứng đồ họa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-010
+    title: Kiểm chứng tối ưu trên thiết bị mục tiêu bằng số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-011
+    title: So sánh chi phí gửi danh sách byte và TransferableTypedData qua isolate trên thiết bị di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-performance-012
+    title: Đo thời gian tạo isolate cho từng yêu cầu và tái sử dụng isolate khi xử lý hàng loạt ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: widget-testing
+  title: Kiểm thử widget
+  childs:
+  - slug: widget-testing-001
+    title: Tổ chức kiểm thử với testWidgets và WidgetTester
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-002
+    title: Dựng giao diện thử bằng pumpWidget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-003
+    title: Tìm widget theo kiểu, nội dung, key và quan hệ cây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-004
+    title: Kiểm tra thuộc tính và trạng thái hiển thị bằng matcher
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-005
+    title: Mô phỏng tap, kéo, cuộn và nhập văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-006
+    title: Điều khiển thời gian bằng pump và hiểu pumpAndSettle
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-007
+    title: Kiểm thử thay đổi trạng thái sau tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-008
+    title: Kiểm thử lỗi biểu mẫu, focus và điều hướng cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-009
+    title: Giả lập nguồn bất đồng bộ và hoàn tất theo kịch bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-010
+    title: Dọn dẹp tài nguyên và phát hiện ngoại lệ trong kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: visual-testing
+  title: Kiểm thử hiển thị
+  childs:
+  - slug: visual-testing-001
+    title: Xây dựng golden test cho giao diện cần ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-testing-002
+    title: Kiểm soát kích thước vùng hiển thị và tỷ lệ điểm ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-testing-003
+    title: Cố định phông chữ, theme và dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-testing-004
+    title: Kiểm thử bố cục với văn bản dài và nhiều ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-testing-005
+    title: Kiểm thử chế độ sáng, tối và cỡ chữ tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-testing-006
+    title: Kiểm tra cây ngữ nghĩa và nhãn tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-testing-007
+    title: Kiểm thử hoạt ảnh tại các mốc thời gian cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-testing-008
+    title: Phân biệt lỗi hình ảnh với khác biệt môi trường dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-testing-009
+    title: Quản lý ảnh chuẩn và rà soát thay đổi có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-testing-010
+    title: Kiểm thử RenderObject tùy biến qua constraints, hit test, golden và semantics rồi chẩn đoán sai lệch bằng cây render
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practice-projects
+  title: Dự án thực hành
+  childs:
+  - slug: practice-projects-001
+    title: Xây dựng màn hồ sơ bằng các widget bố cục cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-002
+    title: Tạo danh sách và lưới thích ứng với nhiều kích thước màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-003
+    title: Thiết kế biểu mẫu có xác thực, focus và trạng thái gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-004
+    title: Xây dựng thành phần theo chủ đề sáng tối và tùy biến cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-005
+    title: Tạo bộ đếm hoặc giỏ hàng mẫu bằng trạng thái cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-006
+    title: Thiết kế tương tác kéo thả và cử chỉ trong vùng cuộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-007
+    title: Xây dựng chuyển động bằng hoạt ảnh ngầm định và tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-008
+    title: Vẽ thành phần tùy biến có ngữ nghĩa và phản hồi tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-009
+    title: Phân tích pipeline để xử lý một tình huống giật khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-010
+    title: Hoàn thiện bộ kiểm thử hành vi và hiển thị cho nhóm widget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-011
+    title: Dựng màn tìm ghi chú với dữ liệu cố định và kiểm tra lựa chọn sau khi đổi kích thước cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-012
+    title: Ghi lại số lần dựng lại từng hàng khi chỉ một ghi chú thay đổi và so sánh trước và sau tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

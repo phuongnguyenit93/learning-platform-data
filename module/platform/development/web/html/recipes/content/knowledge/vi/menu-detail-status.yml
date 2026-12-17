@@ -1,0 +1,2029 @@
+menu:
+- slug: using-recipes
+  title: Sử dụng mẫu
+  childs:
+  - slug: using-recipes-001
+    title: 'Cấu trúc mỗi mẫu: kết quả hiển thị, HTML chạy được, biến thể và danh sách kiểm tra'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-recipes-002
+    title: Chạy mẫu độc lập bằng tài liệu HTML đầy đủ và tài nguyên đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-recipes-003
+    title: Phân biệt phần HTML bắt buộc với CSS trình bày và JavaScript bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-recipes-004
+    title: Chọn biến thể theo nội dung, thiết bị và yêu cầu tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-recipes-005
+    title: Thay dữ liệu mẫu, nhãn, đường dẫn và mã định danh mà vẫn giữ quan hệ ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-recipes-006
+    title: Đọc kết quả mong đợi khi CSS, JavaScript hoặc tài nguyên ngoài không tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-recipes-007
+    title: Ghi nhận điều kiện hỗ trợ trình duyệt và phương án thay thế cho từng mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-recipes-008
+    title: Đối chiếu bản xem trước với mã nguồn, thứ tự đọc và luồng thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: document-skeletons
+  title: Khung tài liệu
+  childs:
+  - slug: document-skeletons-001
+    title: Tài liệu HTML tối thiểu với ngôn ngữ, bộ ký tự, tiêu đề và viewport
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-skeletons-002
+    title: Khung trang có header, nav, main, aside và footer theo nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-skeletons-003
+    title: Trang một cột với thứ tự nội dung hợp lý khi bỏ CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-skeletons-004
+    title: Trang hai cột có nội dung chính đứng trước phần liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-skeletons-005
+    title: Trang nhiều khu vực điều hướng với tên phân biệt rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-skeletons-006
+    title: Trang có tiêu đề, mô tả và siêu dữ liệu ảnh chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-skeletons-007
+    title: Khung trang in với nội dung và liên kết vẫn hiểu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: headers-and-navigation
+  title: Đầu trang và điều hướng
+  childs:
+  - slug: headers-and-navigation-001
+    title: Đầu trang có logo liên kết về trang chủ và tên website
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-navigation-002
+    title: Thanh điều hướng chính với danh sách liên kết và mục hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-navigation-003
+    title: Điều hướng trên thiết bị nhỏ vẫn dùng được khi JavaScript bị tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-navigation-004
+    title: Menu phân cấp có nút mở riêng với liên kết đến trang cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-navigation-005
+    title: Breadcrumb mô tả đường dẫn và trang hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-navigation-006
+    title: Điều hướng bên cạnh cho tài liệu nhiều mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-navigation-007
+    title: Thanh điều hướng theo chương với liên kết trước và sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-navigation-008
+    title: Điều hướng cuối trang theo nhóm thông tin và chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-navigation-009
+    title: Nhiều khối điều hướng trên một trang với nhãn dễ phân biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: links-and-tables-of-contents
+  title: Liên kết và mục lục
+  childs:
+  - slug: links-and-tables-of-contents-001
+    title: Liên kết bỏ qua điều hướng để tới nội dung chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-tables-of-contents-002
+    title: Mục lục nội trang với tiêu đề và đích neo duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-tables-of-contents-003
+    title: Liên kết quay lại đầu trang với đích rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-tables-of-contents-004
+    title: Phân trang có trang hiện tại, trang trước và trang sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-tables-of-contents-005
+    title: Liên kết tải tệp có tên, định dạng và dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-tables-of-contents-006
+    title: Liên kết email và điện thoại với văn bản dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-tables-of-contents-007
+    title: Liên kết mở cửa sổ mới có thông báo trong nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-tables-of-contents-008
+    title: Phân biệt liên kết chuyển trang và nút thực hiện hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-content
+  title: Nội dung văn bản
+  childs:
+  - slug: text-content-001
+    title: Bài viết có tiêu đề, mô tả, tác giả và ngày xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-content-002
+    title: Nội dung có nhiều cấp tiêu đề với cấu trúc không bỏ bậc tùy tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-content-003
+    title: Trích dẫn dài có nguồn và liên kết tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-content-004
+    title: Thuật ngữ và định nghĩa bằng danh sách mô tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-content-005
+    title: Đoạn mã, lệnh và kết quả đầu ra giữ nguyên khoảng trắng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-content-006
+    title: Ngày giờ, khoảng thời gian và địa chỉ liên hệ có ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-content-007
+    title: Chú thích, tham chiếu và liên kết quay lại vị trí đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-content-008
+    title: Nội dung đa ngôn ngữ và đoạn văn đổi hướng chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-content-009
+    title: Văn bản có ký hiệu, công thức đơn giản và cách đọc thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lists-and-cards
+  title: Danh sách và thẻ
+  childs:
+  - slug: lists-and-cards-001
+    title: Danh sách tài nguyên có tiêu đề, mô tả và liên kết đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-cards-002
+    title: Danh sách bước thực hiện có thứ tự và bước hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-cards-003
+    title: Thẻ bài viết có ảnh, tiêu đề, trích đoạn và thông tin xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-cards-004
+    title: Thẻ sản phẩm có giá, thuộc tính và hành động riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-cards-005
+    title: Thẻ hồ sơ có ảnh đại diện, tên, vai trò và thông tin liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-cards-006
+    title: Thẻ có nhiều liên kết mà không lồng phần tử tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-cards-007
+    title: Danh sách kết quả có nhãn trạng thái được diễn đạt bằng văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-cards-008
+    title: Nhóm thẻ vẫn giữ thứ tự đọc có nghĩa khi bỏ bố cục lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: form-fields
+  title: Trường biểu mẫu
+  childs:
+  - slug: form-fields-001
+    title: Trường nhập văn bản có nhãn hiển thị và hướng dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-002
+    title: Trường email, điện thoại và URL có loại dữ liệu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-003
+    title: Trường mật khẩu có hướng dẫn và nút hiện mật khẩu bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-004
+    title: Trường số có giới hạn và giải thích đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-005
+    title: Trường ngày giờ có hướng dẫn định dạng và phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-006
+    title: Vùng nhập nhiều dòng có nhãn và giới hạn độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-007
+    title: Trường tìm kiếm có nút gửi và tên truy cập rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-008
+    title: Trường tải tệp có mô tả loại tệp và giới hạn xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-009
+    title: Trường bắt buộc và tùy chọn được đánh dấu bằng văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-010
+    title: Trường chỉ đọc, trường vô hiệu hóa và ảnh hưởng tới dữ liệu gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-fields-011
+    title: Trường nhập có autocomplete phù hợp cho thông tin cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: groups-and-choices
+  title: Nhóm và lựa chọn
+  childs:
+  - slug: groups-and-choices-001
+    title: Nhóm checkbox có fieldset, legend và lựa chọn độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groups-and-choices-002
+    title: Nhóm radio cho một lựa chọn với nhãn và giá trị gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groups-and-choices-003
+    title: Select đơn có nhãn và lựa chọn mặc định rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groups-and-choices-004
+    title: Select có nhóm lựa chọn và tên nhóm dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groups-and-choices-005
+    title: Chọn nhiều giá trị với hướng dẫn thao tác bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groups-and-choices-006
+    title: Ô chọn đồng ý điều khoản có liên kết đọc nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groups-and-choices-007
+    title: Nhóm địa chỉ gồm nhiều trường và hướng dẫn dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groups-and-choices-008
+    title: Thanh trượt có giá trị hiện tại và cách nhập thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groups-and-choices-009
+    title: Trường gợi ý có datalist và phương án nhập thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practical-forms
+  title: Biểu mẫu thực tế
+  childs:
+  - slug: practical-forms-001
+    title: Biểu mẫu liên hệ có thông tin người gửi và nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-002
+    title: Biểu mẫu đăng nhập với autocomplete và liên kết khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-003
+    title: Biểu mẫu đăng ký có xác nhận điều khoản và hướng dẫn mật khẩu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-004
+    title: Biểu mẫu yêu cầu đặt lại mật khẩu qua email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-005
+    title: Biểu mẫu cập nhật hồ sơ và thông tin liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-006
+    title: Biểu mẫu địa chỉ giao hàng và địa chỉ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-007
+    title: Biểu mẫu đặt lịch với ngày, khung giờ và thông tin xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-008
+    title: Biểu mẫu phản hồi có lựa chọn đánh giá và nhận xét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-009
+    title: Biểu mẫu khảo sát chia nhóm câu hỏi bằng fieldset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-010
+    title: Biểu mẫu nhiều bước có chỉ báo tiến độ và đường quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-forms-011
+    title: Biểu mẫu gửi bằng HTTP có action, method và trạng thái kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-feedback
+  title: Lỗi và phản hồi
+  childs:
+  - slug: errors-and-feedback-001
+    title: Kiểm tra ràng buộc HTML với required, minlength và giới hạn giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-feedback-002
+    title: Lỗi dưới trường nhập có liên kết tới nhãn và phần hướng dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-feedback-003
+    title: Bản tóm tắt lỗi đầu biểu mẫu có liên kết tới từng trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-feedback-004
+    title: Giữ lại dữ liệu hợp lệ sau khi gửi biểu mẫu thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-feedback-005
+    title: Thông báo gửi thành công có nội dung và bước tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-feedback-006
+    title: Trạng thái đang gửi được thể hiện bằng văn bản và trạng thái nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-feedback-007
+    title: Thông báo cập nhật động có vùng thông báo phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-feedback-008
+    title: Biểu mẫu vẫn gửi và hiển thị lỗi khi JavaScript không chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-tables
+  title: Bảng dữ liệu
+  childs:
+  - slug: data-tables-001
+    title: Bảng đơn giản có caption, hàng tiêu đề và ô dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-002
+    title: Bảng so sánh có tiêu đề cột và tiêu đề hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-003
+    title: Bảng nhiều nhóm hàng với thead, tbody và tfoot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-004
+    title: Bảng có ô gộp và quan hệ tiêu đề tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-005
+    title: Bảng có ghi chú, đơn vị đo và ký hiệu được giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-006
+    title: Bảng dài có vùng cuộn được đặt tên và thao tác bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-007
+    title: Bảng trên màn hình nhỏ vẫn giữ quan hệ hàng và cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-008
+    title: Bảng có nút sắp xếp và thông báo thứ tự hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-009
+    title: Bảng có ô chọn hàng và nhãn phân biệt từng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-010
+    title: Bảng có phân trang và tóm tắt phạm vi dữ liệu đang xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-011
+    title: Bảng có trạng thái trống và phương án xem dữ liệu khi thiếu JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: images-and-graphics
+  title: Ảnh và đồ họa
+  childs:
+  - slug: images-and-graphics-001
+    title: Ảnh mang thông tin có văn bản thay thế đúng mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-graphics-002
+    title: Ảnh trang trí không tạo thông tin thừa cho công nghệ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-graphics-003
+    title: Ảnh có chú thích bằng figure và figcaption
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-graphics-004
+    title: Ảnh thích ứng theo độ phân giải với srcset và sizes
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-graphics-005
+    title: Ảnh theo bố cục nội dung với picture và nguồn thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-graphics-006
+    title: Thư viện ảnh có liên kết mở ảnh gốc và chú thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-graphics-007
+    title: Biểu đồ có tóm tắt bằng văn bản và bảng dữ liệu tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-graphics-008
+    title: Biểu tượng SVG có tên truy cập hoặc được đánh dấu trang trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: audio-and-video
+  title: Âm thanh và video
+  childs:
+  - slug: audio-and-video-001
+    title: Trình phát âm thanh có điều khiển và liên kết tải tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-002
+    title: Âm thanh có bản chép lời đặt cạnh trình phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-003
+    title: Trình phát video có poster, điều khiển và nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-004
+    title: Video có phụ đề, ngôn ngữ và nhãn track rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-005
+    title: Video có bản chép lời và mô tả thông tin hình ảnh cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-006
+    title: Nội dung đa phương tiện có thông báo khi định dạng không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-007
+    title: Video nhúng vẫn có liên kết tới nguồn và nội dung thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-008
+    title: Thư viện đa phương tiện có tiêu đề, thời lượng và mô tả từng mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: embedded-content
+  title: Nội dung nhúng
+  childs:
+  - slug: embedded-content-001
+    title: Iframe có tiêu đề mô tả đúng nội dung được nhúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-002
+    title: Bản đồ nhúng có địa chỉ văn bản và liên kết chỉ đường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-003
+    title: Tài liệu PDF nhúng có liên kết tải và bản nội dung thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-004
+    title: Khung xem nội dung bên thứ ba có giới hạn quyền phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-005
+    title: Nội dung nhúng chỉ tải sau thao tác và có đường dẫn truy cập trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-006
+    title: Canvas có nội dung thay thế và điều khiển HTML bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-007
+    title: Trang vẫn đọc được khi nội dung bên thứ ba bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dialogs-and-popovers
+  title: Hộp thoại và popover
+  childs:
+  - slug: dialogs-and-popovers-001
+    title: Hộp thoại có tiêu đề, mô tả, nội dung và nút đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-popovers-002
+    title: Hộp thoại modal có vị trí focus ban đầu và trả focus khi đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-popovers-003
+    title: Hộp thoại xác nhận có hành động hủy rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-popovers-004
+    title: Hộp thoại chứa biểu mẫu với lỗi và trạng thái hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-popovers-005
+    title: Hộp thoại có nội dung dài vẫn đọc và cuộn được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-popovers-006
+    title: Hộp thoại không modal có đường quay lại nội dung đang xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-popovers-007
+    title: Popover có nút mở, nội dung bổ sung và cách đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-popovers-008
+    title: Phân biệt nội dung gợi ý ngắn với nội dung có điều khiển tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-popovers-009
+    title: Liên kết hoặc nội dung trong trang thay thế hộp thoại khi thiếu JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interactive-content
+  title: Nội dung tương tác
+  childs:
+  - slug: interactive-content-001
+    title: Khối details và summary cho nội dung mở rộng đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-content-002
+    title: Danh sách câu hỏi thường gặp với từng câu trả lời có thể mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-content-003
+    title: Nhóm nội dung thu gọn vẫn giữ tiêu đề và nội dung có nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-content-004
+    title: Tabs có quan hệ giữa nút chọn, vùng nội dung và thao tác bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-content-005
+    title: Tabs chuyển về các phần nội dung liên tiếp khi thiếu JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-content-006
+    title: Nút hiện thêm nội dung có trạng thái mở và đích được điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-content-007
+    title: Thư viện ảnh có nút trước sau và liên kết tới từng ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-content-008
+    title: Thanh tiến độ và chỉ số đo có nhãn, giá trị và giải thích bằng chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-and-filtering
+  title: Tìm kiếm và lọc
+  childs:
+  - slug: search-and-filtering-001
+    title: Khối tìm kiếm toàn trang gửi truy vấn bằng biểu mẫu GET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-and-filtering-002
+    title: Trang kết quả tìm kiếm có truy vấn, tổng số và danh sách kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-and-filtering-003
+    title: Bộ lọc có nhóm lựa chọn và nút áp dụng tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-and-filtering-004
+    title: Bộ lọc hiện tại có tên, giá trị và hành động xóa từng điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-and-filtering-005
+    title: Sắp xếp kết quả có nhãn và giữ lại điều kiện lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-and-filtering-006
+    title: Kết quả không tìm thấy có gợi ý đổi truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-and-filtering-007
+    title: Tìm kiếm có gợi ý động và phương án gửi truy vấn thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-and-filtering-008
+    title: Cập nhật kết quả giữ focus hợp lý và thông báo số lượng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-pages
+  title: Trang nội dung
+  childs:
+  - slug: content-pages-001
+    title: Trang chủ có giới thiệu, nội dung nổi bật và điều hướng chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-002
+    title: Trang bài viết hoàn chỉnh có nội dung, mục lục và tài nguyên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-003
+    title: Trang danh mục bài viết có nhóm nội dung và phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-004
+    title: Trang tài liệu kỹ thuật có điều hướng bên và khối mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-005
+    title: Trang hướng dẫn từng bước có điều kiện đầu vào và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-006
+    title: Trang câu hỏi thường gặp có mục lục và nội dung mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-007
+    title: Trang giới thiệu tổ chức có thành viên và thông tin liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-008
+    title: Trang hồ sơ công khai có giới thiệu và danh sách hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-pages
+  title: Trang dịch vụ
+  childs:
+  - slug: service-pages-001
+    title: Trang giới thiệu sản phẩm có thông tin chính và lời kêu gọi hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-pages-002
+    title: Trang bảng giá có so sánh gói và giải thích điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-pages-003
+    title: Trang chi tiết sản phẩm có ảnh, thuộc tính và biểu mẫu lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-pages-004
+    title: Trang giỏ hàng có danh sách sản phẩm và cập nhật số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-pages-005
+    title: Trang thanh toán có nhóm thông tin và bước xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-pages-006
+    title: Trang đặt lịch có dịch vụ, thời gian và biểu mẫu đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-pages-007
+    title: Trang liên hệ có địa chỉ, kênh liên lạc và biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-pages-008
+    title: Trang hỗ trợ có tìm kiếm, chủ đề và đường dẫn liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-pages
+  title: Trang tài khoản
+  childs:
+  - slug: account-pages-001
+    title: Trang đăng nhập hoàn chỉnh có trợ giúp và xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-pages-002
+    title: Trang đăng ký hoàn chỉnh có nhãn và hướng dẫn nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-pages-003
+    title: Trang khôi phục tài khoản có biểu mẫu và thông báo kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-pages-004
+    title: Trang cài đặt hồ sơ có nhóm trường và hành động lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-pages-005
+    title: Trang tùy chọn thông báo có nhóm checkbox và mô tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-pages-006
+    title: Trang quản lý phiên có bảng thiết bị và hành động riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-pages-007
+    title: Trang lịch sử hoạt động có ngày giờ và trạng thái bằng chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-pages-008
+    title: Trang xác nhận hành động nhạy cảm có thông tin và lựa chọn hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-pages
+  title: Trang dữ liệu
+  childs:
+  - slug: data-pages-001
+    title: Trang tổng quan có tiêu đề khu vực và số liệu có đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pages-002
+    title: Trang danh sách bản ghi kết hợp tìm kiếm, lọc và phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pages-003
+    title: Trang chi tiết bản ghi có thông tin theo nhóm và hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pages-004
+    title: Trang báo cáo có tóm tắt, biểu đồ và bảng số liệu tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pages-005
+    title: Trang so sánh nhiều đối tượng bằng bảng có tiêu đề rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pages-006
+    title: Trang lịch sự kiện có danh sách theo ngày làm phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pages-007
+    title: Trang xuất dữ liệu có mô tả định dạng và liên kết tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: status-pages
+  title: Trang trạng thái
+  childs:
+  - slug: status-pages-001
+    title: Trang không tìm thấy có tiêu đề và liên kết điều hướng hữu ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: status-pages-002
+    title: Trang lỗi hệ thống có thông tin thử lại và kênh hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: status-pages-003
+    title: Trang bảo trì có thời gian dự kiến và nội dung thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: status-pages-004
+    title: Trang cần đăng nhập có lý do và liên kết tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: status-pages-005
+    title: Trang không có quyền truy cập có hướng dẫn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: status-pages-006
+    title: Trang chưa có dữ liệu có giải thích và hành động bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: status-pages-007
+    title: Trang hoàn tất có tóm tắt kết quả và bước tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: email-layouts
+  title: Khung email
+  childs:
+  - slug: email-layouts-001
+    title: Khung email HTML có tiêu đề, ngôn ngữ và vùng nội dung rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-layouts-002
+    title: Bố cục email bằng bảng trình bày không bị đọc thành bảng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-layouts-003
+    title: Email có preheader và tiêu đề nội dung tách biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-layouts-004
+    title: Email có logo, ảnh và văn bản thay thế khi ảnh bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-layouts-005
+    title: Nút hành động bằng liên kết với văn bản vẫn đọc được khi mất CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-layouts-006
+    title: Email một cột có thứ tự đọc hợp lý trên màn hình nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-layouts-007
+    title: Email nhiều cột có phương án xếp nội dung theo thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-layouts-008
+    title: Email có CSS nội tuyến và nội dung còn đầy đủ khi CSS bị loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-layouts-009
+    title: Email có liên hệ, tùy chọn nhận tin và liên kết hủy đăng ký phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-layouts-010
+    title: Email HTML đi kèm bản văn bản thuần có nội dung tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: email-recipes
+  title: Mẫu email
+  childs:
+  - slug: email-recipes-001
+    title: Email xác nhận địa chỉ có mục đích và liên kết hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-recipes-002
+    title: Email đặt lại mật khẩu có hướng dẫn và thông tin thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-recipes-003
+    title: Email chào mừng có các bước bắt đầu bằng liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-recipes-004
+    title: Email thông báo có tiêu đề sự kiện và đường dẫn xem chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-recipes-005
+    title: Email xác nhận đơn hàng có danh sách sản phẩm và tổng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-recipes-006
+    title: Email biên nhận có bảng khoản phí và thông tin giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-recipes-007
+    title: Email xác nhận lịch hẹn có ngày giờ, địa điểm và liên kết quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-recipes-008
+    title: Email bản tin có nhiều bài và văn bản liên kết phân biệt được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-recipes-009
+    title: Email thông báo thay đổi có tóm tắt và hành động tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-recipes-010
+    title: Email mời phản hồi dùng liên kết tới biểu mẫu trên web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recipe-validation
+  title: Kiểm tra mẫu
+  childs:
+  - slug: recipe-validation-001
+    title: Kiểm tra tài liệu chạy độc lập, đường dẫn tài nguyên và dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-002
+    title: Kiểm tra HTML hợp lệ, mã định danh duy nhất và quan hệ tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-003
+    title: Kiểm tra landmark, cấp tiêu đề và tên truy cập của điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-004
+    title: Kiểm tra thứ tự đọc theo DOM và khi bỏ toàn bộ CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-005
+    title: Kiểm tra Tab, Shift+Tab, Enter, Space và đường thoát khỏi tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-006
+    title: Kiểm tra focus khi mở, đóng, gửi lỗi và cập nhật nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-007
+    title: Kiểm tra nhãn biểu mẫu, thông báo lỗi và dữ liệu thực sự được gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-008
+    title: Kiểm tra khi JavaScript bị tắt, mạng chậm hoặc tài nguyên ngoài lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-009
+    title: Kiểm tra màn hình hẹp, phóng to, nội dung dài và văn bản dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-010
+    title: Kiểm tra bảng, ảnh và đa phương tiện bằng công nghệ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-011
+    title: Kiểm tra email trên các ứng dụng đọc thư, khi chặn ảnh và khi mất CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipe-validation-012
+    title: Đối chiếu từng biến thể với bản xem trước và tiêu chí chấp nhận của mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

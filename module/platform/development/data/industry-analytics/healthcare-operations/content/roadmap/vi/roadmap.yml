@@ -1,0 +1,31 @@
+roadmap:
+  - id: lich-hen-va-luot-den
+    title: "Lịch hẹn và lượt đến"
+    purpose: "Xác định đúng đơn vị đếm cho từng câu hỏi phục vụ."
+    objectives:
+      - "Nối lịch hẹn được đổi nhiều lần với lượt đến."
+      - "Phân biệt hủy trước, không đến và rời hàng chờ."
+  - id: thoi-gian-cho
+    title: "Thời gian chờ"
+    purpose: "Xác định khung giờ tập trung chậm trễ."
+    objectives:
+      - "So thời gian từ lịch hẹn và từ lúc có mặt."
+      - "Kiểm tra trường hợp còn chờ ở thời điểm chốt."
+  - id: dot-su-dung-dich-vu
+    title: "Đợt sử dụng dịch vụ"
+    purpose: "Ghép các khoảng lưu tại từng khoa thành một đợt."
+    objectives:
+      - "Cắt khoảng qua ngày và qua kỳ báo cáo."
+      - "Khử trùng thời gian khi chuyển khoa."
+  - id: cong-suat-giuong
+    title: "Công suất giường"
+    purpose: "Đo tỷ lệ sử dụng trên năng lực thực sự sẵn sàng."
+    objectives:
+      - "Trừ thời gian đóng giường hoặc bảo trì."
+      - "Đối chiếu giờ giường từng khoa với toàn cơ sở."
+  - id: bao-cao-van-hanh
+    title: "Báo cáo vận hành"
+    purpose: "Trình bày nhu cầu nhân lực và công suất ở mức tổng hợp."
+    objectives:
+      - "Kiểm tra độ nhạy khi thay định nghĩa lượt và kỳ."
+      - "Gộp hoặc ẩn ô nhỏ có nguy cơ lộ thông tin."

@@ -1,0 +1,82 @@
+menu:
+  - title: "Định hướng Rust"
+    slug: rust-orientation
+    index: 0
+  - title: "Toolchain"
+    slug: toolchain-setup
+    index: 1
+  - title: "Cargo"
+    slug: cargo-workflow
+    index: 2
+  - title: "Edition 2024"
+    slug: edition-2024
+    index: 3
+  - title: "Cú pháp cơ bản"
+    slug: basic-syntax
+    index: 4
+  - title: "Kiểu dữ liệu"
+    slug: data-types
+    index: 5
+  - title: "Luồng điều khiển"
+    slug: control-flow
+    index: 6
+  - title: "Hàm và phương thức"
+    slug: functions-and-methods
+    index: 7
+  - title: "Quyền sở hữu"
+    slug: ownership
+    index: 8
+  - title: "Vay mượn"
+    slug: borrowing
+    index: 9
+  - title: "Slice và chuỗi"
+    slug: slices-and-strings
+    index: 10
+  - title: "Struct"
+    slug: structs
+    index: 11
+  - title: "Enum và pattern"
+    slug: enums-and-patterns
+    index: 12
+  - title: "Module và phạm vi"
+    slug: modules-and-scope
+    index: 13
+  - title: "Trait"
+    slug: traits
+    index: 14
+  - title: "Generic"
+    slug: generics
+    index: 15
+  - title: "Lifetime"
+    slug: lifetimes
+    index: 16
+  - title: "Con trỏ thông minh"
+    slug: smart-pointers
+    index: 17
+  - title: "Nội biến"
+    slug: interior-mutability
+    index: 18
+  - title: "Collection"
+    slug: collections
+    index: 19
+  - title: "Closure"
+    slug: closures
+    index: 20
+  - title: "Iterator"
+    slug: iterators
+    index: 21
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 22
+  - title: "Mô hình hóa trạng thái"
+    slug: state-modeling
+    index: 23
+  - title: "Thư viện chuẩn"
+    slug: standard-library
+    index: 24
+  - title: "Unsafe cơ bản"
+    slug: unsafe-basics
+    index: 25
+  - title: "Kiểm thử và chất lượng"
+    slug: testing-and-code-quality
+    index: 26

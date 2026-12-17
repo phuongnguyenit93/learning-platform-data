@@ -1,0 +1,3 @@
+menuLevel1: Hàng đợi công việc
+menuLevel2: Tạo delayed job BullMQ và phân biệt thời điểm sẵn sàng với lúc worker thực sự xử lý
+status: ""

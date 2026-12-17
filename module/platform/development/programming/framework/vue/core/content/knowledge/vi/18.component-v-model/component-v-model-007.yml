@@ -1,0 +1,3 @@
+menuLevel1: v-model component
+menuLevel2: Tránh mất đồng bộ giữa giá trị mặc định và trạng thái component cha
+status: ""

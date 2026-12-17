@@ -1,0 +1,16 @@
+references:
+- title: ISO WG14 — C
+  url: https://www.open-std.org/jtc1/sc22/wg14/
+  description: Thông tin chuẩn ngôn ngữ và tài liệu của nhóm tiêu chuẩn hóa C.
+- title: GCC — C Standards Support
+  url: https://gcc.gnu.org/projects/c-status.html
+  description: Các chế độ biên dịch và mức hỗ trợ từng chuẩn C.
+- title: cppreference — C language
+  url: https://en.cppreference.com/w/c/language.html
+  description: Tra cứu kiểu dữ liệu, biểu thức, hàm, khai báo và tiền xử lý trong C.
+- title: cppreference — C file input/output
+  url: https://en.cppreference.com/w/c/io.html
+  description: Các hàm đọc ghi theo dòng, theo khối và kiểm tra lỗi luồng.
+- title: cppreference — Undefined behavior in C
+  url: https://en.cppreference.com/w/c/language/behavior.html
+  description: Phân biệt hành vi không xác định với hành vi do trình biên dịch quy định hoặc chuẩn cho phép nhiều kết quả.

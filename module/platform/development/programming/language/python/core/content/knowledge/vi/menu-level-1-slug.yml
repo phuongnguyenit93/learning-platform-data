@@ -1,0 +1,106 @@
+menu:
+  - title: "Bắt đầu với Python"
+    slug: getting-started
+    index: 0
+  - title: "Cú pháp và cách trình bày"
+    slug: syntax-and-style
+    index: 1
+  - title: "Biến và đối tượng"
+    slug: variables-and-objects
+    index: 2
+  - title: "Kiểu dữ liệu cơ bản"
+    slug: basic-data-types
+    index: 3
+  - title: "Chuyển đổi và kiểm tra giá trị"
+    slug: type-conversion-and-validation
+    index: 4
+  - title: "Toán tử và biểu thức"
+    slug: operators-and-expressions
+    index: 5
+  - title: "Làm việc với số"
+    slug: numbers
+    index: 6
+  - title: "Chuỗi"
+    slug: strings
+    index: 7
+  - title: "Nhập và xuất"
+    slug: input-and-output
+    index: 8
+  - title: "Rẽ nhánh"
+    slug: conditionals
+    index: 9
+  - title: "Vòng lặp"
+    slug: loops
+    index: 10
+  - title: "Danh sách"
+    slug: lists
+    index: 11
+  - title: "Tuple và range"
+    slug: tuples-and-ranges
+    index: 12
+  - title: "Chỉ số và lát cắt"
+    slug: indexing-and-slicing
+    index: 13
+  - title: "Từ điển"
+    slug: dictionaries
+    index: 14
+  - title: "Tập hợp"
+    slug: sets
+    index: 15
+  - title: "Comprehension"
+    slug: comprehensions
+    index: 16
+  - title: "Tham chiếu và sao chép"
+    slug: references-and-copying
+    index: 17
+  - title: "Hàm"
+    slug: functions
+    index: 18
+  - title: "Đối số và chữ ký hàm"
+    slug: function-signatures-and-arguments
+    index: 19
+  - title: "Phạm vi tên"
+    slug: name-scope
+    index: 20
+  - title: "Công cụ xử lý bằng hàm"
+    slug: functional-programming-tools
+    index: 21
+  - title: "Iterator và generator"
+    slug: iterators-and-generators
+    index: 22
+  - title: "Lớp và đối tượng"
+    slug: classes-and-objects
+    index: 23
+  - title: "Kế thừa và đa hình"
+    slug: inheritance-and-polymorphism
+    index: 24
+  - title: "Giao thức đối tượng"
+    slug: object-protocols
+    index: 25
+  - title: "Ngoại lệ"
+    slug: exceptions
+    index: 26
+  - title: "Tệp và tài nguyên"
+    slug: files-and-resources
+    index: 27
+  - title: "Mô-đun và package"
+    slug: modules-and-packages
+    index: 28
+  - title: "Thư viện chuẩn thiết yếu"
+    slug: essential-standard-library
+    index: 29
+  - title: "Chú thích kiểu"
+    slug: type-hints
+    index: 30
+  - title: "Gỡ lỗi"
+    slug: debugging
+    index: 31
+  - title: "Kiểm tra hành vi"
+    slug: behavior-testing
+    index: 32
+  - title: "Thực hành kiểm chứng"
+    slug: behavior-verification-practice
+    index: 33
+  - title: "Bài toán thực hành"
+    slug: practice-problems
+    index: 34

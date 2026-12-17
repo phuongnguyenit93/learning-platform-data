@@ -1,0 +1,31 @@
+roadmap:
+  - id: co-hoi-hien-thi
+    title: "Cơ hội hiển thị"
+    purpose: "Đếm đúng số vị trí có thể khai thác."
+    objectives:
+      - "Tách một yêu cầu khỏi nhiều lần gọi nguồn cầu."
+      - "Nối phản hồi với lượt hiển thị thực tế."
+  - id: chat-luong-phan-phoi
+    title: "Chất lượng phân phối"
+    purpose: "Xác định phần nguồn cung mất đi qua từng bước."
+    objectives:
+      - "Đo tỷ lệ lấp đầy theo vị trí."
+      - "Phân biệt lượt đo được và lượt đạt điều kiện nhìn thấy."
+  - id: doanh-thu-hieu-dung
+    title: "Doanh thu hiệu dụng"
+    purpose: "Giải thích biến động doanh thu theo nguồn cung."
+    objectives:
+      - "So sánh doanh thu trên nghìn yêu cầu và nghìn lượt hiển thị."
+      - "Tách ảnh hưởng của sản lượng, tỷ lệ lấp đầy và giá."
+  - id: cam-ket-va-canh-tranh
+    title: "Cam kết và cạnh tranh"
+    purpose: "Đánh giá chi phí của việc ưu tiên từng nguồn cầu."
+    objectives:
+      - "Dự tính phần cam kết còn thiếu theo ngày."
+      - "So sánh giá trị của phương án phân bổ thay thế."
+  - id: doi-chieu-doanh-thu
+    title: "Đối chiếu doanh thu"
+    purpose: "Kiểm tra kết quả cuối cùng sau điều chỉnh hai phía."
+    objectives:
+      - "Lượng hóa tác động của lượt không được thanh toán."
+      - "Xem xét thay đổi thứ hạng nguồn cầu theo giá trị ròng."

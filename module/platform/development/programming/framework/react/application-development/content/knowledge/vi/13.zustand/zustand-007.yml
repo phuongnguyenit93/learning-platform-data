@@ -1,0 +1,3 @@
+menuLevel1: Zustand
+menuLevel2: Tạo vanilla store theo phạm vi bằng createStore và cung cấp cho cây component
+status: ""

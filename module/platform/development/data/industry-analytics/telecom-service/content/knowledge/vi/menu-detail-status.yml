@@ -1,0 +1,2793 @@
+menu:
+- slug: subscriber-experience
+  title: Trải nghiệm thuê bao
+  childs:
+  - slug: subscriber-experience-001
+    title: Chuyển mục tiêu chất lượng mạng thành thời gian và số thuê bao thực sự bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-002
+    title: Phân biệt chỉ tiêu thiết bị mạng với chất lượng dịch vụ người dùng có thể trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-003
+    title: Chọn đơn vị lượt đo, phiên sử dụng, thuê bao và thời gian theo câu hỏi đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-004
+    title: Nối chất lượng theo vùng, giờ, thiết bị và gói cước trong cùng khung quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-005
+    title: Tách cải thiện kỹ thuật khỏi thay đổi cơ cấu người đang sử dụng và được đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-006
+    title: Đặt tiêu chí đánh giá riêng cho truy cập dữ liệu, thoại và các trải nghiệm ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-007
+    title: Chọn phạm vi quan sát đủ bao phủ giờ cao điểm, di chuyển và các khoảng mất dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-008
+    title: Chốt bằng chứng cần có trước khi ưu tiên địa bàn hoặc xác nhận hiệu quả cải thiện dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscribers-and-devices
+  title: Thuê bao và thiết bị
+  childs:
+  - slug: subscribers-and-devices-001
+    title: Ghép phép đo với thuê bao và thiết bị có hiệu lực tại đúng thời điểm phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscribers-and-devices-002
+    title: Giữ lịch sử đổi SIM, đổi thiết bị và đổi mã thuê bao để không gán trải nghiệm cho cấu hình tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscribers-and-devices-003
+    title: Phân biệt một người dùng nhiều thuê bao với một thuê bao dùng trên nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscribers-and-devices-004
+    title: Xử lý điện thoại hai SIM khi phép đo có thể thuộc kết nối khác SIM được phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscribers-and-devices-005
+    title: Nối phiên sử dụng với loại thiết bị, phiên bản hệ điều hành và khả năng truy cập mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscribers-and-devices-006
+    title: Giữ thay đổi gói cước và trạng thái thuê bao theo ngày hiệu lực thay vì thuộc tính hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscribers-and-devices-007
+    title: Xử lý khoảng có nhiều thiết bị ứng viên mà không ép ghép theo thiết bị phổ biến nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscribers-and-devices-008
+    title: Tách thuê bao cá nhân, thiết bị kết nối tự động và đường truyền dùng chung khi lập mẫu so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscribers-and-devices-009
+    title: Đối chiếu tổng thuê bao được ghép và phần chưa xác định qua các nguồn quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experience-measurement-sources
+  title: Nguồn đo trải nghiệm
+  childs:
+  - slug: experience-measurement-sources-001
+    title: Phân biệt phép đo chủ động, tín hiệu thụ động, thăm dò cố định và chỉ tiêu tổng hợp mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-measurement-sources-002
+    title: Đánh giá mẫu người tự chạy kiểm tra tốc độ khi họ có động cơ đo khác người dùng thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-measurement-sources-003
+    title: Nối dấu vết dịch vụ với bản ghi sử dụng do hệ nghiệp vụ cung cấp mà không tái dựng tính cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-measurement-sources-004
+    title: Giữ nguồn, phương pháp và phiên bản công cụ đo để so những kết quả thực sự tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-measurement-sources-005
+    title: Phân biệt chất lượng kết nối di động với phép đo đang đi qua Wi-Fi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-measurement-sources-006
+    title: Tách lưu lượng phép đo tạo thêm khỏi nhu cầu sử dụng thực của thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-measurement-sources-007
+    title: Nhận diện phần dân số chỉ xuất hiện ở một nguồn và phần có thể đối chiếu nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-measurement-sources-008
+    title: Đối chiếu tín hiệu mạng với phép đo ứng dụng để phát hiện phạm vi mà từng nguồn không quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sessions-and-usage-time
+  title: Phiên và thời gian dùng
+  childs:
+  - slug: sessions-and-usage-time-001
+    title: Dựng khoảng sử dụng từ sự kiện bắt đầu, kết thúc và khoảng hoạt động được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-usage-time-002
+    title: Phân biệt kết nối đang duy trì với thời gian thuê bao thực sự có hoạt động dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-usage-time-003
+    title: Xử lý nhiều phiên đồng thời để tổng thời gian một thuê bao không vượt thời gian lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-usage-time-004
+    title: Tách thời lượng sử dụng với khối lượng dữ liệu khi phiên tải nặng chi phối kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-usage-time-005
+    title: Chia phiên qua ranh giới giờ, ngày và vùng mà vẫn bảo toàn thời lượng gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-usage-time-006
+    title: Giữ khoảng chưa biết thời điểm kết thúc thay vì kéo dài phiên tới cuối ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-usage-time-007
+    title: Nối phép đo vào phiên hoặc cửa sổ sử dụng phù hợp với độ chính xác dấu thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-usage-time-008
+    title: Đặt giới hạn khoảng cách thời gian để một mẫu tốc độ không đại diện cho cả ngày sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-usage-time-009
+    title: Đối chiếu thời gian tổng hợp theo thuê bao với tổng thời gian nguồn trước khi tính tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: measurement-data-quality
+  title: Chất lượng dấu vết
+  childs:
+  - slug: measurement-data-quality-001
+    title: Loại mẫu gửi lại mà không gộp các phép đo độc lập có kết quả giống nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-data-quality-002
+    title: Chuẩn hóa đơn vị tốc độ, độ trễ và thời lượng trước khi ghép nhiều công cụ đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-data-quality-003
+    title: Tách thời điểm phép đo phát sinh và thời điểm thiết bị có thể gửi kết quả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-data-quality-004
+    title: Nhận diện mẫu đến muộn sau khi thiết bị kết nối lại và ảnh hưởng lên báo cáo sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-data-quality-005
+    title: Kiểm tra giá trị không thể xảy ra, đồng hồ lệch và tọa độ không phù hợp với hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-data-quality-006
+    title: Phân biệt số không thật với phép đo thất bại, không khởi tạo được và trường dữ liệu thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-data-quality-007
+    title: Giữ trọng số lấy mẫu và tỷ lệ thu thập khi dữ liệu nguồn không bao gồm mọi sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-data-quality-008
+    title: Dùng SQL kiểm tra tổng sau ghép không nhân bản lượt đo hoặc thời gian sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-data-quality-009
+    title: Lưu ảnh dữ liệu tại ngày chốt để tái lập đánh giá trước khi kết quả muộn được bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-quality-distributions
+  title: Phân phối chất lượng
+  childs:
+  - slug: service-quality-distributions-001
+    title: Đọc phân vị tốc độ và tỷ lệ dưới ngưỡng để thấy nhóm trải nghiệm kém bị trung bình che khuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-distributions-002
+    title: Tách tốc độ trung bình các phép đo với tỷ số tổng dữ liệu trên tổng thời gian truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-distributions-003
+    title: Giữ phân phối độ trễ, mất gói và dao động trễ thay vì gộp thành một điểm chất lượng khó giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-distributions-004
+    title: Đo tỷ lệ phiên không khởi tạo được bên cạnh chất lượng của các phiên đã kết nối thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-distributions-005
+    title: Chọn ngưỡng trải nghiệm theo tác vụ và công bố phiên bản ngưỡng dùng trong phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-distributions-006
+    title: So kết quả theo thuê bao với phân phối của toàn lượt đo để phát hiện nhóm đo nhiều chi phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-distributions-007
+    title: Đánh giá khoảng bất định của đuôi phân phối khi số mẫu tại vùng nhỏ còn hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-distributions-008
+    title: Kiểm tra kết luận có thay đổi khi loại một số phép đo cực lớn hoặc cực thấp có nguyên nhân rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: measurement-weighting-methods
+  title: Ba cách đặt trọng số
+  childs:
+  - slug: measurement-weighting-methods-001
+    title: Tính bình quân theo lượt đo khi câu hỏi chỉ nhằm mô tả toàn bộ mẫu thu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-weighting-methods-002
+    title: Tổng hợp trong từng thuê bao trước khi cho mỗi người trọng số như nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-weighting-methods-003
+    title: Đặt trọng số theo thời gian sử dụng khi mục tiêu là chất lượng trong thời gian dịch vụ được dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-weighting-methods-004
+    title: Phân biệt trọng số thời lượng quan sát với tổng thời gian thuê bao có thể đã sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-weighting-methods-005
+    title: Tách trọng số theo lưu lượng dữ liệu khỏi trọng số theo thời gian tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-weighting-methods-006
+    title: Giữ cùng quy tắc tổng hợp trong ngày và qua nhiều ngày để người đo thường xuyên không có thêm trọng số ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-weighting-methods-007
+    title: Đối chiếu ba kết quả để giải thích phần khác biệt do tần suất đo và cường độ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-weighting-methods-008
+    title: Tự kiểm tra bình quân lượt đo và bình quân thuê bao khi một người gửi nhiều mẫu hơn người khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-weighting-methods-009
+    title: Báo trường hợp chưa có dữ liệu thời lượng để không gọi bình quân theo người là chất lượng theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: measurement-sampling-bias
+  title: Độ lệch mẫu đo
+  childs:
+  - slug: measurement-sampling-bias-001
+    title: So cơ cấu người có mẫu với toàn thuê bao đang sử dụng theo thiết bị, vùng và khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-002
+    title: Đo mức tập trung lượt đo vào một nhóm nhỏ thường xuyên kiểm tra chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-003
+    title: Chốt ngưỡng số mẫu mỗi thiết bị trong ngày và loại nhóm gửi mẫu dày để kiểm tra độ nhạy thay vì mặc định họ đo
+      sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-004
+    title: So chênh lệch chất lượng và thứ hạng vùng trước sau loại nhóm gửi mẫu dày trên cùng cửa sổ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-005
+    title: Báo tỷ trọng lượt đo, thiết bị và thời gian sử dụng bị loại theo vùng rồi lặp với nhiều ngưỡng để kiểm tra độ bền
+      thứ hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-006
+    title: Nhận diện thiết bị chỉ gửi dữ liệu lúc sạc, có Wi-Fi hoặc được cấp quyền chạy nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-007
+    title: Phân tích thiếu mẫu trong sự cố khi kết nối kém làm thiết bị không gửi được phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-008
+    title: Tách mất quan sát do đổi công cụ đo với thay đổi hành vi sử dụng thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-009
+    title: Ước lượng khả năng có mẫu từ thông tin quan sát trước đo và giới hạn của giả định đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-010
+    title: Đánh giá độ nhạy khi chất lượng chưa quan sát của nhóm thiếu mẫu khác nhóm có mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-011
+    title: Không kết luận một vùng tốt hơn chỉ vì phần thiết bị yếu hoặc giờ khó đo vắng khỏi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-sampling-bias-012
+    title: Lập bảng độ phủ mẫu bên cạnh bảng chất lượng để chỉ rõ phạm vi có thể suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unobserved-service-experience
+  title: Không đo được dịch vụ
+  childs:
+  - slug: unobserved-service-experience-001
+    title: Tách thuê bao không có mẫu đo khỏi thuê bao có chất lượng ổn định được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unobserved-service-experience-002
+    title: Phân biệt không sử dụng vì không có nhu cầu với không thể dùng do mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unobserved-service-experience-003
+    title: Nối yêu cầu khởi tạo thất bại và tín hiệu khiếu nại để nhận diện phần trải nghiệm không tạo phiên thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unobserved-service-experience-004
+    title: Giữ khoảng không có dấu vết là chưa biết thay vì mặc định chất lượng bằng không hoặc bằng mức gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unobserved-service-experience-005
+    title: Đo khoảng người dùng biến mất khỏi nguồn trong sự cố rồi quay lại sau khi phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unobserved-service-experience-006
+    title: Đặt cận số thuê bao bị ảnh hưởng khi chỉ quan sát một phần thiết bị đang hiện diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unobserved-service-experience-007
+    title: Kiểm tra kết luận cải thiện khi số mẫu giảm đồng thời với mức sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unobserved-service-experience-008
+    title: Đối chiếu nhiều nguồn độc lập trước khi phân loại vùng không có mẫu thành vùng không có vấn đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-degradation-intervals
+  title: Khoảng suy giảm dịch vụ
+  childs:
+  - slug: service-degradation-intervals-001
+    title: Xác định khoảng suy giảm theo vùng và dịch vụ từ tín hiệu chất lượng có nguồn bằng chứng rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-degradation-intervals-002
+    title: Tách sự kiện mất hoàn toàn với chất lượng thấp nhưng vẫn có thể sử dụng một số tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-degradation-intervals-003
+    title: Gộp các khoảng chồng lấn của cùng nguyên nhân để không cộng trùng thời gian suy giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-degradation-intervals-004
+    title: Giữ khoảng gián đoạn giữa hai lần đo thay vì mặc định cả khoảng đều đạt hoặc đều kém
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-degradation-intervals-005
+    title: Phân biệt điểm mạng bị cảnh báo với toàn vùng người dùng thực sự bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-degradation-intervals-006
+    title: Chốt thời điểm bắt đầu, thời điểm kỹ thuật phục hồi và thời điểm trải nghiệm ổn định lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-degradation-intervals-007
+    title: Đánh giá thay đổi phân loại suy giảm khi đổi ngưỡng và chiều dài cửa sổ làm mượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-degradation-intervals-008
+    title: Đối chiếu khoảng suy giảm suy ra từ mẫu với nhật ký sự cố và phản hồi thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: degradation-exposure-time
+  title: Thời gian tiếp xúc
+  childs:
+  - slug: degradation-exposure-time-001
+    title: Tính giao của khoảng sử dụng với khoảng suy giảm dịch vụ theo vị trí thuê bao tại thời điểm đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: degradation-exposure-time-002
+    title: Đo số người có ít nhất một lần tiếp xúc bên cạnh tổng phút sử dụng bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: degradation-exposure-time-003
+    title: Tách tỷ trọng thời gian sử dụng kém chất lượng với tỷ trọng thời gian lịch nằm trong vùng sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: degradation-exposure-time-004
+    title: Khử trùng lặp khi một thuê bao đồng thời chịu nhiều cảnh báo cùng khoảng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: degradation-exposure-time-005
+    title: Theo dõi mức tiếp xúc tích lũy và số đợt tái diễn để phân biệt sự cố ngắn với khó chịu kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: degradation-exposure-time-006
+    title: Giữ riêng cường độ sử dụng trước sự cố khi khách giảm dùng vì chất lượng đã suy giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: degradation-exposure-time-007
+    title: Đánh giá tác động di chuyển qua nhiều vùng trong một phiên thay vì gán cả phiên cho nơi bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: degradation-exposure-time-008
+    title: Đặt khoảng tiếp xúc khi vị trí hoặc thời gian hoạt động chỉ được quan sát thưa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: degradation-exposure-time-009
+    title: Đối chiếu tổng thời gian bị ảnh hưởng không vượt thời gian sử dụng đã khử trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: degradation-exposure-time-010
+    title: So mức tiếp xúc theo người, theo thời gian và theo lượng dữ liệu để giải thích ưu tiên phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: actual-service-areas
+  title: Vùng phục vụ thực tế
+  childs:
+  - slug: actual-service-areas-001
+    title: Gán phép đo theo vị trí sử dụng thay vì địa chỉ đăng ký hoặc nơi quản lý thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-service-areas-002
+    title: Phân biệt vùng địa lý báo cáo với ô mạng phục vụ khi ranh giới hai hệ không trùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-service-areas-003
+    title: Giữ lịch sử thay đổi ô mạng và vùng phủ để không dùng cấu hình hiện tại áp cho quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-service-areas-004
+    title: Đánh giá độ chính xác tọa độ và sai lệch mẫu ở trong nhà so với ngoài trời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-service-areas-005
+    title: Tách người cư trú, khách ghé qua và luồng di chuyển khi mô tả trải nghiệm một địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-service-areas-006
+    title: Tổng hợp theo ô địa lý ổn định để đổi tên hoặc tách ô mạng không tạo cải thiện giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-service-areas-007
+    title: Đo chất lượng tại vùng ranh giới nơi thiết bị có thể chuyển liên tục giữa các ô phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-service-areas-008
+    title: Báo độ phủ người và thời gian quan sát trên bản đồ để vùng ít mẫu không bị xếp hạng quá chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-service-areas-009
+    title: Đối chiếu điểm nóng chất lượng thấp theo địa lý với mức tiếp xúc thực của thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: peak-hour-quality
+  title: Giờ cao điểm
+  childs:
+  - slug: peak-hour-quality-001
+    title: Xác định giờ cao điểm theo vùng và loại dịch vụ thay vì áp một khung giờ toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-hour-quality-002
+    title: So cùng khung giờ giữa địa bàn khi nhịp sử dụng và tỷ lệ người có mẫu khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-hour-quality-003
+    title: Tách thay đổi chất lượng trong từng giờ với thay đổi tỷ trọng mẫu chuyển sang giờ thấp tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-hour-quality-004
+    title: Đo thời gian tiếp xúc kém chất lượng trong giờ khách dùng nhiều nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-hour-quality-005
+    title: Giữ ngày trong tuần, ngày nghỉ và sự kiện địa phương khi đối chiếu trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-hour-quality-006
+    title: Đánh giá mức dồn nhu cầu trong khoảng ngắn bị số liệu bình quân giờ che khuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-hour-quality-007
+    title: So đuôi tốc độ và độ trễ giờ cao điểm bên cạnh mức trung bình cả ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-hour-quality-008
+    title: Kiểm tra cải thiện giờ cao điểm có bền khi nhu cầu sử dụng phục hồi hoặc tăng sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: device-mix
+  title: Cơ cấu thiết bị
+  childs:
+  - slug: device-mix-001
+    title: Phân nhóm thiết bị theo khả năng mạng và giới hạn phần cứng liên quan tới phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-mix-002
+    title: So vùng trên cùng cơ cấu thiết bị để không quy thiết bị cao cấp thành chất lượng mạng tốt hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-mix-003
+    title: Giữ thay đổi hệ điều hành, phần mềm đo và cấu hình thiết bị theo thời gian hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-mix-004
+    title: Phân biệt thay máy với cải thiện dịch vụ khi cùng thuê bao có tốc độ cao hơn sau can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-mix-005
+    title: Đo chất lượng của cùng thiết bị trước sau bên cạnh kết quả toàn bộ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-mix-006
+    title: Xử lý nhóm thiết bị ít mẫu và nhóm không có mặt ở cả hai địa bàn so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-mix-007
+    title: Đánh giá giới hạn tốc độ từ thiết bị khi mạng có năng lực cao hơn mức thiết bị đo được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-mix-008
+    title: Kiểm tra sai lệch do khách dùng thiết bị yếu ít gửi mẫu khi trải nghiệm quá kém
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-mix-009
+    title: Chọn cơ cấu thiết bị tham chiếu và công bố phần dân số không thể so trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: access-and-network-transitions
+  title: Truy cập và chuyển mạng
+  childs:
+  - slug: access-and-network-transitions-001
+    title: Giữ công nghệ và chế độ truy cập thực của phiên thay vì khả năng cao nhất thiết bị hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-and-network-transitions-002
+    title: So chất lượng khi thiết bị liên tục chuyển công nghệ trong cùng khoảng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-and-network-transitions-003
+    title: Tách tốc độ đo cao hơn do thay cơ cấu công nghệ với cải thiện trong từng chế độ truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-and-network-transitions-004
+    title: Đánh giá trải nghiệm mất liên tục khi chuyển ô hoặc chuyển loại kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-and-network-transitions-005
+    title: Nối tín hiệu vô tuyến với kết quả người dùng để tránh coi sóng mạnh đồng nghĩa dịch vụ tốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-and-network-transitions-006
+    title: Phân biệt phủ sóng đủ để đăng ký mạng với khả năng hoàn tất tác vụ trong giờ tải cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-and-network-transitions-007
+    title: Đánh giá nhóm thiết bị đủ khả năng truy cập nhưng thường xuyên phải dùng công nghệ thấp hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-and-network-transitions-008
+    title: Đối chiếu thay đổi truy cập với thời gian tiếp xúc kém chất lượng chứ không chỉ tỷ lệ kết nối mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-throughput
+  title: Tốc độ dữ liệu
+  childs:
+  - slug: data-throughput-001
+    title: Tách tải xuống, tải lên và thời gian khởi tạo truyền trong trải nghiệm dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-throughput-002
+    title: So tốc độ trên các phép đo có kích thước tải và điều kiện khởi tạo tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-throughput-003
+    title: Phân biệt giới hạn đường truyền với máy chủ đích, tuyến kết nối và khả năng xử lý thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-throughput-004
+    title: Giữ mẫu tải không hoàn tất để không chỉ đo những phiên có thể truyền thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-throughput-005
+    title: Đánh giá tốc độ thấp theo thời lượng tác vụ bị kéo dài thay vì chỉ tỷ lệ mẫu dưới ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-throughput-006
+    title: Tách tốc độ tức thời cao nhất với mức duy trì trong một phiên sử dụng thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-throughput-007
+    title: Đối chiếu kết quả kiểm tra chủ động với tín hiệu thụ động của nhóm thuê bao tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-throughput-008
+    title: Đo phần cải thiện có ý nghĩa với tác vụ khi tốc độ đã vượt nhu cầu sử dụng thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: latency-and-task-experience
+  title: Độ trễ và tác vụ
+  childs:
+  - slug: latency-and-task-experience-001
+    title: Tách độ trễ kết nối, phân giải địa chỉ và phản hồi máy chủ trong thời gian chờ tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: latency-and-task-experience-002
+    title: Đo dao động trễ và mất gói theo phiên để thấy trải nghiệm tương tác không được tốc độ mô tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: latency-and-task-experience-003
+    title: Đánh giá thời gian mở trang hoặc khởi tạo ứng dụng sau điều chỉnh cơ cấu nội dung được truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: latency-and-task-experience-004
+    title: So chất lượng video bằng thời gian bắt đầu, gián đoạn và mức chất lượng người xem thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: latency-and-task-experience-005
+    title: Giữ tác vụ bỏ dở hoặc thất bại trong mẫu thay vì chỉ tính thời gian của tác vụ thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: latency-and-task-experience-006
+    title: Tách ảnh hưởng nền tảng ứng dụng với vấn đề truy cập bằng đối chiếu nhiều điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: latency-and-task-experience-007
+    title: Đo tỷ trọng thời gian sử dụng bị gián đoạn của ứng dụng cần phản hồi liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: latency-and-task-experience-008
+    title: Kiểm tra cải thiện chỉ tiêu mạng có chuyển thành trải nghiệm tác vụ tốt hơn trên cùng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: voice-call-experience
+  title: Trải nghiệm cuộc gọi
+  childs:
+  - slug: voice-call-experience-001
+    title: Chọn mẫu số lần muốn gọi, lần thiết lập và cuộc gọi đã nối cho từng chỉ tiêu thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-call-experience-002
+    title: Tách không thiết lập được với rớt giữa cuộc để không loại phần trải nghiệm tệ trước khi kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-call-experience-003
+    title: Đo thời gian thiết lập và chất lượng trong cuộc gọi trên cùng loại truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-call-experience-004
+    title: Xử lý gọi lại nhiều lần của cùng ý định liên lạc để tỷ lệ theo lần thử không thay trải nghiệm người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-call-experience-005
+    title: Nối chuyển ô và đổi chế độ truy cập với gián đoạn đang xảy ra trong cuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-call-experience-006
+    title: Tách kết thúc bình thường và kết thúc bất thường bằng nguồn bằng chứng có độ tin cậy rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-call-experience-007
+    title: Đo số thuê bao chịu rớt gọi và thời lượng thoại bị ảnh hưởng theo vùng cùng giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-call-experience-008
+    title: Đối chiếu khiếu nại thoại với lịch sử tiếp xúc thay vì chỉ với bình quân toàn địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: home-broadband-experience
+  title: Đường truyền tại nhà
+  childs:
+  - slug: home-broadband-experience-001
+    title: Phân biệt chất lượng tới thiết bị đầu cuối của đường truyền với chất lượng Wi-Fi trong nhà
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: home-broadband-experience-002
+    title: Tách số đường truyền, số thiết bị dùng chung và số người dùng khi đặt trọng số trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: home-broadband-experience-003
+    title: Nối mẫu đo với cấu hình gói, thiết bị đầu cuối và thời gian hoạt động thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: home-broadband-experience-004
+    title: Đánh giá tốc độ thấp khi nhiều thiết bị dùng đồng thời thay vì quy ngay cho năng lực truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: home-broadband-experience-005
+    title: Đo khoảng mất kết nối và thời gian tái diễn sau khi đường truyền được báo đã phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: home-broadband-experience-006
+    title: So nhóm dùng cáp và dùng Wi-Fi với giới hạn về khả năng đại diện của phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: home-broadband-experience-007
+    title: Giữ trạng thái nguồn điện và thiết bị tại nhà khi phân biệt mất dịch vụ với thiết bị tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: home-broadband-experience-008
+    title: Đối chiếu khiếu nại sau xử lý với thời gian đường truyền thực có hoạt động để kiểm chứng cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-plans-and-usage
+  title: Gói cước và mức dùng
+  childs:
+  - slug: service-plans-and-usage-001
+    title: Nối trạng thái gói và hạn mức sử dụng có hiệu lực với mỗi khoảng quan sát chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-plans-and-usage-002
+    title: Tách tốc độ thấp do điều kiện gói đã được xác nhận khỏi suy giảm ngoài kỳ vọng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-plans-and-usage-003
+    title: Đánh giá thay đổi nhu cầu sau chuyển gói khi khách bắt đầu dùng nhiều hơn hoặc dùng khác giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-plans-and-usage-004
+    title: Giữ mức sử dụng trước chuyển gói khi muốn so tác động trên nhóm có nhu cầu ban đầu tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-plans-and-usage-005
+    title: Phân biệt thay đổi trong cùng thuê bao với thay đổi cơ cấu khách được bán gói mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-plans-and-usage-006
+    title: Đo trải nghiệm của khách ở gần hoặc đã chạm hạn mức mà không tái triển khai quy tắc tính cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-plans-and-usage-007
+    title: Kiểm tra chuyển gói có đi kèm thay thiết bị, đổi địa bàn hoặc được chăm sóc riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-plans-and-usage-008
+    title: Đối chiếu khiếu nại với chất lượng thực nhận so với điều kiện gói tại thời điểm phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-plans-and-usage-009
+    title: Giới hạn kết luận về cải thiện mạng khi phần khác biệt chủ yếu đến từ điều kiện gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mobility-and-roaming
+  title: Di chuyển và chuyển vùng
+  childs:
+  - slug: mobility-and-roaming-001
+    title: Dựng trải nghiệm theo hành trình khi thuê bao sử dụng qua nhiều vùng trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobility-and-roaming-002
+    title: Tách khách hiện diện tại vùng với khách được quản lý tại vùng đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobility-and-roaming-003
+    title: Đo chuỗi gián đoạn ngắn lặp lại trên tuyến di chuyển thay vì bình quân tại từng điểm đứng yên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobility-and-roaming-004
+    title: Giữ tốc độ di chuyển và loại phương tiện quan sát được khi so chất lượng truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobility-and-roaming-005
+    title: Phân biệt chuyển vùng trong mạng với dịch vụ qua mạng đối tác theo dữ liệu định danh thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobility-and-roaming-006
+    title: Đánh giá thiếu mẫu khi khách đi qua vùng khó kết nối và chỉ gửi kết quả ở điểm cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobility-and-roaming-007
+    title: Nối khiếu nại phát sinh sau hành trình với mức tiếp xúc tại nơi sử dụng thay vì nơi gửi phản ánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobility-and-roaming-008
+    title: Đối chiếu cải thiện một địa bàn với trải nghiệm toàn hành trình của nhóm thuê bao đi qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: outages-and-recovery
+  title: Sự cố và khôi phục
+  childs:
+  - slug: outages-and-recovery-001
+    title: Đo số thuê bao và thời gian sử dụng thực bị ảnh hưởng thay vì chỉ đếm điểm mạng cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outages-and-recovery-002
+    title: Tách tác động sự cố với chất lượng thấp đã tồn tại từ trước ở cùng vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outages-and-recovery-003
+    title: Giữ ảnh hiện diện và mức dùng trước sự cố để người mất kết nối không biến mất khỏi mẫu ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outages-and-recovery-004
+    title: Đo trễ từ phát sinh suy giảm tới phát hiện, xử lý kỹ thuật và phục hồi trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outages-and-recovery-005
+    title: Theo dõi chất lượng ở vùng lân cận khi lưu lượng bị chuyển sang sau gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outages-and-recovery-006
+    title: Tách sự cố kết nối truy cập với sự cố ứng dụng hoặc dịch vụ dùng chung ngoài mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outages-and-recovery-007
+    title: Kiểm tra phục hồi vào giờ thấp tải có duy trì tới giờ cao điểm tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outages-and-recovery-008
+    title: Đối chiếu khiếu nại đến muộn và các đợt tái phát sau thông báo đã khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outages-and-recovery-009
+    title: Đánh giá ưu tiên khôi phục theo phút sử dụng bị ảnh hưởng và nhóm tác vụ thiết yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-quality-complaints
+  title: Khiếu nại chất lượng
+  childs:
+  - slug: service-quality-complaints-001
+    title: Nối phản ánh về chất lượng với thuê bao, dịch vụ, địa điểm và cửa sổ trải nghiệm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-complaints-002
+    title: Tách một vấn đề được phản ánh nhiều lần qua nhiều kênh khỏi nhiều vấn đề độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-complaints-003
+    title: Phân biệt số người khiếu nại, số lượt liên hệ và số vụ việc sau khi đã gộp trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-complaints-004
+    title: Chọn mẫu số thuê bao có sử dụng và mức tiếp xúc thay vì toàn bộ thuê bao đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-complaints-005
+    title: Đo độ trễ từ trải nghiệm kém tới phản ánh để không quy khiếu nại muộn cho trạng thái hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-complaints-006
+    title: Đánh giá khác biệt khả năng khiếu nại theo nhóm khách, thiết bị và kênh hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-complaints-007
+    title: Đối chiếu mức tiếp xúc trước và sau cải thiện với khiếu nại của cùng nhóm thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-complaints-008
+    title: Giữ người không phản ánh trong mẫu để im lặng không bị mặc định thành hài lòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-complaints-009
+    title: Phân biệt đóng yêu cầu hỗ trợ với chất lượng thực đã ổn định trong thời gian sử dụng sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: standardized-quality-comparisons
+  title: Chuẩn hóa so sánh
+  childs:
+  - slug: standardized-quality-comparisons-001
+    title: Chuẩn hóa đồng thời cơ cấu thiết bị, vùng và giờ cao điểm trước khi so chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standardized-quality-comparisons-002
+    title: Chọn tập thuê bao và khoảng thời gian có vùng giao nhau thực giữa hai nhóm so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standardized-quality-comparisons-003
+    title: Giữ cơ cấu tham chiếu cố định để thay đổi trọng số không tự tạo ra cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standardized-quality-comparisons-004
+    title: Tách chuẩn hóa theo người với chuẩn hóa theo thời gian sử dụng theo đúng mục tiêu đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standardized-quality-comparisons-005
+    title: Xử lý trọng số quá lớn và các ô thiếu quan sát mà không che phần dân số bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standardized-quality-comparisons-006
+    title: Kiểm tra cân bằng đầu vào sau đặt trọng số bên cạnh mức cải thiện chất lượng đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standardized-quality-comparisons-007
+    title: Giữ gói cước và khả năng thiết bị khi so các địa bàn có kỳ vọng dịch vụ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standardized-quality-comparisons-008
+    title: Báo kết quả gốc cạnh kết quả chuẩn hóa để giải thích cả thay đổi thực và thay đổi cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standardized-quality-comparisons-009
+    title: Đánh giá độ nhạy kết luận khi đổi cơ cấu chuẩn và phạm vi nhóm có thể so trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quality-improvement-decomposition
+  title: Phân rã cải thiện
+  childs:
+  - slug: quality-improvement-decomposition-001
+    title: Tách thay đổi chất lượng trong cùng nhóm với dịch chuyển cơ cấu người được đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-improvement-decomposition-002
+    title: Phân rã kết quả trước sau thành đổi thiết bị, đổi gói, đổi địa bàn và thay đổi theo giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-improvement-decomposition-003
+    title: Giữ tập thuê bao cố định bên cạnh mẫu mở để thấy vai trò người mới và người mất quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-improvement-decomposition-004
+    title: Đo cải thiện ở cùng thời lượng sử dụng tham chiếu khi nhu cầu tăng sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-improvement-decomposition-005
+    title: Tách giảm số người bị ảnh hưởng với giảm thời gian kém chất lượng của người vẫn còn chịu tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-improvement-decomposition-006
+    title: Giải thích khiếu nại giảm bằng thay đổi tiếp xúc và thay đổi xu hướng phản ánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-improvement-decomposition-007
+    title: Nhận diện nghịch lý khi chất lượng từng nhóm tốt lên nhưng bình quân toàn mạng giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-improvement-decomposition-008
+    title: Đối chiếu tổng các phần phân rã với thay đổi thực của chỉ tiêu mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: upgrade-control-comparisons
+  title: Đối chứng nâng cấp
+  childs:
+  - slug: upgrade-control-comparisons-001
+    title: Chọn vùng hoặc nhóm thuê bao đối chứng bằng dữ liệu trước nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-control-comparisons-002
+    title: Kiểm tra xu hướng chất lượng, cơ cấu mẫu và mức sử dụng trước khi so chênh lệch trong chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-control-comparisons-003
+    title: Tách nâng cấp mạng với chuyển gói và thay thiết bị diễn ra cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-control-comparisons-004
+    title: Xử lý triển khai lần lượt theo vùng khi giờ cao điểm và mùa sử dụng khác nhau theo lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-control-comparisons-005
+    title: Đánh giá nhiễm chéo khi lưu lượng chuyển qua vùng lân cận hoặc thuê bao thường xuyên di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-control-comparisons-006
+    title: Giữ kết quả của nhóm được phân ban đầu khi khách đổi vùng dùng hoặc không tiếp tục gửi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-control-comparisons-007
+    title: Kiểm tra kết luận bằng vùng giả, thời điểm giả và nhiều cửa sổ quan sát hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-control-comparisons-008
+    title: Giới hạn kết luận nhân quả khi nhóm nâng cấp được chọn đúng lúc chất lượng thấp bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrade-control-comparisons-009
+    title: Đối chiếu thay đổi kỹ thuật với thời gian tiếp xúc và tỷ lệ khiếu nại đã điều chỉnh cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-quality-pilots
+  title: Thí điểm chất lượng
+  childs:
+  - slug: service-quality-pilots-001
+    title: Chọn chỉ tiêu chính là thời gian sử dụng bị suy giảm hoặc tỷ lệ tác vụ không hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-pilots-002
+    title: Phân nhóm thí điểm theo vùng phục vụ đủ độc lập để giảm tác động lan sang đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-pilots-003
+    title: Cân bằng thiết bị, gói, giờ dùng và chất lượng ban đầu trước khi chia nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-pilots-004
+    title: Chọn cỡ thí điểm khi nhiều phép đo cùng người và cùng vùng không độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-pilots-005
+    title: Chốt điều kiện bảo vệ về mất kết nối, giờ cao điểm và nhóm thiết bị có khả năng thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-pilots-006
+    title: Giữ phiên bản triển khai thực tế để phân biệt chính sách được giao với phần đã áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-pilots-007
+    title: Đặt thời gian theo dõi đủ cho nhu cầu sử dụng và phản ánh sau cải thiện trưởng thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-quality-pilots-008
+    title: Báo khoảng tác động theo người và theo thời gian trước khi mở rộng nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quality-estimate-uncertainty
+  title: Độ chắc chắn kết quả
+  childs:
+  - slug: quality-estimate-uncertainty-001
+    title: Giữ tương quan giữa các mẫu cùng thuê bao và cùng vùng giờ khi tính khoảng ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-estimate-uncertainty-002
+    title: Chọn cách lấy mẫu lại theo cụm để số lượt đo lớn không tạo độ chính xác giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-estimate-uncertainty-003
+    title: Đánh giá sai lệch do phép đo chủ động thiếu trong chính các khoảng suy giảm mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-estimate-uncertainty-004
+    title: Giữ bất định ghép vị trí và thời gian trong khoảng số phút bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-estimate-uncertainty-005
+    title: Kiểm soát việc chọn vùng nhỏ và chỉ tiêu có cải thiện cao nhất sau khi đã xem kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-estimate-uncertainty-006
+    title: So mức tăng bình quân với phần đuôi thuê bao vẫn có trải nghiệm kém
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-estimate-uncertainty-007
+    title: Phân biệt không đủ bằng chứng cải thiện với bằng chứng chất lượng hoàn toàn không thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-estimate-uncertainty-008
+    title: Xác định mức cải thiện nhỏ nhất đủ làm thay đổi ưu tiên thay vì chỉ dựa vào ý nghĩa thống kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-area-prioritization
+  title: Ưu tiên vùng phục vụ
+  childs:
+  - slug: service-area-prioritization-001
+    title: Xếp vấn đề theo số thuê bao, phút sử dụng bị ảnh hưởng và mức nghiêm trọng của tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-prioritization-002
+    title: So vùng ít người chịu suy giảm nặng với vùng đông người chịu suy giảm nhẹ bằng tiêu chí công bố rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-prioritization-003
+    title: Đánh giá lợi ích kỳ vọng của phương án theo phần tiếp xúc có thể giảm được thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-prioritization-004
+    title: Giữ nhóm thiết bị yếu và địa bàn ít mẫu trong đánh giá để tối ưu không chỉ phục vụ phần dễ đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-prioritization-005
+    title: Tách phương án cải thiện truy cập với thay thiết bị hoặc làm rõ điều kiện gói cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-prioritization-006
+    title: So chi phí can thiệp với số phút trải nghiệm kém tránh được dưới nhiều kịch bản nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-prioritization-007
+    title: Giữ ràng buộc chất lượng nhóm thiểu số và thời điểm thiết yếu bên cạnh tổng lợi ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-prioritization-008
+    title: Chọn triển khai từng bước khi tác động dự kiến còn ngoài phạm vi đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incomplete-experience-data
+  title: Dữ liệu chưa đầy đủ
+  childs:
+  - slug: incomplete-experience-data-001
+    title: Đặt khoảng chất lượng khi nhóm thiết bị hoặc địa bàn chưa có mẫu đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incomplete-experience-data-002
+    title: Giới hạn độ dài đại diện của một phép đo khi không có bản ghi thời gian sử dụng đủ chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incomplete-experience-data-003
+    title: Tách kết quả quan sát theo thiết bị khỏi kết luận theo người khi không nối được danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incomplete-experience-data-004
+    title: Giữ phần không xác định loại kết nối để phép đo Wi-Fi không bị gán nhầm cho mạng di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incomplete-experience-data-005
+    title: Đánh giá độ nhạy khi lịch sử gói và thiết bị thiếu ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incomplete-experience-data-006
+    title: Không suy ra dịch vụ ổn định từ những ngày thiết bị không gửi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incomplete-experience-data-007
+    title: Giới hạn so sánh sau đổi công cụ đo làm thay đổi phương pháp và tập người có mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incomplete-experience-data-008
+    title: Ưu tiên thu thêm dữ liệu theo khả năng thay đổi quyết định cải thiện vùng hoặc xác nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscriber-experience-reporting
+  title: Báo cáo trải nghiệm
+  childs:
+  - slug: subscriber-experience-reporting-001
+    title: Lập bảng chất lượng theo lượt đo, theo người và theo thời gian sử dụng với mẫu số rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-reporting-002
+    title: Hiển thị độ phủ mẫu theo thiết bị, vùng và giờ ngay cạnh kết quả chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-reporting-003
+    title: Thiết kế bản đồ phân phối trải nghiệm và thời gian tiếp xúc thay vì chỉ tô màu giá trị trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-reporting-004
+    title: Đặt kết quả gốc cạnh kết quả chuẩn hóa để người đọc thấy tác động của cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-reporting-005
+    title: Trình bày khiếu nại cùng mức tiếp xúc và độ trễ phản ánh để tránh quy công quá sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-reporting-006
+    title: Thiết kế trang BI truy từ vùng giờ xuống nhóm thuê bao, phiên và nguồn đo đã khử định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-reporting-007
+    title: Công bố phần chất lượng chưa biết và giới hạn suy rộng khi một nhóm thiếu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-reporting-008
+    title: Lưu phiên bản ngưỡng, trọng số và quy tắc nối để tái lập đánh giá nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-experience-reporting-009
+    title: Giới hạn mức chi tiết địa lý và nhận diện theo nhu cầu phân tích để bảo vệ dấu vết sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-improvement-monitoring
+  title: Giám sát sau cải thiện
+  childs:
+  - slug: post-improvement-monitoring-001
+    title: Theo dõi chất lượng khi nhu cầu tăng trở lại sau nâng cấp và vào giờ cao điểm kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-improvement-monitoring-002
+    title: Cảnh báo thay đổi cơ cấu mẫu trước khi diễn giải biến động bình quân thành vấn đề mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-improvement-monitoring-003
+    title: Đối chiếu thời gian tiếp xúc thực với khoảng dự kiến theo nhóm thiết bị và vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-improvement-monitoring-004
+    title: Theo dõi khiếu nại đủ trễ sau cải thiện mà vẫn gắn về thời điểm trải nghiệm gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-improvement-monitoring-005
+    title: Kiểm tra chất lượng giảm ở vùng lân cận khi lưu lượng được điều hướng sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-improvement-monitoring-006
+    title: Phân loại kết quả không đạt do triển khai thiếu, nhu cầu thay đổi hay giả định phân tích sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-improvement-monitoring-007
+    title: Cập nhật trọng số khi dân số sử dụng thay đổi và giữ khả năng so với kỳ tham chiếu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-improvement-monitoring-008
+    title: Đặt điều kiện đánh giá lại hoặc thí điểm bổ sung khi lợi ích chỉ xuất hiện trong nhóm được đo nhiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-area-ranking-project
+  title: Dự án xếp hạng vùng
+  childs:
+  - slug: service-area-ranking-project-001
+    title: Chuẩn bị phép đo, thời gian dùng và dân số thuê bao hoạt động kèm lịch sử thiết bị, gói cùng vùng giờ có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-ranking-project-002
+    title: Dựng bảng liên kết không nhân bản rồi lập số đối chứng chất lượng theo lượt đo, theo người và theo thời gian sử
+      dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-ranking-project-003
+    title: Đánh giá độ đại diện của thiết bị và giờ đo so với toàn nhóm thuê bao thực sử dụng dịch vụ ở từng vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-ranking-project-004
+    title: Chuẩn hóa cơ cấu thiết bị và khung giờ về cùng tập tham chiếu rồi xuất chênh lệch cùng thứ hạng vùng trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-ranking-project-005
+    title: Loại nhóm thiết bị gửi mẫu dày theo ngưỡng đã chốt và so chênh lệch chất lượng cùng thứ hạng với bộ dữ liệu đầy
+      đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-ranking-project-006
+    title: Báo tỷ trọng mẫu, thiết bị và thời gian dùng bị loại rồi lặp ngưỡng để xác định các lần đảo thứ hạng do lựa chọn
+      mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-ranking-project-007
+    title: Đặt khoảng bất định theo cụm thuê bao và vùng giờ để phân biệt thứ hạng có bằng chứng với nhóm chưa thể xếp chắc
+      chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-area-ranking-project-008
+    title: Bàn giao bảng xếp hạng gốc, chuẩn hóa và sau loại mẫu dày kèm giới hạn đại diện cùng điều kiện kết luận còn bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exposure-time-project
+  title: Dự án thời gian tiếp xúc
+  childs:
+  - slug: exposure-time-project-001
+    title: Chuẩn bị khoảng sử dụng, vị trí thuê bao và các khoảng suy giảm đã gắn nguồn bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-time-project-002
+    title: Xuất giao của thời gian sử dụng với suy giảm theo thuê bao và khử trùng lặp phiên cùng cảnh báo chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-time-project-003
+    title: Lập bộ đối chứng tính tay từ các khoảng thời gian có giao nhau để kiểm tra số người và phút tiếp xúc không bị cộng
+      thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-time-project-004
+    title: So mức bị ảnh hưởng theo lượt đo, theo người và theo thời gian trên cùng phạm vi dịch vụ để giải thích vai trò
+      trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-time-project-005
+    title: Đặt cận số người và phút bị ảnh hưởng khi mất kết nối làm thiếu mẫu thay vì gán nhóm im lặng là chất lượng ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-time-project-006
+    title: Đối chiếu kết quả với nguồn giám sát độc lập và thay giới hạn khoảng cách mẫu để đo độ nhạy của phép nối thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-time-project-007
+    title: Bàn giao bảng tiếp xúc có thể truy vết, khoảng chưa biết và danh sách vùng cần bổ sung quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-recovery-evaluation-project
+  title: Dự án sau khôi phục
+  childs:
+  - slug: post-recovery-evaluation-project-001
+    title: Chuẩn bị lịch sự cố, mốc khôi phục, phép đo, phiên sử dụng và khiếu nại kèm lịch sử đổi gói cùng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-recovery-evaluation-project-002
+    title: Chọn vùng đối chứng từ giai đoạn trước thay đổi và giữ tập thuê bao cố định bên cạnh mẫu mở để kiểm tra lệch thành
+      phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-recovery-evaluation-project-003
+    title: Xuất thay đổi chất lượng cùng thời gian tiếp xúc sau chuẩn hóa thiết bị, vùng và giờ cao điểm rồi đối chiếu với
+      nhóm chưa cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-recovery-evaluation-project-004
+    title: Phân rã chênh lệch thành đổi gói, thay thiết bị, đổi mức dùng và thay đổi nhóm được đo trước khi quy tác động cho
+      khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-recovery-evaluation-project-005
+    title: Gộp khiếu nại trùng, nối về cửa sổ trải nghiệm và so tỷ lệ theo mức tiếp xúc sau khi đã chờ đủ độ trễ phản ánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-recovery-evaluation-project-006
+    title: Kiểm chứng chất lượng ở giờ cao điểm tiếp theo cùng các đợt phản ánh muộn để phân biệt đóng sự cố kỹ thuật với
+      phục hồi trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-recovery-evaluation-project-007
+    title: Đối chiếu thí điểm nâng cấp với vùng đối chứng có kiểm tra xu hướng trước và giới hạn lan truyền sang vùng lân
+      cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-recovery-evaluation-project-008
+    title: Bàn giao hồ sơ hiệu quả khôi phục cùng ưu tiên cải thiện tiếp theo, giả định còn yếu và điều kiện giám sát sau
+      triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

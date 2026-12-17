@@ -1,0 +1,2617 @@
+menu:
+- slug: background-task-fundamentals
+  title: Tư duy tác vụ nền
+  childs:
+  - slug: background-task-fundamentals-001
+    title: Nhận diện công việc nên tách khỏi vòng đời HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-fundamentals-002
+    title: Phân biệt producer, broker, worker và result backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-fundamentals-003
+    title: Theo dõi một thông điệp từ lúc gửi đến khi hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-fundamentals-004
+    title: So sánh Celery với RQ và Dramatiq theo nhu cầu dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-fundamentals-005
+    title: Chọn Celery hay BackgroundTasks trong tiến trình web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-fundamentals-006
+    title: Phân loại tác vụ CPU, I/O và công việc định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-fundamentals-007
+    title: Xác định độ trễ, thông lượng và mức chấp nhận mất việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-fundamentals-008
+    title: Phân biệt task ID với định danh giao dịch nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practice-environment
+  title: Môi trường thực hành
+  childs:
+  - slug: practice-environment-001
+    title: Chuẩn bị Python, môi trường ảo và phiên bản phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-002
+    title: Cài Celery với bộ phụ thuộc RabbitMQ hoặc Redis
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-003
+    title: Dựng broker và backend bằng Docker Compose
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-004
+    title: Tổ chức mã nguồn cho producer và worker độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-005
+    title: Quản lý cấu hình phát triển qua biến môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: first-task-walkthrough
+  title: Thực hành đầu tiên
+  childs:
+  - slug: first-task-walkthrough-001
+    title: Tạo cấu trúc dự án và tự viết Celery app tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-task-walkthrough-002
+    title: Tự khai báo task cộng hai số bằng app.task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-task-walkthrough-003
+    title: Cấu hình broker_url và result_backend cho ví dụ cộng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-task-walkthrough-004
+    title: Chọn module hoặc đối tượng app bằng tham số -A
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-task-walkthrough-005
+    title: Khởi động worker trên Linux hoặc môi trường WSL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-task-walkthrough-006
+    title: Kiểm tra task cộng số đã đăng ký bằng inspect registered
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-task-walkthrough-007
+    title: Gửi task cộng số từ producer bằng delay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-task-walkthrough-008
+    title: Đọc task ID, kiểm tra log worker nhận việc và xem kết quả bằng AsyncResult
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-task-walkthrough-009
+    title: Chẩn đoán lỗi kết nối, import và task chưa đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-configuration
+  title: Ứng dụng Celery
+  childs:
+  - slug: application-configuration-001
+    title: Tổ chức một Celery app dùng chung cho nhiều module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-002
+    title: Nạp cấu hình bằng config_from_object và namespace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-003
+    title: Tách cấu hình dùng chung và cấu hình theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-004
+    title: Chọn app.task hoặc shared_task cho module dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-005
+    title: Tổ chức imports và autodiscover_tasks có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-006
+    title: Hiểu current_app, app mặc định và thời điểm finalize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-007
+    title: Xử lý vòng lặp import và phụ thuộc giữa các module task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-008
+    title: Kiểm tra cấu hình hiệu lực và thứ tự ghi đè bằng celery report
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-009
+    title: Chọn một trong ba nhánh tích hợp Django, Flask hoặc FastAPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-dispatch
+  title: Gửi tác vụ
+  childs:
+  - slug: task-dispatch-001
+    title: Phân biệt gọi hàm trực tiếp, delay và apply_async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-dispatch-002
+    title: Truyền args, kwargs và tùy chọn thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-dispatch-003
+    title: Viết producer CLI độc lập với tiến trình web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-dispatch-004
+    title: Gửi task theo tên bằng send_task và celery call
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-dispatch-005
+    title: Sử dụng countdown, ETA và expires đúng mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-dispatch-006
+    title: Đặt task ID và correlation ID khi tiếp nhận công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-dispatch-007
+    title: Xử lý lỗi publish và cấu hình retry phía producer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-dispatch-008
+    title: Quản lý kết nối producer và tránh chặn luồng phục vụ HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-dispatch-009
+    title: Thừa nhận kết quả publish không rõ ràng khi mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: message-contracts
+  title: Hợp đồng thông điệp
+  childs:
+  - slug: message-contracts-001
+    title: Đặt tên task ổn định và namespace theo miền nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-contracts-002
+    title: Thiết kế payload JSON nhỏ với kiểu dữ liệu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-contracts-003
+    title: Truyền định danh bản ghi thay cho ORM object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-contracts-004
+    title: Xử lý dữ liệu đã thay đổi giữa lúc gửi và lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-contracts-005
+    title: Kiểm tra đầu vào và phân loại payload không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-contracts-006
+    title: Thêm schema_version và hỗ trợ nhiều phiên bản task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-contracts-007
+    title: Triển khai producer mới khi worker cũ còn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-contracts-008
+    title: Kiểm tra tương thích hợp đồng bằng mẫu thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-contracts-009
+    title: Giữ tương thích với thông điệp tồn đọng khi đổi tên task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-design
+  title: Thiết kế task
+  childs:
+  - slug: task-design-001
+    title: Chia công việc thành task có ranh giới nghiệp vụ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-design-002
+    title: Tách hàm nghiệp vụ khỏi lớp giao tiếp Celery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-design-003
+    title: Đọc task request trong bound task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-design-004
+    title: Tạo Task base dùng chung và hook vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-design-005
+    title: Đóng kết nối, phiên làm việc và tệp trong mọi nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-design-006
+    title: Phân biệt lỗi nghiệp vụ với lỗi hạ tầng tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-design-007
+    title: Chọn kích thước công việc để giới hạn thời gian chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-design-008
+    title: Tránh lưu trạng thái riêng của một lần chạy trên Task instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: results-and-states
+  title: Kết quả và trạng thái
+  childs:
+  - slug: results-and-states-001
+    title: Đọc AsyncResult mà không chặn request chờ hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-and-states-002
+    title: Hiểu PENDING, STARTED, RETRY, SUCCESS và FAILURE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-and-states-003
+    title: Phân biệt PENDING với bằng chứng task còn trong hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-and-states-004
+    title: Thiết kế trạng thái nghiệp vụ độc lập với result backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-and-states-005
+    title: Cập nhật tiến độ bằng update_state và metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-and-states-006
+    title: Chọn ignore_result và result_expires theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-and-states-007
+    title: Dọn kết quả bằng forget và quản lý chi phí lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-and-states-008
+    title: Chọn backend phù hợp với truy vấn kết quả và Canvas
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-and-states-009
+    title: Xử lý backend gián đoạn sau khi tác dụng phụ đã hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rabbitmq-broker
+  title: RabbitMQ làm broker
+  childs:
+  - slug: rabbitmq-broker-001
+    title: Hiểu exchange, queue, binding và routing key trong AMQP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rabbitmq-broker-002
+    title: Tạo vhost, tài khoản và cấp quyền tối thiểu cho từng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rabbitmq-broker-003
+    title: Phân biệt queue durable với thông điệp persistent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rabbitmq-broker-004
+    title: Đánh giá quorum queue theo yêu cầu chịu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rabbitmq-broker-005
+    title: Hiểu publisher confirms và cửa sổ publish chưa xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rabbitmq-broker-006
+    title: Cấu hình heartbeat và phát hiện kết nối bị đứt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rabbitmq-broker-007
+    title: Thiết lập dead-letter exchange và hàng đợi cách ly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rabbitmq-broker-008
+    title: Phân biệt task FAILURE với thông điệp bị dead-letter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rabbitmq-broker-009
+    title: Theo dõi message TTL, delivery limit và vòng lặp requeue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: redis-broker
+  title: Redis làm broker
+  childs:
+  - slug: redis-broker-001
+    title: Cấu hình Redis transport và tách dữ liệu broker với backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-broker-002
+    title: Hiểu visibility timeout và thông điệp chưa được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-broker-003
+    title: Phân tích phát lại khi ETA hoặc thời gian chạy vượt visibility timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-broker-004
+    title: Cân nhắc persistence, replication và cửa sổ mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-broker-005
+    title: Cấu hình maxmemory và chính sách eviction cho hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-broker-006
+    title: Đánh giá giới hạn priority và routing của Redis transport
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-broker-007
+    title: Kết nối qua Sentinel và kiểm chứng hành vi khi failover
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-broker-008
+    title: Theo dõi bộ nhớ, độ trễ lệnh và kích thước payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: broker-evaluation
+  title: Lựa chọn broker thực tế
+  childs:
+  - slug: broker-evaluation-001
+    title: Chọn tác vụ tổng hợp báo cáo giả lập và bộ tải cục bộ cố định để so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-evaluation-002
+    title: Chạy cùng producer, worker, payload và tài nguyên với RabbitMQ và Redis
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-evaluation-003
+    title: Tách lựa chọn broker khỏi result backend và giữ backend cố định khi đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-evaluation-004
+    title: Đo độ trễ publish, thời gian chờ p50/p95/p99 và thông lượng hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-evaluation-005
+    title: So sánh chi phí CPU, RAM, lưu trữ và công vận hành ở cùng mức tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-evaluation-006
+    title: Đối chiếu độ bền thông điệp và cửa sổ mất việc theo cấu hình persistence
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-evaluation-007
+    title: Ngắt broker hoặc worker cục bộ để đo mất việc, xử lý trùng và redelivery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-evaluation-008
+    title: Khởi động lại rồi đối soát job ID, số lần chạy và thời gian phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-evaluation-009
+    title: Lập bảng bằng chứng và chọn RabbitMQ hoặc Redis theo tiêu chí workload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delivery-guarantees
+  title: Bảo đảm phân phối
+  childs:
+  - slug: delivery-guarantees-001
+    title: Phân biệt at-most-once, at-least-once và hiệu ứng đúng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-guarantees-002
+    title: Lập các cửa sổ mất việc và xử lý trùng trong vòng đời task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-guarantees-003
+    title: So sánh acknowledgement sớm với acks_late
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-guarantees-004
+    title: Hiểu acknowledgement khi task lỗi, timeout hoặc tiến trình con chết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-guarantees-005
+    title: Đánh giá task_reject_on_worker_lost và nguy cơ phát lại vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-guarantees-006
+    title: Phân biệt retry chủ động với broker redelivery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-guarantees-007
+    title: Tính prefetch theo concurrency và worker_prefetch_multiplier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-guarantees-008
+    title: Điều chỉnh prefetch cho hỗn hợp task nhanh và task dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-guarantees-009
+    title: Kiểm chứng thứ tự xử lý khi có nhiều consumer và retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: queues-and-routing
+  title: Hàng đợi và định tuyến
+  childs:
+  - slug: queues-and-routing-001
+    title: Khai báo task_queues và hàng đợi mặc định rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-routing-002
+    title: Định tuyến bằng task_routes theo tên task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-routing-003
+    title: Ghi đè queue, exchange và routing_key khi gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-routing-004
+    title: Chạy worker với -Q để phục vụ nhóm hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-routing-005
+    title: Tách hàng đợi tác vụ CPU, I/O và công việc kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-routing-006
+    title: Phân luồng ưu tiên và tránh làm đói công việc thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-routing-007
+    title: Thiết kế giới hạn theo tenant và tránh tạo quá nhiều queue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-routing-008
+    title: Phát hiện queue không có consumer hoặc thông điệp đi sai đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retries-and-timeouts
+  title: Retry và timeout
+  childs:
+  - slug: retries-and-timeouts-001
+    title: Dùng self.retry và autoretry_for với danh sách lỗi cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-and-timeouts-002
+    title: Cấu hình exponential backoff, jitter và số lần thử tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-and-timeouts-003
+    title: Đặt ngân sách retry theo thời hạn hoàn tất nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-and-timeouts-004
+    title: Áp dụng connect timeout và read timeout cho dịch vụ ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-and-timeouts-005
+    title: Phân biệt timeout I/O, soft time limit và hard time limit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-and-timeouts-006
+    title: Xử lý retry cạn ngân sách bằng trạng thái thất bại rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-and-timeouts-007
+    title: Tôn trọng Retry-After và giới hạn tải lên dịch vụ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-and-timeouts-008
+    title: Ngăn bão retry khi broker hoặc dịch vụ ngoài phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-and-timeouts-009
+    title: Phân biệt rate limit theo worker với giới hạn dùng chung toàn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: idempotency-and-deduplication
+  title: Chống xử lý trùng
+  childs:
+  - slug: idempotency-and-deduplication-001
+    title: Chọn idempotency key theo thao tác nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-002
+    title: Ghi nhận kết quả xử lý bằng unique constraint trong cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-003
+    title: Đặt thay đổi nghiệp vụ và dấu đã xử lý trong cùng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-004
+    title: Gọi API thanh toán với idempotency key ổn định qua các lần retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-005
+    title: Phân tích lỗi khi kiểm tra tồn tại rồi mới ghi kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-006
+    title: Dùng khóa Redis có thời hạn, token sở hữu và cơ chế giải phóng an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-007
+    title: Phân biệt khóa chống chạy chồng với bằng chứng đã hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-008
+    title: Ngăn worker cũ ghi đè bằng version hoặc fencing token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-009
+    title: Chọn thời hạn giữ dấu chống trùng theo phạm vi phát lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workers-and-concurrency
+  title: Worker và concurrency
+  childs:
+  - slug: workers-and-concurrency-001
+    title: Hiểu tiến trình chính, tiến trình con và vòng đời worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-concurrency-002
+    title: Chọn prefork cho tác vụ CPU và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-concurrency-003
+    title: Đánh giá threads, gevent và eventlet cho tác vụ I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-concurrency-004
+    title: Dùng solo khi gỡ lỗi và hiểu giới hạn song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-concurrency-005
+    title: Kiểm tra tính năng timeout và recycling theo từng pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-concurrency-006
+    title: Cấu hình concurrency theo CPU, RAM và giới hạn dịch vụ ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-concurrency-007
+    title: Dùng autoscale và phân biệt tăng pool với tăng số worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-concurrency-008
+    title: Quản lý kết nối cơ sở dữ liệu sau fork
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-and-concurrency-009
+    title: Đọc active, reserved và scheduled bằng inspect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-optimization
+  title: Tối ưu tài nguyên
+  childs:
+  - slug: resource-optimization-001
+    title: Đo thời gian chờ hàng đợi riêng với thời gian chạy task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-002
+    title: Tính công suất worker từ tốc độ đến và thời gian xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-003
+    title: Tách task ngắn khỏi task dài để giảm thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-004
+    title: Chia lô dữ liệu và cân bằng chi phí gửi thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-005
+    title: Giới hạn payload và chuyển tệp lớn qua object storage
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-006
+    title: Dùng max_tasks_per_child và max_memory_per_child khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-007
+    title: Giới hạn fan-out theo năng lực cơ sở dữ liệu và API ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-008
+    title: Đo tải trước khi thay đổi concurrency, prefetch hoặc pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sequential-canvas-workflows
+  title: Canvas tuần tự
+  childs:
+  - slug: sequential-canvas-workflows-001
+    title: Tạo signature bằng s, si và signature theo tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-canvas-workflows-002
+    title: Gắn execution options bằng set và clone signature
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-canvas-workflows-003
+    title: Hiểu partial và thứ tự chèn đối số từ kết quả trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-canvas-workflows-004
+    title: Ghép chain và sử dụng immutable signature đúng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-canvas-workflows-005
+    title: Đọc quan hệ parent và kết quả các bước trong chain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-canvas-workflows-006
+    title: Xử lý callback và errback theo cơ chế thực thi của Canvas
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-canvas-workflows-007
+    title: Truyền định danh thay cho kết quả lớn giữa các bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-canvas-workflows-008
+    title: Tránh gọi get để chờ task con bên trong worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parallel-canvas-workflows
+  title: Canvas song song
+  childs:
+  - slug: parallel-canvas-workflows-001
+    title: Chạy group và thu thập kết quả nhiều tác vụ độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-canvas-workflows-002
+    title: Dùng chord để tổng hợp sau khi các nhánh hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-canvas-workflows-003
+    title: Kiểm tra yêu cầu result backend và ignore_result của chord
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-canvas-workflows-004
+    title: Phân tích nhánh thất bại, ChordError và errback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-canvas-workflows-005
+    title: Chống tác dụng phụ trùng ở bước tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-canvas-workflows-006
+    title: Phân biệt map, starmap, chunks và group
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-canvas-workflows-007
+    title: Giới hạn số nhánh và tổng kích thước kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-canvas-workflows-008
+    title: Thiết kế kiểm thử cho group rỗng, nhánh chậm và retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-canvas-workflows-009
+    title: Quan sát task tổng hợp bị chờ vì kết quả nhánh thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: durable-workflows
+  title: Quy trình bền vững
+  childs:
+  - slug: durable-workflows-001
+    title: Xác định giới hạn của Canvas với quy trình dài ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-workflows-002
+    title: Lưu máy trạng thái nghiệp vụ bên ngoài result backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-workflows-003
+    title: Thiết kế checkpoint để tiếp tục từ bước đã hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-workflows-004
+    title: Tách điều phối tiến trình khỏi tác dụng phụ từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-workflows-005
+    title: Thực hiện bù trừ khi một phần quy trình đã thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-workflows-006
+    title: Chờ phê duyệt hoặc webhook bằng trạng thái bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-workflows-007
+    title: Đối soát trạng thái mắc kẹt và kích hoạt bước tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-workflows-008
+    title: Đánh giá khi nào cần một durable workflow engine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-workflows-009
+    title: Thiết kế hủy quy trình hợp tác qua các bước có kiểm tra trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: beat-scheduling
+  title: Lập lịch với Beat
+  childs:
+  - slug: beat-scheduling-001
+    title: Cấu hình beat_schedule với interval và crontab
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beat-scheduling-002
+    title: Tách Beat khỏi worker và duy trì một scheduler cho mỗi lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beat-scheduling-003
+    title: Chọn timezone, UTC và kiểm tra thời điểm chuyển giờ mùa hè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beat-scheduling-004
+    title: Phân biệt lịch theo khoảng thời gian với lịch theo giờ địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beat-scheduling-005
+    title: Chống tác vụ định kỳ chạy chồng bằng khóa và dấu kỳ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beat-scheduling-006
+    title: Xử lý lịch bị bỏ lỡ khi Beat hoặc broker dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beat-scheduling-007
+    title: Quản lý lịch động bằng django-celery-beat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beat-scheduling-008
+    title: Đặt expires và giới hạn backlog cho công việc định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beat-scheduling-009
+    title: Lập lịch một task điều phối Canvas thay cho lưu cả workflow vào lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transactions-and-outbox
+  title: Giao dịch và outbox
+  childs:
+  - slug: transactions-and-outbox-001
+    title: Tái hiện worker đọc dữ liệu trước khi giao dịch commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-outbox-002
+    title: Gửi task sau commit và loại bỏ callback khi rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-outbox-003
+    title: Phân tích cửa sổ mất việc giữa commit và publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-outbox-004
+    title: Ghi bản ghi outbox cùng thay đổi nghiệp vụ trong một giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-outbox-005
+    title: Xây dispatcher đọc outbox theo lô với cơ chế nhận việc an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-outbox-006
+    title: Xử lý dispatcher chết sau publish nhưng trước khi đánh dấu đã gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-outbox-007
+    title: Kết hợp outbox với consumer idempotent và bảng inbox khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-outbox-008
+    title: Bảo toàn thứ tự theo thực thể bằng version và điều kiện cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-outbox-009
+    title: Đối soát outbox tồn đọng, lưu lỗi và dọn dữ liệu đã gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: django-integration
+  title: Tích hợp Django
+  childs:
+  - slug: django-integration-001
+    title: Khởi tạo celery.py và nạp settings với namespace CELERY
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: django-integration-002
+    title: Tự tìm tasks.py trong các Django app bằng autodiscover_tasks
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: django-integration-003
+    title: Viết shared_task nhận khóa chính của model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: django-integration-004
+    title: Gửi task sau commit bằng transaction.on_commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: django-integration-005
+    title: Dùng delay_on_commit từ Celery 5.4 với lớp DjangoTask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: django-integration-006
+    title: Thiết kế API nhận việc khi delay_on_commit không trả task ID
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: django-integration-007
+    title: Quản lý giao dịch ORM và kết nối trong worker Django
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: django-integration-008
+    title: Chọn django-celery-results và nhu cầu lưu kết quả lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: django-integration-009
+    title: Quản trị lịch qua Django Admin và kiểm soát quyền sửa lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flask-integration
+  title: Tích hợp Flask
+  childs:
+  - slug: flask-integration-001
+    title: Khởi tạo Celery từ Flask application factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-integration-002
+    title: Đưa app_context vào Task base dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-integration-003
+    title: Nạp cấu hình CELERY và lấy app qua Flask extensions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-integration-004
+    title: Dùng shared_task với ứng dụng Flask được khởi tạo đúng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-integration-005
+    title: Truyền dữ liệu request cần thiết trước khi thoát request context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-integration-006
+    title: Tạo và đóng phiên SQLAlchemy cho từng lần thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-integration-007
+    title: Thiết kế route nhận việc và route xem tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-integration-008
+    title: Chạy CLI worker từ module khởi tạo riêng của Flask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fastapi-integration
+  title: Tích hợp FastAPI
+  childs:
+  - slug: fastapi-integration-001
+    title: Tách Celery worker khỏi vòng đời tiến trình ASGI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fastapi-integration-002
+    title: Tạo Celery app dùng chung cấu hình với FastAPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fastapi-integration-003
+    title: Chuyển dữ liệu Pydantic thành payload JSON có phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fastapi-integration-004
+    title: Quản lý lời gọi publish đồng bộ trong endpoint async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fastapi-integration-005
+    title: Không truyền request dependency hoặc AsyncSession sang worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fastapi-integration-006
+    title: Khởi tạo tài nguyên riêng khi task cần gọi thư viện async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fastapi-integration-007
+    title: Trả HTTP 202 với job ID và API tra cứu có kiểm tra quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fastapi-integration-008
+    title: Trigger công việc sau commit với lớp dịch vụ và outbox
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fastapi-integration-009
+    title: Kiểm thử endpoint gửi việc độc lập với kiểm thử worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-testing
+  title: Kiểm thử tác vụ
+  childs:
+  - slug: task-testing-001
+    title: Kiểm thử đơn vị hàm nghiệp vụ không cần broker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-testing-002
+    title: Mock dependency ngoài và kiểm tra yêu cầu retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-testing-003
+    title: Hiểu task_always_eager và khác biệt với worker thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-testing-004
+    title: Kiểm tra exception và lưu kết quả khi chạy eager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-testing-005
+    title: Dùng pytest fixture khởi tạo worker cho kiểm thử tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-testing-006
+    title: Chạy bộ kiểm thử với broker và backend thật được cô lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-testing-007
+    title: Kiểm tra serialization, task registration và routing thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-testing-008
+    title: Xác minh chain, chord và Beat bằng tiêu chí hoàn tất có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-testing-009
+    title: Kiểm thử callback on_commit và dữ liệu chưa commit trong Django
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-testing-010
+    title: Tạo dữ liệu xác định và dọn queue, kết quả sau mỗi ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: failure-testing
+  title: Kiểm thử sự cố
+  childs:
+  - slug: failure-testing-001
+    title: Tắt broker trước publish và kiểm tra phản hồi producer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-testing-002
+    title: Ngắt kết nối sau publish để tái hiện kết quả gửi không rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-testing-003
+    title: Dừng worker trước và sau khi tạo tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-testing-004
+    title: Giết tiến trình con khi bật acks_late và đối chiếu cấu hình worker-lost
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-testing-005
+    title: Gửi trùng thông điệp và kiểm tra sổ giao dịch nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-testing-006
+    title: Làm chậm API ngoài để kiểm tra timeout và backoff
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-testing-007
+    title: Mô phỏng Redis failover hoặc mất quorum RabbitMQ trong môi trường thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-testing-008
+    title: Làm backend gián đoạn khi chord đang chờ tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-testing-009
+    title: Khởi động hai Beat và phát hiện tác vụ định kỳ bị gửi trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-testing-010
+    title: Đo thời gian phục hồi và chứng minh không bỏ sót nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-observability
+  title: Quan sát hệ thống
+  childs:
+  - slug: system-observability-001
+    title: Ghi log có cấu trúc với task ID, job ID và correlation ID
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-002
+    title: Truyền trace context qua producer, broker và worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-003
+    title: Bật Celery events và hiểu chi phí thu thập sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-004
+    title: Chạy Flower với xác thực và giới hạn quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-005
+    title: Dùng Flower xem active, reserved, scheduled và lịch sử task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-006
+    title: Thu thập metric RabbitMQ hoặc Redis bên cạnh metric worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-007
+    title: Theo dõi tuổi việc cũ nhất, thời gian chạy, retry và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-008
+    title: Thiết lập cảnh báo theo SLO thay vì chỉ kiểm tra worker sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-observability-009
+    title: Phân biệt lịch sử sự kiện quan sát với sổ trạng thái nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-security
+  title: Bảo mật tác vụ
+  childs:
+  - slug: task-security-001
+    title: Chỉ chấp nhận serializer cần dùng và kiểm soát accept_content
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-security-002
+    title: Tránh pickle với nguồn thông điệp không đáng tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-security-003
+    title: Bật TLS cho kết nối broker và backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-security-004
+    title: Xác minh hai ứng dụng chỉ truy cập vhost và hàng đợi được cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-security-005
+    title: Giữ secret ngoài payload, mã nguồn và log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-security-006
+    title: Kiểm tra tenant và quyền thao tác khi task thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-security-007
+    title: Giới hạn truy cập API kết quả và giao diện Flower
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-security-008
+    title: Phòng lạm dụng hàng đợi bằng quota và giới hạn kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-security-009
+    title: Đánh giá dữ liệu nhạy cảm trong argsrepr, events và result backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment-and-upgrades
+  title: Triển khai và nâng cấp
+  childs:
+  - slug: deployment-and-upgrades-001
+    title: Đóng gói image worker có phụ thuộc và task registry xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-upgrades-002
+    title: Chạy web, worker và Beat thành các tiến trình riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-upgrades-003
+    title: Thiết kế liveness và readiness phù hợp vai trò từng tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-upgrades-004
+    title: Phân biệt warm, soft và cold shutdown theo cấu hình Celery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-upgrades-005
+    title: Drain worker khi rollout và chờ các task đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-upgrades-006
+    title: Đặt thời hạn dừng container theo thời gian task và chính sách phát lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-upgrades-007
+    title: Nâng cấp hợp đồng theo thứ tự tương thích producer và worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-upgrades-008
+    title: Đổi queue hoặc tên task mà vẫn xử lý được backlog cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-upgrades-009
+    title: Rollback ứng dụng khi hàng đợi còn thông điệp phiên bản mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operational-recovery
+  title: Phục hồi vận hành
+  childs:
+  - slug: operational-recovery-001
+    title: Khoanh vùng backlog do producer, broker, worker hay dịch vụ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-recovery-002
+    title: Điều tra task treo bằng log, inspect và thời gian xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-recovery-003
+    title: Tạm dừng consumer để giảm áp lực khi hạ tầng suy yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-recovery-004
+    title: Phân biệt revoke, terminate và hủy nghiệp vụ hợp tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-recovery-005
+    title: Cách ly poison message và ngăn vòng lặp phát lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-recovery-006
+    title: Lập quy trình kiểm tra và phát lại hàng đợi dead-letter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-recovery-007
+    title: Khôi phục broker hoặc backend rồi đối soát công việc chưa rõ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-recovery-008
+    title: Cân nhắc purge theo phạm vi mất việc và phương án tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-recovery-009
+    title: Viết runbook sự cố cùng tiêu chí xác nhận hệ thống hồi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-processing-project
+  title: Dự án xử lý đơn
+  childs:
+  - slug: order-processing-project-001
+    title: Xác định trạng thái đơn hàng và các bất biến cần bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-processing-project-002
+    title: Xây API tạo đơn cùng bản ghi outbox trong một giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-processing-project-003
+    title: Thiết kế task giữ hàng và thanh toán có idempotency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-processing-project-004
+    title: Điều phối xuất hóa đơn, gửi thông báo và bước bù trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-processing-project-005
+    title: Tách hàng đợi theo độ trễ và giới hạn của từng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-processing-project-006
+    title: Lập lịch đối soát đơn mắc kẹt bằng Beat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-processing-project-007
+    title: Thử lỗi tại từng cửa sổ commit, publish và acknowledgement
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-processing-project-008
+    title: Đối chiếu đơn, thanh toán và outbox để tìm thiếu hoặc trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-processing-project-009
+    title: Triển khai dashboard, graceful drain và diễn tập phát lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-processing-project-010
+    title: Bàn giao hợp đồng task, kết quả kiểm thử và runbook phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

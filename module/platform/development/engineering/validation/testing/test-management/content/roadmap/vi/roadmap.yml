@@ -1,0 +1,54 @@
+roadmap:
+  - id: thiet-ke-quy-trinh
+    title: "Thiết kế quy trình"
+    purpose: "Thống nhất mô hình quản lý kiểm thử và cách sử dụng công cụ giữa các nhóm."
+    objectives:
+      - "Phân biệt ca kiểm thử, kế hoạch, đợt kiểm thử và kết quả từng lần chạy."
+      - "Đối chiếu cách tổ chức trên Xray, Zephyr hoặc công cụ tương đương theo phiên bản sử dụng."
+      - "Quy định trạng thái, trách nhiệm và tiêu chí hoàn thành chung."
+  - id: to-chuc-kho-kiem-thu
+    title: "Tổ chức kho kiểm thử"
+    purpose: "Tạo kho ca kiểm thử dễ tìm, tái sử dụng và bảo trì lâu dài."
+    objectives:
+      - "Thiết kế thư mục, nhãn, trường dữ liệu và quy tắc định danh."
+      - "Chuẩn hóa điều kiện trước, bước thực hiện, dữ liệu và kết quả mong đợi."
+      - "Quản lý rà soát, thay đổi và phiên bản ca kiểm thử theo khả năng công cụ."
+      - "Loại bỏ trùng lặp và lưu trữ ca lỗi thời mà giữ được lịch sử cần thiết."
+  - id: vai-tro-va-phan-quyen
+    title: "Vai trò và phân quyền"
+    purpose: "Cho phép các nhóm phối hợp với quyền truy cập phù hợp nhiệm vụ."
+    objectives:
+      - "Lập ma trận quyền xem, sửa, thực thi, quản trị và truy cập bằng chứng."
+      - "Đối chiếu quyền của công cụ với quyền dự án và hệ thống quản lý yêu cầu, lỗi."
+      - "Kiểm tra quyền thực tế bằng tài khoản đại diện từng vai trò."
+  - id: lap-dot-kiem-thu
+    title: "Lập đợt kiểm thử"
+    purpose: "Chuyển mục tiêu phát hành thành phạm vi kiểm thử được phân công rõ ràng."
+    objectives:
+      - "Chọn ca theo yêu cầu, rủi ro, thay đổi và nhu cầu hồi quy."
+      - "Gắn đợt kiểm thử với phiên bản sản phẩm, môi trường và dữ liệu cần dùng."
+      - "Phân công liên nhóm, lập lịch và quản lý phụ thuộc hoặc trở ngại."
+      - "Thống nhất điều kiện bắt đầu, kết thúc và xử lý trường hợp ngoại lệ."
+  - id: thuc-thi-va-bang-chung
+    title: "Thực thi và bằng chứng"
+    purpose: "Ghi kết quả có đủ ngữ cảnh để người khác kiểm tra và tái hiện."
+    objectives:
+      - "Ghi trạng thái từng lần chạy, người thực hiện và thời điểm thực thi."
+      - "Đính kèm log, ảnh hoặc kết quả tự động cùng phiên bản và môi trường liên quan."
+      - "Phân biệt lỗi sản phẩm, lỗi môi trường và ca bị chặn hoặc chưa chạy."
+      - "Theo dõi chạy lại sau sửa lỗi mà bảo toàn kết quả và bằng chứng trước đó."
+  - id: truy-vet-yeu-cau-va-loi
+    title: "Truy vết yêu cầu và lỗi"
+    purpose: "Đối chiếu phạm vi được yêu cầu với kiểm thử đã thực hiện và lỗi còn tồn tại."
+    objectives:
+      - "Liên kết yêu cầu, ca kiểm thử, lần chạy, bằng chứng và lỗi liên quan."
+      - "Tìm yêu cầu chưa được kiểm thử, liên kết thiếu và bằng chứng không khớp."
+      - "Phối hợp phân loại lỗi, xác nhận sửa lỗi và đánh giá tác động hồi quy."
+  - id: bao-cao-va-phat-hanh
+    title: "Báo cáo và phát hành"
+    purpose: "Tổng hợp bằng chứng liên nhóm để người có thẩm quyền quyết định phát hành."
+    objectives:
+      - "Lọc và tổng hợp báo cáo theo phiên bản, môi trường, phạm vi và thời điểm chốt."
+      - "Đọc tiến độ, độ bao phủ, ca thất bại hoặc chưa chạy cùng mức độ nghiêm trọng của lỗi."
+      - "Đối chiếu tiêu chí kết thúc, nêu rủi ro còn lại và kiến nghị phát hành hoặc trì hoãn."
+      - "Lưu quyết định, ngoại lệ được chấp thuận và hồ sơ kiểm thử để truy xuất."

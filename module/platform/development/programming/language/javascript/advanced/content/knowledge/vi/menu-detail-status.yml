@@ -1,0 +1,2770 @@
+menu:
+- slug: behavior-model
+  title: Mô hình hành vi
+  childs:
+  - slug: behavior-model-001
+    title: Phân biệt quy tắc ECMAScript với API và hành vi của môi trường chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-model-002
+    title: Đọc thuật toán đặc tả qua internal slot, internal method và abstract operation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-model-003
+    title: Phân biệt giá trị, binding, tham chiếu thuộc tính và đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-model-004
+    title: Realm, global object và giới hạn của việc kiểm tra kiểu giữa các realm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-model-005
+    title: Ảnh hưởng của script, module và strict mode đến hành vi ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-model-006
+    title: Quan sát thứ tự đánh giá và tác dụng phụ trong biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-model-007
+    title: Xây dựng ví dụ tối thiểu để kiểm chứng giả thuyết về hành vi JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-model-008
+    title: So sánh lần chạy đầu với các lần chạy sau và tách ảnh hưởng của JIT khỏi quy tắc ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-contexts
+  title: Ngữ cảnh thực thi
+  childs:
+  - slug: execution-contexts-001
+    title: Execution context và ngăn xếp các lời gọi đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-002
+    title: Ngữ cảnh toàn cục, hàm và mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-003
+    title: Giai đoạn tạo binding và giai đoạn đánh giá mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-004
+    title: Lexical environment, variable environment và liên kết với ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-005
+    title: Call stack khi gọi lồng nhau, đệ quy và ném ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-006
+    title: Tạm dừng, tiếp tục execution context của generator và hàm async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-007
+    title: Phân biệt ngăn xếp đồng bộ với công việc được môi trường lập lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-008
+    title: Theo dấu ngữ cảnh bằng debugger và stack trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lexical-environments
+  title: Môi trường từ vựng
+  childs:
+  - slug: lexical-environments-001
+    title: Environment record và liên kết tới môi trường bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lexical-environments-002
+    title: Tra cứu định danh qua chuỗi môi trường từ vựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lexical-environments-003
+    title: Phân biệt phạm vi từ vựng với ngữ cảnh this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lexical-environments-004
+    title: Phạm vi khối, hàm, lớp và mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lexical-environments-005
+    title: Global lexical binding và thuộc tính trên global object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lexical-environments-006
+    title: Cell binding được chia sẻ giữa các hàm đóng trên cùng môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lexical-environments-007
+    title: Phạm vi của tham số mặc định, thân hàm và initializer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lexical-environments-008
+    title: Ảnh hưởng của eval trực tiếp, eval gián tiếp và strict mode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bindings-and-initialization
+  title: Binding và khởi tạo
+  childs:
+  - slug: bindings-and-initialization-001
+    title: Hoisting dưới góc nhìn tạo binding và thời điểm khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bindings-and-initialization-002
+    title: Khác biệt khai báo var, let, const, function và class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bindings-and-initialization-003
+    title: Temporal dead zone và ReferenceError trước khi binding được khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bindings-and-initialization-004
+    title: Che khuất biến và lỗi phát sinh ngay trong phần khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bindings-and-initialization-005
+    title: typeof với tên chưa được khai báo và binding đang trong vùng chết tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bindings-and-initialization-006
+    title: Theo dấu các binding mà callback giữ lại qua từng lượt lặp khi đổi var thành let
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bindings-and-initialization-007
+    title: Binding import, live binding và phụ thuộc vòng giữa mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bindings-and-initialization-008
+    title: Quy tắc khai báo hàm trong khối và khác biệt của mã legacy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: closures
+  title: Closure
+  childs:
+  - slug: closures-001
+    title: Closure giữ môi trường từ vựng và truy cập binding sau khi hàm ngoài kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-002
+    title: Phân biệt bắt binding với sao chép giá trị tại thời điểm tạo hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-003
+    title: Nhiều closure dùng chung hoặc tách biệt trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-004
+    title: Closure trong vòng lặp với var, let và tham số callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-005
+    title: Closure kết hợp bất đồng bộ và thời điểm đọc giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-006
+    title: Stale closure và trạng thái không còn phù hợp tại lúc callback chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-007
+    title: Closure lồng nhau và đường giữ sống dữ liệu qua môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-008
+    title: Quan sát closure bằng debugger mà không suy luận từ cách in hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: closure-design
+  title: Thiết kế với closure
+  childs:
+  - slug: closure-design-001
+    title: Factory function và trạng thái riêng không cần lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closure-design-002
+    title: Hàm bậc cao, cấu hình hành vi và dependency injection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closure-design-003
+    title: Partial application, currying và các ranh giới sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closure-design-004
+    title: Ghép hàm bằng compose và pipe, kiểm tra thứ tự gọi và cách truyền lỗi qua từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closure-design-005
+    title: Memoization, khóa cache và chiến lược giới hạn bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closure-design-006
+    title: Callback đăng ký dài hạn và cơ chế hủy đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closure-design-007
+    title: Thiết kế hàm reset, dispose hoặc unsubscribe cho trạng thái được giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closure-design-008
+    title: Kiểm thử closure theo vòng đời và tránh chia sẻ trạng thái ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: this-binding
+  title: Quy tắc this
+  childs:
+  - slug: this-binding-001
+    title: Xác định this từ biểu thức gọi thay vì vị trí định nghĩa hàm thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-binding-002
+    title: Gọi hàm độc lập trong strict mode và mã không nghiêm ngặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-binding-003
+    title: Gọi phương thức qua tham chiếu thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-binding-004
+    title: Mất this khi tách phương thức, truyền callback hoặc dùng biểu thức trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-binding-005
+    title: Giải thích vì sao call, apply và bind không thay được this mà arrow function đã giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-binding-006
+    title: Khác biệt this ở cấp cao nhất của script và mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-binding-007
+    title: Chuyển đổi this là giá trị nguyên thủy trong các chế độ thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-binding-008
+    title: this trong getter, setter và phương thức kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-binding-009
+    title: Phân tích các chuỗi gọi có nhiều đối tượng và nhiều tầng callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: calls-and-construction
+  title: Gọi và khởi tạo hàm
+  childs:
+  - slug: calls-and-construction-001
+    title: Internal method Call, Construct và phân biệt callable với constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calls-and-construction-002
+    title: call, apply, bind và cách truyền ngữ cảnh, đối số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calls-and-construction-003
+    title: Bound function, bound argument và việc bind nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calls-and-construction-004
+    title: Toán tử new, tạo instance và giá trị constructor trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calls-and-construction-005
+    title: new trên bound function và ảnh hưởng tới this đã bind
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calls-and-construction-006
+    title: Arrow function không có this riêng và không dùng làm constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calls-and-construction-007
+    title: new.target và phân biệt gọi thường với khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calls-and-construction-008
+    title: super trong phương thức và vai trò của home object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calls-and-construction-009
+    title: Ảnh hưởng của việc sao chép phương thức có sử dụng super
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: identity-and-references
+  title: Danh tính và tham chiếu
+  childs:
+  - slug: identity-and-references-001
+    title: Thiết kế phép so sánh nội dung cho đồ thị đối tượng có nút dùng chung hoặc tham chiếu vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-references-002
+    title: Strict equality, Object.is và SameValueZero
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-references-003
+    title: Chia sẻ tham chiếu giữa biến, thuộc tính và phần tử mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-references-004
+    title: Sao chép nông, cấu trúc lồng nhau và cập nhật ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-references-005
+    title: Object.assign, object spread và tác dụng phụ khi đọc thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-references-006
+    title: Giới hạn sao chép bằng JSON và structured cloning
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-references-007
+    title: Tham chiếu vòng và duyệt đồ thị có tập hợp đối tượng đã thăm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-references-008
+    title: Khóa đối tượng trong Map, Set và khác biệt danh tính khi dùng Proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-mechanics
+  title: Cơ chế đối tượng
+  childs:
+  - slug: object-mechanics-001
+    title: Own property, inherited property và chuỗi tra cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-mechanics-002
+    title: Khóa thuộc tính dạng string hoặc symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-mechanics-003
+    title: Data property và accessor property
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-mechanics-004
+    title: Vai trò của Get, Set, DefineOwnProperty và Delete
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-mechanics-005
+    title: Receiver và sự khác nhau giữa đối tượng tìm thuộc tính với đối tượng nhận thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-mechanics-006
+    title: Đối tượng thông thường và các kiểu có hành vi nội bộ đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-mechanics-007
+    title: Phân biệt tạo thuộc tính, gán giá trị và định nghĩa descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-mechanics-008
+    title: Phân tích thứ tự đánh giá khi khóa hoặc giá trị có tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-descriptors
+  title: Property descriptor
+  childs:
+  - slug: property-descriptors-001
+    title: Đọc descriptor bằng Object.getOwnPropertyDescriptor và getOwnPropertyDescriptors
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-descriptors-002
+    title: Dự đoán kết quả gán, liệt kê, xóa và định nghĩa lại thuộc tính theo tổ hợp writable, enumerable và configurable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-descriptors-003
+    title: Định nghĩa thuộc tính bằng Object.defineProperty và defineProperties
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-descriptors-004
+    title: Giá trị mặc định khi tạo descriptor so với object literal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-descriptors-005
+    title: Giới hạn chuyển đổi descriptor của thuộc tính không configurable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-descriptors-006
+    title: Khác biệt giữa thuộc tính dữ liệu không writable và accessor không có setter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-descriptors-007
+    title: Ngăn mở rộng bằng Object.preventExtensions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-descriptors-008
+    title: Object.seal, Object.freeze và giới hạn của tính bất biến nông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-descriptors-009
+    title: Sao chép đối tượng có bảo toàn descriptor và prototype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessors-and-receivers
+  title: Getter, setter và receiver
+  childs:
+  - slug: accessors-and-receivers-001
+    title: Thực thi getter khi đọc thuộc tính và setter khi gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessors-and-receivers-002
+    title: this bên trong accessor được quyết định bởi receiver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessors-and-receivers-003
+    title: Accessor kế thừa và tác động khi gán qua đối tượng con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessors-and-receivers-004
+    title: Gán thuộc tính kế thừa dạng dữ liệu và việc tạo own property
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessors-and-receivers-005
+    title: Getter chỉ đọc, setter không tồn tại và khác biệt strict mode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessors-and-receivers-006
+    title: Reflect.get, Reflect.set và tham số receiver tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessors-and-receivers-007
+    title: Tác dụng phụ khi spread, Object.assign hoặc tuần tự hóa đọc getter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessors-and-receivers-008
+    title: Thiết kế accessor tránh đệ quy và cập nhật trạng thái không nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-enumeration
+  title: Liệt kê thuộc tính
+  childs:
+  - slug: property-enumeration-001
+    title: Thuộc tính enumerable và non-enumerable trong các phép duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-enumeration-002
+    title: Khác biệt Object.keys, Object.getOwnPropertyNames và Object.getOwnPropertySymbols
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-enumeration-003
+    title: Reflect.ownKeys và tập hợp toàn bộ own property key
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-enumeration-004
+    title: for...in, thuộc tính kế thừa và bộ lọc Object.hasOwn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-enumeration-005
+    title: Thứ tự khóa chỉ số, khóa chuỗi và khóa symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-enumeration-006
+    title: Những thuộc tính được object spread, Object.assign và JSON xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-enumeration-007
+    title: Ảnh hưởng của việc thay đổi thuộc tính trong lúc duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-enumeration-008
+    title: Thiết kế phép so sánh hoặc sao chép theo phạm vi thuộc tính cần giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prototypes
+  title: Prototype
+  childs:
+  - slug: prototypes-001
+    title: Internal slot Prototype và sự khác biệt với thuộc tính prototype của hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-002
+    title: Dựng chuỗi kế thừa nhiều tầng bằng Object.create và kiểm chứng từng mắt xích với Object.getPrototypeOf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-003
+    title: Tra cứu, che khuất và ghi đè thuộc tính trong chuỗi prototype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-004
+    title: Object.create(null) và đặc điểm của đối tượng không có prototype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-005
+    title: Object.setPrototypeOf và ảnh hưởng khi thay đổi quan hệ lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-006
+    title: Thuộc tính __proto__, cách hiểu đúng và các tình huống dễ nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-007
+    title: instanceof, Symbol.hasInstance và kiểm tra giữa các realm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-008
+    title: Chu trình prototype, giới hạn thiết lập và đối tượng không extensible
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-009
+    title: Rủi ro prototype pollution khi ghép dữ liệu có khóa không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: classes-and-inheritance
+  title: Lớp và kế thừa
+  childs:
+  - slug: classes-and-inheritance-001
+    title: Lớp được biểu diễn qua constructor và chuỗi prototype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-and-inheritance-002
+    title: Phân biệt phương thức instance, static và trường instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-and-inheritance-003
+    title: Initializer của trường lớp và tác động khi kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-and-inheritance-004
+    title: extends, super và thứ tự khởi tạo lớp cơ sở, lớp dẫn xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-and-inheritance-005
+    title: Private field, private method và cơ chế kiểm tra đối tượng hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-and-inheritance-006
+    title: Khác biệt private field với thuộc tính khóa chuỗi hoặc symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-and-inheritance-007
+    title: Kế thừa built-in và các yêu cầu về trạng thái nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-and-inheritance-008
+    title: Composition, delegation và lựa chọn thay thế kế thừa sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-and-inheritance-009
+    title: Thay một chuỗi lớp con bằng các hàm có thể kết hợp và kiểm tra hành vi của từng biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-and-inheritance-010
+    title: Thiết kế phương thức có this ổn định khi dùng làm callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: custom-coercion
+  title: Chuyển kiểu tùy biến
+  childs:
+  - slug: custom-coercion-001
+    title: Quá trình chuyển đối tượng thành giá trị nguyên thủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-coercion-002
+    title: Symbol.toPrimitive và các gợi ý string, number, default
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-coercion-003
+    title: Thứ tự valueOf, toString và lỗi khi không trả về giá trị nguyên thủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-coercion-004
+    title: Chuyển kiểu trong cộng, so sánh, template và khóa thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-coercion-005
+    title: Symbol.toStringTag và giới hạn của kiểm tra kiểu bằng chuỗi mô tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-coercion-006
+    title: Tùy biến hành vi khớp và thay thế chuỗi qua các well-known symbol Symbol.match và Symbol.replace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-coercion-007
+    title: Tác dụng phụ của ép kiểu và cách theo dấu thứ tự gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-coercion-008
+    title: Thiết kế đối tượng giá trị có quy tắc chuyển đổi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iteration-protocols
+  title: Giao thức lặp
+  childs:
+  - slug: iteration-protocols-001
+    title: Phân biệt iterable, iterator và iterator result
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-002
+    title: Symbol.iterator và yêu cầu đối với phương thức tạo iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-003
+    title: Phương thức next với cặp thuộc tính value, done
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-004
+    title: Iterable có thể duyệt lại và iterator chỉ tiêu thụ một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-005
+    title: Ghi lại số lần gọi next khi destructuring lấy hai giá trị, spread đọc hết và for...of dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-006
+    title: IteratorClose và vai trò của return khi kết thúc sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-007
+    title: Phân biệt iterator với cấu trúc array-like
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-008
+    title: Ảnh hưởng khi dữ liệu nền thay đổi trong quá trình lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: custom-iterators
+  title: Iterator tùy biến
+  childs:
+  - slug: custom-iterators-001
+    title: Thiết kế iterator cho khoảng giá trị và chuỗi dữ liệu theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-002
+    title: Tách trạng thái iterator khỏi đối tượng iterable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-003
+    title: Tự viết iterator map, filter và take để quan sát số lần gọi next trên nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-004
+    title: Chuỗi vô hạn và cách giới hạn lượng dữ liệu tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-005
+    title: Phương thức return, dọn dẹp và kết thúc sớm an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-006
+    title: Phương thức throw và hợp đồng xử lý lỗi của iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-007
+    title: Chống lặp lại ngoài ý muốn và xác định khả năng duyệt đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-008
+    title: Kiểm thử giao thức với kết thúc tự nhiên, break và ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iterator-helpers
+  title: Iterator Helpers
+  childs:
+  - slug: iterator-helpers-001
+    title: Dùng Iterator.from để bọc iterator tự viết và phân biệt với nguồn có thể duyệt lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterator-helpers-002
+    title: Ghép map, filter và flatMap mà chưa tiêu thụ các phần tử nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterator-helpers-003
+    title: Kết hợp drop và take để lấy một đoạn hữu hạn từ nguồn không giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterator-helpers-004
+    title: Đo số lần đọc nguồn khi some, every và find dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterator-helpers-005
+    title: Chọn reduce hoặc toArray theo kết quả cần giữ trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterator-helpers-006
+    title: Kiểm tra lời gọi return trên nguồn khi helper dừng sớm hoặc callback ném lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterator-helpers-007
+    title: So sánh Iterator Helpers với iterator tự viết và kiểm tra hỗ trợ của môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generators
+  title: Generator
+  childs:
+  - slug: generators-001
+    title: Generator function, generator object và các trạng thái thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-002
+    title: yield như điểm tạm dừng và giá trị trả về của next
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-003
+    title: Truyền dữ liệu vào generator qua next
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-004
+    title: Ủy quyền bằng yield* và chuyển tiếp việc lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-005
+    title: return, throw và tương tác với try...catch...finally
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-006
+    title: Giá trị kết thúc generator và khác biệt với giá trị được yield
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-007
+    title: Giữ trạng thái cục bộ qua nhiều lần tiếp tục thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-008
+    title: Dọn dẹp tài nguyên khi consumer dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-009
+    title: Thiết kế pipeline lười và tránh giữ dữ liệu lớn không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sync-to-async-iteration
+  title: Từ iterator đến async iterator
+  childs:
+  - slug: sync-to-async-iteration-001
+    title: Đối chiếu Symbol.iterator và Symbol.asyncIterator trên cùng một nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-to-async-iteration-002
+    title: So sánh IteratorResult chứa Promise với Promise trả về IteratorResult
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-to-async-iteration-003
+    title: Theo dấu điểm tạm dừng tại await và yield khi chuyển generator đồng bộ sang async generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-to-async-iteration-004
+    title: Phân tích cách for await...of chọn giao thức khi nguồn hỗ trợ cả hai kiểu lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-to-async-iteration-005
+    title: So sánh việc đóng iterator khi thân vòng lặp ném lỗi và khi nguồn đồng bộ sinh Promise bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-to-async-iteration-006
+    title: Quan sát thời điểm nguồn tạo phần tử khi bên đọc trì hoãn lần gọi next kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-to-async-iteration-007
+    title: Xác định nơi đặt giới hạn bộ đệm, timeout và tín hiệu hủy trong hợp đồng của nguồn lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-to-async-iteration-008
+    title: Ghi vết next, return và finally để kiểm tra thứ tự dọn dẹp khi dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: proxy-basics
+  title: Nền tảng Proxy
+  childs:
+  - slug: proxy-basics-001
+    title: Target, handler, trap và đối tượng proxy được tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-basics-002
+    title: Chuyển tiếp mặc định khi handler không khai báo trap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-basics-003
+    title: Quan hệ giữa trap với internal method của đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-basics-004
+    title: Proxy có danh tính riêng và ảnh hưởng tới Map, Set, WeakMap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-basics-005
+    title: Phân biệt quan sát thao tác với thay đổi hợp đồng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-basics-006
+    title: Proxy không tự chặn các đường tham chiếu trực tiếp tới target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-basics-007
+    title: Chi phí bẫy thao tác, đệ quy ngoài ý muốn và cách theo dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-basics-008
+    title: Xác định ranh giới ứng dụng thay vì coi Proxy là sandbox tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-traps
+  title: Proxy cho thuộc tính
+  childs:
+  - slug: property-traps-001
+    title: Trap get và cách giữ đúng receiver khi chuyển tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-traps-002
+    title: Trap set, giá trị boolean trả về và hành vi strict mode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-traps-003
+    title: Trap has và toán tử in
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-traps-004
+    title: Trap deleteProperty và giới hạn khi xóa thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-traps-005
+    title: Trap defineProperty và sự khác nhau với thao tác gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-traps-006
+    title: Trap getOwnPropertyDescriptor và thông tin descriptor được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-traps-007
+    title: Trap ownKeys và kiểm soát phép liệt kê thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-traps-008
+    title: Tương tác giữa get, set, defineProperty và các phép toán Object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-traps-009
+    title: Tránh biến đổi ngoài ý muốn khi getter, setter hoặc trap tự truy cập proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structural-traps
+  title: Proxy cho cấu trúc
+  childs:
+  - slug: structural-traps-001
+    title: Trap getPrototypeOf và setPrototypeOf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structural-traps-002
+    title: Trap isExtensible và preventExtensions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structural-traps-003
+    title: Quan hệ giữa target, prototype và khả năng mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structural-traps-004
+    title: Ảnh hưởng của Object.seal, Object.freeze lên các trap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structural-traps-005
+    title: Thuộc tính không configurable và những thông tin phải được phản ánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structural-traps-006
+    title: Khóa bắt buộc, khóa dư và điều kiện của ownKeys
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structural-traps-007
+    title: Descriptor do trap báo về và tính tương thích với descriptor thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structural-traps-008
+    title: Nhận diện TypeError do vi phạm invariant thay vì lỗi trong nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: function-traps
+  title: Proxy cho hàm
+  childs:
+  - slug: function-traps-001
+    title: Trap apply và chuyển tiếp lời gọi hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-traps-002
+    title: Trap construct, newTarget và yêu cầu giá trị trả về là đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-traps-003
+    title: Khả năng gọi hoặc khởi tạo được quyết định từ target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-traps-004
+    title: Proxy của phương thức và xử lý this khi gọi qua các lớp bọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-traps-005
+    title: Proxy.revocable và hành vi sau khi bị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-traps-006
+    title: Quản lý thời gian sống của proxy, target và hàm revoke
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-traps-007
+    title: Giới hạn khi bọc hàm có thuộc tính hoặc trạng thái nội bộ đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reflect
+  title: Reflect
+  childs:
+  - slug: reflect-001
+    title: Vai trò của Reflect trong việc biểu diễn các thao tác đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflect-002
+    title: Reflect.get, set, has và deleteProperty
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflect-003
+    title: Reflect.defineProperty, getOwnPropertyDescriptor và ownKeys
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflect-004
+    title: Reflect.getPrototypeOf, setPrototypeOf, isExtensible và preventExtensions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflect-005
+    title: Reflect.apply, construct và điều khiển this, đối số, newTarget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflect-006
+    title: Phân biệt kết quả boolean với cách báo lỗi của các API Object tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflect-007
+    title: Chuyển tiếp trap theo các đối số gốc và bảo toàn receiver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflect-008
+    title: Tránh gọi Reflect trên chính proxy theo cách dẫn tới đệ quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: proxy-invariants
+  title: Giới hạn của Proxy
+  childs:
+  - slug: proxy-invariants-001
+    title: Invariant của thuộc tính dữ liệu không configurable và không writable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-invariants-002
+    title: Invariant của accessor không có getter hoặc setter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-invariants-003
+    title: Internal slot của Map, Set, Date và lỗi receiver không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-invariants-004
+    title: Private field của lớp và lý do proxy có thể không qua kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-invariants-005
+    title: Ảnh hưởng khi bind phương thức về target để khắc phục receiver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-invariants-006
+    title: Proxy của mảng, hàm và đối tượng có hành vi đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-invariants-007
+    title: Object.freeze trên target hoặc proxy và các giới hạn chuyển tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-invariants-008
+    title: Kiểm tra tính tương thích với serialization, spread và các thư viện nhận đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxy-invariants-009
+    title: Thiết kế wrapper có hợp đồng rõ ràng thay vì giả định hoàn toàn trong suốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metaprogramming-patterns
+  title: Ứng dụng metaprogramming
+  childs:
+  - slug: metaprogramming-patterns-001
+    title: Xác thực và chuẩn hóa giá trị qua Proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaprogramming-patterns-002
+    title: Quan sát đọc ghi để xây dựng cơ chế theo dõi phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaprogramming-patterns-003
+    title: Thu thập log thao tác mà vẫn giữ hành vi getter, setter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaprogramming-patterns-004
+    title: Thiết kế readonly view và giới hạn của việc bảo vệ dữ liệu lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaprogramming-patterns-005
+    title: Tạo view ảo và tuân thủ invariant của tập hợp khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaprogramming-patterns-006
+    title: Membrane, cache proxy và bảo toàn danh tính qua nhiều lần bọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaprogramming-patterns-007
+    title: Thu hồi quyền truy cập bằng revocable proxy và dọn dẹp liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaprogramming-patterns-008
+    title: Đánh giá khi descriptor, accessor hoặc wrapper thông thường dễ bảo trì hơn Proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reachability-and-gc
+  title: Khả năng truy cập và GC
+  childs:
+  - slug: reachability-and-gc-001
+    title: Đồ thị tham chiếu, root và điều kiện đối tượng còn truy cập được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reachability-and-gc-002
+    title: Phân biệt mất binding với mất mọi đường giữ sống đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reachability-and-gc-003
+    title: Closure, module, container và các root giữ dữ liệu lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reachability-and-gc-004
+    title: Chu trình tham chiếu và lý do chu trình không tự đồng nghĩa rò rỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reachability-and-gc-005
+    title: Phân biệt heap JavaScript, đối tượng host và bộ nhớ native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reachability-and-gc-006
+    title: Thời điểm GC không xác định và giới hạn của suy luận từ một lần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reachability-and-gc-007
+    title: Áp lực cấp phát, đối tượng tạm và chi phí thu gom
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reachability-and-gc-008
+    title: Thiết kế vòng đời tài nguyên tách khỏi thời điểm thu hồi bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: weak-references
+  title: Tham chiếu yếu
+  childs:
+  - slug: weak-references-001
+    title: WeakMap, WeakSet và dữ liệu gắn với vòng đời đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-002
+    title: Thiết kế metadata không giữ sống khóa ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-003
+    title: Quan hệ giữa khóa yếu, giá trị và các đường tham chiếu khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-004
+    title: WeakRef, deref và khả năng đối tượng đích đã được thu gom
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-005
+    title: FinalizationRegistry, held value và unregister token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-006
+    title: Tránh callback hoặc dữ liệu đăng ký giữ mạnh chính target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-007
+    title: Giới hạn về thời điểm chạy callback finalization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-008
+    title: Lựa chọn dispose tường minh cho công việc cần bảo đảm hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reference-errors
+  title: Chẩn đoán lỗi tham chiếu
+  childs:
+  - slug: reference-errors-001
+    title: Phân biệt ReferenceError, TypeError và lỗi logic do chia sẻ trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-errors-002
+    title: Tên chưa được khai báo, binding chưa khởi tạo và truy cập ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-errors-003
+    title: Che khuất biến và phụ thuộc vòng gây lỗi khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-errors-004
+    title: this bị mất và receiver không đáp ứng yêu cầu của phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-errors-005
+    title: Dữ liệu lồng nhau bị thay đổi qua bản sao nông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-errors-006
+    title: Stale closure, callback chạy muộn và trạng thái đã bị thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-errors-007
+    title: Đệ quy từ accessor hoặc trap và lỗi vượt giới hạn call stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-errors-008
+    title: Đối tượng từ realm khác và kết quả kiểm tra kiểu gây hiểu nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-errors-009
+    title: Lần theo stack trace, vị trí khai báo và đường gọi để khoanh vùng nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-leak-sources
+  title: Nguồn rò rỉ bộ nhớ
+  childs:
+  - slug: memory-leak-sources-001
+    title: Biến toàn cục và registry không loại bỏ dữ liệu đã hết vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-leak-sources-002
+    title: Listener được đăng ký dài hạn và lỗi gỡ sai tham chiếu hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-leak-sources-003
+    title: Timer, callback và tác vụ chưa kết thúc giữ trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-leak-sources-004
+    title: Closure giữ dữ liệu lớn vượt thời gian cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-leak-sources-005
+    title: Map, Set, memoization và cache không giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-leak-sources-006
+    title: Detached DOM và tham chiếu chéo giữa JavaScript với đối tượng host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-leak-sources-007
+    title: Iterator, generator và buffer chưa được kết thúc hoặc giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-leak-sources-008
+    title: Proxy, target, subscriber và các liên kết quan sát bị giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-leak-sources-009
+    title: Debugger, console và mã chẩn đoán làm thay đổi khả năng thu hồi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-profiling
+  title: Công cụ bộ nhớ
+  childs:
+  - slug: memory-profiling-001
+    title: Thiết kế kịch bản tạo, sử dụng và hủy cùng một nhóm đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiling-002
+    title: Đọc biểu đồ heap và phân biệt tăng trưởng tạm thời với tăng trưởng kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiling-003
+    title: Chụp heap snapshot trước sau cùng một chu kỳ thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiling-004
+    title: Retained size, shallow size và đường giữ sống đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiling-005
+    title: Dominator tree, constructor filter và tìm nhóm instance tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiling-006
+    title: Allocation profiling và khoanh vùng vị trí tạo đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiling-007
+    title: Công cụ trình duyệt hoặc Node.js và khác biệt về đối tượng host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiling-008
+    title: Xác minh bản sửa bằng tải lặp lại và điều kiện đo tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-lifetimes
+  title: Thiết kế vòng đời
+  childs:
+  - slug: resource-lifetimes-001
+    title: Quy định chủ sở hữu trạng thái và thời điểm kết thúc sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-002
+    title: Trả về hàm unsubscribe hoặc dispose khi đăng ký callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-003
+    title: Lưu tham chiếu handler ổn định để có thể hủy đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-004
+    title: Giới hạn kích thước cache và xác lập chính sách loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-005
+    title: Hủy liên kết quan sát, timer và tác vụ theo vòng đời của thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-006
+    title: Giải phóng tham chiếu dữ liệu lớn sau khi hoàn thành công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-007
+    title: Thiết kế xử lý dọn dẹp khi có ngoại lệ hoặc kết thúc sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-008
+    title: Dùng using và Symbol.dispose để quản lý tài nguyên đồng bộ theo phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-009
+    title: Theo dõi thứ tự giải phóng ngược khi rời phạm vi bằng return, break hoặc ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-010
+    title: Phân tích SuppressedError khi xử lý nghiệp vụ và giải phóng tài nguyên cùng phát sinh lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-011
+    title: Gom tài nguyên được lấy có điều kiện bằng DisposableStack với use, adopt và defer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-012
+    title: Kiểm thử thoát sớm và kiểm tra hỗ trợ using, Symbol.dispose cùng DisposableStack trong môi trường chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-013
+    title: Kiểm tra việc dọn dẹp nhiều lần và tránh tài nguyên bị giữ bởi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: behavior-tests
+  title: Kiểm chứng hành vi
+  childs:
+  - slug: behavior-tests-001
+    title: Lập bảng dự đoán và kiểm tra execution context, binding, this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-tests-002
+    title: Kiểm thử descriptor và prototype bên cạnh giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-tests-003
+    title: Kiểm thử iterator với dữ liệu rỗng, dừng sớm và lỗi từ consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-tests-004
+    title: Xây thư viện hàm xử lý dữ liệu lười và đo số phần tử thực sự được đọc qua từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-tests-005
+    title: Kiểm thử Proxy với target không extensible và thuộc tính bị khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-tests-006
+    title: Kiểm tra getter, setter, private field và đối tượng built-in qua proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-tests-007
+    title: Kiểm chứng thứ tự tác dụng phụ trong chuyển kiểu và truy cập thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-tests-008
+    title: Thực hành điều tra lỗi closure hoặc tham chiếu chia sẻ bằng debugger
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-tests-009
+    title: Tìm listener còn giữ đối tượng đã hủy và đối chiếu đường tham chiếu trên hai heap snapshot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-tests-010
+    title: Ghi rõ phiên bản môi trường và giới hạn suy luận của mỗi thí nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,49 @@
+Một lệnh sản xuất chạy từ 22:30 đến 02:15 qua hai ca và hai ngày lịch, trong khi nhật ký máy ghi thời điểm bắt đầu và kết thúc theo phút; nhóm phân tích cần phân bổ thời gian chạy, sản lượng và tổn thất đúng ca mà không cắt mất phần qua nửa đêm.
+Dữ liệu cảm biến máy, lệnh sản xuất và lô sản phẩm có ba kiểu mã định danh khác nhau, còn một lô được chạy trên hai máy; báo cáo OEE theo máy–lệnh–công đoạn đang nhân đôi giờ chạy khi ghép bảng và cần xác định đúng hạt dữ liệu.
+Một máy ghi hai lệnh sản xuất đồng thời trong khoảng 09:00–09:25 do nhân viên đổi lệnh trên thiết bị đầu cuối trễ; nhà phân tích phải xác định khoảng chồng thời gian nào hợp lệ trước khi quy sản lượng cho từng lệnh.
+Lô 800 sản phẩm trải qua công đoạn cắt và đóng gói, mỗi công đoạn có bản ghi đầu ra riêng; báo cáo sản lượng toàn dây chuyền đang cộng thành 1.600 sản phẩm dù không có sản phẩm mới nào được tạo giữa hai công đoạn.
+Hai hệ thống máy và quản lý sản xuất ghi timestamp theo UTC và giờ địa phương, làm một lần dừng 23:50 bị gán sang ngày khác; yêu cầu tái dựng chuỗi sự kiện theo thời gian chạy thực tế trước khi tổng hợp ca.
+Nhật ký dừng máy gửi lại cùng mã sự kiện sau mất kết nối, khiến một lần dừng 12 phút thành 24 phút trong báo cáo; cần xác định khóa khử trùng và cách đối chiếu với thời gian máy khả dụng.
+Hệ thống ghi nhận 500 sản phẩm từ bộ đếm ở đầu băng chuyền và 490 sản phẩm ở cuối băng chuyền nhưng dashboard cộng cả hai; nhóm vận hành cần xác định điểm đo nào đại diện cho sản lượng của công đoạn.
+Bộ đếm sản phẩm trên máy tự đặt về 0 sau khi bảo trì, làm phép trừ số cuối ca và đầu ca báo sản lượng âm; cần phân biệt lần reset bộ đếm với sai lệch sản lượng thực tế.
+Một lô được chia làm ba mẻ chạy qua các máy khác nhau, nhưng dòng kiểm tra chất lượng chỉ mang mã lô; nhà phân tích cần liên kết từng mẻ với máy và cửa sổ thời gian chạy mà không áp kết quả cho toàn lô.
+Nhật ký trạng thái máy mất dữ liệu 35 phút giữa ca trong khi phiếu sản lượng vẫn có kết quả; đội phân tích cần xác định phần thời gian chưa biết, thay vì tự coi toàn bộ khoảng trống là đang chạy hoặc dừng.
+Ca sáng có 480 phút trên lịch nhưng gồm 30 phút nghỉ không lên kế hoạch sản xuất và 20 phút bảo trì theo kế hoạch; nhóm cần xác định thời gian sản xuất dự kiến trước khi đánh giá tổn thất khả dụng.
+Một lần đổi chuyền kéo dài 45 phút, trong đó có 15 phút sửa lỗi thiết bị; các hệ thống đồng thời gắn nhãn cả đổi chuyền và hỏng máy, khiến báo cáo tổn thất thời gian bị đếm trùng.
+Máy dừng 18 lần, mỗi lần từ 10 đến 35 giây, còn quy tắc phân loại microstop thay đổi sau khi lắp cảm biến mới; cần đánh giá ảnh hưởng của ngưỡng phân loại đến thời gian dừng và giảm tốc được báo cáo.
+Lần đổi chuyền bắt đầu cuối ca đêm và kết thúc đầu ca sáng, nhưng bảng tổng hợp quy toàn bộ 70 phút cho ca sáng; quản lý muốn nhìn tổn thất thời gian đúng theo từng ca và từng sản phẩm.
+Lịch bảo trì dự phòng được phê duyệt từ đầu tuần nhưng dữ liệu máy lại phân loại thành sự cố ngoài kế hoạch; nhóm phân tích cần đối chiếu lịch sản xuất thực tế để xác định mẫu số và loại tổn thất phù hợp.
+Một phân xưởng chuyển thời gian vệ sinh đổi sản phẩm ra ngoài khung kế hoạch để báo tỷ lệ khả dụng tốt hơn, dù tổng sản lượng tuần không đổi; cần kiểm tra nhất quán ranh giới thời gian sản xuất qua các kỳ.
+Máy không ghi trạng thái dừng trong 90 phút nhưng chạy 75 sản phẩm thay vì 120 theo tốc độ tiêu chuẩn; nhà phân tích phải nhận diện tổn thất giảm tốc thay vì kết luận máy không có tổn thất.
+Tốc độ tiêu chuẩn của máy khác nhau giữa sản phẩm A và B, nhưng báo cáo ca dùng một chu kỳ lý tưởng chung; cần kiểm tra ảnh hưởng của cơ cấu sản phẩm đến hiệu suất tốc độ và OEE.
+Một ca có 300 phút trong kế hoạch vận hành, gồm 30 phút dừng và 270 phút chạy, nhưng hệ thống KPI lại lấy toàn bộ 480 phút lịch làm thời gian chạy; nhóm cần xác định đúng mẫu số trước khi giải thích chênh lệch hiệu suất.
+Xưởng lắp ráp có hai máy chạy song song, một máy đạt 200 sản phẩm và máy kia 120 sản phẩm trong cùng ca; báo cáo đang lấy trung bình tỷ lệ máy mà không xét năng lực và thời gian của từng máy.
+Sau khi bổ sung ca tăng cường, tổng sản lượng ngày tăng 25% nhưng sản lượng bình quân mỗi giờ máy chạy lại giảm; quản lý muốn tách tác động tăng giờ chạy khỏi tổn thất tốc độ.
+Một ca đêm có nhiều sản phẩm qua kiểm tra hơn ca ngày nhưng giờ chạy máy ngắn hơn và tỷ lệ làm lại cao hơn; cần so sánh năng suất thuần và sản phẩm đạt ngay trên cùng cơ sở thời gian.
+Công đoạn đóng gói tạo hàng chờ khiến máy phía trước thường phải dừng do đầy băng tải; dashboard gán mọi lần dừng cho lỗi máy phía trước và cần phân biệt nút thắt dây chuyền với sự cố nội tại.
+Một dây chuyền có OEE máy chính 90% nhưng sản phẩm đạt cuối chuyền thấp do công đoạn sau là nút thắt; đội phân tích cần nối hiệu suất theo công đoạn với lượng ra cuối cùng để tránh suy từ một máy ra toàn dây chuyền.
+Trong ca có 1.000 sản phẩm qua kiểm tra lần đầu, 900 đạt, 100 bị đưa đi làm lại và 80 trong số đó đạt sau làm lại; quản lý yêu cầu phân biệt tỷ lệ đạt ngay lần đầu với tỷ lệ đạt cuối cùng.
+Một sản phẩm bị trả về công đoạn trước hai lần rồi mới đạt, hệ thống lưu ba lần kiểm tra chất lượng; báo cáo FPY đang coi ba lần đó là ba sản phẩm khác nhau và cần dựng lại hành trình của từng đơn vị.
+Lô A bắt đầu xử lý cuối tháng nhưng các sản phẩm làm lại được hoàn thành đầu tháng sau; bảng chất lượng theo tháng đang cộng sản phẩm làm lại vào cả tháng phát sinh lỗi lẫn tháng hoàn thành.
+Trong một lô 500 đơn vị có 60 đơn vị trượt kiểm tra lần đầu, 40 được sửa đạt, 20 bị loại; báo cáo chỉ ghi sản phẩm đạt cuối cùng và bỏ qua tổn thất FPY tại công đoạn xảy ra lỗi.
+Một công đoạn có 98% đạt lần đầu, công đoạn sau 95% đạt lần đầu trên cùng dòng sản phẩm; nhóm muốn đánh giá xác suất sản phẩm đi qua cả hai công đoạn mà không phải làm lại, đồng thời kiểm tra điều kiện ghép các đơn vị.
+Hệ thống kiểm tra theo mẫu chỉ đo 50 trong 2.000 sản phẩm, nhưng dashboard dùng tỷ lệ đạt của mẫu làm FPY xác nhận cho toàn lô; cần phân biệt kết quả ước tính theo mẫu với dữ liệu kiểm tra từng sản phẩm.
+Một sản phẩm làm lại được chuyển sang lệnh sửa riêng và đổi mã theo dõi, khiến nhóm phân tích không nối được với lần kiểm tra đầu; cần phân biệt sản phẩm đạt lần đầu và sản phẩm đạt nhờ làm lại khi tổng hợp.
+Hai công đoạn cùng phát hiện lỗi trên một sản phẩm, song báo cáo cộng số sản phẩm lỗi từ cả hai công đoạn làm tổng sản phẩm hỏng cuối chuyền; cần xác định cách đo lỗi theo công đoạn và đếm đơn vị không đạt duy nhất.
+Phế phẩm xuất hiện sau công đoạn gia công cuối, nhưng nguyên nhân thuộc sai lệch kích thước ở công đoạn trước; đội chất lượng muốn tách nơi phát hiện lỗi với nơi phát sinh tổn thất để phân tích chi phí.
+Một sản phẩm hỏng vừa được ghi chi phí nguyên vật liệu loại bỏ, vừa được ghi toàn bộ giá trị thành phẩm bỏ đi; nhóm tài chính cần kiểm tra trùng chi phí khi tổng hợp chi phí chất lượng kém.
+Đợt làm lại 120 sản phẩm phát sinh thêm 6 giờ nhân công, vật tư và giờ máy nhưng dashboard chỉ tính chi phí phế phẩm; nhóm cần xây cách đo chi phí làm lại mà không nhầm với chi phí sản xuất lần đầu.
+Một lô đã được giao cho khách bị trả lại vì lỗi phát hiện sau bàn giao, trong khi báo cáo chỉ có chi phí sửa tại xưởng; nhóm phân tích cần liên kết tổn thất nội bộ và chi phí chất lượng phát sinh sau giao.
+Máy A có tỷ lệ phế phẩm thấp hơn máy B nhưng sản phẩm A đòi hỏi vật liệu đắt gấp ba lần; việc xếp hạng máy chỉ theo số đơn vị lỗi có thể làm sai thứ tự ưu tiên giảm chi phí chất lượng.
+Trong tháng có 40 đơn vị được kiểm tra phá hủy theo quy trình lấy mẫu, nhưng hệ thống ghi như 40 đơn vị lỗi sản xuất; quản lý muốn phân biệt hao hụt kiểm định với phế phẩm do quá trình không đạt.
+Dây chuyền dùng một biểu đồ kiểm soát kích thước có điểm vượt giới hạn kiểm soát dù vẫn nằm trong dung sai khách hàng; đội phân tích cần đánh giá trạng thái ổn định của quá trình trước khi diễn giải năng lực đáp ứng dung sai.
+Máy báo Cp và Cpk rất cao trong tháng, nhưng số đo kích thước có bước nhảy rõ rệt sau khi thay dao giữa kỳ; nhóm cần kiểm tra tính ổn định theo thời gian trước khi kết luận quá trình có năng lực tốt.
+Một chuỗi 15 lần đo liên tiếp nằm cùng phía của đường trung tâm biểu đồ kiểm soát nhưng không điểm nào vượt giới hạn; bộ phận chất lượng cần xem dấu hiệu biến dịch quá trình thay vì chỉ đếm sản phẩm ngoài dung sai.
+Dây chuyền sản xuất cùng kích thước danh nghĩa trên hai máy có độ lệch trung bình trái chiều; biểu đồ gộp cho toàn xưởng trông ổn định, còn biểu đồ từng máy cho thấy bất thường cần phân tích.
+Giới hạn dung sai của khách thay đổi từ ngày 15 trong tháng, nhưng báo cáo năng lực vẫn dùng một bộ giới hạn cho toàn bộ kết quả đo; nhóm cần gắn phiên bản yêu cầu chất lượng có hiệu lực vào từng thời điểm sản xuất.
+Đồ thị kích thước sản phẩm biến động rất ít nhưng tâm quá trình lệch sát giới hạn trên; đội chất lượng muốn giải thích khác biệt giữa độ phân tán nhỏ và khả năng tạo sản phẩm đạt dung sai.
+Ca đêm có tỷ lệ vượt dung sai tăng bất thường nhưng thiết bị đo đã được hiệu chuẩn lại đúng thời điểm đổi ca; nhóm cần kiểm tra thay đổi hệ thống đo trước khi quy nguyên nhân cho máy hoặc người vận hành.
+Quá trình được tính năng lực dung sai trên dữ liệu lấy mẫu ngẫu nhiên trong ngày, nhưng kiểm tra chỉ được thực hiện khi máy vừa thay dao; đội phân tích cần xem độ đại diện của mẫu theo toàn bộ thời gian chạy.
+Nhà máy thay đổi quy trình chạy tăng tốc để cải thiện sản lượng theo ca, sau đó tăng microstop và làm lại ở hai công đoạn; nhóm muốn đánh giá đồng thời thời gian máy, FPY, sản lượng cuối và chi phí chất lượng trước khi xác nhận hiệu quả.
+Khi ra mắt hai dòng sản phẩm mới, OEE và FPY trung bình tháng đều giảm nhưng tỷ trọng sản phẩm khó gia công tăng mạnh; nhóm phân tích cần tách thay đổi cơ cấu sản phẩm khỏi thay đổi thực của hiệu suất sản xuất.
+Báo cáo xếp hạng dây chuyền chỉ theo OEE trong khi một dây chuyền mất ít giờ máy nhưng phát sinh nhiều hàng phải làm lại và trả từ khách; ban điều hành muốn chỉ ra sự khác nhau giữa hiệu suất thiết bị và chi phí chất lượng.

@@ -1,0 +1,3401 @@
+menu:
+- slug: application-planning
+  title: Tổng quan ứng dụng Vue
+  childs:
+  - slug: application-planning-001
+    title: Vai trò của Vue trong ứng dụng web tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-002
+    title: Phân biệt nền tảng component với kiến trúc ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-003
+    title: Lựa chọn SPA, SSR hoặc dựng trang tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-004
+    title: Vai trò của Vue Router, Pinia và công cụ build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-005
+    title: Xác định luồng người dùng, miền nghiệp vụ và ranh giới tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-006
+    title: Phân loại trạng thái giao diện, trạng thái ứng dụng và dữ liệu máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-007
+    title: Thiết kế yêu cầu chất lượng, bảo mật và hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-008
+    title: Lập kế hoạch nguyên mẫu và các mốc phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-environment
+  title: Môi trường dự án
+  childs:
+  - slug: project-environment-001
+    title: Khởi tạo dự án Vue với TypeScript và công cụ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-environment-002
+    title: Thiết lập Vite và phân biệt chế độ phát triển với production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-environment-003
+    title: Tổ chức mã nguồn, tài nguyên và cấu hình dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-environment-004
+    title: Quản lý package, phiên bản runtime và tệp khóa phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-environment-005
+    title: Chạy kiểm tra định dạng, lint, vue-tsc và build Vite trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-environment-006
+    title: Cấu hình alias và cách phân giải module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-environment-007
+    title: Thiết lập công cụ kiểm thử và dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-environment-008
+    title: Tạo quy trình chạy, build và xem trước bản đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feature-based-organization
+  title: Tổ chức theo tính năng
+  childs:
+  - slug: feature-based-organization-001
+    title: Chia module theo miền nghiệp vụ và luồng người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-based-organization-002
+    title: Tổ chức page, component, composable, store và API theo tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-based-organization-003
+    title: Thiết kế thư mục dùng chung với trách nhiệm rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-based-organization-004
+    title: Định nghĩa API công khai của từng module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-based-organization-005
+    title: Kiểm soát phụ thuộc và ngăn vòng tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-based-organization-006
+    title: Tách mô hình dữ liệu, logic nghiệp vụ và trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-based-organization-007
+    title: Thiết kế quy ước tên, cấu trúc tệp và đường dẫn import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-based-organization-008
+    title: Tổ chức tính năng có thể tải theo tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-based-organization-009
+    title: Quản lý cấu hình và cờ tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-based-organization-010
+    title: Cải tiến cấu trúc mà không làm gián đoạn hành vi ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: component-design
+  title: Thiết kế component
+  childs:
+  - slug: component-design-001
+    title: Tổ chức Single-File Component và script setup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-design-002
+    title: Thiết kế props, emits và kiểu dữ liệu tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-design-003
+    title: Phân biệt component trình bày với component điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-design-004
+    title: Sử dụng slot để mở rộng giao diện dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-design-005
+    title: Thiết kế v-model cho thành phần nhập liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-design-006
+    title: Quản lý thuộc tính truyền tiếp và sự kiện trên phần tử gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-design-007
+    title: Thiết kế component bất đồng bộ và trạng thái tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-design-008
+    title: Đặt logic theo vòng đời và dọn dẹp tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-design-009
+    title: Tạo API component ổn định cho nhóm phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reusable-composables
+  title: Composable và tái sử dụng
+  childs:
+  - slug: reusable-composables-001
+    title: Tách logic có trạng thái thành composable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-composables-002
+    title: Thiết kế đầu vào nhận giá trị phản ứng và đầu ra dễ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-composables-003
+    title: Phối hợp ref, reactive, computed và watcher trong logic ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-composables-004
+    title: Quản lý tác dụng phụ và cleanup theo vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-composables-005
+    title: Tách composable thuần logic khỏi composable phụ thuộc trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-composables-006
+    title: Thiết kế hủy công việc và tránh kết quả bất đồng bộ lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-composables-007
+    title: Kết hợp nhiều composable với phụ thuộc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-composables-008
+    title: Kiểm thử composable có và không có vòng đời component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-composables-009
+    title: Giữ phạm vi trạng thái phù hợp khi nhiều nơi cùng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-and-plugins
+  title: Cấu hình và plugin
+  childs:
+  - slug: configuration-and-plugins-001
+    title: Cài đặt Vue Router, Pinia và plugin theo thứ tự cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugins-002
+    title: Thiết kế plugin cung cấp dịch vụ dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugins-003
+    title: Sử dụng provide và inject với kiểu dữ liệu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugins-004
+    title: Quản lý cấu hình môi trường theo phạm vi công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugins-005
+    title: Tách bí mật máy chủ khỏi dữ liệu gửi đến trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugins-006
+    title: Tích hợp thư viện giao diện, thông báo và bản địa hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugins-007
+    title: Khởi tạo dịch vụ phụ thuộc trước khi mount ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-plugins-008
+    title: Kiểm soát singleton khi chuẩn bị hỗ trợ SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vue-router-basics
+  title: Vue Router cơ bản
+  childs:
+  - slug: vue-router-basics-001
+    title: Tạo router và khai báo bảng tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-router-basics-002
+    title: Lựa chọn history mode theo môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-router-basics-003
+    title: Hiển thị trang bằng RouterView và liên kết bằng RouterLink
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-router-basics-004
+    title: Thiết kế tuyến có tên, params và query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-router-basics-005
+    title: Khai báo tuyến động, tùy chọn và tuyến bắt phần còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-router-basics-006
+    title: Tổ chức tuyến lồng nhau với layout dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-router-basics-007
+    title: Truyền dữ liệu tuyến vào component bằng props
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-router-basics-008
+    title: Thiết kế trang không tồn tại và tuyến chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-router-basics-009
+    title: Đồng bộ bộ lọc, phân trang và tab với URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-router-basics-010
+    title: Kiểm tra tải trực tiếp và tải lại tại đường dẫn sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: navigation-and-route-guards
+  title: Điều hướng và bảo vệ tuyến
+  childs:
+  - slug: navigation-and-route-guards-001
+    title: Điều hướng bằng API router và quản lý lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-route-guards-002
+    title: Thiết kế navigation guard toàn cục và theo tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-route-guards-003
+    title: Phân biệt guard theo component với theo cấu hình tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-route-guards-004
+    title: Kiểm tra phiên đăng nhập trước khi vào vùng yêu cầu xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-route-guards-005
+    title: Ngăn điều hướng vòng lặp và lưu đích đến sau đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-route-guards-006
+    title: Xử lý điều hướng bị hủy, thất bại hoặc trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-route-guards-007
+    title: Xác nhận rời trang khi dữ liệu chưa được lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-route-guards-008
+    title: Thiết kế scroll behavior và khôi phục vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-route-guards-009
+    title: Phân biệt bảo vệ giao diện với phân quyền tại API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-routing
+  title: Định tuyến nâng cao
+  childs:
+  - slug: advanced-routing-001
+    title: Nhóm tuyến theo tính năng và tải lười component trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-002
+    title: Thiết kế meta cho layout, tiêu đề và yêu cầu quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-003
+    title: Sử dụng named views khi một tuyến có nhiều vùng hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-004
+    title: Quản lý tuyến được thêm hoặc gỡ khi ứng dụng đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-005
+    title: Xử lý component được tái sử dụng khi params thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-006
+    title: Khai báo typed routes và phát hiện lỗi khi truyền thiếu hoặc sai kiểu params
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-007
+    title: Phối hợp route, chuyển cảnh và giữ trạng thái trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-008
+    title: Nạp dữ liệu trước hoặc sau khi điều hướng theo trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-009
+    title: Thử Data Loaders của vue-router/experimental và xử lý khi điều hướng bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-010
+    title: Thiết kế trạng thái tải và lỗi trong quá trình đổi trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-routing-011
+    title: Kiểm tra khả năng chia sẻ URL và nút quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pinia-fundamentals
+  title: Pinia nền tảng
+  childs:
+  - slug: pinia-fundamentals-001
+    title: Tạo Pinia và tổ chức store theo miền trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-fundamentals-002
+    title: Lựa chọn Option Store hoặc Setup Store
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-fundamentals-003
+    title: Thiết kế state với kiểu dữ liệu và giá trị khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-fundamentals-004
+    title: Sử dụng getter cho dữ liệu suy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-fundamentals-005
+    title: Viết action đồng bộ và bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-fundamentals-006
+    title: Truy cập store trong component và composable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-fundamentals-007
+    title: Giữ tính phản ứng khi tách thuộc tính bằng storeToRefs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-fundamentals-008
+    title: Cập nhật, đặt lại và nhóm thay đổi trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-fundamentals-009
+    title: Phối hợp nhiều store mà không tạo phụ thuộc vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-fundamentals-010
+    title: Phân biệt trạng thái cần chia sẻ với trạng thái cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pinia-integration
+  title: Pinia trong ứng dụng
+  childs:
+  - slug: pinia-integration-001
+    title: Thiết kế vòng đời store khi đăng nhập, đăng xuất và đổi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-integration-002
+    title: Quản lý trạng thái tải, lỗi và kết quả trong action
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-integration-003
+    title: Đăng ký theo dõi thay đổi và dọn dẹp subscription
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-integration-004
+    title: Thiết kế plugin mở rộng store
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-integration-005
+    title: Lưu bền trạng thái có chọn lọc và kiểm tra dữ liệu khi khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-integration-006
+    title: Tránh lưu thông tin nhạy cảm trong bộ nhớ trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-integration-007
+    title: Quản lý phiên bản dữ liệu lưu bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-integration-008
+    title: Tích hợp store với router và lớp API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pinia-integration-009
+    title: Thiết kế store an toàn cho kiểm thử và SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: form-design
+  title: Xây dựng biểu mẫu
+  childs:
+  - slug: form-design-001
+    title: Quản lý dữ liệu biểu mẫu bằng trạng thái phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-design-002
+    title: Sử dụng input, select, checkbox và radio theo ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-design-003
+    title: Thiết kế trường nhập liệu tái sử dụng với v-model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-design-004
+    title: Quản lý giá trị mặc định và dữ liệu chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-design-005
+    title: Xử lý biểu mẫu lồng nhau và danh sách trường động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-design-006
+    title: Theo dõi trạng thái đã thay đổi, đã chạm và đang gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-design-007
+    title: Thiết kế thao tác đặt lại, hủy và lưu tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-design-008
+    title: Chuyển đổi kiểu số, ngày và dữ liệu lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-design-009
+    title: Giữ dữ liệu người dùng khi gửi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-design-010
+    title: Ngăn gửi trùng và xác nhận thao tác có tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: form-data-validation
+  title: Xác thực dữ liệu biểu mẫu
+  childs:
+  - slug: form-data-validation-001
+    title: Thiết kế lược đồ và quy tắc theo yêu cầu nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-data-validation-002
+    title: Phân biệt kiểm tra phía trình duyệt với kiểm chứng phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-data-validation-003
+    title: Kiểm tra trường bắt buộc, định dạng và giá trị giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-data-validation-004
+    title: Kiểm tra chéo trường và điều kiện phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-data-validation-005
+    title: Thực hiện xác thực bất đồng bộ có hủy kết quả cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-data-validation-006
+    title: Thiết kế thời điểm kiểm tra khi nhập, rời trường và gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-data-validation-007
+    title: Hiển thị lỗi theo trường và tóm tắt lỗi toàn biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-data-validation-008
+    title: Ánh xạ lỗi API về cấu trúc biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-data-validation-009
+    title: Kiểm thử thông báo lỗi và điều hướng focus đến trường sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vee-validate-and-zod-multi-step-forms
+  title: Biểu mẫu nhiều bước với vee-validate và Zod
+  childs:
+  - slug: vee-validate-and-zod-multi-step-forms-001
+    title: Tạo biểu mẫu với useForm của vee-validate 5 và khai báo schema bằng Zod
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vee-validate-and-zod-multi-step-forms-002
+    title: Liên kết trường bằng defineField và hiển thị lỗi ở bước đang nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vee-validate-and-zod-multi-step-forms-003
+    title: Kiểm tra các trường của bước hiện tại trước khi chuyển sang bước kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vee-validate-and-zod-multi-step-forms-004
+    title: Giữ giá trị khi trường bị tháo khỏi DOM và kiểm tra lại khi người dùng quay về bước trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vee-validate-and-zod-multi-step-forms-005
+    title: Lưu bản nháp kèm phiên bản schema và khôi phục đúng bước sau khi tải lại trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vee-validate-and-zod-multi-step-forms-006
+    title: Dùng setErrors để gắn lỗi từ API và mở bước chứa trường sai đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vee-validate-and-zod-multi-step-forms-007
+    title: So sánh bản nháp với dữ liệu mới từ máy chủ khi có xung đột và xác nhận trước khi lưu lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vee-validate-and-zod-multi-step-forms-008
+    title: Kiểm thử gửi lặp, lỗi kiểm tra bất đồng bộ và sửa thông tin ở bước trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-integration
+  title: Tích hợp API
+  childs:
+  - slug: api-integration-001
+    title: Thiết kế lớp HTTP dùng fetch hoặc thư viện phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-002
+    title: Quản lý URL cơ sở, header và định dạng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-003
+    title: Khai báo kiểu dữ liệu yêu cầu, phản hồi và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-004
+    title: Kiểm tra dữ liệu phản hồi tại ranh giới hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-005
+    title: Chuẩn hóa mã lỗi HTTP và lỗi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-006
+    title: Thiết lập timeout và hủy yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-007
+    title: Quản lý thông tin xác thực và phạm vi gửi cookie
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-008
+    title: Thiết kế retry có giới hạn theo tính lặp an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-009
+    title: Tách adapter API khỏi component và store
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-010
+    title: Sinh client typescript-fetch từ OpenAPI và bọc trong adapter dùng chung cho các composable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-011
+    title: Kiểm tra dữ liệu phân trang và lỗi theo trường từ API Express hoặc Spring Boot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-012
+    title: Xử lý phản hồi GraphQL có đồng thời dữ liệu và lỗi ở một số trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-integration-013
+    title: Giả lập API để phát triển giao diện độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-data-management
+  title: Dữ liệu bất đồng bộ
+  childs:
+  - slug: async-data-management-001
+    title: Biểu diễn trạng thái chưa tải, đang tải, thành công và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-data-management-002
+    title: Phân biệt dữ liệu máy chủ với trạng thái giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-data-management-003
+    title: Chạy yêu cầu tuần tự theo phụ thuộc hoặc song song khi độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-data-management-004
+    title: Ngăn race condition và dữ liệu cũ ghi đè kết quả mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-data-management-005
+    title: Hủy yêu cầu khi tham số đổi hoặc component bị gỡ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-data-management-006
+    title: Thiết kế cache, thời hạn dữ liệu và khử yêu cầu trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-data-management-007
+    title: Làm mới dữ liệu sau thay đổi và khi người dùng quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-data-management-008
+    title: Thực hiện cập nhật lạc quan và khôi phục khi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-data-management-009
+    title: Thiết kế trạng thái rỗng, dữ liệu cũ và lỗi một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-data-management-010
+    title: Lựa chọn thư viện quản lý dữ liệu khi nhu cầu vượt giải pháp đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tanstack-vue-query
+  title: Dữ liệu máy chủ với TanStack Vue Query
+  childs:
+  - slug: tanstack-vue-query-001
+    title: Đăng ký VueQueryPlugin và tạo truy vấn danh sách đầu tiên bằng useQuery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tanstack-vue-query-002
+    title: Tạo query key phản ứng từ từ khóa, bộ lọc và số trang trên URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tanstack-vue-query-003
+    title: Truyền AbortSignal từ queryFn cho fetch để hủy truy vấn cũ khi đổi bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tanstack-vue-query-004
+    title: Chọn staleTime và kiểm tra khi nào ứng dụng tải lại dữ liệu lúc quay về tab
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tanstack-vue-query-005
+    title: Giữ kết quả trang trước khi tải trang mới và nhận diện dữ liệu tạm bằng isPlaceholderData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tanstack-vue-query-006
+    title: Dùng useMutation và invalidateQueries để cập nhật danh sách cùng trang chi tiết sau khi lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tanstack-vue-query-007
+    title: Hủy truy vấn đang chạy, chụp dữ liệu cũ và hoàn tác cập nhật lạc quan khi máy chủ báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tanstack-vue-query-008
+    title: Giữ trạng thái giao diện trong Pinia và tránh lưu thêm một bản sao của kết quả truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tanstack-vue-query-009
+    title: Thử cùng danh sách bằng Pinia Colada và so sánh cách đặt khóa, làm mới và chia sẻ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lists-and-data-loading
+  title: Danh sách và tải dữ liệu
+  childs:
+  - slug: lists-and-data-loading-001
+    title: Thiết kế phân trang theo offset hoặc cursor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-data-loading-002
+    title: Đồng bộ tìm kiếm và bộ lọc với route query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-data-loading-003
+    title: Điều tiết tìm kiếm bằng debounce và hủy yêu cầu trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-data-loading-004
+    title: Tổ chức tải thêm và cuộn vô hạn có điểm kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-data-loading-005
+    title: Giữ vị trí cuộn và lựa chọn khi dữ liệu được cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-data-loading-006
+    title: Quản lý sắp xếp, chọn nhiều dòng và thao tác hàng loạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-data-loading-007
+    title: Tải tệp lên với kiểm tra đầu vào và phản hồi tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-data-loading-008
+    title: Tải tệp xuống và giải phóng URL tài nguyên tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-data-loading-009
+    title: Xử lý lỗi mạng, mất kết nối và thử lại có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-support-and-event-sync
+  title: Ứng dụng ngoại tuyến và đồng bộ sự kiện
+  childs:
+  - slug: offline-support-and-event-sync-001
+    title: Tạo bản PWA với manifest và Service Worker để mở lại giao diện khi mất mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-support-and-event-sync-002
+    title: Tách bộ nhớ đệm tài nguyên tĩnh khỏi bản nháp lưu trong IndexedDB
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-support-and-event-sync-003
+    title: Khôi phục bản nháp theo tài khoản và xóa dữ liệu cục bộ khi đăng xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-support-and-event-sync-004
+    title: Đối chiếu phiên bản máy chủ trước khi gửi lại thao tác đang chờ với khóa chống trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-support-and-event-sync-005
+    title: Viết composable nhận trạng thái từ EventSource và đóng luồng SSE khi rời màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-support-and-event-sync-006
+    title: Loại sự kiện lặp theo định danh và tải lại dữ liệu khi thiếu phiên bản trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-support-and-event-sync-007
+    title: Đồng bộ thay đổi từ SSE vào bộ nhớ đệm của Vue Query mà không ghi đè kết quả mới hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-support-and-event-sync-008
+    title: Quản lý kết nối lại WebSocket và dừng thử sau khi phiên đăng nhập kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-support-and-event-sync-009
+    title: Kiểm thử mất mạng khi đang nhập, mở lại trang và kết nối lại khi bản mới đã được phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-and-sessions
+  title: Xác thực và phiên
+  childs:
+  - slug: authentication-and-sessions-001
+    title: Lựa chọn mô hình phiên cookie hoặc token theo kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-sessions-002
+    title: Thiết kế đăng nhập, đăng xuất và khôi phục phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-sessions-003
+    title: Khởi tạo trạng thái người dùng trước khi vào vùng riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-sessions-004
+    title: Xử lý phiên hết hạn và yêu cầu xác thực lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-sessions-005
+    title: Điều phối nhiều yêu cầu khi làm mới thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-sessions-006
+    title: Xóa dữ liệu người dùng cũ khi đổi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-sessions-007
+    title: Giữ đích điều hướng hợp lệ sau đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-sessions-008
+    title: Phối hợp xác thực với SSR và cookie máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-sessions-009
+    title: Kiểm tra luồng hủy đăng nhập và lỗi dịch vụ danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-sessions-010
+    title: Giảm thông tin nhạy cảm trong trạng thái phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authorization-and-security
+  title: Phân quyền và bảo mật
+  childs:
+  - slug: authorization-and-security-001
+    title: Thiết kế quyền theo vai trò và theo tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-002
+    title: Hiển thị hành động theo quyền đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-003
+    title: Kiểm tra quyền thực sự tại API và tầng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-004
+    title: Tách khóa cache theo tổ chức và ngắt luồng sự kiện cũ khi người dùng đổi tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-005
+    title: Ngăn XSS khi hiển thị HTML hoặc nội dung bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-006
+    title: Phối hợp CORS và CSRF với mô hình xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-007
+    title: Kiểm tra URL chuyển hướng và liên kết từ nguồn không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-008
+    title: Quản lý dependency, biến môi trường và bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-009
+    title: Ngăn dữ liệu riêng tư xuất hiện trong cache và log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-010
+    title: Kiểm thử truy cập trái quyền cùng hành vi khi quyền thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-ui
+  title: Giao diện dùng chung
+  childs:
+  - slug: shared-ui-001
+    title: Thiết kế layout, thanh điều hướng và vùng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ui-002
+    title: Xây dựng thành phần cho tải, lỗi, trạng thái rỗng và xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ui-003
+    title: Quản lý modal, thông báo và focus khi mở lớp phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ui-004
+    title: Tổ chức token thiết kế và theme sáng tối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ui-005
+    title: Thiết kế bố cục responsive theo nhu cầu nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ui-006
+    title: Tích hợp thư viện component với lớp bọc phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ui-007
+    title: Quản lý văn bản, định dạng ngày số và nhiều ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ui-008
+    title: Chia gói bản dịch theo tính năng hoặc ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ui-009
+    title: Kiểm tra giao diện khi nội dung dài hoặc phóng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vue-i18n
+  title: Đa ngôn ngữ với Vue I18n
+  childs:
+  - slug: vue-i18n-001
+    title: Đăng ký createI18n ở chế độ Composition API và dùng useI18n trong <script setup>
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-i18n-002
+    title: Chọn phạm vi bản dịch cho ứng dụng và từng component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-i18n-003
+    title: Cấu hình fallbackLocale và phát hiện khóa dịch còn thiếu trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-i18n-004
+    title: Hiển thị số lượng chỗ còn lại theo quy tắc số nhiều của từng ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-i18n-005
+    title: Định dạng học phí, ngày khai giảng và múi giờ bằng n và d
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-i18n-006
+    title: Tải gói dịch theo nhu cầu và giữ ngôn ngữ đã chọn khi đổi tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-i18n-007
+    title: Đồng bộ locale và dữ liệu dịch giữa SSR và trình duyệt trước khi hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-i18n-008
+    title: Kiểm thử chuyển ngôn ngữ khi biểu mẫu đang hiển thị lỗi theo trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessible-interfaces
+  title: Khả năng tiếp cận
+  childs:
+  - slug: accessible-interfaces-001
+    title: Sử dụng HTML có ngữ nghĩa cho điều hướng và biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessible-interfaces-002
+    title: Thiết kế thao tác bằng bàn phím và thứ tự focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessible-interfaces-003
+    title: Cung cấp nhãn, mô tả và thông báo lỗi có thể đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessible-interfaces-004
+    title: Quản lý focus khi đổi tuyến và đóng modal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessible-interfaces-005
+    title: Thông báo thay đổi dữ liệu bất đồng bộ cho công nghệ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessible-interfaces-006
+    title: Đảm bảo tương phản và không truyền đạt chỉ bằng màu sắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessible-interfaces-007
+    title: Tôn trọng tùy chọn giảm chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessible-interfaces-008
+    title: Kiểm thử với công cụ tự động và trình đọc màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ssr-architecture
+  title: Kiến trúc SSR
+  childs:
+  - slug: ssr-architecture-001
+    title: Phân biệt SPA, server-side rendering và dựng trang tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-architecture-002
+    title: Tổ chức entry máy chủ và entry máy khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-architecture-003
+    title: Tạo ứng dụng mới cho từng yêu cầu SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-architecture-004
+    title: Dựng HTML máy chủ và kết nối tài nguyên build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-architecture-005
+    title: Phối hợp router bộ nhớ phía máy chủ với URL yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-architecture-006
+    title: Thiết lập mã trạng thái và header theo kết quả dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-architecture-007
+    title: Phân tách mã chỉ dùng trình duyệt khỏi quá trình SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-architecture-008
+    title: Đánh giá dựng chuỗi hoặc streaming theo khả năng công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-architecture-009
+    title: Lựa chọn SSR tự tổ chức hoặc framework hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-architecture-010
+    title: Xác định ranh giới cache và dữ liệu theo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ssr-data-and-state
+  title: Dữ liệu và trạng thái SSR
+  childs:
+  - slug: ssr-data-and-state-001
+    title: Thu thập dữ liệu cần thiết trước khi hoàn tất HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-data-and-state-002
+    title: Thiết kế tải dữ liệu theo tuyến và phụ thuộc component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-data-and-state-003
+    title: Tạo Pinia riêng theo yêu cầu để tránh lẫn trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-data-and-state-004
+    title: Truyền cookie và ngữ cảnh yêu cầu đến API phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-data-and-state-005
+    title: Tuần tự hóa trạng thái an toàn và ngăn chèn nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-data-and-state-006
+    title: Khôi phục state phía máy khách trước khi hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-data-and-state-007
+    title: Tránh tải lại dữ liệu đã có từ máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-data-and-state-008
+    title: Thiết kế cache SSR theo nội dung công khai và riêng tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-data-and-state-009
+    title: Xử lý timeout, dữ liệu thiếu và lỗi một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-data-and-state-010
+    title: Kiểm thử nhiều yêu cầu đồng thời để phát hiện rò rỉ trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: client-hydration
+  title: Hydration
+  childs:
+  - slug: client-hydration-001
+    title: Cơ chế gắn hành vi máy khách vào HTML dựng sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-hydration-002
+    title: Yêu cầu kết quả render ban đầu nhất quán giữa hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-hydration-003
+    title: Xử lý thời gian, số ngẫu nhiên, locale và dữ liệu phụ thuộc môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-hydration-004
+    title: Ngăn HTML không hợp lệ bị trình duyệt tự sửa cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-hydration-005
+    title: Trì hoãn API trình duyệt đến giai đoạn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-hydration-006
+    title: Quản lý định danh, theme và trạng thái ban đầu ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-hydration-007
+    title: Phối hợp component bất đồng bộ với thời điểm hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-hydration-008
+    title: Trì hoãn hydration bằng hydrateOnVisible cho component bất đồng bộ trong Vue 3.5 trở lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-hydration-009
+    title: Chẩn đoán mismatch và tránh che lỗi dữ liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-hydration-010
+    title: Đo chi phí hydration và khả năng tương tác của trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-optimization
+  title: Tối ưu hiệu năng
+  childs:
+  - slug: performance-optimization-001
+    title: Đo tải trang, tương tác và thời gian cập nhật giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-002
+    title: Phân tích kích thước bundle và thư viện chiếm nhiều dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-003
+    title: Chia mã theo tuyến và component tải theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-004
+    title: Giữ props ổn định và giảm cập nhật không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-005
+    title: Tối ưu computed, watcher và vùng phụ thuộc phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-006
+    title: Hiển thị danh sách lớn bằng kỹ thuật ảo hóa phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-007
+    title: Tính số liệu cho biểu đồ trong Web Worker và giải phóng worker khi rời trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-008
+    title: Tối ưu ảnh, phông chữ và tài nguyên bên thứ ba
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-009
+    title: Giảm waterfall dữ liệu trong SPA và SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-010
+    title: Phân tích thời gian dựng máy chủ và chi phí hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-011
+    title: Kiểm chứng cải thiện trên bản production và thiết bị mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: component-testing-with-vitest
+  title: Kiểm thử component
+  childs:
+  - slug: component-testing-with-vitest-001
+    title: Thiết lập Vitest và Vue Test Utils để kiểm thử component trong môi trường DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-with-vitest-002
+    title: Mount component với props, slot và plugin cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-with-vitest-003
+    title: Tìm phần tử theo ngữ nghĩa hoặc định danh ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-with-vitest-004
+    title: Mô phỏng thao tác và kiểm tra kết quả hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-with-vitest-005
+    title: Kiểm tra sự kiện phát ra và hợp đồng v-model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-with-vitest-006
+    title: Chờ cập nhật DOM và hoàn tất Promise theo đúng giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-with-vitest-007
+    title: Giả lập phản hồi HTTP bằng Mock Service Worker và điều khiển bộ hẹn giờ trong Vitest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-with-vitest-008
+    title: Kiểm thử trạng thái tải, lỗi, rỗng và thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-with-vitest-009
+    title: Kiểm tra cleanup khi component bị gỡ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-testing-with-vitest-010
+    title: Giữ kiểm thử theo hành vi thay vì chi tiết triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: router-and-pinia-testing
+  title: Kiểm thử Router và Pinia
+  childs:
+  - slug: router-and-pinia-testing-001
+    title: Thiết lập router kiểm thử với history phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-and-pinia-testing-002
+    title: Kiểm tra điều hướng, params và query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-and-pinia-testing-003
+    title: Kiểm thử guard đăng nhập, quyền và điều hướng bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-and-pinia-testing-004
+    title: Tạo Pinia mới cho từng kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-and-pinia-testing-005
+    title: Kiểm thử getter, action và thay đổi state
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-and-pinia-testing-006
+    title: Phân biệt action giả lập với action thực khi kiểm thử component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-and-pinia-testing-007
+    title: Kiểm thử nhiều store và phụ thuộc API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-and-pinia-testing-008
+    title: Kiểm tra reset trạng thái khi đăng xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-and-pinia-testing-009
+    title: Kiểm thử dữ liệu SSR và khôi phục trạng thái ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-journey-testing
+  title: Kiểm thử hành trình
+  childs:
+  - slug: user-journey-testing-001
+    title: Viết kịch bản Playwright từ tải trang đến khi người dùng hoàn thành công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journey-testing-002
+    title: Dùng page.route để trả lỗi API và chủ động đảo thứ tự hai phản hồi tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journey-testing-003
+    title: Kiểm tra tải trực tiếp, đổi tuyến và nút quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journey-testing-004
+    title: Kiểm thử đăng nhập, phiên hết hạn và phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journey-testing-005
+    title: Kiểm tra biểu mẫu, lỗi API và cập nhật lạc quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journey-testing-006
+    title: Kiểm thử responsive, bàn phím và khả năng tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journey-testing-007
+    title: Kiểm tra SSR, nội dung HTML và lỗi hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journey-testing-008
+    title: Cô lập dữ liệu cùng dịch vụ ngoài để kiểm thử ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journey-testing-009
+    title: Chạy trên bản build gần môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journey-testing-010
+    title: Tích hợp kiểm thử hồi quy vào quy trình phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-observability
+  title: Lỗi và quan sát
+  childs:
+  - slug: errors-and-observability-001
+    title: Thiết kế lỗi ứng dụng và ánh xạ lỗi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-observability-002
+    title: Xử lý lỗi component, Promise và lỗi toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-observability-003
+    title: Hiển thị thông báo có hướng dẫn tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-observability-004
+    title: Ghi log có cấu trúc và thông tin phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-observability-005
+    title: Liên kết lỗi trình duyệt với source map phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-observability-006
+    title: Theo dõi lỗi SSR và thời gian dựng theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-observability-007
+    title: Che dữ liệu cá nhân và thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-observability-008
+    title: Thu thập chỉ số hiệu năng và hành vi lỗi có chọn lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-observability-009
+    title: Điều tra sự cố từ bước tái lập đến kiểm thử hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vite-builds
+  title: Đóng gói với Vite
+  childs:
+  - slug: vite-builds-001
+    title: Quản lý cấu hình Vite theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-002
+    title: Xử lý biến môi trường và giá trị được nhúng khi build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-003
+    title: Cấu hình base URL và đường dẫn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-004
+    title: Tổ chức tài nguyên public và tài nguyên được import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-005
+    title: Phân tích chunk, tải lười và khả năng loại bỏ mã không dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-006
+    title: Quản lý CSS, phông chữ và plugin build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-007
+    title: Tạo đầu ra máy khách và máy chủ cho SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-008
+    title: Quản lý manifest tài nguyên và liên kết đầu ra SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-009
+    title: Phát hành source map theo phạm vi truy cập phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-010
+    title: Kiểm tra bản đóng gói bằng môi trường xem trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-011
+    title: Tổ chức ứng dụng và thư viện component trong monorepo và kiểm tra bản build của từng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vite-builds-012
+    title: Kiểm tra hướng phụ thuộc giữa các gói và phát hiện vòng import trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: library-publishing
+  title: Phát hành thư viện
+  childs:
+  - slug: library-publishing-001
+    title: Xác định hợp đồng công khai của component qua props, emits, slot và v-model thay vì cấu trúc DOM nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-002
+    title: Xuất kiểu component, composable và tệp khai báo để dự án tiêu thụ kiểm tra hợp đồng công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-003
+    title: Thiết kế plugin cài đặt thư viện với tùy chọn, khóa inject có kiểu và phạm vi trạng thái theo ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-004
+    title: Công bố CSS, token chủ đề và điểm tùy chỉnh mà không buộc consumer phụ thuộc bộ chọn nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-005
+    title: Khai báo peer dependencies và externalize Vue để tránh đóng gói thêm bản runtime ngoài chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-006
+    title: Cấu hình Vite library mode với entry point, định dạng đầu ra và phụ thuộc cần giữ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-007
+    title: Thiết kế package exports cho JavaScript, types và CSS cùng khai báo side effect để không mất stylesheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-008
+    title: Phát hành Web Components bằng defineCustomElement và kiểm tra hợp đồng thuộc tính, sự kiện cùng phạm vi style
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-009
+    title: Cài tarball thư viện vào dự án tiêu thụ riêng để kiểm thử import, kiểu, tương tác và tài nguyên sau đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-010
+    title: Kiểm tra ma trận phiên bản Vue cùng môi trường SPA hoặc SSR và phát hiện trạng thái dùng chung ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-011
+    title: Quản lý semver, deprecation và hướng dẫn nâng cấp khi đổi API component, plugin hoặc CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-publishing-012
+    title: Thực hành phát hành thư viện component nhỏ có plugin, theme, kiểm thử consumer và kiểm tra tương thích khi nâng
+      phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: app-deployment
+  title: Triển khai ứng dụng
+  childs:
+  - slug: app-deployment-001
+    title: Triển khai SPA trên máy chủ tĩnh hoặc CDN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-deployment-002
+    title: Cấu hình fallback cho history mode mà không che lỗi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-deployment-003
+    title: Triển khai SSR với runtime và máy chủ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-deployment-004
+    title: Phối hợp HTTPS, reverse proxy và header cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-deployment-005
+    title: Quản lý cấu hình runtime và biến môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-deployment-006
+    title: Thiết kế tên tệp có phiên bản và vô hiệu hóa cache khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-deployment-007
+    title: Triển khai đồng bộ tài nguyên máy khách với bản máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-deployment-008
+    title: Thiết lập kiểm tra sức khỏe, log và theo dõi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-deployment-009
+    title: Phát hành từng phần và chuẩn bị phương án quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-deployment-010
+    title: Kiểm chứng route sâu, API, SSR và hydration sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: maintenance-and-upgrades
+  title: Bảo trì và nâng cấp
+  childs:
+  - slug: maintenance-and-upgrades-001
+    title: Kiểm kê phiên bản Vue, Router, Pinia và công cụ build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-002
+    title: Đọc thay đổi không tương thích và yêu cầu môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-003
+    title: Rà soát thư viện UI, plugin và kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-004
+    title: Kiểm tra thay đổi hành vi phản ứng và vòng đời liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-005
+    title: Giữ kiểm thử hồi quy cho biểu mẫu, router và store
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-006
+    title: Kiểm tra lại SSR, serialization và hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-007
+    title: Dùng @vue/compat để nhận diện và xử lý từng cảnh báo khi chuyển dự án Vue 2 sang Vue 3
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-008
+    title: Chuyển từng module Vuex sang Pinia và đối chiếu hành vi qua kiểm thử hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-009
+    title: Cập nhật hướng dẫn cấu trúc tính năng và quy ước mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-010
+    title: Phát hành nâng cấp theo giai đoạn và theo dõi tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-management-app
+  title: Dự án thực hành
+  childs:
+  - slug: resource-management-app-001
+    title: Xây dựng ứng dụng quản lý tài nguyên theo module tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-app-002
+    title: Thiết kế router lồng nhau với layout và bảo vệ tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-app-003
+    title: Quản lý trạng thái dùng chung bằng Pinia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-app-004
+    title: Tạo biểu mẫu động có xác thực và lỗi từ API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-app-005
+    title: Xây dựng tìm kiếm, lọc và phân trang đồng bộ với URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-app-006
+    title: Xử lý cache, hủy yêu cầu và cập nhật lạc quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-app-007
+    title: Tích hợp đăng nhập và phân quyền theo tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-app-008
+    title: Chuyển một luồng sang SSR với trạng thái được khôi phục an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-app-009
+    title: Viết kiểm thử component và hành trình quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-app-010
+    title: Tối ưu bundle, kiểm tra hydration và triển khai bản production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: course-enrollment-with-vue-query
+  title: Dự án đăng ký khóa học với Vue
+  childs:
+  - slug: course-enrollment-with-vue-query-001
+    title: Kết nối ứng dụng với API Express qua client OpenAPI và bộ dữ liệu mẫu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-enrollment-with-vue-query-002
+    title: Mở lại URL đã lọc và khôi phục từ khóa, bộ lọc, số trang bằng Vue Router
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-enrollment-with-vue-query-003
+    title: Kiểm tra Vue Query giữ đúng danh sách khi hai phản hồi GET /courses về sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-enrollment-with-vue-query-004
+    title: Lưu bước hiện tại trong Pinia và phục hồi hồ sơ nhiều bước từ IndexedDB sau mất mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-enrollment-with-vue-query-005
+    title: Gửi POST /enrollments với khóa chống trùng và dịch lỗi 422 theo trường bằng Vue I18n
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-enrollment-with-vue-query-006
+    title: Giữ dữ liệu khi đổi ngôn ngữ và phân biệt lỗi thiếu quyền 403 với xung đột phiên bản 409
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-enrollment-with-vue-query-007
+    title: Cập nhật trạng thái hồ sơ đúng một lần khi nhận hai sự kiện SSE cùng định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-enrollment-with-vue-query-008
+    title: Tạo dashboard theo tổ chức và đối chiếu số hồ sơ chờ duyệt sau khi hai người cùng cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-enrollment-with-vue-query-009
+    title: Chạy Vitest và Playwright trong CI với cả API giả lập và dịch vụ Express trong container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

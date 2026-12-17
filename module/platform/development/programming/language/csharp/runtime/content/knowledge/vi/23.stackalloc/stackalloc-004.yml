@@ -1,0 +1,3 @@
+menuLevel1: Stackalloc
+menuLevel2: Tránh cấp phát lớn hoặc lặp lại không kiểm soát trên stack
+status: ""

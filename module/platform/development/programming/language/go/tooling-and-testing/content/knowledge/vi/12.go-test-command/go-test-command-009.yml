@@ -1,0 +1,3 @@
+menuLevel1: Lệnh go test
+menuLevel2: Xuất sự kiện có cấu trúc bằng go test -json
+status: ""

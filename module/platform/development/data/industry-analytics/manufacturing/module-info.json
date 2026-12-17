@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Ghép máy, lệnh, lô và công đoạn theo thời gian thực chạy. Tách dừng máy, đổi chuyền và giảm tốc độ, đối chiếu sản phẩm đạt ngay với sản phẩm qua vòng làm lại. Kiểm tra độ ổn định của quá trình trước khi diễn giải năng lực đáp ứng dung sai. Nghiệp vụ lệnh sản xuất và truy xuất lô thuộc BUSINESS_DOMAIN_MANUFACTURING."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "MANUFACTURING_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích tổn thất thời gian máy, sản lượng theo ca, tỷ lệ đạt ngay lần đầu và chi phí chất lượng trên dây chuyền sản xuất."
+  }
+}

@@ -1,0 +1,29 @@
+roadmap:
+- id: sdk
+  title: Xác định môi trường
+  purpose: Tái hiện phiên bản C# của một dự án.
+  objectives:
+  - Đối chiếu SDK, LangVersion và TFM.
+  - Phân biệt lỗi cú pháp và lỗi thiếu API.
+  - Giữ nguyên framework đích và đổi SDK để cô lập lỗi công cụ.
+- id: legacy
+  title: Đọc mã C# 7–11
+  purpose: Hiện đại hóa mô hình dữ liệu theo từng bước.
+  objectives:
+  - Xử lý cảnh báo nullable.
+  - Đối chiếu yêu cầu khởi tạo của init và required.
+  - Kiểm tra khóa từ điển sau khi chuyển một lớp dữ liệu sang record.
+- id: modern
+  title: C# 12–15
+  purpose: Chọn tính năng phù hợp với API và nền tảng đích.
+  objectives:
+  - Đo tác động của collection expression và khóa mới.
+  - So sánh extension members, union và kiểu phân cấp đóng với cách viết cũ.
+  - Thêm một trường hợp vào union rồi kiểm tra các nhánh switch còn thiếu.
+- id: release
+  title: Nâng cấp thư viện
+  purpose: Kiểm tra hành vi trước khi phát hành.
+  objectives:
+  - Dựng lại ứng dụng khách theo từng TFM.
+  - Phân loại cảnh báo phát sinh từ mã nguồn và mã tự sinh.
+  - Chạy lại ứng dụng khách và so sánh JSON trước, sau nâng cấp.

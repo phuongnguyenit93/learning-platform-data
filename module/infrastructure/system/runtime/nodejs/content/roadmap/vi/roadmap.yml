@@ -1,0 +1,58 @@
+roadmap:
+- id: nen-tang-nodejs
+  title: Nền tảng Node.js
+  purpose: Hiểu môi trường thực thi và chuẩn bị dự án Node.js.
+  objectives:
+  - Phân biệt Node.js với JavaScript trong trình duyệt.
+  - Giải thích vai trò của V8, libuv và thao tác vào ra.
+  - Chọn phiên bản được hỗ trợ và chạy chương trình bằng node.
+- id: goi-va-mo-dun
+  title: Gói và mô đun
+  purpose: Tổ chức mã có thể tái sử dụng và quản lý phụ thuộc nhất quán.
+  objectives:
+  - Sử dụng package.json, npm scripts và lockfile trong dự án.
+  - Phân biệt ES modules với CommonJS và cấu hình cách nạp mô đun.
+  - Thiết kế điểm vào của thư viện và cài phụ thuộc bằng npm ci.
+- id: bat-dong-bo-va-vong-lap
+  title: Bất đồng bộ và vòng lặp
+  purpose: Điều phối tác vụ bất đồng bộ mà không chặn vòng lặp sự kiện.
+  objectives:
+  - Giải thích quan hệ giữa vòng lặp sự kiện, timer và microtask.
+  - Kết hợp callback, Promise và async/await với xử lý lỗi.
+  - Phân biệt tác vụ chờ vào ra với tác vụ nặng CPU và giới hạn mức đồng thời.
+- id: tep-va-luong-du-lieu
+  title: Tệp và luồng dữ liệu
+  purpose: Xử lý dữ liệu theo luồng với bộ nhớ và tài nguyên được kiểm soát.
+  objectives:
+  - Làm việc với đường dẫn, tệp bất đồng bộ, Buffer và mã hóa văn bản.
+  - Phân biệt các loại stream và giải thích cơ chế backpressure.
+  - Kết nối các bước bằng pipeline và xử lý lỗi, hủy, đóng tài nguyên.
+- id: cli-va-tien-trinh
+  title: CLI và tiến trình
+  purpose: Xây dựng công cụ dòng lệnh và lựa chọn cách thực thi công việc.
+  objectives:
+  - Xử lý tham số, biến môi trường, stdin, stdout, stderr và mã thoát.
+  - Đóng gói lệnh bằng trường bin và kiểm tra hành vi khi đầu vào sai.
+  - Lựa chọn tiến trình con hoặc worker thread theo nhu cầu cách ly và xử lý CPU.
+- id: may-chu-http
+  title: Máy chủ HTTP
+  purpose: Xây dựng dịch vụ HTTP từ mô hình yêu cầu và phản hồi của Node.js.
+  objectives:
+  - Xử lý phương thức, đường dẫn, header, mã trạng thái và body theo luồng.
+  - Kiểm tra đầu vào, giới hạn kích thước dữ liệu và thiết lập thời gian chờ.
+  - Tách xử lý HTTP khỏi logic nghiệp vụ để tái sử dụng và kiểm thử.
+- id: kiem-thu-va-go-loi
+  title: Kiểm thử và gỡ lỗi
+  purpose: Kiểm chứng hành vi của thư viện, CLI và dịch vụ trong cả tình huống lỗi.
+  objectives:
+  - Dùng node:test và assertion để kiểm thử mã đồng bộ, bất đồng bộ.
+  - Kiểm thử tích hợp CLI và HTTP với dữ liệu, phụ thuộc được kiểm soát.
+  - Dùng stack trace và Inspector để tái hiện, xác định nguyên nhân lỗi.
+- id: van-hanh-va-hieu-nang
+  title: Vận hành và hiệu năng
+  purpose: Triển khai có kiểm soát và chẩn đoán ứng dụng dựa trên số liệu.
+  objectives:
+  - Quản lý cấu hình môi trường và cài phụ thuộc nhất quán khi triển khai.
+  - Xử lý tín hiệu dừng để ngừng nhận yêu cầu và giải phóng tài nguyên.
+  - Theo dõi độ trễ, độ trễ vòng lặp sự kiện, CPU và bộ nhớ.
+  - Dùng CPU profile, heap snapshot và thử tải để kiểm chứng cải thiện.

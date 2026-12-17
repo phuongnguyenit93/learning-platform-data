@@ -1,0 +1,3 @@
+menuLevel1: Thực hành Airflow
+menuLevel2: Gọi dbt theo selector trong DAG, kiểm tra mã thoát và lưu manifest cùng run results theo lần chạy
+status: WRITTEN

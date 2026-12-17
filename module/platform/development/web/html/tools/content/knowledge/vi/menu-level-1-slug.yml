@@ -1,0 +1,88 @@
+menu:
+  - title: "Tổng quan công cụ"
+    slug: tools-overview
+    index: 0
+  - title: "Môi trường làm việc"
+    slug: workspace-setup
+    index: 1
+  - title: "Quy trình dự án"
+    slug: project-workflow
+    index: 2
+  - title: "Emmet cơ bản"
+    slug: emmet-basics
+    index: 3
+  - title: "Emmet nâng cao"
+    slug: advanced-emmet
+    index: 4
+  - title: "Prettier"
+    slug: prettier
+    index: 5
+  - title: "Thiết kế template"
+    slug: template-design
+    index: 6
+  - title: "Công cụ template"
+    slug: template-engines
+    index: 7
+  - title: "Dữ liệu nội dung"
+    slug: content-data
+    index: 8
+  - title: "Markdown"
+    slug: markdown
+    index: 9
+  - title: "Tích hợp CMS"
+    slug: cms-integration
+    index: 10
+  - title: "Sinh trang tĩnh"
+    slug: static-site-generation
+    index: 11
+  - title: "Cấu trúc HTML"
+    slug: html-structure
+    index: 12
+  - title: "Tài nguyên giao diện"
+    slug: frontend-assets
+    index: 13
+  - title: "Đa ngôn ngữ"
+    slug: multilingual-content
+    index: 14
+  - title: "An toàn nội dung"
+    slug: content-security
+    index: 15
+  - title: "Kiểm tra HTML"
+    slug: html-validation
+    index: 16
+  - title: "Kiểm tra liên kết"
+    slug: link-checking
+    index: 17
+  - title: "Khả năng tiếp cận"
+    slug: accessibility
+    index: 18
+  - title: "Kiểm thử trình duyệt"
+    slug: browser-testing
+    index: 19
+  - title: "Chất lượng đầu ra"
+    slug: output-quality
+    index: 20
+  - title: "Xuất bản website"
+    slug: website-publishing
+    index: 21
+  - title: "Template email"
+    slug: email-templates
+    index: 22
+  - title: "Biên dịch email"
+    slug: email-compilation
+    index: 23
+  - title: "Kiểm thử email"
+    slug: email-testing
+    index: 24
+  - title: "Tự động hóa"
+    slug: workflow-automation
+    index: 25
+  - title: "Tối ưu pipeline"
+    slug: pipeline-optimization
+    index: 26
+  - title: "Xử lý sự cố"
+    slug: troubleshooting
+    index: 27
+  - title: "Thực hành tổng hợp"
+    slug: integrated-practice
+    index: 28

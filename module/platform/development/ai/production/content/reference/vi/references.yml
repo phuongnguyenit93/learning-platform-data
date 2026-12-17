@@ -1,0 +1,28 @@
+references:
+- title: 'Google Cloud — MLOps: Continuous delivery and automation pipelines in machine learning'
+  url: https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning
+  description: Kiến trúc và mức độ tự động hóa pipeline ML, bao gồm kiểm chứng dữ liệu, mô hình, triển khai và giám sát.
+- title: DVC — Versioning Data and Models
+  url: https://doc.dvc.org/example-scenarios/versioning-data-and-models
+  description: Tài liệu chính thức về liên kết phiên bản dữ liệu, mã và mô hình để truy vết, khôi phục và tái hiện thử nghiệm.
+- title: MLflow — Model Registry
+  url: https://mlflow.org/docs/latest/ml/model-registry/
+  description: Hướng dẫn quản lý phiên bản mô hình, nguồn gốc thử nghiệm, metadata và bí danh phục vụ triển khai.
+- title: MLflow — Model Serving
+  url: https://mlflow.org/docs/latest/ml/deployment/
+  description: Tài liệu đóng gói mô hình cùng phụ thuộc, lược đồ suy luận và triển khai dịch vụ qua các môi trường.
+- title: Google Cloud — Gen AI evaluation service overview
+  url: https://docs.cloud.google.com/gemini/platform/models/evaluation
+  description: Hướng dẫn tạo tập đánh giá theo tác vụ, chọn tiêu chí chấm và so sánh thay đổi mô hình hoặc prompt.
+- title: NVIDIA Triton Inference Server — Optimization
+  url: https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/optimization.html
+  description: Tài liệu đo và tối ưu độ trễ, thông lượng, gom lô và số bản sao mô hình, kèm các đánh đổi tài nguyên.
+- title: Google Cloud — Introduction to Model Monitoring
+  url: https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/model-monitoring/overview
+  description: Giới thiệu giám sát thay đổi phân phối dữ liệu và kết quả suy luận, đường cơ sở và ngưỡng cảnh báo.
+- title: OWASP — Top 10 for LLMs and Gen AI Apps
+  url: https://genai.owasp.org/llm-top-10/
+  description: Danh mục rủi ro và biện pháp giảm thiểu cho ứng dụng AI tạo sinh, gồm prompt injection, rò rỉ dữ liệu và lạm dụng tài nguyên.
+- title: NIST — Artificial Intelligence Risk Management Framework (AI RMF 1.0)
+  url: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf
+  description: Khung tham chiếu về quản trị, xác định bối cảnh, đo lường và quản lý rủi ro AI trong suốt vòng đời hệ thống.

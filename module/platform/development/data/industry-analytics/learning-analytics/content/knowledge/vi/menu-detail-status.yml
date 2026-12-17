@@ -1,0 +1,2524 @@
+menu:
+- slug: learning-questions-and-evidence
+  title: Câu hỏi và bằng chứng
+  childs:
+  - slug: learning-questions-and-evidence-001
+    title: Chuyển mục tiêu khóa học thành câu hỏi về cơ hội học, tiến bộ và bằng chứng đạt kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-questions-and-evidence-002
+    title: Phân biệt xem học liệu, hoàn thành hoạt động và thể hiện năng lực qua đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-questions-and-evidence-003
+    title: Chọn đơn vị theo người học, lần đăng ký, kỹ năng và lần đánh giá cho từng kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-questions-and-evidence-004
+    title: Đặt kết quả cần đo trước khi chọn điểm số hoặc dấu vết hoạt động sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-questions-and-evidence-005
+    title: Phân biệt điểm tăng quan sát được với thay đổi năng lực trên một thang đo có thể so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-questions-and-evidence-006
+    title: Tách kết quả của người đã hoàn thành khỏi kết quả của toàn bộ tập có cơ hội học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-questions-and-evidence-007
+    title: Thiết kế chuỗi kiểm chứng từ quyền học đến câu trả lời và kết luận tiến bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-questions-and-evidence-008
+    title: Xác định mức bằng chứng cần có trước khi công bố một người hoặc một nhóm đã đạt kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learners-and-enrollments
+  title: Người học và đăng ký
+  childs:
+  - slug: learners-and-enrollments-001
+    title: Liên kết người học OULAD với học phần, đợt mở và các lần đăng ký lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learners-and-enrollments-002
+    title: Phân biệt học lại, gia hạn quyền truy cập và bắt đầu một chương trình mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learners-and-enrollments-003
+    title: Theo dõi chuyển lớp hoặc đổi khóa mà không tạo thêm người học trong tổng chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learners-and-enrollments-004
+    title: Giữ riêng kết quả từng lần đăng ký cùng quan hệ kế thừa tiến độ được nguồn xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learners-and-enrollments-005
+    title: Xử lý một người có nhiều tài khoản mà không gộp nhầm bài nộp của các cá nhân khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learners-and-enrollments-006
+    title: Nối học phần dùng chung giữa nhiều chương trình mà không nhân đôi bằng chứng đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learners-and-enrollments-007
+    title: Phân biệt được ghi danh, có quyền truy cập và thực sự có cơ hội bắt đầu nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learners-and-enrollments-008
+    title: Đối chiếu số người, số lần đăng ký và số lượt hoàn thành trên cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-access-windows
+  title: Khoảng có quyền học
+  childs:
+  - slug: learning-access-windows-001
+    title: Dựng khoảng quyền truy cập từ ngày kích hoạt, tạm ngừng, gia hạn và kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-windows-002
+    title: Phân biệt ngày kể từ đăng ký với số ngày thực sự có quyền học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-windows-003
+    title: Cắt quyền học tại ngày quan sát khi khóa hoặc lần đăng ký chưa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-windows-004
+    title: Loại khoảng mất quyền theo quy ước rõ ràng thay vì coi người học không truy cập là chưa có cơ hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-windows-005
+    title: Xử lý quyền học nhiều khóa chồng lấn mà vẫn giữ phạm vi riêng của từng kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-windows-006
+    title: Tính thời gian có cơ hội học sau khi nội dung tương ứng đã được mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-windows-007
+    title: Dùng SQL giao khoảng quyền truy cập với lịch mở bài để dựng cơ hội học theo người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-windows-008
+    title: Theo dõi quyền được sửa hồi tố mà vẫn tái lập được báo cáo tại ngày trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-windows-009
+    title: Đối chiếu tổng ngày cơ hội với lịch quyền học và thời gian nội dung có thể truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: staged-content-release
+  title: Mở bài theo đợt
+  childs:
+  - slug: staged-content-release-001
+    title: Xác định nội dung đã mở cho từng lớp và từng người tại thời điểm đo tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staged-content-release-002
+    title: Phân biệt điều kiện mở bài theo lịch với mở bài theo hoàn thành điều kiện trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staged-content-release-003
+    title: Giữ nội dung chưa mở ngoài mẫu số hoàn thành có cơ hội thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staged-content-release-004
+    title: So sánh lớp bắt đầu khác ngày theo thời gian kể từ khi cùng kỹ năng được mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staged-content-release-005
+    title: Theo dõi thay đổi lịch mở hoặc học liệu được thêm giữa khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staged-content-release-006
+    title: Xử lý người đăng ký muộn khi nhiều bài đã mở trước ngày họ có quyền học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staged-content-release-007
+    title: Phân biệt không đạt điều kiện mở với không thực hiện bài đã được mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staged-content-release-008
+    title: Đánh giá tỷ lệ đạt kỹ năng khi các lớp có số ngày tiếp cận nội dung khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-material-versioning
+  title: Phiên bản học liệu
+  childs:
+  - slug: learning-material-versioning-001
+    title: Lưu phiên bản bài học, nhiệm vụ và yêu cầu hoàn thành theo thời điểm có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-material-versioning-002
+    title: Gắn bằng chứng học tập với phiên bản người học thực sự nhận thay vì phiên bản hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-material-versioning-003
+    title: Theo dõi người tiếp tục học liệu cũ trong lúc lớp khác chuyển sang nội dung mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-material-versioning-004
+    title: Liên kết nội dung bị tách, gộp hoặc đổi thứ tự mà không làm tăng giả khối lượng hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-material-versioning-005
+    title: Phân biệt sửa lỗi trình bày với thay đổi nội dung có thể ảnh hưởng khả năng tiếp thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-material-versioning-006
+    title: Giữ lịch sử ánh xạ kỹ năng khi mục tiêu học của một bài được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-material-versioning-007
+    title: Đối chiếu mức tiếp cận phiên bản thực tế với nhóm được chỉ định nhận học liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-material-versioning-008
+    title: Khoanh vùng thời gian pha trộn nội dung khiến kết quả không quy được cho một phiên bản duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-data-integration
+  title: Dữ liệu học tập
+  childs:
+  - slug: learning-data-integration-001
+    title: Ghép sự kiện truy cập, bài nộp, phản hồi chấm và kết quả đánh giá theo lần đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-002
+    title: Phân biệt OULAD cấp đăng ký và bài đánh giá với EdNet KT1 cấp lần trả lời câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-003
+    title: Giữ OULAD và EdNet KT1 thành hai bài thực hành riêng thay vì ghép người học giữa hai nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-004
+    title: Phân biệt thời điểm làm bài với thời điểm đồng bộ kết quả từ thiết bị hoặc hệ thống ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-005
+    title: Nhận diện bài nộp được gửi lại do lỗi mạng mà không tạo thêm lần làm bài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-006
+    title: Xử lý bản nháp, bài nộp chính thức và bài bị rút khỏi chấm theo trạng thái nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-007
+    title: Xác định giới hạn của điểm bài đánh giá OULAD khi không có phản hồi từng câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-008
+    title: Đối chiếu số lượt đủ điều kiện, đã bắt đầu, đã nộp và đã chấm cho từng đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-009
+    title: Theo dõi sửa điểm và hủy kết quả mà vẫn giữ dấu vết số đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-010
+    title: Phân biệt không có hoạt động với thiếu dữ liệu thu thập từ nền tảng học ngoài hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-data-integration-011
+    title: Xác định phạm vi tiến bộ còn đo được khi thiếu bài đầu hoặc thiếu bài sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: submissions-and-attempts
+  title: Bài nộp và lần làm
+  childs:
+  - slug: submissions-and-attempts-001
+    title: Thiết kế định danh lần đánh giá gắn với người học, đề, lần thử và thời gian thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: submissions-and-attempts-002
+    title: Dựng chuỗi EdNet KT1 theo người học, mã câu hỏi và thời điểm trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: submissions-and-attempts-003
+    title: Tách lượt bắt đầu nhưng bỏ dở khỏi lượt đã nộp đủ và lượt chưa được chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: submissions-and-attempts-004
+    title: Nhận diện lần trả lời lại cùng câu hỏi trong EdNet KT1 và tách khỏi bản ghi trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: submissions-and-attempts-005
+    title: Ghi nhận gợi ý, tài liệu hỗ trợ và phản hồi đã được xem trước khi trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: submissions-and-attempts-006
+    title: Xử lý lần làm tiếp tục từ phiên trước mà không tăng số lần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: submissions-and-attempts-007
+    title: Giữ thứ tự các lần làm khi điểm được chấm muộn hoặc cập nhật sau ngày nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: submissions-and-attempts-008
+    title: Đối chiếu điểm toàn bài với các phản hồi câu hỏi và cấu phần được chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scoring-and-grading
+  title: Thang điểm và chấm bài
+  childs:
+  - slug: scoring-and-grading-001
+    title: Tách điểm thô, điểm quy đổi và điểm được điều chỉnh theo chính sách chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-grading-002
+    title: Ghép lựa chọn trả lời EdNet KT1 với bảng khóa đáp án theo mã câu hỏi để kiểm chứng đúng sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-grading-003
+    title: Xử lý điểm một phần khi một nhiệm vụ có nhiều tiêu chí kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-grading-004
+    title: Theo dõi câu bỏ trống, câu chưa được trình bày và câu trả lời sai như các trạng thái khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-grading-005
+    title: Kiểm tra độ nhất quán giữa người chấm trên các bài được chấm chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-grading-006
+    title: Phân biệt tiến bộ của bài làm với thay đổi mức nghiêm khắc hoặc tiêu chí của người chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-grading-007
+    title: Đánh giá ảnh hưởng của sửa đáp án hoặc loại câu hỏi đến điểm đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-grading-008
+    title: Theo dõi bất định của điểm kỹ năng khi chỉ có ít nhiệm vụ được chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-grading-009
+    title: Giữ các lần chấm lại để truy nguyên thay đổi kết luận đạt chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: skill-mapping
+  title: Bản đồ kỹ năng
+  childs:
+  - slug: skill-mapping-001
+    title: Liên kết câu hỏi và tiêu chí bài thực hành với kỹ năng cần chứng minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mapping-002
+    title: Phân biệt kỹ năng được dạy, được luyện và thực sự được đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mapping-003
+    title: Theo dõi một câu hỏi đo nhiều kỹ năng mà không coi một đáp án đúng là đạt toàn bộ kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mapping-004
+    title: Kiểm tra độ phủ câu hỏi và mức độ yêu cầu của từng kỹ năng trong đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mapping-005
+    title: Lưu phiên bản phân cấp kỹ năng khi chương trình tách hoặc gộp mục tiêu học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mapping-006
+    title: Đối chiếu điểm tổng cao với những kỹ năng chưa có đủ bằng chứng đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mapping-007
+    title: Phân biệt quan hệ điều kiện trước do chuyên gia xác định với thứ tự quan sát trong dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mapping-008
+    title: Đánh giá độ nhạy của kết luận khi ánh xạ câu hỏi vào kỹ năng còn chưa chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mapping-009
+    title: Truy nguyên kết luận kỹ năng về các câu trả lời và tiêu chí đã được chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: item-quality
+  title: Chất lượng câu hỏi
+  childs:
+  - slug: item-quality-001
+    title: Đo tỷ lệ trả lời đúng trên tập thực sự được trình bày câu hỏi và có cơ hội trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-quality-002
+    title: Phân tích độ phân biệt của câu hỏi trong cùng nhóm có mức nền tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-quality-003
+    title: Kiểm tra đáp án nhiễu và mẫu bỏ trống theo phiên bản câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-quality-004
+    title: Phân biệt câu quá dễ với câu đã bị ghi nhớ qua nhiều lần làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-quality-005
+    title: Theo dõi độ khó quan sát thay đổi khi cơ cấu người làm bài khác trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-quality-006
+    title: Kiểm tra thời gian trả lời bất thường trong tương quan với kết quả và điều kiện thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-quality-007
+    title: Xử lý câu ít người được trình bày trong đề rút ngẫu nhiên hoặc lộ trình thích ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-quality-008
+    title: Đánh giá câu vừa được sửa mà vẫn dùng lại mã cũ trong ngân hàng câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-quality-009
+    title: Giữ câu không đủ bằng chứng chất lượng ngoài kết luận so sánh mạnh về tiến bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: assessment-equivalence
+  title: Đề đánh giá tương đương
+  childs:
+  - slug: assessment-equivalence-001
+    title: Phân biệt hai đề có cùng thang điểm với hai đề đo cùng kỹ năng ở mức khó có thể so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-equivalence-002
+    title: Dùng ma trận nội dung để kiểm tra độ phủ và yêu cầu kỹ năng giữa các đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-equivalence-003
+    title: Thực hành nối thang bằng hai phiên bản đề mô phỏng có câu neo ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-equivalence-004
+    title: Kiểm tra câu hỏi neo có giữ ý nghĩa và độ khó qua phiên bản hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-equivalence-005
+    title: Tách thay đổi năng lực của nhóm làm bài khỏi thay đổi độ khó đề khi thiết kế liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-equivalence-006
+    title: Xử lý câu neo bị lộ hoặc đã được luyện trực tiếp trước lần đánh giá sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-equivalence-007
+    title: So sánh nối thang theo điểm với nối thang Rasch hoặc 2PL trên cùng hai đề mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-equivalence-008
+    title: Lượng hóa bất định từ nối thang trong kết luận mức tăng điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-equivalence-009
+    title: Kiểm tra kết quả nối thang bằng bộ đáp án đối chiếu lưu riêng với dữ liệu người làm hai đề mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-equivalence-010
+    title: Từ chối gộp điểm trực tiếp khi đề đổi mục tiêu kỹ năng hoặc thiếu điểm nối đáng tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ability-estimation
+  title: Ước lượng năng lực
+  childs:
+  - slug: ability-estimation-001
+    title: Ước lượng mức năng lực từ phản hồi câu hỏi thay vì đồng nhất với tỷ lệ hoàn thành nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ability-estimation-002
+    title: Ước lượng Rasch hoặc 2PL từ phản hồi từng câu hỏi thay vì áp mô hình lên điểm tổng OULAD
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ability-estimation-003
+    title: Chọn cửa sổ thời gian và xử lý làm lại trong EdNet KT1 trước khi kiểm tra giả định năng lực tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ability-estimation-004
+    title: Kiểm tra khả năng dùng một thang năng lực khi đề bao gồm nhiều kỹ năng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ability-estimation-005
+    title: Phát hiện phụ thuộc giữa các câu chung đoạn đọc hoặc dùng kết quả của câu trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ability-estimation-006
+    title: Theo dõi sai số ước lượng theo vị trí năng lực thay vì báo một điểm chắc chắn cho mọi người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ability-estimation-007
+    title: Kiểm chứng năng lực Rasch và 2PL bằng dữ liệu câu hỏi mô phỏng có tham số và mức tiến bộ biết trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ability-estimation-008
+    title: Xử lý người trả lời đúng hoặc sai toàn bộ khi mô hình tạo ước lượng cực đoan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ability-estimation-009
+    title: Đánh giá độ ổn định của tham số câu hỏi trên nhóm và thời điểm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ability-estimation-010
+    title: Giữ mức ước lượng ở vai trò bằng chứng hỗ trợ thay vì nhãn năng lực cố định của người học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pre-post-learning-gains
+  title: Tiến bộ trước và sau
+  childs:
+  - slug: pre-post-learning-gains-001
+    title: Tính thay đổi điểm trên cùng nhóm đủ cặp khi hai bài đã được kiểm chứng tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-post-learning-gains-002
+    title: Phân biệt trung bình chênh lệch từng người với chênh lệch hai nhóm có thành phần khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-post-learning-gains-003
+    title: So sánh mức tăng khi người học có điểm đầu khác nhau và cơ hội học khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-post-learning-gains-004
+    title: Kiểm tra hiệu ứng sàn và trần làm hạn chế mức tăng có thể quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-post-learning-gains-005
+    title: Đánh giá hồi quy về trung bình khi chọn hỗ trợ chỉ cho người có điểm đầu rất thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-post-learning-gains-006
+    title: Phân biệt tăng điểm vượt sai số đo với thay đổi nhỏ còn trong khoảng bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-post-learning-gains-007
+    title: Theo dõi tiến bộ theo từng kỹ năng để tránh điểm tổng che khuất kỹ năng còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-post-learning-gains-008
+    title: Không suy ra tác động của khóa học chỉ từ mức tăng điểm của người đã học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-post-learning-gains-009
+    title: Báo cáo mức tăng điểm của nhóm đủ cặp riêng với thay đổi năng lực Rasch hoặc 2PL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retakes-and-practice
+  title: Làm lại và luyện tập
+  childs:
+  - slug: retakes-and-practice-001
+    title: So sánh kết quả lần đầu, lần gần nhất và tốt nhất của cùng câu hỏi trong EdNet KT1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-practice-002
+    title: Tách tăng điểm do thêm số lần thử khỏi cải thiện ở các câu hỏi mới tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-practice-003
+    title: Giữ người chỉ làm một lần trong đúng mẫu thay vì so riêng nhóm chủ động làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-practice-004
+    title: Theo dõi phản hồi hoặc đáp án đã được xem giữa các lần đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-practice-005
+    title: Phân biệt thành thạo sau luyện tập với bằng chứng ghi nhớ câu hỏi được lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-practice-006
+    title: Chuẩn hóa số lần làm và thời gian luyện khi so sánh hai phiên bản học liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-practice-007
+    title: Đánh giá lần làm lại sau khoảng nghỉ so với thử lại ngay khi vừa thấy lời giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-practice-008
+    title: Kiểm tra chính sách lấy điểm cao nhất làm tỷ lệ đạt tăng dù năng lực lần đầu không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-practice-009
+    title: Xử lý bỏ dở sau lần thất bại đầu trong chỉ số đạt sau nhiều lần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practice-time-and-opportunities
+  title: Thời gian và cơ hội luyện
+  childs:
+  - slug: practice-time-and-opportunities-001
+    title: Phân biệt thời lượng mở trang với khoảng có hoạt động học được dữ liệu xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-time-and-opportunities-002
+    title: Không dùng thời gian xem video như bằng chứng trực tiếp của việc hiểu nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-time-and-opportunities-003
+    title: Đo số cơ hội luyện kỹ năng đã được cung cấp và số cơ hội thực sự được thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-time-and-opportunities-004
+    title: Không suy ra quyền học hoặc lịch mở bài từ khoảng cách giữa các câu trả lời EdNet KT1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-time-and-opportunities-005
+    title: Theo dõi hoạt động ngoại tuyến hoặc trên tài liệu tải về khi hệ thống không quan sát đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-time-and-opportunities-006
+    title: So sánh tiến bộ tại cùng số ngày có quyền học và cùng thời gian kể từ khi mở bài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-time-and-opportunities-007
+    title: Phân tích phân bố luyện theo thời gian bên cạnh tổng số lần trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-time-and-opportunities-008
+    title: Tách thời gian chờ nhận phản hồi hoặc chờ chấm khỏi thời gian tự thực hiện nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-time-and-opportunities-009
+    title: Giải thích giới hạn của quan hệ giữa thời lượng học và điểm khi người gặp khó phải học lâu hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: skill-mastery-tracking
+  title: Tích lũy kỹ năng
+  childs:
+  - slug: skill-mastery-tracking-001
+    title: Dựng dòng bằng chứng kỹ năng qua nhiều bài và nhiều lần đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mastery-tracking-002
+    title: Phân biệt chưa có bằng chứng, đang hình thành và đạt tiêu chí theo quy ước đã được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mastery-tracking-003
+    title: Theo dõi lần đầu đạt và bằng chứng duy trì đạt ở những lần đánh giá sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mastery-tracking-004
+    title: Chọn số bằng chứng và độ mới cần thiết trước khi tổng hợp trạng thái kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mastery-tracking-005
+    title: Ước lượng trạng thái kỹ năng từ chuỗi câu trả lời bằng mô hình theo dõi tri thức phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mastery-tracking-006
+    title: Kiểm tra ảnh hưởng của đoán đúng, sai sót nhất thời và câu hỏi lặp lên trạng thái ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mastery-tracking-007
+    title: Xử lý kỹ năng được tách hoặc gộp mà không chuyển nhãn đạt máy móc sang kỹ năng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mastery-tracking-008
+    title: Đánh giá thời gian đến đạt khi nhiều người chưa đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-mastery-tracking-009
+    title: Đối chiếu lộ trình kỹ năng ước lượng với bài đánh giá độc lập chưa dùng để cập nhật trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: knowledge-retention-and-transfer
+  title: Ghi nhớ và chuyển giao
+  childs:
+  - slug: knowledge-retention-and-transfer-001
+    title: Đo kết quả đánh giá trễ sau học trên đề tương đương thay vì dùng ngay bài vừa luyện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-retention-and-transfer-002
+    title: Giữ cùng khoảng cách từ học đến kiểm tra khi so sánh khả năng duy trì kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-retention-and-transfer-003
+    title: Phân biệt làm tốt câu quen thuộc với vận dụng kỹ năng trong nhiệm vụ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-retention-and-transfer-004
+    title: Theo dõi bằng chứng chuyển giao từ câu hỏi đơn lẻ sang bài thực hành theo thang chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-retention-and-transfer-005
+    title: Tách ảnh hưởng của luyện thêm ngoài khóa trước lần đánh giá trễ nếu dữ liệu cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-retention-and-transfer-006
+    title: Xử lý người không quay lại bài kiểm tra trễ trong kết luận về ghi nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-retention-and-transfer-007
+    title: Đánh giá thay đổi độ khó giữa bài kiểm tra ngay và bài kiểm tra sau một khoảng nghỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-retention-and-transfer-008
+    title: Trình bày giới hạn khi chưa có nhiệm vụ độc lập để kiểm chứng chuyển giao kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dropout-and-return
+  title: Bỏ dở và quay lại
+  childs:
+  - slug: dropout-and-return-001
+    title: Phân biệt dừng hoạt động, hết quyền học, rút đăng ký và thiếu lần đánh giá sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dropout-and-return-002
+    title: Xác định cửa sổ dừng học theo nhịp mở nội dung thay vì áp một số ngày im lặng cho mọi khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dropout-and-return-003
+    title: Theo dõi người quay lại cùng đăng ký và người đăng ký học lại sau khoảng gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dropout-and-return-004
+    title: Giữ thông tin trước bỏ dở để so sánh người có và không có bài đánh giá sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dropout-and-return-005
+    title: Đánh giá mức nền và cơ hội học của nhóm thiếu điểm sau thay vì tự gán họ không tiến bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dropout-and-return-006
+    title: Tách người chưa đến hạn kiểm tra với người đã qua đủ cửa sổ nhưng không làm bài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dropout-and-return-007
+    title: Đối chiếu số người bắt đầu, còn quyền học, được đánh giá và thiếu kết quả ở từng mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dropout-and-return-008
+    title: Kiểm tra tỷ lệ đạt tăng giả khi người gặp khó rời khỏi tập có điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dropout-and-return-009
+    title: Theo dõi kết quả sau khi quay lại mà không xóa giai đoạn gián đoạn trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: missing-outcomes-and-sensitivity
+  title: Thiếu kết quả và độ nhạy
+  childs:
+  - slug: missing-outcomes-and-sensitivity-001
+    title: Phân loại thiếu điểm do chưa đến lịch, lỗi dữ liệu và không tiếp tục đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-outcomes-and-sensitivity-002
+    title: Công bố mức tăng của nhóm đủ cặp riêng với mức chưa biết của toàn tập ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-outcomes-and-sensitivity-003
+    title: So sánh đặc điểm đầu vào của người có đủ cặp và người thiếu điểm sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-outcomes-and-sensitivity-004
+    title: Dùng trọng số xác suất có kết quả khi giả định về thông tin quan sát được là phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-outcomes-and-sensitivity-005
+    title: Thực hiện bù thiếu nhiều lần cùng bất định thay vì điền một điểm duy nhất cho mọi người bỏ dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-outcomes-and-sensitivity-006
+    title: Xây kịch bản kết quả của nhóm bỏ dở khi khả năng thiếu điểm liên quan đến năng lực chưa quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-outcomes-and-sensitivity-007
+    title: Xác định ngưỡng giả định khiến kết luận phiên bản nào tiến bộ hơn bị đảo chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-outcomes-and-sensitivity-008
+    title: Kiểm tra độ chồng lấp và trọng số quá lớn trước khi suy rộng từ nhóm hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-outcomes-and-sensitivity-009
+    title: Nêu rõ điều kiện không thể xác định tiến bộ toàn bộ người học từ dữ liệu hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: class-and-material-comparisons
+  title: So sánh lớp và học liệu
+  childs:
+  - slug: class-and-material-comparisons-001
+    title: So sánh lớp trên cùng kỹ năng, thang điểm và số ngày cơ hội học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-and-material-comparisons-002
+    title: Chuẩn hóa mức nền, kinh nghiệm trước và lịch mở nội dung khi đối chiếu phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-and-material-comparisons-003
+    title: Tách tăng tỷ lệ đạt do lớp có nhiều người nền tốt khỏi tăng trong từng nhóm mức nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-and-material-comparisons-004
+    title: Giữ khác biệt giảng viên, trợ giảng và thời điểm triển khai trong giới hạn diễn giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-and-material-comparisons-005
+    title: Phân tích mức tăng theo kỹ năng thay vì chỉ điểm tổng hoặc tỷ lệ hoàn thành khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-and-material-comparisons-006
+    title: Xử lý lớp nhỏ và nhiều lượt của cùng người bằng cách ước lượng bất định phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-and-material-comparisons-007
+    title: Giữ người đổi lớp hoặc chuyển phiên bản trong phân tích theo chỉ định và phân tích tiếp cận thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-and-material-comparisons-008
+    title: Kiểm tra kết luận còn giữ khi chỉ dùng câu hỏi chung có độ ổn định đủ tốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-and-material-comparisons-009
+    title: Đánh giá độ nhạy kết quả lớp với số người chưa có bài đánh giá sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-access-disparities
+  title: Khác biệt mức tiếp cận
+  childs:
+  - slug: learning-access-disparities-001
+    title: Tách được cấp quyền với có thể thực sự truy cập học liệu trong thời gian được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-disparities-002
+    title: Đo gián đoạn do lỗi hệ thống và tài liệu không khả dụng ở từng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-disparities-003
+    title: Theo dõi mức tiếp cận phiên bản tài liệu và hình thức đánh giá được điều chỉnh hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-disparities-004
+    title: So sánh bằng chứng kỹ năng khi hình thức thực hiện khác nhau mà không mặc định thang điểm tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-disparities-005
+    title: Giữ người học có điều kiện truy cập hạn chế trong báo cáo cơ hội thay vì loại khỏi mẫu hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-disparities-006
+    title: Phân biệt chưa được học nội dung với đã tiếp cận nhưng chưa thể hiện đạt kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-disparities-007
+    title: Kiểm tra kết luận chênh lệch kết quả sau khi căn chỉnh lịch mở bài và thời gian có quyền học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-access-disparities-008
+    title: Công bố giới hạn khi hoạt động học ngoài nền tảng hoặc hỗ trợ bên ngoài không quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: differential-item-functioning
+  title: Câu hỏi theo nhóm
+  childs:
+  - slug: differential-item-functioning-001
+    title: Kiểm tra câu hỏi có xác suất trả lời đúng khác nhau giữa các nhóm có mức năng lực tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: differential-item-functioning-002
+    title: Phân biệt chênh lệch điểm nhóm với bằng chứng câu hỏi hoạt động khác biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: differential-item-functioning-003
+    title: Đánh giá ảnh hưởng ngôn ngữ hoặc cách trình bày khi nội dung kỹ năng được giữ nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: differential-item-functioning-004
+    title: Kiểm tra câu neo có ổn định giữa nhóm trước khi dùng để nối thang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: differential-item-functioning-005
+    title: Xử lý mẫu nhỏ và nhiều phép kiểm tra khi rà soát ngân hàng câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: differential-item-functioning-006
+    title: Đối chiếu dấu hiệu thống kê với đánh giá nội dung của người phụ trách chuyên môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: differential-item-functioning-007
+    title: Theo dõi thay đổi kết luận đạt kỹ năng sau khi bỏ hoặc sửa câu bị nghi vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: differential-item-functioning-008
+    title: Bảo vệ nhóm nhỏ và tránh công bố nhãn năng lực tập thể từ vài phản hồi câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-support-effectiveness
+  title: Hiệu quả hỗ trợ học
+  childs:
+  - slug: learning-support-effectiveness-001
+    title: Đặt giả thuyết cho phản hồi bổ sung, nhắc học hoặc hỗ trợ theo kỹ năng còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-support-effectiveness-002
+    title: Chọn kết quả đánh giá độc lập với chính hoạt động được dùng làm hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-support-effectiveness-003
+    title: Tách hiệu quả của việc được mời hỗ trợ với hiệu quả trong nhóm thực sự tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-support-effectiveness-004
+    title: Thiết kế thử nghiệm theo người hoặc theo lớp khi hỗ trợ có thể lan giữa người học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-support-effectiveness-005
+    title: So sánh tiến bộ trên đề tương đương và cùng thời gian cơ hội sau hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-support-effectiveness-006
+    title: Kiểm tra nhắc học chỉ tăng nộp bài hay tăng cả bằng chứng đạt kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-support-effectiveness-007
+    title: Xử lý phân công hỗ trợ ưu tiên người yếu để tránh kết luận hỗ trợ làm điểm thấp hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-support-effectiveness-008
+    title: Theo dõi bỏ dở, số lần làm lại và duy trì kỹ năng sau khi ngừng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-support-effectiveness-009
+    title: Đánh giá chi phí và năng lực hỗ trợ trên mỗi kết quả tăng thêm đã được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-risk-alerts
+  title: Cảnh báo học tập
+  childs:
+  - slug: learning-risk-alerts-001
+    title: Xác định cảnh báo theo thiếu cơ hội, thiếu bằng chứng hoặc nguy cơ không đạt một kỹ năng cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-risk-alerts-002
+    title: Chỉ dùng dữ liệu đã có tại thời điểm người hỗ trợ cần ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-risk-alerts-003
+    title: Phân biệt dự báo không nộp bài sau với dự báo kết quả kỹ năng thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-risk-alerts-004
+    title: Chọn ngưỡng theo khả năng hỗ trợ và tác động của cảnh báo sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-risk-alerts-005
+    title: Giữ lý do cảnh báo truy nguyên được về quyền học, bài nộp hoặc phản hồi câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-risk-alerts-006
+    title: Kiểm tra cảnh báo chỉ phản ánh lỗi truy cập hoặc lịch mở bài khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-risk-alerts-007
+    title: Theo dõi người được hỗ trợ sau cảnh báo để không coi kết quả cải thiện là mô hình dự báo sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-risk-alerts-008
+    title: Tránh dùng điểm cảnh báo như nhãn cố định về khả năng học hoặc làm căn cứ loại người học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-model-validation
+  title: Kiểm chứng mô hình
+  childs:
+  - slug: learning-model-validation-001
+    title: Chia kiểm chứng theo người học để các lần đăng ký và làm lại không lọt qua hai tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-model-validation-002
+    title: Kiểm chứng theo thời gian và phiên bản học liệu để mô phỏng dữ liệu triển khai thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-model-validation-003
+    title: Ngăn rò rỉ từ điểm chấm lại, câu hỏi đã có đáp án và trạng thái hoàn thành trong tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-model-validation-004
+    title: Đánh giá độ hiệu chỉnh xác suất đạt kỹ năng bên cạnh khả năng xếp hạng người cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-model-validation-005
+    title: Kiểm tra sai số theo mức nền, cơ hội học và phiên bản đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-model-validation-006
+    title: Đối chiếu dự báo trạng thái kỹ năng với bài đánh giá mới chưa dùng cập nhật mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-model-validation-007
+    title: Đánh giá hiệu quả cảnh báo tại đúng thời điểm còn đủ cơ hội can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-model-validation-008
+    title: Theo dõi suy giảm chất lượng khi nội dung, lịch mở hoặc cách đánh giá thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-model-validation-009
+    title: Đặt điều kiện tạm dừng sử dụng khi thiếu dữ liệu cơ hội học hoặc thang điểm không còn tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-outcome-governance
+  title: Quản trị kết quả
+  childs:
+  - slug: learning-outcome-governance-001
+    title: Lưu phiên bản tiêu chí đạt, ánh xạ kỹ năng và phương pháp nối thang đã dùng trong báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcome-governance-002
+    title: Cho phép giải thích và rà soát kết luận bằng chứng kỹ năng ở mức câu hỏi hoặc tiêu chí bài nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcome-governance-003
+    title: Phân quyền dữ liệu câu trả lời và nhận xét cá nhân theo vai trò hỗ trợ học tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcome-governance-004
+    title: Bảo vệ lớp hoặc nhóm ít người khi chia nhỏ kết quả trên bảng tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcome-governance-005
+    title: Kiểm tra thay đổi bộ lọc và tệp xuất có làm suy ra điểm của một người riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcome-governance-006
+    title: Phân biệt số dùng hỗ trợ người học với số dùng đánh giá chương trình để tránh dùng sai mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcome-governance-007
+    title: Lưu dấu sửa điểm và mốc tái công bố khi kết luận đạt kỹ năng bị thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcome-governance-008
+    title: Công bố giới hạn đo lường cùng mức độ thiếu kết quả thay vì trình bày một tỷ lệ đạt tuyệt đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-progress-reporting
+  title: Báo cáo tiến bộ
+  childs:
+  - slug: learning-progress-reporting-001
+    title: Thiết kế trang BI nối quyền học, nội dung đã mở, bằng chứng và tiến bộ theo kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-progress-reporting-002
+    title: Đồng bộ tập người, lần đăng ký và cửa sổ cơ hội giữa báo cáo đầu kỳ với cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-progress-reporting-003
+    title: Hiển thị số đủ cặp, số thiếu điểm sau và phạm vi suy rộng ngay cạnh mức tăng trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-progress-reporting-004
+    title: Tách điểm lần đầu, điểm tốt nhất và bằng chứng từ nhiệm vụ mới trong cùng báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-progress-reporting-005
+    title: Cho phép truy nguyên tỷ lệ đạt về phiên bản đề, câu hỏi và lịch sử chấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-progress-reporting-006
+    title: Đánh dấu kỹ năng chưa được đo đủ hoặc đề chưa đủ bằng chứng tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-progress-reporting-007
+    title: Trình bày kết quả lớp có khoảng bất định và bảo vệ nhóm nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-progress-reporting-008
+    title: Ghi nhận quyết định hỗ trợ hoặc rà soát học liệu cùng mốc đánh giá lại bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-measurement-cases
+  title: Tình huống đối chiếu
+  childs:
+  - slug: learning-measurement-cases-001
+    title: Đề bài 100 người làm bài đầu và 70 người làm đủ cặp có mức điểm ban đầu khác toàn nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-measurement-cases-002
+    title: Đề bài tỷ lệ hoàn thành lớp thấp hơn vì bài được mở muộn hơn dù thời gian có quyền học bằng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-measurement-cases-003
+    title: Đề bài điểm sau cao hơn khi đề mới có câu dễ hơn và câu neo bị luyện trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-measurement-cases-004
+    title: Đề bài điểm tốt nhất tăng sau mở làm lại không giới hạn nhưng điểm ở câu hỏi mới không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-measurement-cases-005
+    title: Đề bài chỉ giữ người nộp đủ hai bài khiến phiên bản có nhiều người bỏ dở trông hiệu quả hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-measurement-cases-006
+    title: Đề bài xem đủ video nhưng chưa có câu trả lời hoặc bài thực hành chứng minh kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-measurement-cases-007
+    title: Đề bài người học lại được gán mọi kết quả cũ vào lần đăng ký mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-measurement-cases-008
+    title: Đề bài câu hỏi đo nhiều kỹ năng bị dùng để xác nhận đạt tất cả kỹ năng từ một đáp án đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-measurement-cases-009
+    title: Đề bài cảnh báo học yếu thực chất nhận diện nhóm chưa được mở bài hoặc bị lỗi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-opportunity-project
+  title: Dự án cơ hội học
+  childs:
+  - slug: learning-opportunity-project-001
+    title: Đặt đề bài đo tỷ lệ đạt kỹ năng theo thời gian có quyền học khi nội dung mở theo đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-opportunity-project-002
+    title: Chuẩn bị đăng ký, khoảng quyền truy cập, lịch mở bài và phiên bản bản đồ kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-opportunity-project-003
+    title: Dựng thời gian cơ hội riêng cho từng người và từng kỹ năng được đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-opportunity-project-004
+    title: Liên kết bài nộp và các lần làm lại với bằng chứng kỹ năng có thể truy nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-opportunity-project-005
+    title: Tính tỷ lệ có bằng chứng và tỷ lệ đạt trên các tập đủ cơ hội được xác định rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-opportunity-project-006
+    title: Đối chiếu kết quả theo ngày đăng ký với kết quả theo thời gian nội dung thực sự được mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-opportunity-project-007
+    title: Kiểm tra người học lại, quyền bị gián đoạn và người chưa đến hạn đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-opportunity-project-008
+    title: Bàn giao báo cáo tiến bộ có mẫu số cơ hội được đối soát và danh sách khoảng chưa đo đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: simulated-scale-linking-project
+  title: Dự án nối thang mô phỏng
+  childs:
+  - slug: simulated-scale-linking-project-001
+    title: Đặt đề bài so sánh tiến bộ trên hai phiên bản đề mô phỏng có câu neo ổn định và dữ liệu bỏ dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: simulated-scale-linking-project-002
+    title: Chuẩn bị phản hồi hai đề mô phỏng và lưu riêng tham số tạo dữ liệu cùng bộ đáp án đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: simulated-scale-linking-project-003
+    title: Kiểm tra độ phủ kỹ năng cùng độ ổn định câu neo trước khi nối thang đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: simulated-scale-linking-project-004
+    title: Tính riêng mức tăng điểm đủ cặp và thay đổi năng lực Rasch hoặc 2PL sau nối thang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: simulated-scale-linking-project-005
+    title: Chuẩn hóa khác biệt mức nền và điều kiện tiếp cận đã có trước khi học phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: simulated-scale-linking-project-006
+    title: Phân tích nhóm thiếu điểm sau và dựng các kịch bản kết quả còn chưa quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: simulated-scale-linking-project-007
+    title: Kiểm tra đáp án chuẩn khi câu neo ổn định rồi đánh giá độ nhạy nếu câu neo lệch hoặc đã được luyện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: simulated-scale-linking-project-008
+    title: Ước lượng bất định có tính sai số nối thang, cấu trúc lớp và kết quả thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: simulated-scale-linking-project-009
+    title: Bàn giao kết quả nối thang, sai lệch so với đáp án đối chiếu và ngưỡng bỏ dở làm đảo chiều kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: skill-support-project
+  title: Dự án hỗ trợ kỹ năng
+  childs:
+  - slug: skill-support-project-001
+    title: Đặt đề bài kiểm chứng hỗ trợ theo kỹ năng bằng kết quả đánh giá độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-support-project-002
+    title: Xây tập đủ điều kiện hỗ trợ từ bằng chứng đã có và khoảng cơ hội học còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-support-project-003
+    title: Thiết kế nhóm đối chứng hoặc triển khai theo lớp có kiểm soát ảnh hưởng lan truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-support-project-004
+    title: Đo kết quả theo chỉ định hỗ trợ và ghi nhận mức tiếp cận thực tế của từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-support-project-005
+    title: So sánh tiến bộ, bỏ dở và kết quả trên câu mới sau cùng một khoảng theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-support-project-006
+    title: Theo dõi duy trì kỹ năng sau hỗ trợ thay vì chỉ điểm ở lần thử lại ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-support-project-007
+    title: Kiểm tra bất định cùng độ nhạy khi tỷ lệ làm bài sau khác nhau giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: skill-support-project-008
+    title: Bàn giao khuyến nghị hỗ trợ kèm bằng chứng tăng thêm, nhu cầu nguồn lực và giới hạn áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

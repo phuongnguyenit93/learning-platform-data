@@ -1,0 +1,16 @@
+references:
+- title: 'Microsoft Learn: Kestrel web server in ASP.NET Core'
+  url: https://learn.microsoft.com/en-us/aspnet/core/fundamentals/servers/kestrel
+  description: Tài liệu chính thức về vai trò, cấu hình và chẩn đoán web server Kestrel.
+- title: 'Microsoft Learn: ASP.NET Core middleware'
+  url: https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/
+  description: Giải thích pipeline xử lý yêu cầu, request delegate và ảnh hưởng của thứ tự middleware.
+- title: 'Microsoft Learn: Integration tests in ASP.NET Core'
+  url: https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests
+  description: Hướng dẫn kiểm thử tích hợp qua test host, WebApplicationFactory và yêu cầu HTTP với phụ thuộc được kiểm soát.
+- title: 'Microsoft Learn: Host ASP.NET Core on Windows with IIS'
+  url: https://learn.microsoft.com/en-us/aspnet/core/host-and-deploy/iis/
+  description: Hướng dẫn chuẩn bị môi trường IIS, mô-đun lưu trữ, triển khai và xử lý sự cố ứng dụng.
+- title: 'Microsoft Learn: Host ASP.NET Core in Docker containers'
+  url: https://learn.microsoft.com/en-us/aspnet/core/host-and-deploy/docker/
+  description: Tài liệu về xây dựng ảnh, chạy ứng dụng ASP.NET Core trong container và cấu hình qua proxy.

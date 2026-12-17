@@ -1,0 +1,115 @@
+menu:
+  - title: "Tổng quan ứng dụng Vue"
+    slug: application-planning
+    index: 0
+  - title: "Môi trường dự án"
+    slug: project-environment
+    index: 1
+  - title: "Tổ chức theo tính năng"
+    slug: feature-based-organization
+    index: 2
+  - title: "Thiết kế component"
+    slug: component-design
+    index: 3
+  - title: "Composable và tái sử dụng"
+    slug: reusable-composables
+    index: 4
+  - title: "Cấu hình và plugin"
+    slug: configuration-and-plugins
+    index: 5
+  - title: "Vue Router cơ bản"
+    slug: vue-router-basics
+    index: 6
+  - title: "Điều hướng và bảo vệ tuyến"
+    slug: navigation-and-route-guards
+    index: 7
+  - title: "Định tuyến nâng cao"
+    slug: advanced-routing
+    index: 8
+  - title: "Pinia nền tảng"
+    slug: pinia-fundamentals
+    index: 9
+  - title: "Pinia trong ứng dụng"
+    slug: pinia-integration
+    index: 10
+  - title: "Xây dựng biểu mẫu"
+    slug: form-design
+    index: 11
+  - title: "Xác thực dữ liệu biểu mẫu"
+    slug: form-data-validation
+    index: 12
+  - title: "Biểu mẫu nhiều bước với vee-validate và Zod"
+    slug: vee-validate-and-zod-multi-step-forms
+    index: 13
+  - title: "Tích hợp API"
+    slug: api-integration
+    index: 14
+  - title: "Dữ liệu bất đồng bộ"
+    slug: async-data-management
+    index: 15
+  - title: "Dữ liệu máy chủ với TanStack Vue Query"
+    slug: tanstack-vue-query
+    index: 16
+  - title: "Danh sách và tải dữ liệu"
+    slug: lists-and-data-loading
+    index: 17
+  - title: "Ứng dụng ngoại tuyến và đồng bộ sự kiện"
+    slug: offline-support-and-event-sync
+    index: 18
+  - title: "Xác thực và phiên"
+    slug: authentication-and-sessions
+    index: 19
+  - title: "Phân quyền và bảo mật"
+    slug: authorization-and-security
+    index: 20
+  - title: "Giao diện dùng chung"
+    slug: shared-ui
+    index: 21
+  - title: "Đa ngôn ngữ với Vue I18n"
+    slug: vue-i18n
+    index: 22
+  - title: "Khả năng tiếp cận"
+    slug: accessible-interfaces
+    index: 23
+  - title: "Kiến trúc SSR"
+    slug: ssr-architecture
+    index: 24
+  - title: "Dữ liệu và trạng thái SSR"
+    slug: ssr-data-and-state
+    index: 25
+  - title: "Hydration"
+    slug: client-hydration
+    index: 26
+  - title: "Tối ưu hiệu năng"
+    slug: performance-optimization
+    index: 27
+  - title: "Kiểm thử component"
+    slug: component-testing-with-vitest
+    index: 28
+  - title: "Kiểm thử Router và Pinia"
+    slug: router-and-pinia-testing
+    index: 29
+  - title: "Kiểm thử hành trình"
+    slug: user-journey-testing
+    index: 30
+  - title: "Lỗi và quan sát"
+    slug: errors-and-observability
+    index: 31
+  - title: "Đóng gói với Vite"
+    slug: vite-builds
+    index: 32
+  - title: "Phát hành thư viện"
+    slug: library-publishing
+    index: 33
+  - title: "Triển khai ứng dụng"
+    slug: app-deployment
+    index: 34
+  - title: "Bảo trì và nâng cấp"
+    slug: maintenance-and-upgrades
+    index: 35
+  - title: "Dự án thực hành"
+    slug: resource-management-app
+    index: 36
+  - title: "Dự án đăng ký khóa học với Vue"
+    slug: course-enrollment-with-vue-query
+    index: 37

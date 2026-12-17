@@ -1,0 +1,43 @@
+roadmap:
+  - id: vong-lap-su-kien-va-hang-doi
+    title: "Vòng lặp sự kiện và hàng đợi thực thi"
+    purpose: "Hiểu cách Call Stack, Task Queue và Microtask Queue phối hợp để dự đoán thứ tự chạy mã JavaScript."
+    objectives:
+      - "Phân biệt mã đồng bộ trên Call Stack với tác vụ (task) và vi tác vụ (microtask)."
+      - "Lần theo cách trình duyệt xử lý microtask tại mỗi điểm kiểm tra và nhận biết khi nào giao diện có cơ hội cập nhật."
+      - "Phân biệt thứ tự được bảo đảm với thứ tự phụ thuộc môi trường khi kết hợp setTimeout, Promise.then và queueMicrotask."
+  - id: promise-va-chuoi-xu-ly
+    title: "Promise và chuỗi bất đồng bộ"
+    purpose: "Làm chủ vòng đời Promise và cách truyền giá trị, lỗi qua chuỗi xử lý bất đồng bộ."
+    objectives:
+      - "Phân tích các trạng thái pending, fulfilled, rejected và tính bất biến sau khi settled."
+      - "Chuỗi hóa xử lý bằng then, catch, finally và tránh anti-pattern lồng ghép hoặc quên return."
+      - "Xử lý ngoại lệ tập trung và tránh lỗi rejected Promise không được bắt (unhandled rejection)."
+  - id: async-await-va-dong-chay
+    title: "Async/await và kiểm soát luồng bất đồng bộ"
+    purpose: "Viết mã bằng async/await và chọn đúng lúc khởi động các công việc độc lập để chúng có thể tiến triển đồng thời."
+    objectives:
+      - "Hiểu cơ chế tạm dừng hàm tại await và phần còn lại được đưa vào microtask queue."
+      - "Phân biệt chạy tuần tự với chạy đồng thời khi đặt await sai hoặc đúng vị trí."
+      - "Bắt và lan truyền lỗi có cấu trúc bằng try/catch/finally trong hàm async."
+  - id: phoi-hop-nhieu-tac-vu-va-gioi-han
+    title: "Phối hợp và giới hạn đồng thời"
+    purpose: "Phối hợp các Promise và giới hạn số công việc đang thực hiện để kiểm soát tải và tài nguyên."
+    objectives:
+      - "Lựa chọn đúng giữa Promise.all, Promise.allSettled, Promise.race và Promise.any theo yêu cầu nghiệp vụ."
+      - "Xây dựng cơ chế giới hạn độ đồng thời (concurrency limit) cho hàng loạt tác vụ."
+      - "Kiểm soát tải I/O, tránh nghẽn mạng hoặc quá tải API khi xử lý danh sách lớn."
+  - id: bo-lap-bat-dong-bo
+    title: "Bộ lặp và luồng dữ liệu bất đồng bộ"
+    purpose: "Tiêu thụ và tạo luồng dữ liệu đến theo thời gian bằng AsyncIterator và async generator."
+    objectives:
+      - "Sử dụng giao thức Symbol.asyncIterator và vòng lặp for await...of cho dữ liệu phân trang hoặc stream."
+      - "Viết async generator (async function*) để phát sinh dữ liệu bất đồng bộ theo nhu cầu."
+      - "Xử lý áp lực ngược (backpressure) tự nhiên giữa bên sản xuất và bên tiêu thụ bất đồng bộ."
+  - id: huy-bo-loi-va-thu-tu-phan-hoi
+    title: "Hủy tác vụ, lỗi và kết quả sai thứ tự"
+    purpose: "Phòng tránh lỗi thực tế khi tác vụ hủy giữa chừng, hết thời gian chờ hoặc phản hồi về lệch thứ tự."
+    objectives:
+      - "Truyền tín hiệu hủy và timeout bằng AbortController, AbortSignal và AbortSignal.timeout."
+      - "Phát hiện và loại bỏ kết quả cũ đến muộn (out-of-order responses) trong giao diện và API."
+      - "Thiết kế chiến lược thử lại có kiểm soát và dọn dẹp tài nguyên an toàn khi tác vụ bị hủy."

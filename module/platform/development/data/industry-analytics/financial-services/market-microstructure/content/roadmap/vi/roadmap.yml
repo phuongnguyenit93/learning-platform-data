@@ -1,0 +1,31 @@
+roadmap:
+  - id: dong-ho-va-phien
+    title: "Đồng hồ và phiên"
+    purpose: "Sắp lại dòng sự kiện theo thông tin có thể quan sát."
+    objectives:
+      - "Căn chỉnh thời điểm báo giá và giao dịch."
+      - "Đánh dấu bản tin đồng thời và khoảng thiếu."
+  - id: do-sau-thi-truong
+    title: "Độ sâu thị trường"
+    purpose: "Đo lượng sẵn có quanh mức giá tốt nhất."
+    objectives:
+      - "Tổng hợp khối lượng theo nhiều mức giá."
+      - "Đối chiếu trọng số thời gian với số cập nhật."
+  - id: dong-thai-lenh
+    title: "Động thái lệnh"
+    purpose: "Giải thích biến động thanh khoản trong phiên."
+    objectives:
+      - "Theo dấu tuổi lệnh đến khi khớp hoặc hủy."
+      - "Đo mất cân đối giữa hai phía sổ lệnh."
+  - id: chat-luong-thuc-hien
+    title: "Chất lượng thực hiện"
+    purpose: "Đánh giá giá khớp so với mốc tham chiếu phù hợp."
+    objectives:
+      - "Gộp các lần khớp từng phần về lệnh gốc."
+      - "Tách chênh lệch hiệu dụng và dịch chuyển giá sau khớp."
+  - id: do-nhay-phep-do
+    title: "Độ nhạy phép đo"
+    purpose: "Kiểm tra tính ổn định của kết quả so sánh."
+    objectives:
+      - "Thử nhiều mức trễ khi ghép báo giá."
+      - "So các phiên và địa điểm trên cùng cơ cấu giao dịch."

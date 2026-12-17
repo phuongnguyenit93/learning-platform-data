@@ -1,0 +1,7 @@
+# SEO: Tối ưu hóa công cụ tìm kiếm
+
+SEO (Search Engine Optimization) là quá trình cải thiện cách website được công cụ tìm kiếm khám phá, hiểu và giới thiệu đến người dùng có nhu cầu phù hợp. Một chiến lược SEO bắt đầu từ việc hiểu người dùng đang tìm điều gì, nội dung nào giúp họ giải quyết vấn đề và kết quả kinh doanh nào website cần đạt. Chất lượng nội dung, khả năng truy cập kỹ thuật và hệ thống liên kết cùng góp phần tạo nền tảng cho sự hiện diện trong tìm kiếm tự nhiên.
+
+Module này hướng dẫn bạn nghiên cứu nhu cầu tìm kiếm, lựa chọn trang đích, kiểm tra thu thập dữ liệu và lập chỉ mục, rồi cải thiện nội dung và liên kết. Bạn cũng sẽ xem xét cách bản địa hóa theo ngôn ngữ, khu vực và nhu cầu địa phương. Tư duy cốt lõi là kiểm tra từng giả định bằng bằng chứng: một trang có thể truy cập vẫn cần được kiểm tra tình trạng lập chỉ mục; một truy vấn có nhiều lượt hiển thị cần được đánh giá thêm về lượt nhấp, mức phù hợp và chuyển đổi.
+
+Nội dung phù hợp với người làm nội dung, marketing, quản trị website và lập trình viên cần phối hợp triển khai SEO. Sau khi học, bạn có thể lập danh sách ưu tiên cải thiện, đọc dữ liệu Search Console, liên hệ hiệu quả tìm kiếm với mục tiêu website và khoanh vùng nguyên nhân khi lưu lượng sụt giảm. Việc đo lường cần xét đến mùa vụ, biến động nhu cầu, thay đổi trên website và thời gian phản ánh của công cụ tìm kiếm để mỗi quyết định điều chỉnh có căn cứ rõ ràng.

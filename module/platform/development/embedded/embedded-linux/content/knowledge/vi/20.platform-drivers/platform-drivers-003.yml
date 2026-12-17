@@ -1,0 +1,3 @@
+menuLevel1: Platform driver
+menuLevel2: Viết bảng of_device_id và theo dõi compatible dẫn đến lời gọi probe
+status: ""

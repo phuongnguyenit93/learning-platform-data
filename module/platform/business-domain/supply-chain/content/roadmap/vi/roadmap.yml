@@ -1,0 +1,57 @@
+roadmap:
+  - id: boi-canh-hoach-dinh
+    title: "Bối cảnh hoạch định"
+    purpose: "Xác định các quyết định cung cầu và phạm vi mạng lưới cần phân tích."
+    objectives:
+      - "Phân biệt hoạch định nhu cầu, nguồn cung và thực thi kho vận."
+      - "Chọn kỳ hoạch định, cấp sản phẩm và mục tiêu phục vụ phù hợp."
+      - "Nhận diện dữ liệu và ràng buộc chi phối một phương án."
+  - id: du-lieu-va-nhu-cau
+    title: "Dữ liệu và nhu cầu"
+    purpose: "Chuyển lịch sử bán hàng và tín hiệu thị trường thành nhu cầu có thể dùng để lập kế hoạch."
+    objectives:
+      - "Phân biệt lượng bán quan sát được với nhu cầu bị che khuất do hết hàng."
+      - "Lập dự báo nền, điều chỉnh sự kiện và đánh giá sai số."
+      - "Hợp nhất dự báo với đơn hàng mà không tính trùng nhu cầu."
+  - id: can-doi-cung-cau
+    title: "Cân đối cung cầu"
+    purpose: "Phát hiện thiếu hụt theo thời gian từ nhu cầu, tồn khả dụng và các nguồn cung dự kiến."
+    objectives:
+      - "Tính tồn dự kiến và nhu cầu ròng cho từng kỳ."
+      - "Đối chiếu ngày cần hàng với thời gian cung ứng và lịch làm việc."
+      - "Truy ngược một thiếu hụt đến nhu cầu và nguồn cung liên quan."
+  - id: lua-chon-nguon-cung
+    title: "Lựa chọn nguồn cung"
+    purpose: "So sánh mua ngoài, sản xuất và điều chuyển theo chi phí, năng lực và thời hạn đáp ứng."
+    objectives:
+      - "Đánh giá năng lực, độ tin cậy và thời gian cung ứng của nhà cung cấp."
+      - "Áp dụng nguồn thay thế, tỷ lệ phân chia và giới hạn lô hàng."
+      - "Chọn phương án đáp ứng có căn cứ và nêu rõ phần nhu cầu chưa được đáp ứng."
+  - id: ton-kho-va-bo-sung
+    title: "Tồn kho và bổ sung"
+    purpose: "Thiết kế chính sách dự trữ và bổ sung phù hợp với biến động nhu cầu và nguồn cung."
+    objectives:
+      - "Phân đoạn mặt hàng để chọn mức phục vụ và tồn kho an toàn."
+      - "So sánh điểm đặt hàng, kiểm tra định kỳ và mức tối thiểu tối đa."
+      - "Kiểm tra tác động của lô mua, hàng chậm luân chuyển và hạn sử dụng."
+  - id: phan-bo-mang-luoi
+    title: "Phân bổ mạng lưới"
+    purpose: "Phân bổ nguồn cung hữu hạn giữa các điểm và nhóm nhu cầu trong mạng lưới."
+    objectives:
+      - "Lập nhu cầu bổ sung theo điểm nhận và tầng phân phối."
+      - "So sánh phân bổ theo ưu tiên, tỷ lệ thiếu hụt và mức bao phủ."
+      - "Đánh giá điều chuyển lại theo lợi ích phục vụ và rủi ro thiếu hàng tại điểm gửi."
+  - id: ngoai-le-va-kich-ban
+    title: "Ngoại lệ và kịch bản"
+    purpose: "Kiểm chứng khả năng ứng phó khi nhu cầu tăng, nguồn cung trễ hoặc năng lực suy giảm."
+    objectives:
+      - "Mô phỏng thiếu hàng, giao trễ và mất nguồn cung."
+      - "So sánh mua gấp, thay nguồn, sản xuất thêm và phân bổ lại."
+      - "Đánh giá chi phí, mức phục vụ và tồn cuối kỳ của từng kịch bản."
+  - id: dong-thuan-va-nghiem-thu
+    title: "Đồng thuận và nghiệm thu"
+    purpose: "Chốt kế hoạch khả thi và kiểm tra quyết định hoạch định bằng dữ liệu nghiệp vụ."
+    objectives:
+      - "Cân đối kế hoạch nhu cầu, nguồn cung và giới hạn tài chính."
+      - "Nghiệm thu số lượng, thời điểm, ưu tiên và giải thích kết quả."
+      - "Theo dõi sai lệch thực tế để điều chỉnh giả định và chính sách."

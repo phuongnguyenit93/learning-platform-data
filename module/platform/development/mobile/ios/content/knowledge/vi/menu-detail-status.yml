@@ -1,0 +1,3406 @@
+menu:
+- slug: offline-notebook-project
+  title: Sổ tay iOS
+  childs:
+  - slug: offline-notebook-project-001
+    title: Chốt luồng tạo, sửa, xóa và tìm ghi chú khi không có mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-notebook-project-002
+    title: Định nghĩa hai tài khoản A và B có cùng mã ghi chú N01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-notebook-project-003
+    title: Phân biệt dữ liệu đã lưu trên thiết bị với dữ liệu đã đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-notebook-project-004
+    title: Lập tiêu chí nghiệm thu từ bản nháp đến bản TestFlight
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-notebook-project-005
+    title: Chọn phiên bản iOS và iPadOS tối thiểu cho ứng dụng dùng SwiftData và Observation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: xcode-and-devices
+  title: Xcode và thiết bị
+  childs:
+  - slug: xcode-and-devices-001
+    title: Cài Xcode cùng SDK cần dùng trên macOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xcode-and-devices-002
+    title: Tạo dự án SwiftUI và chạy màn hình sổ tay đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xcode-and-devices-003
+    title: Đọc cấu trúc workspace, project và các tệp của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xcode-and-devices-004
+    title: Dùng Preview để kiểm tra giao diện với dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xcode-and-devices-005
+    title: So sánh bố cục, cửa sổ và bàn phím của iPhone và iPad trên Simulator và thiết bị thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xcode-and-devices-006
+    title: Kết nối thiết bị để chạy bản phát triển và đọc console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xcode-and-devices-007
+    title: Đặt breakpoint để kiểm tra một lần thêm ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: targets-and-build-configurations
+  title: Target và bản dựng
+  childs:
+  - slug: targets-and-build-configurations-001
+    title: Phân biệt target ứng dụng, target kiểm thử và scheme chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: targets-and-build-configurations-002
+    title: Tách cấu hình Debug và Release theo mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: targets-and-build-configurations-003
+    title: Cấu hình bundle identifier, phiên bản và số build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: targets-and-build-configurations-004
+    title: Quản lý tài nguyên, Asset Catalog và target membership
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: targets-and-build-configurations-005
+    title: Tách địa chỉ API thử nghiệm khỏi cấu hình phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: targets-and-build-configurations-006
+    title: 'Kiểm tra khả năng hỗ trợ API bằng #available và chọn phương án dự phòng cho iOS cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: package-dependencies
+  title: Gói phụ thuộc
+  childs:
+  - slug: package-dependencies-001
+    title: Thêm và khóa phiên bản thư viện bằng Swift Package Manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-dependencies-002
+    title: Tách mô hình và quy tắc ghi chú thành một Swift package nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-dependencies-003
+    title: Kiểm tra sản phẩm, target và tài nguyên của một package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-dependencies-004
+    title: Xử lý xung đột phiên bản và lưu dấu vết phụ thuộc có thể tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practical-swift
+  title: Swift thực dụng
+  childs:
+  - slug: practical-swift-001
+    title: Dùng biến, hằng và kiểu dữ liệu để biểu diễn một ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-swift-002
+    title: Xử lý optional mà không ép mở giá trị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-swift-003
+    title: Duyệt, lọc và sắp xếp tập ghi chú bằng collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-swift-004
+    title: Tách thao tác thành hàm và dùng closure cho hành động giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-swift-005
+    title: Chọn struct, class và enum theo ngữ nghĩa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-swift-006
+    title: Biểu diễn trạng thái tải và đồng bộ bằng enum có giá trị đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-swift-007
+    title: Xử lý lỗi lưu bằng throws và do-catch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-swift-008
+    title: Phân biệt ngữ nghĩa giá trị với tham chiếu khi sửa bản nháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-swift-009
+    title: Định dạng ngày giờ và chuỗi theo locale của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: types-and-contracts
+  title: Kiểu và hợp đồng
+  childs:
+  - slug: types-and-contracts-001
+    title: Định nghĩa giao thức kho ghi chú để thay thế nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-contracts-002
+    title: Dùng extension và generic cho thành phần dùng lại có giới hạn rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-contracts-003
+    title: Chọn access control để bảo vệ quy tắc cập nhật ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-contracts-004
+    title: Tạo khóa ghi chú kết hợp mã tài khoản và mã ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-contracts-005
+    title: Ánh xạ kiểu truyền qua API sang mô hình dùng trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-contracts-006
+    title: Kiểm tra Hashable và Identifiable để tránh nhầm N01 giữa A và B
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: arc-and-objective-c
+  title: ARC và Objective-C
+  childs:
+  - slug: arc-and-objective-c-001
+    title: Đọc vòng đời đối tượng bằng ARC khi mở và đóng màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arc-and-objective-c-002
+    title: Nhận diện retain cycle trong closure, delegate và tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arc-and-objective-c-003
+    title: Chọn weak hoặc unowned theo quan hệ sở hữu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arc-and-objective-c-004
+    title: Giải phóng observer và tài nguyên khi thành phần hết vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arc-and-objective-c-005
+    title: Gọi API Objective-C từ Swift và xử lý kiểu được bridge
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arc-and-objective-c-006
+    title: Nối callback hoặc delegate của SDK cũ với lớp Swift mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: app-and-scene-lifecycle
+  title: App và scene
+  childs:
+  - slug: app-and-scene-lifecycle-001
+    title: Tổ chức điểm vào App, Scene và WindowGroup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-and-scene-lifecycle-002
+    title: Phân biệt vòng đời toàn ứng dụng với vòng đời từng scene
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-and-scene-lifecycle-003
+    title: Theo dõi scenePhase khi mở, vào nền và trở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-and-scene-lifecycle-004
+    title: Phối hợp AppDelegate và SceneDelegate khi API yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-and-scene-lifecycle-005
+    title: Khôi phục màn hình bằng định danh thay vì giữ đối tượng view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-and-scene-lifecycle-006
+    title: Quản lý bản nháp khi hai cửa sổ cùng mở một ghi chú trên iPad
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-and-scene-lifecycle-007
+    title: Lưu bản nháp trong lúc chỉnh sửa và khi scene rời trạng thái hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sandbox-and-permissions
+  title: Sandbox và quyền
+  childs:
+  - slug: sandbox-and-permissions-001
+    title: Đọc app bundle và cấu hình cần có trong Info.plist
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sandbox-and-permissions-002
+    title: Phân biệt Documents, Application Support, Caches và thư mục tạm trong sandbox
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sandbox-and-permissions-003
+    title: Chọn entitlement theo khả năng ứng dụng thực sự sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sandbox-and-permissions-004
+    title: Khai báo mục đích truy cập dữ liệu bằng usage description
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sandbox-and-permissions-005
+    title: Xử lý quyền chưa hỏi, được cấp, bị từ chối và bị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sandbox-and-permissions-006
+    title: Chọn mức Data Protection cho tệp đính kèm và thử đồng bộ khi thiết bị khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sandbox-and-permissions-007
+    title: Giới hạn phạm vi truy cập tệp người dùng đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: swiftui-interfaces
+  title: Giao diện SwiftUI
+  childs:
+  - slug: swiftui-interfaces-001
+    title: Kết hợp view và modifier để dựng danh sách ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-interfaces-002
+    title: Tách hàng ghi chú, màn hình chi tiết và trình soạn thành view riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-interfaces-003
+    title: Dựng form thêm ghi chú với nút lưu và hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-interfaces-004
+    title: Hiển thị trạng thái rỗng, đang tải và lỗi có thể phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-interfaces-005
+    title: Dùng List, ForEach và định danh ổn định khi dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-interfaces-006
+    title: Áp dụng HIG cho nhãn nút, thao tác xóa và phản hồi lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-interfaces-007
+    title: Tạo Preview cho ghi chú dài, dữ liệu trống và trạng thái lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-and-observation
+  title: Trạng thái và Observation
+  childs:
+  - slug: state-and-observation-001
+    title: Phân định trạng thái cục bộ của view với dữ liệu mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-observation-002
+    title: Dùng @State và @Binding để sửa ghi chú từ màn hình con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-observation-003
+    title: Dùng @Observable và @Bindable để cập nhật giao diện khi mô hình thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-observation-004
+    title: Chia sẻ phụ thuộc qua environment theo phạm vi ứng dụng và scene
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-observation-005
+    title: Giữ một nguồn dữ liệu thống nhất khi danh sách và chi tiết cùng hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-observation-006
+    title: Phân biệt trạng thái giao diện tạm với dữ liệu phải lưu bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-observation-007
+    title: Kiểm tra vòng đời mô hình khi SwiftUI tạo lại view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-observation-008
+    title: Tránh ghi đè bản nháp đang sửa khi mô hình nhận cập nhật từ mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: navigation-and-deep-links
+  title: Điều hướng và liên kết
+  childs:
+  - slug: navigation-and-deep-links-001
+    title: Dùng NavigationStack cho danh sách, chi tiết và trình soạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-deep-links-002
+    title: Mô hình hóa đường dẫn bằng định danh nhẹ có phạm vi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-deep-links-003
+    title: Chọn sheet, popover và cảnh báo cho từng kiểu tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-deep-links-004
+    title: Dùng @SceneStorage để khôi phục mã ghi chú và bộ lọc riêng cho từng cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-deep-links-005
+    title: Xử lý URL scheme mở trực tiếp một ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-deep-links-006
+    title: Cấu hình Universal Links và kiểm tra associated domains
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-deep-links-007
+    title: Xác minh quyền và chỉ mở N01 một lần khi nhận lại Universal Link sau đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-and-deep-links-008
+    title: Xử lý liên kết sai định dạng hoặc trỏ tới ghi chú đã xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: adaptive-layout-and-ipad
+  title: Bố cục và iPad
+  childs:
+  - slug: adaptive-layout-and-ipad-001
+    title: Chọn stack, grid và khoảng cách thích nghi với nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layout-and-ipad-002
+    title: Tổ chức danh sách và chi tiết bằng NavigationSplitView trên iPad
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layout-and-ipad-003
+    title: Kiểm tra giao diện khi xoay màn hình và thay đổi kích thước cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layout-and-ipad-004
+    title: Giữ thao tác soạn thảo sử dụng được khi bàn phím xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layout-and-ipad-005
+    title: Hỗ trợ bàn phím ngoài, focus và phím tắt phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layout-and-ipad-006
+    title: Kiểm tra safe area, chế độ sáng tối và nội dung dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-input-and-drafts
+  title: Nhập liệu và bản nháp
+  childs:
+  - slug: text-input-and-drafts-001
+    title: Tách nội dung đang nhập khỏi phiên bản ghi chú đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-input-and-drafts-002
+    title: Kiểm tra tiêu đề, nội dung và thông báo lỗi ngay tại form
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-input-and-drafts-003
+    title: Điều khiển focus, bàn phím và thao tác hoàn tất nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-input-and-drafts-004
+    title: Lưu bản nháp theo tài khoản, ghi chú và phiên chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-input-and-drafts-005
+    title: Khôi phục bản nháp sau khi đóng và mở lại ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-input-and-drafts-006
+    title: Phân biệt hủy chỉnh sửa với xóa ghi chú đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-input-and-drafts-007
+    title: Báo rõ lỗi lưu để người dùng không mất nội dung đang nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility-and-localization
+  title: Trợ năng và ngôn ngữ
+  childs:
+  - slug: accessibility-and-localization-001
+    title: Kiểm tra thứ tự đọc và nhãn điều khiển bằng VoiceOver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-002
+    title: Hỗ trợ Dynamic Type mà không che nút lưu hoặc nội dung ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-003
+    title: Kiểm tra tương phản và trạng thái không chỉ phân biệt bằng màu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-004
+    title: Cung cấp hành động trợ năng cho hàng ghi chú tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-005
+    title: Đưa chuỗi giao diện vào String Catalog và quản lý bản dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-006
+    title: Xử lý số nhiều, ngày giờ và nội dung theo locale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-007
+    title: Kiểm tra ngôn ngữ viết từ phải sang trái và chuỗi dịch dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-008
+    title: Dùng Accessibility Inspector để xác nhận lỗi đã được sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: animation-and-drawing
+  title: Animation và vẽ
+  childs:
+  - slug: animation-and-drawing-001
+    title: Gắn hiệu ứng chuyển động với thay đổi trạng thái và kiểm tra số lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-and-drawing-002
+    title: Chọn transition cho thao tác thêm và xóa ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-and-drawing-003
+    title: Tôn trọng Reduce Motion khi phản hồi trạng thái đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-and-drawing-004
+    title: Vẽ nhãn hoặc nét đánh dấu bằng Shape và Canvas
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-and-drawing-005
+    title: Đo tác động của custom drawing trước khi thay thành phần chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: app-architecture
+  title: Kiến trúc ứng dụng
+  childs:
+  - slug: app-architecture-001
+    title: Phân chia view, mô hình trình bày, nghiệp vụ và truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-architecture-002
+    title: Tiêm kho ghi chú, API và phiên đăng nhập qua giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-architecture-003
+    title: Tổ chức phụ thuộc để thay API thật bằng dữ liệu kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-architecture-004
+    title: Giữ quy tắc tài khoản ngoài các nhánh hiển thị của view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-architecture-005
+    title: Định nghĩa luồng lỗi từ tầng lưu trữ hoặc mạng tới giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-architecture-006
+    title: Tách thành phần dùng lại mà vẫn giữ dự án sổ tay dễ theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: swift-concurrency
+  title: Swift concurrency
+  childs:
+  - slug: swift-concurrency-001
+    title: Viết thao tác tải ghi chú bằng async và await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-concurrency-002
+    title: Phân biệt tạm dừng tác vụ với chặn luồng thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-concurrency-003
+    title: Tổ chức tác vụ con bằng async let và task group
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-concurrency-004
+    title: So sánh vòng đời tác vụ trong .task với Task tạo thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-concurrency-005
+    title: Kiểm tra hủy tác vụ theo cơ chế hợp tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-concurrency-006
+    title: Giới hạn số thao tác mạng đồng thời khi đồng bộ nhiều ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-concurrency-007
+    title: Truyền lỗi và thu hồi tác vụ khi luồng người dùng kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-concurrency-008
+    title: Tránh để tác vụ giữ màn hình hoặc mô hình quá lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: actors-and-gcd
+  title: Actor và GCD
+  childs:
+  - slug: actors-and-gcd-001
+    title: Cô lập trạng thái giao diện bằng MainActor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-and-gcd-002
+    title: Dùng actor để bảo vệ trạng thái có thể thay đổi từ nhiều tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-and-gcd-003
+    title: Kiểm tra lại giả định sau await để xử lý actor reentrancy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-and-gcd-004
+    title: Chọn dữ liệu Sendable khi đi qua ranh giới actor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-and-gcd-005
+    title: Giữ ModelContext trong miền cô lập phù hợp của SwiftData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-and-gcd-006
+    title: Chuyển callback cũ sang async bằng continuation đúng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-and-gcd-007
+    title: Phối hợp DispatchQueue với Swift concurrency mà không chặn main thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-and-gcd-008
+    title: Phân biệt tạo Task với bảo đảm công việc nặng chạy ngoài MainActor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: urlsession-networking
+  title: URLSession
+  childs:
+  - slug: urlsession-networking-001
+    title: Tạo URLRequest và cấu hình URLSession cho API sổ tay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urlsession-networking-002
+    title: Gửi và nhận dữ liệu bằng API async của URLSession
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urlsession-networking-003
+    title: Mã hóa và giải mã JSON bằng Codable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urlsession-networking-004
+    title: Kiểm tra mã HTTP và nội dung phản hồi trước khi cập nhật dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urlsession-networking-005
+    title: Phân biệt lỗi truyền tải, lỗi API, lỗi giải mã và hủy tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urlsession-networking-006
+    title: Đặt timeout và phản hồi rõ khi kết nối chưa sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urlsession-networking-007
+    title: Hủy yêu cầu mạng khi kết quả không còn thuộc ngữ cảnh hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urlsession-networking-008
+    title: Tải tệp đính kèm và xử lý tệp kết quả đúng vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-and-authentication
+  title: API và đăng nhập
+  childs:
+  - slug: api-and-authentication-001
+    title: Định nghĩa hợp đồng API cho định danh, phiên bản và quyền ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-and-authentication-002
+    title: Gắn thông tin xác thực vào yêu cầu mà không lộ trong log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-and-authentication-003
+    title: Dùng AuthenticationServices cho luồng đăng nhập được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-and-authentication-004
+    title: Xử lý phiên hết hạn và phân biệt lỗi xác thực với lỗi quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-and-authentication-005
+    title: Điều phối làm mới phiên khi nhiều yêu cầu cùng nhận lỗi hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-and-authentication-006
+    title: Từ chối phản hồi trả về cho phiên hoặc tài khoản đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-and-authentication-007
+    title: Áp dụng HTTPS và cấu hình mạng phù hợp mà không tắt bảo vệ diện rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: swiftdata-persistence
+  title: SwiftData
+  childs:
+  - slug: swiftdata-persistence-001
+    title: Khai báo Note và các mô hình liên quan bằng macro @Model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftdata-persistence-002
+    title: Cấu hình ModelContainer và ModelContext cho sổ tay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftdata-persistence-003
+    title: Thêm, sửa, xóa ghi chú và xử lý lỗi khi save
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftdata-persistence-004
+    title: Lọc và sắp xếp ghi chú bằng @Query và FetchDescriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftdata-persistence-005
+    title: Ràng buộc định danh để A và B có thể cùng sở hữu N01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftdata-persistence-006
+    title: Hiển thị dữ liệu đã lưu khi thiết bị hoàn toàn mất mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftdata-persistence-007
+    title: Phân biệt tự động lưu với gọi ModelContext.save() và xử lý lỗi ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftdata-persistence-008
+    title: Kiểm tra quan hệ và quy tắc xóa đối với tệp đính kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-preferences
+  title: Tệp và tùy chọn
+  childs:
+  - slug: files-and-preferences-001
+    title: Lưu tệp đính kèm bằng FileManager trong thư mục phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-preferences-002
+    title: Ghi tệp an toàn khi lưu có thể bị ngắt giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-preferences-003
+    title: Quản lý tên tệp và đường dẫn có phạm vi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-preferences-004
+    title: Dọn tệp tạm và cache mà không xóa nội dung chưa đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-preferences-005
+    title: Dùng UserDefaults hoặc AppStorage cho tùy chọn không nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-preferences-006
+    title: Phân biệt tùy chọn giao diện với dữ liệu nghiệp vụ và bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-preferences-007
+    title: Xử lý thiếu dung lượng khi lưu ghi chú hoặc tệp đính kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: keychain-and-sessions
+  title: Keychain và phiên
+  childs:
+  - slug: keychain-and-sessions-001
+    title: Lưu token phiên bằng Keychain thay cho UserDefaults
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keychain-and-sessions-002
+    title: Chọn mức truy cập dữ liệu Keychain theo nhu cầu khóa thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keychain-and-sessions-003
+    title: Tách bí mật theo tài khoản và môi trường API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keychain-and-sessions-004
+    title: Khôi phục phiên từ Keychain mà không tự nhận sai chủ dữ liệu cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keychain-and-sessions-005
+    title: Xóa hoặc thu hồi phiên khi đăng xuất theo chính sách đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keychain-and-sessions-006
+    title: Kiểm tra chuyển tài khoản khi token cũ còn callback chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-migrations
+  title: Nâng cấp dữ liệu
+  childs:
+  - slug: data-migrations-001
+    title: Ghi nhận phiên bản schema và bộ dữ liệu mẫu từ bản đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-002
+    title: Phân biệt chuyển đổi tự động với trường hợp cần SchemaMigrationPlan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-003
+    title: Thêm trường hoặc đổi tên thuộc tính mà giữ dữ liệu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-004
+    title: Lập ánh xạ tài khoản khi schema cũ chưa đủ khóa phân biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-005
+    title: Nâng cấp bản nháp và thao tác chờ cùng với dữ liệu ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-006
+    title: Kiểm tra quá trình nâng cấp trên bản sao kho dữ liệu của phiên bản đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-007
+    title: Phục hồi khi chuyển đổi lược đồ thất bại mà vẫn giữ kho dữ liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: core-data-integration
+  title: Core Data mở rộng
+  childs:
+  - slug: core-data-integration-001
+    title: Đọc mô hình, persistent container và context của dự án Core Data
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-data-integration-002
+    title: Thực hiện fetch và cập nhật trên đúng queue của context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-data-integration-003
+    title: Phân biệt lỗi lưu với xung đột dữ liệu giữa các context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-data-integration-004
+    title: Kiểm tra migration của một store Core Data có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-data-integration-005
+    title: Đánh giá giữ Core Data hoặc chuyển từng phần khi bổ sung SwiftData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-synchronization
+  title: Đồng bộ ngoại tuyến
+  childs:
+  - slug: offline-synchronization-001
+    title: Dùng dữ liệu cục bộ làm nguồn hiển thị khi mạng không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-synchronization-002
+    title: Lưu thao tác chờ bền vững cùng thông tin tài khoản và ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-synchronization-003
+    title: Ghi bản sửa và lệnh chờ trong cùng giao dịch SwiftData rồi kiểm tra khi lưu thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-synchronization-004
+    title: Biểu diễn các trạng thái chờ gửi, đang gửi, đã xác nhận và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-synchronization-005
+    title: Sắp thứ tự tạo, sửa và xóa trên cùng một ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-synchronization-006
+    title: Giữ dấu xóa để đồng bộ mà không làm ghi chú xuất hiện lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-synchronization-007
+    title: Đọc thay đổi từ máy chủ mà không ghi đè chỉnh sửa chưa gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-synchronization-008
+    title: Chọn chính sách gửi lại có giới hạn theo loại lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-synchronization-009
+    title: Khôi phục hàng đợi sau khi tiến trình bị kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: r1-command-retries
+  title: Lệnh R1 gửi lại
+  childs:
+  - slug: r1-command-retries-001
+    title: Gán định danh R1 ổn định cho một thay đổi của tài khoản A
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: r1-command-retries-002
+    title: Gửi lại R1 với cùng dữ liệu và kiểm tra máy chủ từ chối khi nội dung đã đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: r1-command-retries-003
+    title: Phân biệt mất phản hồi với máy chủ chưa ghi nhận lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: r1-command-retries-004
+    title: Đối chiếu trạng thái R1 theo hợp đồng API trước khi kết luận thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: r1-command-retries-005
+    title: Áp dụng phản hồi R1 đúng một lần vào trạng thái cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: r1-command-retries-006
+    title: Tạo định danh mới cho chỉnh sửa mới thay vì tái dùng R1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: r1-command-retries-007
+    title: Kiểm thử hợp đồng máy chủ giả khi nhận lại R1 với phiên bản gốc đã cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: version-conflicts
+  title: Xung đột phiên bản
+  childs:
+  - slug: version-conflicts-001
+    title: Gửi phiên bản gốc cùng thay đổi để máy chủ phát hiện xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-conflicts-002
+    title: Phân biệt xung đột phiên bản với lỗi mạng có thể thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-conflicts-003
+    title: Giữ cả bản cục bộ và bản máy chủ khi chưa giải quyết xong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-conflicts-004
+    title: Chọn giữ bản nào hoặc hợp nhất theo quy tắc người dùng hiểu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-conflicts-005
+    title: Xử lý xung đột giữa sửa ghi chú và xóa ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-conflicts-006
+    title: Tạo thao tác mới từ phiên bản đã giải quyết thay vì lặp lệnh cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-switching
+  title: Chuyển tài khoản
+  childs:
+  - slug: account-switching-001
+    title: Giới hạn truy vấn SwiftData theo tài khoản đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-switching-002
+    title: Tách cache và đường dẫn tệp của A khỏi dữ liệu B
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-switching-003
+    title: Chặn hàng đợi của A dùng phiên xác thực của B
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-switching-004
+    title: Chọn giữ, tạm dừng hoặc hủy thao tác chờ khi đăng xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-switching-005
+    title: Loại kết quả mạng của A khi B đã đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-switching-006
+    title: Khôi phục hàng đợi A sau khi đăng nhập lại đúng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-switching-007
+    title: Xử lý bản nháp chưa lưu khi người dùng yêu cầu đổi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-switching-008
+    title: Kiểm tra N01 của A và N01 của B luôn giữ nội dung riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asynchronous-search
+  title: Tìm kiếm bất đồng bộ
+  childs:
+  - slug: asynchronous-search-001
+    title: Tìm ghi chú tiếng Việt có dấu và giữ đủ các hàng trùng tiêu đề bằng SwiftData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-search-002
+    title: Giảm yêu cầu lặp khi người dùng gõ liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-search-003
+    title: Hủy lượt tìm cũ và kiểm tra mã lượt tìm trước khi áp dụng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-search-004
+    title: Chặn phản hồi về muộn khi từ khóa hoặc tài khoản đã đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-search-005
+    title: Phối hợp kết quả cục bộ với kết quả mạng mà giữ trạng thái rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-search-006
+    title: Tái hiện hai lượt tìm có thứ tự phản hồi đảo ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: background-tasks
+  title: Tác vụ nền
+  childs:
+  - slug: background-tasks-001
+    title: Phân biệt tác vụ theo vòng đời app với công việc hệ thống lập lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-002
+    title: Chọn BGAppRefreshTaskRequest để làm mới dữ liệu trong thời gian ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-003
+    title: Cấu hình điều kiện mạng và nguồn điện cho BGProcessingTaskRequest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-004
+    title: Dùng BGTaskScheduler để đăng ký bộ xử lý, gửi yêu cầu và báo kết quả đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-005
+    title: Hủy công việc khi hết thời gian và gọi setTaskCompleted đúng một lần cho tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-006
+    title: Dùng background URLSession cho truyền tệp phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-007
+    title: Tiếp tục R3 mà không lặp R1 khi tác vụ nền bị ngắt và chưa được lên lịch lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-008
+    title: Kiểm tra luồng ngoại tuyến mà không giả định hệ điều hành chạy đúng giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: uikit-fundamentals
+  title: UIKit cơ bản
+  childs:
+  - slug: uikit-fundamentals-001
+    title: Tạo UIViewController và đọc vòng đời hiển thị của nó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-fundamentals-002
+    title: Tổ chức view hierarchy và cập nhật UI đúng main thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-fundamentals-003
+    title: Dùng Auto Layout để ràng buộc form nhập ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-fundamentals-004
+    title: Xử lý target action, delegate và tương tác bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-fundamentals-005
+    title: Điều hướng bằng UINavigationController trong màn hình UIKit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-fundamentals-006
+    title: Xử lý xoay màn hình và safe area của view controller
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-fundamentals-007
+    title: Vẽ hoặc tùy biến UIView khi thành phần chuẩn chưa đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: uikit-lists
+  title: Danh sách UIKit
+  childs:
+  - slug: uikit-lists-001
+    title: Hiển thị ghi chú bằng UITableView với cell tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-lists-002
+    title: Dùng UICollectionView và layout cho danh sách nhiều kiểu nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-lists-003
+    title: Cập nhật danh sách bằng diffable data source với khóa ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-lists-004
+    title: Hủy tải nội dung cũ khi cell được dùng cho ghi chú khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-lists-005
+    title: Giữ lựa chọn và vị trí cuộn khi danh sách nhận thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uikit-lists-006
+    title: Đo cuộn danh sách trước khi tối ưu cấu hình cell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: swiftui-uikit-interoperability
+  title: SwiftUI và UIKit
+  childs:
+  - slug: swiftui-uikit-interoperability-001
+    title: Bọc UIView bằng UIViewRepresentable để dùng trong SwiftUI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-uikit-interoperability-002
+    title: Bọc UIViewController bằng UIViewControllerRepresentable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-uikit-interoperability-003
+    title: Chuyển delegate hoặc target action qua Coordinator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-uikit-interoperability-004
+    title: Đồng bộ binding mà tránh vòng cập nhật giữa hai framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-uikit-interoperability-005
+    title: Nhúng màn hình SwiftUI trong UIKit bằng UIHostingController
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-uikit-interoperability-006
+    title: Dọn tài nguyên đúng lúc khi view được tháo khỏi giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swiftui-uikit-interoperability-007
+    title: Nâng cấp từng màn hình UIKit mà giữ luồng điều hướng hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: media-and-device-integration
+  title: Thiết bị và nội dung
+  childs:
+  - slug: media-and-device-integration-001
+    title: Chọn ảnh cho ghi chú bằng PhotosPicker với quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-and-device-integration-002
+    title: Chụp ảnh đính kèm và xử lý trường hợp người dùng từ chối camera
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-and-device-integration-003
+    title: Phát hoặc ghi âm bằng AVFoundation và quản lý audio session
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-and-device-integration-004
+    title: Xử lý gián đoạn âm thanh và tài nguyên khi app vào nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-and-device-integration-005
+    title: Nhập tài liệu qua bộ chọn tệp và truy cập URL được cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-and-device-integration-006
+    title: Xuất ghi chú qua giao diện chia sẻ của hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-and-device-integration-007
+    title: Dọn bản sao tạm sau chia sẻ mà giữ tệp gốc của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: location-and-maps
+  title: Vị trí và bản đồ mở rộng
+  childs:
+  - slug: location-and-maps-001
+    title: Xin quyền Core Location khi người dùng chọn gắn vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-and-maps-002
+    title: Gắn tọa độ vào ghi chú với cách xử lý vị trí chưa khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-and-maps-003
+    title: Hiển thị địa điểm bằng MapKit mà không khóa luồng soạn thảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-and-maps-004
+    title: Kiểm tra quyền vị trí gần đúng, bị thu hồi và thiếu kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: notifications-and-shortcuts
+  title: Thông báo và Shortcuts
+  childs:
+  - slug: notifications-and-shortcuts-001
+    title: Lập nhắc việc cục bộ từ thời điểm do người dùng chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-shortcuts-002
+    title: Đăng ký push notification và quản lý token thiết bị theo phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-shortcuts-003
+    title: Kiểm tra quyền và nội dung thông báo khi ứng dụng ở các trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-shortcuts-004
+    title: Mở đúng ghi chú từ thông báo mà vẫn kiểm tra tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-shortcuts-005
+    title: Công bố thao tác tạo ghi chú bằng App Intents
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-shortcuts-006
+    title: Xử lý dữ liệu đầu vào của Shortcuts khi app chưa có phiên hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: apple-framework-integrations
+  title: Dịch vụ Apple mở rộng
+  childs:
+  - slug: apple-framework-integrations-001
+    title: Quét và kết nối một thiết bị Bluetooth bằng Core Bluetooth
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apple-framework-integrations-002
+    title: Theo dõi trạng thái quyền, kết nối và ngắt kết nối Bluetooth
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apple-framework-integrations-003
+    title: Đọc dữ liệu Core Motion với vòng đời thu thập có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apple-framework-integrations-004
+    title: Đọc mẫu HealthKit và xử lý trường hợp truy vấn không trả về dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apple-framework-integrations-005
+    title: Điều khiển một phụ kiện HomeKit trong môi trường thử phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apple-framework-integrations-006
+    title: Chọn entitlement và môi trường thử riêng trước khi thêm framework thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: storekit-purchases
+  title: StoreKit mở rộng
+  childs:
+  - slug: storekit-purchases-001
+    title: Giới hạn một tính năng thử nghiệm cần quyền mua trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storekit-purchases-002
+    title: Cấu hình sản phẩm StoreKit để kiểm thử cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storekit-purchases-003
+    title: Xử lý mua thành công, chờ xử lý và người dùng hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storekit-purchases-004
+    title: Xác minh giao dịch trước khi mở quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storekit-purchases-005
+    title: Khôi phục quyền mua và xử lý giao dịch cập nhật khi mở lại app
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storekit-purchases-006
+    title: Kiểm tra sandbox và phân biệt giao dịch thử với giao dịch thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storekit-purchases-007
+    title: Kiểm soát quyền mua khi tài khoản ứng dụng khác tài khoản App Store
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sharing-and-privacy
+  title: Chia sẻ và riêng tư
+  childs:
+  - slug: sharing-and-privacy-001
+    title: Chỉ xin quyền khi chức năng cần và giải thích mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-and-privacy-002
+    title: Loại thông tin phiên và nội dung riêng khỏi log hoặc dữ liệu chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-and-privacy-003
+    title: Xem trước phạm vi ghi chú và tệp trước khi người dùng chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-and-privacy-004
+    title: Dùng App Groups khi có extension cần chia sẻ dữ liệu được giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-and-privacy-005
+    title: Kiểm tra URL, tệp nhập và dữ liệu liên kết từ bên ngoài ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-and-privacy-006
+    title: Kiểm kê dữ liệu thu thập cùng SDK bên thứ ba và privacy manifest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-and-privacy-007
+    title: Chuẩn bị xóa dữ liệu hoặc tài khoản theo chức năng sản phẩm cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sharing-and-privacy-008
+    title: Đối chiếu khai báo riêng tư với hành vi mạng thực tế của sổ tay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debugging-and-logging
+  title: Debug và nhật ký
+  childs:
+  - slug: debugging-and-logging-001
+    title: Đặt breakpoint có điều kiện cho tài khoản A và ghi chú N01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-logging-002
+    title: Đọc call stack và biến để tìm nguyên nhân lỗi lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-logging-003
+    title: Phân biệt log có cấu trúc với dữ liệu nhạy cảm phải che
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-logging-004
+    title: Nối log theo tài khoản đã ẩn danh, mã lệnh và phiên thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-logging-005
+    title: Bật chẩn đoán thích hợp để phát hiện lỗi luồng hoặc bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-logging-006
+    title: Phân tích lỗi build và cảnh báo concurrency trước khi bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-logging-007
+    title: Tái hiện lỗi theo bộ dữ kiện thay vì dựa vào thao tác ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: swift-testing
+  title: Swift Testing
+  childs:
+  - slug: swift-testing-001
+    title: Tạo test target và chạy bộ kiểm thử bằng scheme phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-testing-002
+    title: Viết test có đầu vào và kết quả rõ cho quy tắc ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-testing-003
+    title: Tham số hóa ca thiếu tiêu đề, Unicode và dữ liệu biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-testing-004
+    title: Thay API và thời gian bằng phụ thuộc kiểm soát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-testing-005
+    title: Kiểm thử async và hủy tác vụ mà tránh chờ bằng thời gian cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-testing-006
+    title: Dùng kho SwiftData tạm cho kiểm thử tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: swift-testing-007
+    title: Kiểm tra lỗi lưu, lỗi API và trạng thái được đưa tới mô hình giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: xctest-and-ui-testing
+  title: XCTest và XCUITest
+  childs:
+  - slug: xctest-and-ui-testing-001
+    title: Chạy và bảo trì test XCTest trong dự án đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xctest-and-ui-testing-002
+    title: Viết XCUITest cho luồng tạo, sửa và tìm ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xctest-and-ui-testing-003
+    title: Đặt accessibility identifier ổn định cho điều khiển cần kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xctest-and-ui-testing-004
+    title: Tách dữ liệu và cấu hình khởi chạy để UI test có thể lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xctest-and-ui-testing-005
+    title: Đợi trạng thái quan sát được thay vì sleep trong UI test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xctest-and-ui-testing-006
+    title: Kiểm tra khôi phục dữ liệu sau khi kết thúc và khởi động lại app
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xctest-and-ui-testing-007
+    title: Đo hồi quy hiệu năng bằng XCTest trên thao tác được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: notebook-validation
+  title: Kiểm chứng sổ tay
+  childs:
+  - slug: notebook-validation-001
+    title: Lập ma trận tài khoản, mạng, vòng đời và phiên bản dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notebook-validation-002
+    title: Đối chiếu nội dung N01 của A và B sau nhiều lần chuyển tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notebook-validation-003
+    title: Chứng minh bản nháp còn sau khi ứng dụng bị kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notebook-validation-004
+    title: Đảo thứ tự trả kết quả cho “kế” và “họp” rồi kiểm tra danh sách chỉ có N02 và N03
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notebook-validation-005
+    title: Mô phỏng mất phản hồi sau khi máy chủ ghi R1 và kiểm tra lệnh còn chờ trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notebook-validation-006
+    title: Chặn gửi bằng phiên B khi hàng đợi còn thao tác của A
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notebook-validation-007
+    title: Kiểm tra bản nháp còn nguyên sau lỗi nâng cấp và khi có xung đột phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notebook-validation-008
+    title: Cài đè bản mới và đối chiếu năm ghi chú, một bản nháp và một lệnh chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: instruments-profiling
+  title: Instruments
+  childs:
+  - slug: instruments-profiling-001
+    title: Chọn thiết bị thật và bộ dữ liệu đủ lớn để đo có thể lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instruments-profiling-002
+    title: Dùng Time Profiler để tìm công việc chặn tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instruments-profiling-003
+    title: Phân tích hangs và hitches khi tìm hoặc cuộn ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instruments-profiling-004
+    title: Dùng Allocations để theo dõi bộ nhớ qua nhiều lần mở trình soạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instruments-profiling-005
+    title: Dùng Memory Graph xác nhận vòng tham chiếu và đối tượng còn giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instruments-profiling-006
+    title: Phân tích lưu lượng URLSession khi đồng bộ hoặc gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instruments-profiling-007
+    title: Kiểm tra CPU và năng lượng của tác vụ định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: instruments-profiling-008
+    title: So sánh trace trước và sau sửa lỗi trên cùng cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signing-and-provisioning
+  title: Ký và provisioning
+  childs:
+  - slug: signing-and-provisioning-001
+    title: Phân biệt chứng chỉ, khóa riêng và provisioning profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signing-and-provisioning-002
+    title: Cấu hình team, bundle identifier và signing trong Xcode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signing-and-provisioning-003
+    title: Đối chiếu entitlement của target với quyền trong profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signing-and-provisioning-004
+    title: Chạy bản phát triển trên iPhone đã đăng ký trong hồ sơ cấp phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signing-and-provisioning-005
+    title: Chẩn đoán lỗi ký do profile hết hạn hoặc sai ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signing-and-provisioning-006
+    title: Giữ khóa ký và tài khoản phát hành trong phạm vi người được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: continuous-integration
+  title: CI cho iOS
+  childs:
+  - slug: continuous-integration-001
+    title: Tái tạo bản dựng bằng macOS, Xcode và phiên bản package đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-002
+    title: Chạy build và test bằng xcodebuild trên scheme dùng cho CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-003
+    title: Quản lý biến môi trường và bí mật riêng cho từng môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-004
+    title: Lưu kết quả kiểm thử, log và artifact của mỗi lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-005
+    title: Tách bước kiểm thử khỏi bước ký và tải bản phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-006
+    title: Chặn phát hành khi kiểm thử, migration hoặc kiểm tra cấu hình thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-007
+    title: Giới hạn quyền truy cập signing và App Store Connect trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: archives-and-testflight
+  title: Archive và TestFlight
+  childs:
+  - slug: archives-and-testflight-001
+    title: Tạo archive Release từ scheme và môi trường API đã kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: archives-and-testflight-002
+    title: Kiểm tra phiên bản, ký, biểu tượng và tài nguyên trong archive
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: archives-and-testflight-003
+    title: Lưu dSYM và liên kết với đúng build để đọc lỗi sau này
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: archives-and-testflight-004
+    title: Xuất bản dựng từ Xcode Archive và kiểm tra chữ ký của tệp phân phối cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: archives-and-testflight-005
+    title: Kiểm tra tính hợp lệ và tải bản dựng lên App Store Connect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: archives-and-testflight-006
+    title: Chuẩn bị hướng dẫn thử cho mất mạng, R1 và chuyển tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: archives-and-testflight-007
+    title: Phân phối qua nhóm TestFlight nội bộ hoặc bên ngoài phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: archives-and-testflight-008
+    title: Đọc phản hồi và crash từ người thử theo số build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: archives-and-testflight-009
+    title: Thử cập nhật từ build cũ để xác nhận migration trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: app-store-release
+  title: App Store
+  childs:
+  - slug: app-store-release-001
+    title: Tạo hồ sơ ứng dụng và chọn đúng build để gửi duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-store-release-002
+    title: Chuẩn bị ảnh chụp, mô tả, độ tuổi và thông tin hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-store-release-003
+    title: Khai báo quyền riêng tư, mã hóa và SDK theo hành vi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-store-release-004
+    title: Cung cấp tài khoản thử hoặc hướng dẫn cho chức năng cần đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-store-release-005
+    title: Rà soát yêu cầu xét duyệt liên quan đăng nhập và giao dịch đã tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-store-release-006
+    title: Xử lý phản hồi xét duyệt với bằng chứng tái hiện và bản sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-store-release-007
+    title: Chọn cách phát hành và chuẩn bị phương án khi cần dừng triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-release-diagnostics
+  title: Sự cố sau phát hành
+  childs:
+  - slug: post-release-diagnostics-001
+    title: Nhận diện crash, hang và mất dữ liệu từ báo cáo thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-diagnostics-002
+    title: Dùng dSYM của đúng bản dựng để khôi phục tên hàm và số dòng trong báo cáo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-diagnostics-003
+    title: Khoanh vùng sự cố theo thiết bị, iOS, phiên bản app và schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-diagnostics-004
+    title: Theo dõi độ phản hồi và độ ổn định bằng Organizer hoặc MetricKit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-diagnostics-005
+    title: Phân biệt dừng phân phối với khôi phục dữ liệu đã bị thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-diagnostics-006
+    title: Chuẩn bị hotfix và kiểm chứng nâng cấp từ bản đang gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-release-diagnostics-007
+    title: Liên hệ hỗ trợ bằng thông tin tối thiểu mà không thu nội dung ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: beta-release-capstone
+  title: Đồ án phát hành thử
+  childs:
+  - slug: beta-release-capstone-001
+    title: Tạo hai tài khoản A và B có cùng mã N01 rồi kiểm tra nội dung từng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beta-release-capstone-002
+    title: Kiểm tra phản hồi tìm kiếm cũ sau khi đóng màn hình và chuyển tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beta-release-capstone-003
+    title: Khôi phục bản nháp sau khi kết thúc app mà không tạo ghi chú trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beta-release-capstone-004
+    title: Đối chiếu R1 đã đưa N01 từ phiên bản 3 lên 4 khi phản hồi bị mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beta-release-capstone-005
+    title: Gửi lại R1 trên bản thử sau khi mở lại ứng dụng và đối chiếu nhật ký chỉ có một lần ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beta-release-capstone-006
+    title: Giải quyết xung đột khi R2 dựa trên phiên bản 4 và máy chủ đã có phiên bản 5
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beta-release-capstone-007
+    title: Chuyển từ A sang B khi A còn lệnh chờ và kiểm tra N01 của B không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beta-release-capstone-008
+    title: Nâng cấp kho dữ liệu cũ rồi đối chiếu ghi chú, bản nháp và hàng đợi theo tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beta-release-capstone-009
+    title: Đo sổ tay với 5.000 ghi chú trên cùng thiết bị trước và sau tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beta-release-capstone-010
+    title: Phát hành build TestFlight cùng hồ sơ kiểm thử và giới hạn đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

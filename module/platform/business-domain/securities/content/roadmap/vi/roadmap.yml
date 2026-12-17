@@ -1,0 +1,57 @@
+roadmap:
+  - id: cau-truc-thi-truong
+    title: "Thị trường chứng khoán"
+    purpose: "Nhận diện các chủ thể, sản phẩm và điểm chuyển giao trách nhiệm trong một giao dịch."
+    objectives:
+      - "Phân biệt công ty chứng khoán, sở giao dịch, thành viên lưu ký, VSDC và ngân hàng thanh toán."
+      - "Xác định thị trường, sản phẩm, lịch giao dịch và phiên bản quy tắc áp dụng."
+      - "Tách lệnh đặt, từng lần khớp và nghĩa vụ thanh toán."
+  - id: tai-khoan-va-tai-san
+    title: "Tài khoản và tài sản"
+    purpose: "Mô hình hóa điều kiện giao dịch của nhà đầu tư và các trạng thái tài sản."
+    objectives:
+      - "Phân tích mở tài khoản, định danh, ủy quyền và quyền giao dịch."
+      - "Phân biệt tiền khả dụng, tiền phong tỏa, tiền chờ về và nghĩa vụ phải trả."
+      - "Phân biệt chứng khoán khả dụng, chờ về, phong tỏa và chờ chuyển giao."
+  - id: suc-mua-va-kiem-soat
+    title: "Sức mua và hạn mức"
+    purpose: "Xác định khả năng đặt lệnh từ tiền, tài sản bảo đảm và các nghĩa vụ đã phát sinh."
+    objectives:
+      - "Lập quy tắc tính sức mua theo sản phẩm và loại tài khoản."
+      - "Phân tích giữ chỗ, sử dụng và giải tỏa tiền hoặc chứng khoán."
+      - "Kiểm chứng hai lệnh đến đồng thời không sử dụng trùng tài sản."
+  - id: lenh-va-so-lenh
+    title: "Lệnh và sổ lệnh"
+    purpose: "Theo dõi yêu cầu giao dịch qua các trạng thái được xác nhận."
+    objectives:
+      - "Mô hình hóa tiếp nhận, kiểm tra, gửi sở, chấp nhận và từ chối lệnh."
+      - "Đọc sổ lệnh theo giá, thời gian và khối lượng còn lại."
+      - "Phân tích sửa hoặc hủy phần chưa khớp trong khi kết quả khớp tiếp tục đến."
+  - id: khop-lenh-va-vi-the
+    title: "Khớp lệnh và vị thế"
+    purpose: "Chuyển từng kết quả khớp thành thay đổi tài sản và nghĩa vụ có thể đối chiếu."
+    objectives:
+      - "Tính khối lượng khớp lũy kế, giá bình quân và phần còn lại."
+      - "Dùng sổ lệnh, số dư tiền và vị thế chứng khoán kiểm chứng khớp một phần."
+      - "Xử lý kết quả trùng, đến muộn, sửa sai và chênh lệch sau giao dịch."
+  - id: bu-tru-va-thanh-toan
+    title: "Bù trừ và thanh toán"
+    purpose: "Theo dõi nghĩa vụ giao tiền, giao chứng khoán đến khi hoàn tất hoặc được xử lý ngoại lệ."
+    objectives:
+      - "Phân biệt nghĩa vụ từng giao dịch và kết quả bù trừ theo phạm vi áp dụng."
+      - "Xác định ngày thanh toán theo thị trường, sản phẩm và lịch ngày làm việc."
+      - "Đối soát giao dịch, nghĩa vụ, chuyển tiền và chuyển chứng khoán theo nguyên tắc DVP."
+  - id: luu-ky-va-quyen
+    title: "Lưu ký và quyền"
+    purpose: "Theo dõi sở hữu chứng khoán và quyền lợi nhà đầu tư ngoài hoạt động đặt lệnh."
+    objectives:
+      - "Phân tích lưu ký, chuyển khoản, phong tỏa và giải tỏa chứng khoán."
+      - "Xác định danh sách hưởng quyền theo ngày đăng ký cuối cùng và trạng thái sở hữu."
+      - "Kiểm chứng cổ tức, quyền mua và biến động chứng khoán sau thực hiện quyền."
+  - id: van-hanh-va-nghiem-thu
+    title: "Vận hành và nghiệm thu"
+    purpose: "Biến quy tắc nghiệp vụ thành bằng chứng nghiệm thu xuyên suốt vòng đời giao dịch."
+    objectives:
+      - "Thiết kế đối soát sổ lệnh, sổ tiền, vị thế và nghĩa vụ thanh toán."
+      - "Lập tình huống lỗi kết nối, khớp trong khi hủy, thiếu tài sản và lệch cuối ngày."
+      - "Chứng minh tính đúng của số dư và dấu vết xử lý qua bộ dữ liệu thực hành."

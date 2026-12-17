@@ -1,0 +1,57 @@
+roadmap:
+  - id: vong-doi-va-du-lieu-nhan-su
+    title: "Vòng đời và dữ liệu nhân sự"
+    purpose: "Xác định các đối tượng, trạng thái và thời điểm chi phối nghiệp vụ nhân sự."
+    objectives:
+      - "Phân biệt con người, quan hệ lao động và phân công công việc."
+      - "Đọc lịch sử hồ sơ và xác định bản ghi có hiệu lực."
+      - "Nhận diện chủ sở hữu dữ liệu và điểm bàn giao giữa các bộ phận."
+  - id: tuyen-dung-va-tiep-nhan
+    title: "Tuyển dụng và tiếp nhận"
+    purpose: "Theo dõi nhu cầu tuyển đến khi nhân viên đủ điều kiện bắt đầu làm việc."
+    objectives:
+      - "Liên kết chỉ tiêu tuyển, ứng viên, thư mời và hồ sơ nhân viên."
+      - "Xử lý đổi ngày nhận việc, rút thư mời và không đến nhận việc."
+      - "Xác định bằng chứng hoàn tất tiếp nhận và thử việc."
+  - id: hop-dong-va-bien-dong
+    title: "Hợp đồng và biến động"
+    purpose: "Phân tích điều kiện lao động và thay đổi tổ chức theo khoảng hiệu lực."
+    objectives:
+      - "Đối chiếu hợp đồng, phụ lục, phân công và mức lương."
+      - "Xử lý gia hạn, điều chuyển, kiêm nhiệm và tái tuyển dụng."
+      - "Kiểm tra thay đổi hồi tố hoặc đã lên lịch trong tương lai."
+  - id: ca-lam-viec-va-cham-cong
+    title: "Ca làm việc và chấm công"
+    purpose: "Chuyển lịch ca và dấu chấm công thành thời gian làm việc được xác nhận."
+    objectives:
+      - "Ghép dấu vào ra với ca qua đêm và thời gian nghỉ giữa ca."
+      - "Phân biệt giờ thực tế, giờ được duyệt và giờ trả lương."
+      - "Kiểm chứng thiếu dấu, đổi ca và điều chỉnh sau khóa kỳ."
+  - id: nghi-phep-va-quyen-loi
+    title: "Nghỉ phép và quyền lợi"
+    purpose: "Xác định quyền hưởng và tác động của vắng mặt đến công, lương và số dư."
+    objectives:
+      - "Theo dõi phát sinh, sử dụng và chuyển số dư nghỉ phép."
+      - "Xử lý nghỉ theo giờ, nghỉ trùng ca và hủy đơn đã duyệt."
+      - "Đối chiếu điều kiện hưởng phúc lợi theo thời điểm."
+  - id: tinh-luong-va-doi-soat
+    title: "Tính lương và đối soát"
+    purpose: "Giải thích kết quả lương từ đầu vào đã chốt đến phiếu lương và thanh toán."
+    objectives:
+      - "Truy vết từng khoản thu nhập, khấu trừ và số thực nhận."
+      - "Đối soát bảng công, bảng lương, phiếu lương và giao dịch chi trả."
+      - "Tính chênh lệch truy lĩnh khi mức lương thay đổi hồi tố."
+  - id: hieu-suat-va-nghi-viec
+    title: "Hiệu suất và nghỉ việc"
+    purpose: "Liên kết đánh giá, phát triển và kết thúc quan hệ lao động với quyết định nhân sự."
+    objectives:
+      - "Theo dõi mục tiêu, bằng chứng đánh giá và thay đổi người quản lý."
+      - "Xác định tác động của kết quả đánh giá đến đãi ngộ."
+      - "Đối chiếu bàn giao, quyền lợi còn lại và lương cuối cùng."
+  - id: kiem-soat-va-nghiem-thu
+    title: "Kiểm soát và nghiệm thu"
+    purpose: "Chứng minh nghiệp vụ vận hành đúng qua dữ liệu lịch sử và tình huống ngoại lệ."
+    objectives:
+      - "Tách quyền xem, sửa và phê duyệt hồ sơ, công và lương."
+      - "Kiểm tra nhật ký thay đổi và khả năng giải trình kết quả đã chốt."
+      - "Nghiệm thu một vòng đời nhân viên với ca đêm, nghỉ trùng ca và truy lĩnh."

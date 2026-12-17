@@ -1,0 +1,3 @@
+menuLevel1: Manager và QuerySet riêng
+menuLevel2: Đưa QuerySet lên manager bằng as_manager và from_queryset
+status: ""

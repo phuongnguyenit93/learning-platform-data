@@ -1,0 +1,3 @@
+menuLevel1: Giới hạn đồng thời
+menuLevel2: Dùng SemaphoreSlim để giới hạn công việc và giải phóng permit trong finally
+status: ""

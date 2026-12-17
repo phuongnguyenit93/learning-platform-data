@@ -1,0 +1,7 @@
+references:
+  - title: "Hyndman và Athanasopoulos – The forecaster’s toolbox"
+    url: "https://otexts.com/fpp3/toolbox.html"
+    description: "So sánh dự báo ở nhiều mốc xuất phát với dữ liệu có sẵn tại từng mốc."
+  - title: "Hyndman và Athanasopoulos – Forecasting hierarchical and grouped time series"
+    url: "https://otexts.com/fpp3/hierarchical-forecasting.html"
+    description: "Điều hòa dự báo để các cấp tổng hợp nhất quán với nhau."

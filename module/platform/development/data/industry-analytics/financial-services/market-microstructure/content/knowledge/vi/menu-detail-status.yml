@@ -1,0 +1,2743 @@
+menu:
+- slug: liquidity-questions
+  title: Câu hỏi thanh khoản
+  childs:
+  - slug: liquidity-questions-001
+    title: Chuyển câu hỏi về thanh khoản và chất lượng khớp thành đại lượng đo được trong phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-questions-002
+    title: Phân biệt chi phí được báo trên sổ lệnh với chi phí của giao dịch đã thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-questions-003
+    title: Chọn đơn vị quan sát theo mã chứng khoán, địa điểm, phiên và lệnh gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-questions-004
+    title: Tách khả năng giao dịch ngay, độ sâu và khả năng phục hồi của thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-questions-005
+    title: Xác định góc nhìn người chủ động khớp và người cung cấp thanh khoản khi đọc cùng chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-questions-006
+    title: Chọn khoảng thời gian sau giao dịch phù hợp với câu hỏi chất lượng thực hiện lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-questions-007
+    title: Giới hạn kết luận ở vi cấu trúc trong phiên thay vì suy thành hiệu quả đầu tư nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-questions-008
+    title: Lập giả định về dữ liệu khả dụng, cách lấy mẫu và chuẩn giá trước khi so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-data-scope
+  title: Phạm vi dữ liệu
+  childs:
+  - slug: market-data-scope-001
+    title: Tiếp nhận sổ lệnh đã tái dựng và kiểm tra mức dữ liệu được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-scope-002
+    title: Phân biệt dữ liệu mức giá, dữ liệu từng lệnh và phần thanh khoản không được hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-scope-003
+    title: Nối luồng báo giá, giao dịch và trạng thái phiên bằng mã chứng khoán đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-scope-004
+    title: Giữ thông tin địa điểm phát sinh và nguồn phân phối của mỗi bản tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-scope-005
+    title: Xác định phạm vi lô giao dịch, loại giao dịch và giao dịch ngoài sổ được đưa vào phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-scope-006
+    title: Chuẩn hóa đơn vị giá, khối lượng và hệ số quy đổi trước khi gộp nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-scope-007
+    title: Xử lý đổi mã, điều chỉnh giá tham chiếu và thay đổi bước giá trong lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-scope-008
+    title: Phân biệt thông tin thị trường đã công bố với thông tin hệ thống phân tích nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-scope-009
+    title: Lập bản đồ mức bao phủ để không coi phần thị trường chưa quan sát là không có thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: clock-and-event-order
+  title: Đồng hồ và thứ tự
+  childs:
+  - slug: clock-and-event-order-001
+    title: Phân biệt dấu thời gian sự kiện, thời gian công bố và thời gian nhận bản tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-002
+    title: Đồng bộ hai nguồn có độ lệch đồng hồ và độ trễ truyền dẫn khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-003
+    title: Kiểm tra đơn vị thời gian, múi giờ và độ phân giải của từng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-004
+    title: Dùng số thứ tự bản tin để xử lý nhiều sự kiện có cùng dấu thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-005
+    title: Nhận diện bản tin đến sai thứ tự và phần lịch sử bị cập nhật muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-006
+    title: Tách độ lệch đồng hồ tương đối ổn định khỏi độ trễ biến động theo tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-007
+    title: Kiểm tra sự thay đổi độ trễ giữa đầu phiên, cao điểm và cuối phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-008
+    title: Xử lý nguồn chỉ có dấu thời gian làm tròn khi không thể xác định thứ tự chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-009
+    title: Lập khoảng bất định về thứ tự cho giao dịch nằm sát một cập nhật báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-010
+    title: Ngăn sử dụng báo giá tương lai khi căn chỉnh các luồng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clock-and-event-order-011
+    title: Đối chiếu kết quả khi thay đổi độ lệch đồng hồ giả định trong phạm vi có thể xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-quote-matching
+  title: Ghép báo giá và giao dịch
+  childs:
+  - slug: trade-quote-matching-001
+    title: Chọn báo giá gần nhất đã có trước giao dịch theo đồng hồ và nguồn đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-002
+    title: Phân biệt báo giá trước sự kiện khớp với sổ lệnh đã thay đổi vì chính giao dịch đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-003
+    title: Quy định cách ghép khi giao dịch và cập nhật báo giá có cùng dấu thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-004
+    title: Đặt tuổi tối đa của báo giá được dùng làm chuẩn cho một giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-005
+    title: Xử lý giao dịch trong khoảng thiếu dữ liệu hoặc sau thời gian nguồn ngừng cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-006
+    title: Ghép theo địa điểm giao dịch và theo báo giá hợp nhất phù hợp từng câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-007
+    title: Giữ cờ giao dịch ngoài giờ, giao dịch thỏa thuận và bản tin sửa giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-008
+    title: Đối chiếu giá giao dịch nằm ngoài khoảng mua bán với trạng thái nguồn và độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-009
+    title: Theo dõi tỷ lệ giao dịch ghép được và mức đại diện của phần bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-010
+    title: Kiểm tra kết quả bằng các đoạn lịch sử có thể xem lại từng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-quote-matching-011
+    title: Lập bảng nhạy cảm của phép ghép theo độ trễ, tuổi báo giá và quy tắc bản tin đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feed-quality
+  title: Chất lượng nguồn
+  childs:
+  - slug: feed-quality-001
+    title: Kiểm tra khoảng mất bản tin từ cờ đầy đủ và kết quả đối chiếu sổ lệnh được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-quality-002
+    title: Phát hiện báo giá một phía, giá không hợp lệ và khối lượng thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-quality-003
+    title: Phân biệt báo giá khóa, báo giá chéo và lỗi căn chỉnh giữa các địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-quality-004
+    title: Xử lý giao dịch trùng từ nhiều nguồn phân phối mà không làm mất giao dịch hợp lệ riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-quality-005
+    title: Theo dõi sửa và hủy giao dịch trong phiên bản dữ liệu dùng để đo chất lượng khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-quality-006
+    title: Kiểm tra báo giá giữ nguyên vì thị trường yên tĩnh với nguồn đã bị treo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-quality-007
+    title: Đối chiếu tổng khối lượng giao dịch và số bản tin với nguồn kiểm tra độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-quality-008
+    title: Phân tích phần dữ liệu bị loại theo mã, thời gian và địa điểm để nhận diện sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-quality-009
+    title: Đặt điều kiện chất lượng tối thiểu trước khi công bố chỉ số thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sampling-and-weighting
+  title: Lấy mẫu và trọng số
+  childs:
+  - slug: sampling-and-weighting-001
+    title: So sánh bình quân theo thời lượng với bình quân theo số lần cập nhật báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-002
+    title: Tính thời lượng trạng thái báo giá đến sự kiện tiếp theo trong cửa sổ hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-003
+    title: Xử lý trạng thái bắt đầu trước cửa sổ và kéo dài qua cuối cửa sổ lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-004
+    title: Tách khoảng thị trường không giao dịch và khoảng thiếu dữ liệu khỏi thời lượng quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-005
+    title: Đối chiếu lấy mẫu theo đồng hồ, theo sự kiện và theo khối lượng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-006
+    title: Phân biệt chỉ số của trạng thái thị trường với chỉ số mà các giao dịch thực tế gặp phải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-007
+    title: Kiểm tra ảnh hưởng của cập nhật lặp không đổi giá hoặc không đổi độ sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-008
+    title: Đánh giá việc một mã cập nhật dày hơn làm chi phối kết quả gộp nhiều mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-009
+    title: Chọn trọng số theo giao dịch, khối lượng hoặc giá trị phù hợp mục tiêu so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-010
+    title: Bài đối chiếu hai mức độ sâu có thời lượng duy trì rất khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-and-weighting-011
+    title: Lập báo cáo đồng thời số quan sát, thời gian bao phủ và tổng trọng số của từng chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quoted-spreads
+  title: Chênh lệch niêm yết
+  childs:
+  - slug: quoted-spreads-001
+    title: Đo chênh lệch mua bán tuyệt đối và tương đối trên báo giá hai phía hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-spreads-002
+    title: Chọn giá giữa và đơn vị điểm cơ bản nhất quán khi so sánh các mã khác mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-spreads-003
+    title: Phân biệt chênh lệch một bước giá với mức thanh khoản thực sự đủ để giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-spreads-004
+    title: Đối chiếu bình quân theo thời lượng, theo cập nhật và theo thời điểm phát sinh giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-spreads-005
+    title: Đo trung vị, phân vị cao và tỷ lệ thời gian chênh lệch mua bán vượt ngưỡng trong phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-spreads-006
+    title: Xử lý chênh lệch bằng không hoặc âm với cờ trạng thái và quy tắc nguồn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-spreads-007
+    title: Đánh giá mức duy trì chênh lệch hẹp cùng độ sâu và tuổi báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-spreads-008
+    title: Tách biến động chênh lệch trong từng mã khỏi thay đổi cơ cấu mã được giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-spreads-009
+    title: Đối chiếu chênh lệch của từng địa điểm với chênh lệch hợp nhất trong cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-book-depth
+  title: Độ sâu sổ lệnh
+  childs:
+  - slug: order-book-depth-001
+    title: Đo độ sâu bên mua và bên bán tại mức giá tốt nhất mà không gộp mất khác biệt hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-depth-002
+    title: Tổng hợp độ sâu theo số mức giá và theo khoảng cách giá tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-depth-003
+    title: Quy đổi khối lượng hiển thị sang giá trị để so sánh các mã khác quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-depth-004
+    title: Đo độ sâu duy trì theo thời lượng và tỷ lệ thời gian dưới ngưỡng cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-depth-005
+    title: Xử lý thay đổi mức giá tốt nhất khi so sánh độ sâu qua các sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-depth-006
+    title: Phân biệt rút thanh khoản khỏi sổ với dịch chuyển thanh khoản sang mức giá khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-depth-007
+    title: Đánh giá độ tập trung thanh khoản ở một vài mức hoặc một số lệnh lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-depth-008
+    title: Đối chiếu độ sâu hiển thị với khối lượng khớp khi có phần thanh khoản không hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-depth-009
+    title: Phân tích độ dốc và khoảng trống giữa các mức giá quanh giá giữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-depth-010
+    title: Kiểm tra kết quả theo giới hạn số mức mà nguồn dữ liệu thực sự cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: liquidity-by-trade-size
+  title: Thanh khoản theo quy mô
+  childs:
+  - slug: liquidity-by-trade-size-001
+    title: Đo chi phí đi qua nhiều mức giá cho các quy mô giao dịch giả định trên cùng ảnh chụp sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-by-trade-size-002
+    title: Đối chiếu khối lượng cố định với quy mô chuẩn hóa theo giao dịch thông thường của từng mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-by-trade-size-003
+    title: Tính giá bình quân theo lượng của phần thanh khoản hiển thị cần sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-by-trade-size-004
+    title: Tách chênh lệch tại đỉnh sổ khỏi phần chi phí do phải đi sâu hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-by-trade-size-005
+    title: Đánh dấu trường hợp sổ quan sát không đủ độ sâu thay vì tự giả định phần còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-by-trade-size-006
+    title: So sánh khả năng mua ngay và bán ngay ở cùng quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-by-trade-size-007
+    title: Kiểm tra độ nhạy của đường chi phí với tuổi báo giá và thời điểm chụp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-by-trade-size-008
+    title: Phân biệt chi phí giả định trên sổ tĩnh với kết quả thực thi có độ trễ và hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-by-trade-size-009
+    title: Trình bày đường chi phí theo quy mô cùng phạm vi thanh khoản được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-book-imbalance
+  title: Mất cân đối sổ lệnh
+  childs:
+  - slug: order-book-imbalance-001
+    title: Đo mất cân đối khối lượng hai phía tại đỉnh sổ và trong một dải giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-imbalance-002
+    title: Kiểm tra ảnh hưởng của cách chọn số mức và khoảng cách giá đến chỉ số mất cân đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-imbalance-003
+    title: Phân biệt mất cân đối kéo dài với trạng thái ngắn do cập nhật dồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-imbalance-004
+    title: Đối chiếu giá giữa thông thường với giá giữa có trọng số độ sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-imbalance-005
+    title: Tách mất cân đối do thêm lệnh, hủy lệnh và giao dịch chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-imbalance-006
+    title: Phân tích quan hệ giữa mất cân đối hiện tại và biến động giá ở các khoảng sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-imbalance-007
+    title: Ngăn dùng trạng thái sổ sau khớp để giải thích như thông tin đã có trước khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-imbalance-008
+    title: Kiểm tra kết quả theo bước giá, quy mô mã và điều kiện thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-imbalance-009
+    title: Ghi rõ giới hạn dự báo từ mất cân đối khi hàng đợi và thanh khoản ẩn không quan sát đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-flow
+  title: Dòng lệnh
+  childs:
+  - slug: order-flow-001
+    title: Đo luồng bổ sung, sửa và rút thanh khoản từ đầu ra sự kiện đã tái dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-flow-002
+    title: Phân biệt thay đổi khối lượng tại cùng giá với thay đổi do mức giá tốt nhất dịch chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-flow-003
+    title: Chuẩn hóa dòng lệnh theo thời gian, độ sâu nền và hoạt động giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-flow-004
+    title: Đối chiếu mất cân đối dòng lệnh với mất cân đối ảnh chụp sổ tại cuối khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-flow-005
+    title: Tách dòng lệnh ở đỉnh sổ khỏi dòng lệnh xa vùng có thể khớp ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-flow-006
+    title: Phân tích mức độ tập trung sự kiện trong các khoảng thời gian rất ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-flow-007
+    title: Theo dõi liên hệ giữa dòng lệnh và biến động giá với các độ trễ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-flow-008
+    title: Kiểm tra ảnh hưởng của bản tin gộp và độ phân giải thời gian lên chỉ số dòng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-flow-009
+    title: Đối chiếu tổng thay đổi thanh khoản với mức tăng giảm độ sâu quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-lifetimes-and-cancellations
+  title: Tuổi lệnh và hủy lệnh
+  childs:
+  - slug: order-lifetimes-and-cancellations-001
+    title: Đo thời gian lệnh tồn tại từ dữ liệu từng lệnh khi nguồn đủ khả năng theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifetimes-and-cancellations-002
+    title: Xử lý khớp một phần, hủy một phần và thay lệnh khi xác định tuổi lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifetimes-and-cancellations-003
+    title: Phân biệt lệnh được sửa giữ nhận dạng với lệnh mới theo quy tắc của nguồn đã cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifetimes-and-cancellations-004
+    title: Đưa lệnh còn tồn tại cuối cửa sổ vào phân tích thay vì chỉ lấy lệnh đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifetimes-and-cancellations-005
+    title: Tách lệnh tồn tại trước lúc bắt đầu quan sát khỏi lệnh mới vào trong cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifetimes-and-cancellations-006
+    title: Đối chiếu tỷ lệ hủy theo số lệnh, khối lượng và thời gian tiếp xúc thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifetimes-and-cancellations-007
+    title: Phân tích hủy gần đỉnh sổ và hủy xa giá thị trường theo bối cảnh biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifetimes-and-cancellations-008
+    title: Đánh giá độ bền thanh khoản bằng tuổi và thời lượng hiển thị của khối lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifetimes-and-cancellations-009
+    title: Kiểm tra khác biệt khi nguồn chỉ có mức giá và không xác định được tuổi từng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifetimes-and-cancellations-010
+    title: Tránh suy luận ý định hoặc hành vi vi phạm chỉ từ tỷ lệ hủy cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: displayed-order-queues
+  title: Hàng đợi hiển thị
+  childs:
+  - slug: displayed-order-queues-001
+    title: Xác định phạm vi thông tin thứ tự ưu tiên hàng đợi thực sự được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: displayed-order-queues-002
+    title: Đo khối lượng phía trước lệnh khi dữ liệu từng lệnh và quy tắc ưu tiên cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: displayed-order-queues-003
+    title: Theo dõi phần khối lượng giảm do khớp, hủy hoặc sửa ở cùng mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: displayed-order-queues-004
+    title: Phân biệt chạm giá với lệnh thực sự được khớp trong đánh giá lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: displayed-order-queues-005
+    title: Phân tích xác suất và thời gian có khớp trên các lệnh có đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: displayed-order-queues-006
+    title: So sánh lệnh có kết quả khớp với toàn bộ tập lệnh đã gửi để tránh sai lệch sống sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: displayed-order-queues-007
+    title: Kiểm tra ảnh hưởng của rút lệnh có chủ đích đến phân tích thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: displayed-order-queues-008
+    title: Đánh giá giới hạn suy ra vị trí khi có thanh khoản ẩn hoặc thông tin thứ tự không đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: displayed-order-queues-009
+    title: Trình bày kết quả hàng đợi như phép đo trên lịch sử quan sát được cùng giả định đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: intraday-liquidity
+  title: Thanh khoản trong phiên
+  childs:
+  - slug: intraday-liquidity-001
+    title: Dựng hồ sơ chênh lệch, độ sâu và hoạt động giao dịch theo khung giờ trong phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-liquidity-002
+    title: Chuẩn hóa giờ quan sát theo lịch giao dịch thực tế của từng thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-liquidity-003
+    title: Tách mở cửa, giao dịch liên tục, nghỉ giữa phiên và đóng cửa trong tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-liquidity-004
+    title: Đối chiếu đường thanh khoản bình quân với phân bố giữa các ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-liquidity-005
+    title: Phân tích quan hệ giữa thanh khoản, khối lượng và biến động trong cùng khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-liquidity-006
+    title: Kiểm tra phần thanh khoản giảm quanh thông tin hoặc thời điểm giao dịch tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-liquidity-007
+    title: Tách thay đổi mức độ hoạt động khỏi thay đổi thanh khoản trên mỗi cơ hội giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-liquidity-008
+    title: So sánh ngày thường với ngày đặc biệt bằng cùng độ bao phủ và cách lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-liquidity-009
+    title: Xây dựng hồ sơ phiên đại diện mà không để một số ngày nhiều cập nhật chi phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: call-auctions
+  title: Phiên định kỳ
+  childs:
+  - slug: call-auctions-001
+    title: Sử dụng trạng thái phiên định kỳ đã chuẩn hóa để tách khỏi giao dịch liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-002
+    title: Đo biến động giá dự kiến và khối lượng dự kiến có thể khớp trong giai đoạn công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-003
+    title: Theo dõi mất cân đối mua bán tại các thời điểm có thể quan sát thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-004
+    title: So sánh mức giá cuối cùng với các mốc giá có sẵn trước khi kết thúc phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-005
+    title: Phân tích thanh khoản và chênh lệch giá quanh thời điểm chuyển sang giao dịch liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-006
+    title: Đánh giá phần khối lượng lệnh được thực hiện và phần không có khớp trong phiên định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-007
+    title: Kiểm tra cách ghi nhiều giao dịch cùng thời điểm để tránh nhân bản khối lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-008
+    title: Giải thích vì sao chỉ số chênh lệch của giao dịch liên tục không áp dụng máy móc cho phiên định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-sign-classification
+  title: Chiều chủ động giao dịch
+  childs:
+  - slug: trade-sign-classification-001
+    title: Ưu tiên thông tin bên chủ động được cung cấp và đánh dấu phần cần suy đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-sign-classification-002
+    title: Phân loại giao dịch theo vị trí giá so với báo giá khả dụng trước giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-sign-classification-003
+    title: Xử lý giao dịch tại giá giữa và giao dịch không phân loại được chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-sign-classification-004
+    title: Đối chiếu quy tắc dựa trên báo giá với quy tắc dựa trên thay đổi giá giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-sign-classification-005
+    title: Kiểm tra ảnh hưởng của độ trễ ghép đến dấu mua chủ động hoặc bán chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-sign-classification-006
+    title: Tổng hợp nhiều lần khớp từ một hành động chủ động khi dữ liệu cho phép nhận biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-sign-classification-007
+    title: Đánh giá tỷ lệ và đặc điểm của các giao dịch bị loại vì không rõ chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-sign-classification-008
+    title: Đối chiếu với tập giao dịch có dấu chủ động xác nhận để đo sai phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-sign-classification-009
+    title: Truyền độ bất định của dấu giao dịch sang chênh lệch và tác động giá được đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: effective-spreads
+  title: Chênh lệch hiệu dụng
+  childs:
+  - slug: effective-spreads-001
+    title: Đo chênh lệch hiệu dụng bằng giá khớp so với giá giữa trước giao dịch và chiều chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-spreads-002
+    title: Quy định rõ đo chi phí một phía hay chênh lệch hai phía trước khi so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-spreads-003
+    title: Đối chiếu chênh lệch hiệu dụng với chênh lệch niêm yết tại cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-spreads-004
+    title: Đo cải thiện giá và khớp ngoài báo giá với quy tắc phân loại có thể kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-spreads-005
+    title: Chuẩn hóa theo giá giữa để so sánh giao dịch của các mã khác mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-spreads-006
+    title: So sánh trọng số theo giao dịch, khối lượng và giá trị giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-spreads-007
+    title: Phân tích chênh lệch hiệu dụng theo quy mô và điều kiện độ sâu trước khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-spreads-008
+    title: Tách giao dịch có chuẩn giá hợp lệ khỏi phần thiếu báo giá hoặc không rõ chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-spreads-009
+    title: Kiểm tra giá trị âm và cực đoan trước khi xem đó là chất lượng thực hiện tốt hoặc xấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effective-spreads-010
+    title: Đối chiếu kết quả khi dùng chuẩn giá tại địa điểm với chuẩn giá hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-trade-price-impact
+  title: Tác động giá sau khớp
+  childs:
+  - slug: post-trade-price-impact-001
+    title: Đo thay đổi giá giữa sau giao dịch theo chiều chủ động và nhiều khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-002
+    title: Chọn mốc sau khớp theo thời gian đồng hồ và theo số sự kiện để trả lời các câu hỏi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-003
+    title: Phân biệt phản ứng giá ngay sau khớp với diễn biến tiếp theo trong cửa sổ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-004
+    title: Xử lý báo giá tương lai bị thiếu, quá cũ hoặc nằm sau lúc thị trường ngừng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-005
+    title: Tách ảnh hưởng của hướng thị trường chung khi mô tả biến động giá sau giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-006
+    title: So sánh tác động theo quy mô giao dịch và độ sâu có sẵn trước khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-007
+    title: Kiểm tra ảnh hưởng của các giao dịch nối tiếp và cửa sổ đo chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-008
+    title: Đối chiếu đường phản ứng giá của lệnh khớp một lần với lệnh bị chia thành nhiều lần khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-009
+    title: Phân tích độ nhạy với độ trễ giữa luồng giao dịch và báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-010
+    title: Tránh diễn giải biến động sau giao dịch như tác động nhân quả chỉ từ thứ tự thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-price-impact-011
+    title: Trình bày phản ứng giá cùng khoảng bất định và số quan sát còn hợp lệ ở mỗi kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: realized-spreads
+  title: Chênh lệch sau khớp
+  childs:
+  - slug: realized-spreads-001
+    title: Đo chênh lệch còn lại giữa giá khớp và giá giữa ở một thời điểm sau khớp đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realized-spreads-002
+    title: Giữ cùng quy ước dấu và hệ số khi nối chênh lệch hiệu dụng với tác động giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realized-spreads-003
+    title: Đối chiếu đẳng thức phân rã trên từng giao dịch trước khi tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realized-spreads-004
+    title: Phân biệt góc nhìn thu được chênh lệch của bên cung cấp thanh khoản với chi phí của bên chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realized-spreads-005
+    title: So sánh kết quả ở nhiều kỳ hạn mà không gọi một kỳ hạn là giá trị dài hạn chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realized-spreads-006
+    title: Kiểm tra ảnh hưởng của thay đổi trọng số và tập giao dịch hợp lệ lên phép phân rã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realized-spreads-007
+    title: Đưa phí hoặc khoản hoàn phí vào thước đo kinh tế khi có dữ liệu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realized-spreads-008
+    title: Phân tích giá trị âm theo điều kiện thị trường và chất lượng ghép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realized-spreads-009
+    title: Ghi rõ chênh lệch sau khớp không đại diện đầy đủ cho lợi nhuận của đơn vị tạo lập thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parent-orders-and-partial-fills
+  title: Lệnh gốc và khớp phần
+  childs:
+  - slug: parent-orders-and-partial-fills-001
+    title: Nối lệnh gốc, lệnh con và các lần khớp theo định danh có thể kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-orders-and-partial-fills-002
+    title: Gộp các lần khớp từng phần để tính giá bình quân và tỷ lệ hoàn thành của lệnh gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-orders-and-partial-fills-003
+    title: Giữ lệnh không khớp và phần bị hủy trong tập đánh giá chất lượng thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-orders-and-partial-fills-004
+    title: Xử lý sửa khối lượng, thay giá và thay đổi thời hạn của một yêu cầu giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-orders-and-partial-fills-005
+    title: Phân biệt thời gian quyết định, gửi lệnh, thị trường nhận và khớp đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-orders-and-partial-fills-006
+    title: Đo thời gian đến khớp đầu và khớp hoàn tất với lệnh còn mở cuối cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-orders-and-partial-fills-007
+    title: Đối chiếu tổng khối lượng khớp, còn lại và hủy với yêu cầu cuối cùng hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-orders-and-partial-fills-008
+    title: Theo dõi lệnh trải qua nhiều địa điểm hoặc nhiều trạng thái phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-orders-and-partial-fills-009
+    title: Tách chất lượng từng lần khớp khỏi kết quả của toàn bộ lệnh gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-orders-and-partial-fills-010
+    title: Kiểm tra mức bao phủ liên kết để không chỉ đánh giá các lệnh dễ nối dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-benchmarks
+  title: Chuẩn giá thực hiện
+  childs:
+  - slug: execution-benchmarks-001
+    title: Chọn giá giữa lúc quyết định hoặc lúc đến thị trường phù hợp trách nhiệm cần đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-benchmarks-002
+    title: Đo chênh lệch giá thực hiện có dấu theo chiều mua bán của lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-benchmarks-003
+    title: Đối chiếu chuẩn giá lúc đến với giá bình quân thị trường trong cửa sổ thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-benchmarks-004
+    title: Chọn cửa sổ và tập giao dịch hợp lệ cho chuẩn giá bình quân theo khối lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-benchmarks-005
+    title: Đánh giá chuẩn giá bình quân theo thời gian khi thị trường cập nhật không đều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-benchmarks-006
+    title: Kiểm tra ảnh hưởng của chính lệnh được đánh giá lên chuẩn giá khối lượng thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-benchmarks-007
+    title: Tách kết quả do thời điểm thị trường dịch chuyển khỏi kết quả khớp so với chuẩn đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-benchmarks-008
+    title: Phân tích độ nhạy khi đổi mốc bắt đầu, kết thúc và cách lấy mẫu chuẩn giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-benchmarks-009
+    title: Công bố lý do chọn chuẩn và các giới hạn khi so sánh giữa nhóm lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: opportunity-costs
+  title: Chi phí cơ hội
+  childs:
+  - slug: opportunity-costs-001
+    title: Đưa phần không khớp vào đánh giá thiếu hụt thực hiện của toàn bộ yêu cầu giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-costs-002
+    title: Chọn giá đánh dấu phần chưa thực hiện tại thời điểm kết thúc quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-costs-003
+    title: Tách chi phí chờ trước khi gửi, chi phí trong quá trình khớp và chi phí phần còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-costs-004
+    title: Đối chiếu chi phí cơ hội với tỷ lệ hoàn thành để tránh chọn kết quả đẹp từ phần đã khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-costs-005
+    title: Xử lý lệnh bị rút vì nhu cầu giao dịch thay đổi khác với lệnh không thể hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-costs-006
+    title: Đưa phí giao dịch và khoản hoàn phí vào tổng chi phí khi có dữ liệu xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-costs-007
+    title: Kiểm tra độ nhạy với mốc đánh dấu và biến động giá ngoài thời gian có thể giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-costs-008
+    title: So sánh các nhóm lệnh có quy mô, mức khẩn cấp và điều kiện thanh khoản tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-costs-009
+    title: Trình bày giới hạn khi không có dữ liệu về quyết định ban đầu hoặc phần yêu cầu bị thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-venues
+  title: Địa điểm giao dịch
+  childs:
+  - slug: trading-venues-001
+    title: Đối chiếu chênh lệch và độ sâu tại từng địa điểm với báo giá hợp nhất cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-venues-002
+    title: Đo đóng góp thanh khoản theo thời lượng đứng ở giá tốt nhất và khối lượng sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-venues-003
+    title: Phân biệt thị phần khối lượng khớp với phần thời gian cung cấp báo giá cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-venues-004
+    title: So sánh chất lượng khớp sau khi điều chỉnh cơ cấu mã, quy mô và thời điểm lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-venues-005
+    title: Đưa khác biệt phí, hoàn phí và phạm vi dữ liệu vào đánh giá chi phí kinh tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-venues-006
+    title: Kiểm tra ảnh hưởng của độ trễ nguồn lên hình ảnh địa điểm có báo giá tốt nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-venues-007
+    title: Phân tích giao dịch thực hiện ở một nơi khi nơi khác có báo giá hiển thị tốt hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-venues-008
+    title: Đánh giá giới hạn kết luận khi thiếu khả năng tiếp cận và thứ tự định tuyến thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-venues-009
+    title: Tách chuyển khối lượng giữa địa điểm khỏi thay đổi tổng chất lượng thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-venues-010
+    title: Lập hồ sơ so sánh lịch sử mà không coi báo giá nhìn lại là cơ hội chắc chắn có thể khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: volatility-and-price-noise
+  title: Biến động và nhiễu giá
+  childs:
+  - slug: volatility-and-price-noise-001
+    title: Đối chiếu biến động từ giá giao dịch với biến động từ giá giữa trong phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volatility-and-price-noise-002
+    title: Nhận diện dao động giá do giao dịch luân phiên tại bên mua và bên bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volatility-and-price-noise-003
+    title: Kiểm tra ảnh hưởng của bước giá và làm tròn lên biến động ở tần suất cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volatility-and-price-noise-004
+    title: So sánh kết quả trên nhiều khoảng lấy mẫu khi dữ liệu quá dày làm tăng nhiễu vi cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volatility-and-price-noise-005
+    title: Phân biệt giá ít đổi vì thị trường yên tĩnh với giá bị giữ cũ do ít cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volatility-and-price-noise-006
+    title: Phân tích quan hệ giữa biến động, chênh lệch và độ sâu trong cùng cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volatility-and-price-noise-007
+    title: Xử lý các khoảng không có giao dịch mà vẫn có báo giá thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volatility-and-price-noise-008
+    title: Tách các bước nhảy do thông tin, chuyển trạng thái phiên và lỗi dữ liệu trong mô tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volatility-and-price-noise-009
+    title: Giới hạn diễn giải ở động học giá trong phiên thay vì đo hiệu quả nắm giữ nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: liquidity-stress
+  title: Căng thẳng thanh khoản
+  childs:
+  - slug: liquidity-stress-001
+    title: Xác định giai đoạn thanh khoản suy giảm bằng chênh lệch, độ sâu và chi phí theo quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-stress-002
+    title: Theo dõi rút thanh khoản trước và sau các đợt giao dịch tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-stress-003
+    title: Đo thời gian phục hồi chênh lệch và độ sâu về vùng nền đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-stress-004
+    title: Phân biệt phục hồi tại mức giá mới với quay lại mức giá trước biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-stress-005
+    title: Xử lý sự kiện căng thẳng chồng lấn khi phân tích đường phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-stress-006
+    title: Tách ngừng giao dịch thực tế khỏi mất dữ liệu khi thanh khoản được ghi nhận bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-stress-007
+    title: Đối chiếu nhóm mã và địa điểm để đánh giá mức lan rộng của thiếu thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-stress-008
+    title: Kiểm tra độ nhạy với cách chọn thời điểm bắt đầu và trạng thái nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-stress-009
+    title: Trình bày rủi ro đo lường khi chính lúc thị trường căng thẳng nguồn dữ liệu cũng bị trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: result-robustness
+  title: Độ vững kết quả
+  childs:
+  - slug: result-robustness-001
+    title: Đánh giá mức phụ thuộc giữa giao dịch trong cùng mã, phiên và lệnh gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-robustness-002
+    title: Tổng hợp độ bất định theo các khối quan sát phù hợp thay vì coi mọi bản tin độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-robustness-003
+    title: Kiểm tra cửa sổ sau giao dịch chồng lấn làm tăng giả tạo số quan sát hiệu dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-robustness-004
+    title: So sánh kết quả trên tập mã ổn định và toàn bộ danh mục quan sát từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-robustness-005
+    title: Đánh giá độ nhạy với ngoại lệ, ngưỡng tuổi báo giá và phần dữ liệu bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-robustness-006
+    title: Kiểm tra kết luận khi đổi trọng số theo thời gian, sự kiện và khối lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-robustness-007
+    title: Phân biệt khác biệt có ý nghĩa kinh tế với khác biệt rất nhỏ được hỗ trợ bởi lượng bản tin lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-robustness-008
+    title: Kiểm tra các lựa chọn kỳ hạn và phân nhóm đã thử để hạn chế chọn kết quả thuận lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-robustness-009
+    title: Lập ma trận độ bền của kết luận theo giả định đồng hồ, nguồn và cách tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-quality-monitoring
+  title: Giám sát chất lượng khớp
+  childs:
+  - slug: execution-quality-monitoring-001
+    title: Thiết kế bảng điều hành nối cơ hội thanh khoản trước lệnh với kết quả khớp lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-quality-monitoring-002
+    title: Hiển thị chênh lệch, tác động giá, tỷ lệ hoàn thành và chi phí phần không khớp cùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-quality-monitoring-003
+    title: Chuẩn hóa cơ cấu lệnh trước khi so sánh giai đoạn, nhóm thực hiện hoặc địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-quality-monitoring-004
+    title: Cảnh báo biến động chất lượng sau khi loại ảnh hưởng độ trễ và thiếu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-quality-monitoring-005
+    title: Theo dõi đồng thời chỉ số thị trường và chỉ số kết quả của tập lệnh nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-quality-monitoring-006
+    title: Chọn giao dịch và đoạn sự kiện cần kiểm tra lại khi chỉ số xuất hiện bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-quality-monitoring-007
+    title: Phân biệt thay đổi hành vi giao dịch với thay đổi chuẩn giá hoặc cách liên kết lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-quality-monitoring-008
+    title: Ghi nhận giả thuyết cần kiểm chứng trước khi đề xuất thay đổi quy tắc thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-quality-monitoring-009
+    title: Đánh giá kết quả quyết định bằng các nhóm lệnh có điều kiện so sánh phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: measurement-governance
+  title: Quản trị phép đo
+  childs:
+  - slug: measurement-governance-001
+    title: Duy trì định nghĩa về nguồn đồng hồ, chiều giao dịch và đơn vị của từng chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-002
+    title: Lưu phiên bản dữ liệu, quy tắc ghép và cấu hình cửa sổ để phép đo có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-003
+    title: Công bố mức bao phủ giao dịch và thời gian quan sát bên cạnh kết quả tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-004
+    title: Ghi rõ sổ lệnh hiển thị không đại diện toàn bộ thanh khoản có thể giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-005
+    title: Tách quyền truy cập lệnh nội bộ khỏi bộ dữ liệu thị trường dùng để chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-006
+    title: Lập bộ đối chiếu các đoạn dữ liệu nhỏ với kết quả tính bằng tay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-007
+    title: Bảo lưu báo cáo trước sửa khi nguồn bổ sung hoặc thay thế bản tin lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-008
+    title: Trình bày kết luận cùng các giả định có thể làm đảo chiều đánh giá chất lượng khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: liquidity-profile-project
+  title: Dự án hồ sơ thanh khoản
+  childs:
+  - slug: liquidity-profile-project-001
+    title: Đề bài so sánh thanh khoản theo phiên khi tần suất cập nhật giữa các mã khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-profile-project-002
+    title: Tiếp nhận sổ lệnh đã tái dựng cùng cờ đầy đủ và lịch trạng thái phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-profile-project-003
+    title: Lập cửa sổ thời lượng hợp lệ với trạng thái kéo dài qua ranh giới và khoảng thiếu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-profile-project-004
+    title: Đo độ lệch do lặp báo giá khi bình quân theo thời gian giữ nguyên còn bình quân theo lượt cập nhật thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-profile-project-005
+    title: Tính chênh lệch và độ sâu theo thời lượng, cập nhật và thời điểm có giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-profile-project-006
+    title: Chuẩn hóa cơ cấu mã và khung giờ để giải thích phần chênh do lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-profile-project-007
+    title: Kiểm tra kết luận theo nhiều giới hạn độ sâu và ngưỡng tuổi báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-profile-project-008
+    title: Nộp hồ sơ phiên có bảng đối chiếu, mức bao phủ và giới hạn so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feed-latency-project
+  title: Dự án độ trễ dữ liệu
+  childs:
+  - slug: feed-latency-project-001
+    title: Đề bài đối chiếu chất lượng khớp khi thay độ trễ giữa luồng báo giá và giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-latency-project-002
+    title: Lập bảng đồng hồ, số thứ tự và dấu nhận bản tin của từng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-latency-project-003
+    title: Ghép báo giá khả dụng trước giao dịch với quy tắc xử lý sự kiện đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-latency-project-004
+    title: Xây dựng tập giao dịch kiểm tra gồm bản tin trễ, khoảng thiếu và giao dịch sát lúc cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-latency-project-005
+    title: So sánh dấu chủ động, chênh lệch hiệu dụng và tác động giá ở nhiều giả định độ lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-latency-project-006
+    title: Kiểm tra đẳng thức phân rã bằng cùng tập giao dịch và cùng quy ước đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-latency-project-007
+    title: Xác định kết luận nào bền vững và kết luận nào đảo chiều trong phạm vi độ trễ hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feed-latency-project-008
+    title: Nộp khuyến nghị về độ tin cậy phép đo kèm bằng chứng xem lại từng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parent-order-quality-project
+  title: Dự án chất lượng lệnh gốc
+  childs:
+  - slug: parent-order-quality-project-001
+    title: Đề bài đánh giá kết quả thực hiện khi lệnh được chia nhỏ và có phần không khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-order-quality-project-002
+    title: Nối lệnh gốc, lệnh con, sửa lệnh và các lần khớp với bảng kiểm tra khối lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-order-quality-project-003
+    title: Xác định chuẩn giá lúc quyết định, lúc đến thị trường và cửa sổ giá bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-order-quality-project-004
+    title: Đối chiếu giá khớp bình quân, thời gian hoàn thành và tỷ lệ được thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-order-quality-project-005
+    title: Tính chi phí phần không khớp cùng phí giao dịch trên toàn yêu cầu hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-order-quality-project-006
+    title: So sánh các nhóm lệnh trong cùng điều kiện quy mô, khẩn cấp và thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-order-quality-project-007
+    title: Kiểm tra độ nhạy với mốc đánh dấu phần còn lại và dữ liệu chuẩn giá bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parent-order-quality-project-008
+    title: Nộp đánh giá lịch sử có thể tái lập cùng giới hạn của từng chuẩn so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: liquidity-resilience-project
+  title: Dự án phục hồi thanh khoản
+  childs:
+  - slug: liquidity-resilience-project-001
+    title: Đề bài đo độ sâu và chênh lệch phục hồi sau các đợt giao dịch tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-resilience-project-002
+    title: Chọn sự kiện và vùng nền bằng quy tắc có thể áp dụng nhất quán giữa các phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-resilience-project-003
+    title: Dựng đường phản ứng độ sâu, giá giữa và chi phí theo quy mô ở nhiều khoảng sau sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-resilience-project-004
+    title: Tách sự kiện chồng lấn, chuyển trạng thái phiên và phần luồng dữ liệu bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-resilience-project-005
+    title: Đối chiếu kết quả theo thời gian đồng hồ và theo số sự kiện thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-resilience-project-006
+    title: Kiểm tra khác biệt giữa các mã sau khi chuẩn hóa bước giá và thanh khoản nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-resilience-project-007
+    title: Đánh giá độ bất định và độ nhạy với định nghĩa đã phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-resilience-project-008
+    title: Nộp kết luận mô tả về khả năng phục hồi cùng các điều kiện chưa cho phép suy luận nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

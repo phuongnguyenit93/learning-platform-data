@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Nối người dùng, tài khoản và thời hạn quyền truy cập để xác định ai thực sự có cơ hội dùng tính năng. Tách nhánh hành vi sản phẩm và quản trị quan hệ khách hàng sau phần định danh chung. Dành một chương cho phản hồi văn bản đa kênh, đếm theo tin nhắn, vụ việc và khách hàng, kiểm tra sai lệch do cơ cấu kênh và thay đổi bộ mã chủ đề. Dùng lại kiến thức về sự kiện, cohort và xử lý văn bản của DATA_ANALYTICS. Phương pháp suy rộng từ mẫu thuộc SURVEY_SAMPLING_AND_INFERENCE."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "PRODUCT_CUSTOMER_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích hành vi sử dụng sản phẩm, giá trị và khả năng giữ chân khách hàng qua nhiều tài khoản, điểm tiếp xúc và kênh phản hồi."
+  }
+}

@@ -1,0 +1,3 @@
+menuLevel1: Kiểu cho iterator và generator
+menuLevel2: Định kiểu Generator<TYield, TReturn, TNext> cho dữ liệu đi ra, trả về và truyền vào
+status: ""

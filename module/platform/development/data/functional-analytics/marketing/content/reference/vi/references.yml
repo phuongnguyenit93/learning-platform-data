@@ -1,0 +1,7 @@
+references:
+  - title: "Google Meridian – ROI, mROI và đường đáp ứng"
+    url: "https://developers.google.com/meridian/docs/post-modeling/roi-mroi-response-curves"
+    description: "So sánh hiệu quả trung bình và hiệu quả của khoản ngân sách tăng thêm."
+  - title: "Google Meridian – Interpret the optimizations"
+    url: "https://developers.google.com/meridian/docs/post-modeling/interpret-optimizations"
+    description: "Đọc phương án phân bổ có giới hạn chi tiêu và so với mức chi lịch sử."

@@ -1,0 +1,73 @@
+menu:
+  - title: "Nền tảng LiveOps"
+    slug: liveops-foundations
+    index: 0
+  - title: "Chiến lược vận hành"
+    slug: operations-strategy
+    index: 1
+  - title: "Dữ liệu người chơi"
+    slug: player-data
+    index: 2
+  - title: "Phân khúc người chơi"
+    slug: player-segmentation
+    index: 3
+  - title: "Lịch nội dung"
+    slug: content-calendar
+    index: 4
+  - title: "Thiết kế sự kiện"
+    slug: event-design
+    index: 5
+  - title: "Mùa giải và tiến trình"
+    slug: seasons-and-progression
+    index: 6
+  - title: "Quản lý nội dung"
+    slug: content-management
+    index: 7
+  - title: "Phần thưởng và quà"
+    slug: rewards-and-gifts
+    index: 8
+  - title: "Kinh tế trò chơi"
+    slug: game-economy
+    index: 9
+  - title: "Ưu đãi và cửa hàng"
+    slug: offers-and-store
+    index: 10
+  - title: "Cấu hình và phát hành"
+    slug: configuration-and-release
+    index: 11
+  - title: "Kiểm thử sự kiện"
+    slug: event-testing
+    index: 12
+  - title: "Thử nghiệm và cá nhân hóa"
+    slug: experimentation-and-personalization
+    index: 13
+  - title: "Truyền thông sự kiện"
+    slug: event-communications
+    index: 14
+  - title: "Cộng đồng và hỗ trợ"
+    slug: community-and-support
+    index: 15
+  - title: "Theo dõi kết quả"
+    slug: results-monitoring
+    index: 16
+  - title: "Điều chỉnh và dừng"
+    slug: event-adjustments-and-stopping
+    index: 17
+  - title: "Sự cố và khôi phục"
+    slug: incidents-and-recovery
+    index: 18
+  - title: "Công bằng và chống lạm dụng"
+    slug: fairness-and-abuse-prevention
+    index: 19
+  - title: "Vòng đời người chơi"
+    slug: player-lifecycle
+    index: 20
+  - title: "Vận hành đa thị trường"
+    slug: multi-market-operations
+    index: 21
+  - title: "Tổ chức và quy trình"
+    slug: team-and-workflows
+    index: 22
+  - title: "Quản trị và cải tiến"
+    slug: governance-and-improvement
+    index: 23

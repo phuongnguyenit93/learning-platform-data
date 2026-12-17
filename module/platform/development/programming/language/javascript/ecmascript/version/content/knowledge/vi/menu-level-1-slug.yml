@@ -1,0 +1,85 @@
+menu:
+  - title: "ES1–ES3 (1997–1999)"
+    slug: es1-es3-1997-1999
+    index: 0
+  - title: "ES4: Không phát hành"
+    slug: es4-unreleased
+    index: 1
+  - title: "ES5 (2009)"
+    slug: es5-2009
+    index: 2
+  - title: "ES5.1 (2011)"
+    slug: es5-1-2011
+    index: 3
+  - title: "ES2015: Khai báo và hàm"
+    slug: es2015-declarations-and-functions
+    index: 4
+  - title: "ES2015: Chuỗi và đối tượng"
+    slug: es2015-strings-and-objects
+    index: 5
+  - title: "ES2015: Lớp và phản chiếu"
+    slug: es2015-classes-and-reflection
+    index: 6
+  - title: "ES2015: Tập hợp và lặp"
+    slug: es2015-collections-and-iteration
+    index: 7
+  - title: "ES2015: Promise và module"
+    slug: es2015-promises-and-modules
+    index: 8
+  - title: "ES2015: Số và bộ đệm"
+    slug: es2015-numbers-and-buffers
+    index: 9
+  - title: "ES2016 (2016)"
+    slug: es2016
+    index: 10
+  - title: "ES2017 (2017)"
+    slug: es2017
+    index: 11
+  - title: "ES2018 (2018)"
+    slug: es2018
+    index: 12
+  - title: "ES2019 (2019)"
+    slug: es2019
+    index: 13
+  - title: "ES2020 (2020)"
+    slug: es2020
+    index: 14
+  - title: "ES2021 (2021)"
+    slug: es2021
+    index: 15
+  - title: "ES2022 (2022)"
+    slug: es2022
+    index: 16
+  - title: "ES2023 (2023)"
+    slug: es2023
+    index: 17
+  - title: "ES2024 (2024)"
+    slug: es2024
+    index: 18
+  - title: "ES2025: Iterator và Set"
+    slug: es2025-iterators-and-sets
+    index: 19
+  - title: "ES2025: Module và Promise"
+    slug: es2025-modules-and-promises
+    index: 20
+  - title: "ES2025: RegExp và Float16"
+    slug: es2025-regexp-and-float16
+    index: 21
+  - title: "ES2026: Dữ liệu và tập hợp"
+    slug: es2026-data-and-collections
+    index: 22
+  - title: "ES2026: Bất đồng bộ và số"
+    slug: es2026-async-and-numbers
+    index: 23
+  - title: "Sau ES2026 và ESNext"
+    slug: beyond-es2026-and-esnext
+    index: 24
+  - title: "Tương thích theo phiên bản"
+    slug: version-compatibility
+    index: 25
+  - title: "Chuyển đổi qua các phiên bản"
+    slug: cross-version-migration
+    index: 26
+  - title: "Thực hành theo mốc ES"
+    slug: version-based-exercises
+    index: 27

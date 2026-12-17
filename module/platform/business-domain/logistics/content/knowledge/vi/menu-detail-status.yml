@@ -1,0 +1,3907 @@
+menu:
+- slug: logistics-workflows
+  title: Chuỗi vận hành
+  childs:
+  - slug: logistics-workflows-001
+    title: Luồng hàng từ người gửi đến người nhận và các nhánh phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-workflows-002
+    title: Phân biệt kho hoàn tất đơn, bưu cục, trung tâm chia chọn và điểm trung chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-workflows-003
+    title: Vai trò của chủ hàng, đơn vị vận chuyển, nhà thầu và người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-workflows-004
+    title: Dòng hàng, dòng thông tin, dòng chứng từ và dòng tiền thu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-workflows-005
+    title: Điểm bắt đầu và kết thúc trách nhiệm của từng bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-workflows-006
+    title: Các mô hình giao tận nơi, nhận tại điểm và vận chuyển giữa các kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-workflows-007
+    title: Luồng đi thẳng, qua trung tâm chia chọn và qua nhiều đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-workflows-008
+    title: Sự khác nhau giữa mạng vận chuyển kiện và mạng vận chuyển hàng theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-workflows-009
+    title: Phạm vi nghiệp vụ thay đổi theo loại hàng và mô hình dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-workflows-010
+    title: Thực hành lần theo một kiện hàng qua toàn bộ mạng vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cargo-and-handling-units
+  title: Đơn vị hàng hóa
+  childs:
+  - slug: cargo-and-handling-units-001
+    title: Phân biệt đơn hàng, kiện hàng, vận đơn và lần giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-handling-units-002
+    title: Quan hệ giữa một đơn hàng với nhiều kho xuất và nhiều vận đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-handling-units-003
+    title: Quan hệ giữa một vận đơn với nhiều kiện và nhiều lần giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-handling-units-004
+    title: Mã hàng, lô hàng, số sê ri và số lượng bên trong kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-handling-units-005
+    title: Phân biệt kiện, bao, lồng, pallet và container khi gom hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-handling-units-006
+    title: Mã định danh nội bộ, mã của đối tác và mã tham chiếu của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-handling-units-007
+    title: Tách kiện, gộp kiện và lịch sử thay đổi cấu trúc hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-handling-units-008
+    title: Đổi nhãn vận đơn mà vẫn giữ được dấu vết của kiện gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-handling-units-009
+    title: Đơn vị tính khi đối chiếu số kiện, số món, khối lượng và thể tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-handling-units-010
+    title: Thực hành dựng quan hệ định danh cho đơn nhiều kiện giao nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-service-levels
+  title: Dịch vụ và cam kết
+  childs:
+  - slug: logistics-service-levels-001
+    title: Xác định phạm vi lấy hàng, vận chuyển, giao hàng và chuyển hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-service-levels-002
+    title: Vùng phục vụ, địa chỉ ngoài vùng và dịch vụ phụ thuộc địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-service-levels-003
+    title: Cam kết thời gian theo giờ chốt, ngày làm việc và ngày nghỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-service-levels-004
+    title: Phân biệt thời gian dự kiến với thời hạn đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-service-levels-005
+    title: Điều kiện bắt đầu, tạm dừng và kết thúc đồng hồ dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-service-levels-006
+    title: Dịch vụ giao hẹn giờ, giao có xác nhận và giao cho người được ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-service-levels-007
+    title: Thỏa thuận về số lần giao, thời gian lưu và điều kiện chuyển hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-service-levels-008
+    title: Giới hạn trách nhiệm, giá trị khai báo và yêu cầu mua bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-service-levels-009
+    title: Quản lý phiên bản chính sách theo khách hàng, tuyến và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-service-levels-010
+    title: Thực hành xử lý hai khách hàng có cam kết giao hàng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shipment-status-and-handoffs
+  title: Trạng thái và bàn giao
+  childs:
+  - slug: shipment-status-and-handoffs-001
+    title: Trạng thái riêng của đơn hàng, kiện hàng, vận đơn và lần giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-status-and-handoffs-002
+    title: Phân biệt sự kiện đã xảy ra, trạng thái hiện tại và dự báo vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-status-and-handoffs-003
+    title: Mốc tiếp nhận trách nhiệm qua mỗi lần giao và nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-status-and-handoffs-004
+    title: Nhật ký quét mã gắn với địa điểm, thời điểm, thiết bị và người thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-status-and-handoffs-005
+    title: Điều kiện chuyển trạng thái dựa trên hàng thực tế và chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-status-and-handoffs-006
+    title: Tổng hợp trạng thái vận đơn khi các kiện đi theo những nhánh khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-status-and-handoffs-007
+    title: Tổng hợp trạng thái đơn khi chỉ một phần hàng đã được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-status-and-handoffs-008
+    title: Hủy hoặc điều chỉnh sự kiện mà vẫn giữ lịch sử kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-status-and-handoffs-009
+    title: Trạng thái chờ xác minh khi chứng cứ giữa hai bên chưa khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-status-and-handoffs-010
+    title: Thực hành đối chiếu hành trình hàng với lịch sử trạng thái hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shipment-order-intake
+  title: Tiếp nhận đơn
+  childs:
+  - slug: shipment-order-intake-001
+    title: Thông tin cần có để tạo yêu cầu lấy hàng và giao hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-order-intake-002
+    title: Tiếp nhận đơn từ cửa hàng, sàn thương mại điện tử và khách hàng doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-order-intake-003
+    title: Phân biệt đơn nháp, đơn đã xác nhận và yêu cầu đã được nhận vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-order-intake-004
+    title: Kiểm tra địa chỉ, số liên hệ, tọa độ và hướng dẫn tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-order-intake-005
+    title: Tiếp nhận danh sách hàng, số kiện dự kiến và yêu cầu thu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-order-intake-006
+    title: Phát hiện yêu cầu trùng khi khách hàng gửi lại đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-order-intake-007
+    title: Sửa thông tin đơn trước và sau khi đã điều phối lấy hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-order-intake-008
+    title: Hủy đơn khi chưa lấy hàng và khi hàng đã được bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-order-intake-009
+    title: Trả kết quả tiếp nhận khi một tệp có cả đơn hợp lệ và đơn lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-order-intake-010
+    title: Thực hành xử lý đơn bị tạo trùng rồi đổi địa chỉ sau khi phân tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shipment-acceptance-criteria
+  title: Điều kiện nhận gửi
+  childs:
+  - slug: shipment-acceptance-criteria-001
+    title: Xác định hàng được nhận theo dịch vụ, tuyến và khả năng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-criteria-002
+    title: Kiểm tra yêu cầu chứng từ đối với từng nhóm hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-criteria-003
+    title: Đối chiếu tên hàng khai báo với dấu hiệu thực tế khi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-criteria-004
+    title: Kiểm tra quy cách đóng gói và điều kiện chống rò rỉ, va đập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-criteria-005
+    title: Xử lý chênh lệch giữa khối lượng khai báo và khối lượng cân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-criteria-006
+    title: Đo kích thước và xác định kiện vượt giới hạn khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-criteria-007
+    title: Ghi nhận hàng dễ vỡ, giá trị cao và yêu cầu bảo quản riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-criteria-008
+    title: Tiếp nhận hàng có điều kiện theo chính sách và hồ sơ được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-criteria-009
+    title: Từ chối nhận hoặc nhận có ghi nhận bất thường theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-criteria-010
+    title: Thực hành lập kết quả kiểm tra khi kiện thiếu chứng từ và sai khối lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pickup-planning
+  title: Kế hoạch lấy hàng
+  childs:
+  - slug: pickup-planning-001
+    title: Xác định nhu cầu lấy hàng theo khu vực và khung thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-planning-002
+    title: Giờ chốt nhận yêu cầu và thời gian chuẩn bị hàng của người gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-planning-003
+    title: Gom điểm lấy theo tải xe, quãng đường và điều kiện tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-planning-004
+    title: Phân công nhân sự lấy hàng theo năng lực và quyền nhận tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-planning-005
+    title: Giữ lịch lấy cố định và bổ sung yêu cầu phát sinh trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-planning-006
+    title: Điều chỉnh kế hoạch khi người gửi thay đổi số kiện hoặc giờ sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-planning-007
+    title: Xử lý điểm lấy vắng mặt, địa chỉ khó tìm và không thể liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-planning-008
+    title: Chuyển yêu cầu giữa nhân viên mà không tạo hai lượt lấy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-planning-009
+    title: Theo dõi yêu cầu quá giờ lấy và điều phối lại theo cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-planning-010
+    title: Thực hành lập kế hoạch lấy hàng khi số kiện vượt tải xe dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pickup-and-handover
+  title: Lấy và bàn giao
+  childs:
+  - slug: pickup-and-handover-001
+    title: Xác nhận đúng người gửi, đúng đơn và đúng địa điểm lấy hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-handover-002
+    title: Đếm hàng thực nhận theo từng kiện và từng vận đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-handover-003
+    title: Gắn nhãn tại điểm lấy khi kiện chưa có mã hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-handover-004
+    title: Kiểm tra ngoại quan và ghi nhận bất thường trước khi nhận trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-handover-005
+    title: Lập danh sách bàn giao và xác nhận của hai bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-handover-006
+    title: Nhận thiếu kiện, nhận thêm kiện và lấy một phần đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-handover-007
+    title: Thu phí tại điểm lấy và tách biệt với tiền thu hộ khi giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-handover-008
+    title: Bảo quản hàng trên phương tiện trong hành trình về kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-handover-009
+    title: Bàn giao giữa nhân viên lấy hàng và bộ phận tiếp nhận tại kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-handover-010
+    title: Thực hành đối chiếu bảng kê lấy hàng với số kiện thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: warehouse-receiving
+  title: Nhập kho
+  childs:
+  - slug: warehouse-receiving-001
+    title: Phân biệt nhập hàng lưu kho với tiếp nhận kiện để chuyển tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-receiving-002
+    title: Chuẩn bị lịch hẹn, cửa nhận và khu vực chờ dỡ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-receiving-003
+    title: Đối chiếu thông báo hàng đến với chứng từ và hàng thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-receiving-004
+    title: Kiểm đếm theo kiện, món, lô và số sê ri phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-receiving-005
+    title: Nhận thừa, nhận thiếu và nhận hàng ngoài danh sách dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-receiving-006
+    title: Kiểm tra chất lượng và cách ly hàng chưa được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-receiving-007
+    title: Xử lý nhãn không đọc được và mã hàng chưa có trong danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-receiving-008
+    title: Ghi nhận chủ sở hữu và điều kiện bảo quản khi nhập kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-receiving-009
+    title: Chốt số lượng nhập và xử lý phần còn chờ xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-receiving-010
+    title: Thực hành tiếp nhận lô có kiện thiếu, kiện móp và hàng không có thông báo trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: storage-and-stock-control
+  title: Lưu trữ và tồn kho
+  childs:
+  - slug: storage-and-stock-control-001
+    title: Vị trí lưu trữ, sức chứa và khu vực hạn chế trong kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-stock-control-002
+    title: Đưa hàng vào vị trí theo kích thước, tần suất lấy và điều kiện bảo quản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-stock-control-003
+    title: Phân biệt tồn thực tế, tồn khả dụng, tồn đã giữ và tồn cách ly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-stock-control-004
+    title: Theo dõi tồn theo chủ hàng, lô, hạn dùng và số sê ri
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-stock-control-005
+    title: Quy tắc chọn lô theo yêu cầu xuất hàng của từng loại sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-stock-control-006
+    title: Di chuyển nội bộ và bàn giao trách nhiệm giữa các khu vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-stock-control-007
+    title: Bổ sung hàng từ khu dự trữ sang khu lấy hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-stock-control-008
+    title: Kiểm kê luân phiên và kiểm đếm lại khi có chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-stock-control-009
+    title: Điều chỉnh tồn kho với lý do và bằng chứng được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-stock-control-010
+    title: Thực hành xử lý hàng có trên hệ thống nhưng không thấy tại vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-picking
+  title: Lấy hàng theo đơn
+  childs:
+  - slug: order-picking-001
+    title: Giữ hàng cho đơn theo kho, số lượng và thời điểm cần xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-picking-002
+    title: Xử lý thiếu tồn trước khi phát hành yêu cầu lấy hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-picking-003
+    title: Gom đợt lấy hàng theo giờ chốt và năng lực đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-picking-004
+    title: Lấy theo đơn, theo vùng và theo nhóm đơn trong từng mô hình kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-picking-005
+    title: Xác nhận đúng mã hàng, lô, số sê ri và số lượng khi lấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-picking-006
+    title: Xử lý vị trí trống, hàng sai mã và hàng hỏng trong lúc lấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-picking-007
+    title: Chia một đơn cho nhiều người lấy và tập kết về đúng đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-picking-008
+    title: Thay hàng hoặc giảm số lượng theo quyền quyết định của chủ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-picking-009
+    title: Hủy đơn sau khi đã lấy và trả hàng về tồn khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-picking-010
+    title: Thực hành hoàn tất đợt lấy hàng khi hai đơn cùng cần phần tồn cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: packing-and-parcel-splitting
+  title: Đóng gói và chia kiện
+  childs:
+  - slug: packing-and-parcel-splitting-001
+    title: Đối chiếu hàng đã lấy với yêu cầu đóng gói của đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-parcel-splitting-002
+    title: Chọn bao bì và vật liệu chèn phù hợp với luồng vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-parcel-splitting-003
+    title: Tách hàng không được đóng chung theo yêu cầu bảo quản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-parcel-splitting-004
+    title: Chia một đơn thành nhiều kiện theo tải trọng và kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-parcel-splitting-005
+    title: Ghi thành phần từng kiện để hỗ trợ giao thiếu và đổi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-parcel-splitting-006
+    title: Cân đo sau đóng gói và cập nhật thông tin kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-parcel-splitting-007
+    title: Tạo nhãn, in lại nhãn và vô hiệu nhãn đã thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-parcel-splitting-008
+    title: Niêm phong và lưu dấu vết mở kiện hoặc đóng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-parcel-splitting-009
+    title: Xử lý phát hiện sai hàng sau khi đã in nhãn và đóng kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-parcel-splitting-010
+    title: Thực hành chia đơn hỗn hợp thành các kiện có thể giao độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: warehouse-dispatch
+  title: Xuất kho
+  childs:
+  - slug: warehouse-dispatch-001
+    title: Điều kiện đưa kiện vào khu chờ xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-dispatch-002
+    title: Gom kiện theo nhà vận chuyển, tuyến và giờ xe nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-dispatch-003
+    title: Đối chiếu đơn đã đóng gói với số kiện có mặt tại cửa xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-dispatch-004
+    title: Lập bảng kê xuất và liên kết từng kiện với chuyến nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-dispatch-005
+    title: Xử lý kiện thiếu khi chốt bàn giao cho đơn vị vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-dispatch-006
+    title: Ghi nhận hàng bị từ chối nhận tại cửa xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-dispatch-007
+    title: Hủy hoặc đổi đối tác khi kiện còn trong khu chờ xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-dispatch-008
+    title: Phân định thời điểm giảm tồn và thời điểm chuyển trách nhiệm giữ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-dispatch-009
+    title: Bàn giao chứng từ và hoàn tất xác nhận nhận hàng của đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warehouse-dispatch-010
+    title: Thực hành xử lý bảng kê đã chốt nhưng một kiện còn nằm trong kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pickup-and-drop-off-points
+  title: Điểm gửi và nhận
+  childs:
+  - slug: pickup-and-drop-off-points-001
+    title: Tiếp nhận hàng khách mang đến bưu cục hoặc điểm gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-drop-off-points-002
+    title: Đối chiếu đơn đặt trước với hàng gửi trực tiếp tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-drop-off-points-003
+    title: Quy trình nhận hộ hàng tại cửa hàng đối tác theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-drop-off-points-004
+    title: Đưa kiện vào tủ nhận hàng và xác định ngăn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-drop-off-points-005
+    title: Thông báo hàng sẵn sàng nhận và thời hạn lưu tại điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-drop-off-points-006
+    title: Xác thực người nhận hoặc người được ủy quyền khi đến lấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-drop-off-points-007
+    title: Xử lý mã nhận hết hạn, tủ lỗi và ngăn không mở được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-drop-off-points-008
+    title: Thu hộ hoặc thu phí tại điểm nhận theo khả năng của từng điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-drop-off-points-009
+    title: Bàn giao hàng quá hạn lưu từ điểm nhận sang luồng xử lý tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pickup-and-drop-off-points-010
+    title: Thực hành tra soát kiện có thông báo đã đến nhưng không thấy trong tủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hub-sorting
+  title: Chia chọn tại hub
+  childs:
+  - slug: hub-sorting-001
+    title: Tiếp nhận kiện vào khu khai thác và xác định tuyến đi tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-sorting-002
+    title: Phân biệt chia chọn đến vùng, đến bưu cục và đến tuyến giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-sorting-003
+    title: Gắn đích chia chọn với phiên bản mạng tuyến đang áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-sorting-004
+    title: Xử lý kiện không đọc được mã hoặc không tìm thấy thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-sorting-005
+    title: Phát hiện kiện vào sai trung tâm và xác định hướng chuyển lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-sorting-006
+    title: Tách hàng cần xử lý riêng khỏi luồng chia chọn thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-sorting-007
+    title: Chia chọn lại khi đổi tuyến, đổi địa chỉ hoặc đổi điểm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-sorting-008
+    title: Quản lý kiện tồn tại cửa chia và kiện chưa xác định được đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-sorting-009
+    title: Đối chiếu sản lượng đầu vào, đầu ra và hàng còn trong khu khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-sorting-010
+    title: Thực hành tìm nguyên nhân kiện đi vòng qua cùng một hub hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: load-consolidation-and-loading
+  title: Gom chuyến và xếp tải
+  childs:
+  - slug: load-consolidation-and-loading-001
+    title: Thiết lập chuyến theo tuyến, giờ xuất phát và loại phương tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-consolidation-and-loading-002
+    title: Gom kiện vào bao, lồng hoặc pallet và lưu danh sách thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-consolidation-and-loading-003
+    title: Mở, đóng và niêm phong đơn vị gom hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-consolidation-and-loading-004
+    title: Kiểm tra giới hạn tải theo khối lượng, thể tích và điều kiện hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-consolidation-and-loading-005
+    title: Xếp hàng theo thứ tự dỡ và khả năng bảo vệ kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-consolidation-and-loading-006
+    title: Liên kết phương tiện, tài xế, chuyến và danh sách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-consolidation-and-loading-007
+    title: Xử lý kiện đến sau giờ chốt hoặc chuyến đã đủ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-consolidation-and-loading-008
+    title: Chuyển một phần hàng sang chuyến khác mà không mất dấu vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-consolidation-and-loading-009
+    title: Chốt bảng kê và xác nhận trách nhiệm trước giờ xuất phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-consolidation-and-loading-010
+    title: Thực hành chia tải khi chuyến chính không đủ chỗ cho toàn bộ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: linehaul-and-transfers
+  title: Vận tải và trung chuyển
+  childs:
+  - slug: linehaul-and-transfers-001
+    title: Theo dõi chặng vận chuyển và quan hệ giữa các chuyến nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linehaul-and-transfers-002
+    title: Xác nhận xe rời điểm đi và cập nhật thời gian đến dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linehaul-and-transfers-003
+    title: Bàn giao xe, đổi tài xế và thay phương tiện giữa hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linehaul-and-transfers-004
+    title: Chuyển tải tại điểm trung gian và kiểm soát hàng qua từng xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linehaul-and-transfers-005
+    title: Xử lý trễ chuyến làm mất kết nối với chuyến tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linehaul-and-transfers-006
+    title: Ứng phó xe hỏng, tai nạn và tuyến đường bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linehaul-and-transfers-007
+    title: Theo dõi hàng cần kiểm soát nhiệt độ trong hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linehaul-and-transfers-008
+    title: Xử lý thay đổi tuyến khi hàng đã nằm trên phương tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linehaul-and-transfers-009
+    title: Ghi nhận chi phí phát sinh và bên chịu trách nhiệm theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linehaul-and-transfers-010
+    title: Thực hành khôi phục hành trình khi xe gặp sự cố trước điểm trung chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: arrival-and-unloading
+  title: Nhận chuyến và dỡ tải
+  childs:
+  - slug: arrival-and-unloading-001
+    title: Đối chiếu xe đến với lịch chuyến và bảng kê dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-and-unloading-002
+    title: Kiểm tra tình trạng niêm phong trước khi dỡ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-and-unloading-003
+    title: Xác nhận nhận bao nguyên niêm phong và giới hạn của bằng chứng này
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-and-unloading-004
+    title: Mở bao, kiểm đếm kiện con và ghi nhận thời điểm nhận thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-and-unloading-005
+    title: Xử lý thiếu bao, thiếu kiện và kiện không có trong bảng kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-and-unloading-006
+    title: Ghi nhận kiện móp, ướt hoặc hở niêm phong khi nhận chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-and-unloading-007
+    title: Đối chiếu hàng dỡ xuống với hàng còn trên phương tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-and-unloading-008
+    title: Phân luồng hàng đi tiếp, hàng giao tại địa bàn và hàng cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-and-unloading-009
+    title: Lập xác nhận chênh lệch giữa điểm gửi chuyến và điểm nhận chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-and-unloading-010
+    title: Thực hành xác định chặng cần tra soát khi bao đủ nhưng thiếu kiện bên trong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delivery-dispatch
+  title: Điều phối giao hàng
+  childs:
+  - slug: delivery-dispatch-001
+    title: Tạo danh sách hàng sẵn sàng giao theo địa bàn và cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-dispatch-002
+    title: Phân tuyến giao theo địa chỉ, tải xe và khung giờ người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-dispatch-003
+    title: Phân công hàng cần thu hộ, hàng giá trị cao và hàng có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-dispatch-004
+    title: Tổ chức giao bằng đội nội bộ hoặc giao cho đối tác chặng cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-dispatch-005
+    title: Bàn giao kiện, thiết bị và số tiền cần quản lý cho nhân viên giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-dispatch-006
+    title: Xử lý kiện thiếu khi nhân viên nhận danh sách đi giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-dispatch-007
+    title: Bổ sung, rút hoặc chuyển kiện giữa các tuyến trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-dispatch-008
+    title: Điều chỉnh tuyến khi người nhận đổi lịch hoặc đổi địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-dispatch-009
+    title: Theo dõi tuyến quá tải và hỗ trợ bàn giao giữa ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-dispatch-010
+    title: Thực hành phân lại tuyến khi một nhân viên nghỉ đột xuất trước giờ xuất phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: last-mile-delivery
+  title: Thực hiện giao hàng
+  childs:
+  - slug: last-mile-delivery-001
+    title: Mở lần giao và ghi nhận thời điểm bắt đầu tiếp cận người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-delivery-002
+    title: Liên hệ người nhận theo hướng dẫn và điều kiện dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-delivery-003
+    title: Xác định người có quyền nhận hàng tại địa chỉ giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-delivery-004
+    title: Cho kiểm tra hàng trước khi nhận theo thỏa thuận của từng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-delivery-005
+    title: Xác nhận đủ kiện, đúng hàng và tình trạng kiện khi trao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-delivery-006
+    title: Thu tiền trước, trong hoặc sau bàn giao theo quy tắc dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-delivery-007
+    title: Ghi nhận hoàn tất giao khi đủ bằng chứng bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-delivery-008
+    title: Giao cho lễ tân, bảo vệ hoặc người nhận thay theo điều kiện được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-delivery-009
+    title: Đổi địa điểm giao trong ngày và cập nhật ảnh hưởng đến phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-delivery-010
+    title: Thực hành hoàn tất một lần giao có người nhận thay và thu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partial-delivery
+  title: Giao một phần
+  childs:
+  - slug: partial-delivery-001
+    title: Phân biệt giao một số kiện với giao một số món trong kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-delivery-002
+    title: Điều kiện cho phép giao một phần theo dịch vụ và thỏa thuận chủ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-delivery-003
+    title: Xác định hàng đã giao, hàng bị từ chối và hàng còn chờ giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-delivery-004
+    title: Ghi bằng chứng giao nhận theo từng kiện hoặc từng dòng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-delivery-005
+    title: Phân bổ tiền thu hộ cho phần được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-delivery-006
+    title: Tổng hợp trạng thái vận đơn khi các kiện có kết quả giao khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-delivery-007
+    title: Theo dõi lần giao tiếp theo cho phần hàng chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-delivery-008
+    title: Quyết định giữ giao tiếp hay chuyển hoàn phần còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-delivery-009
+    title: Đối chiếu phí, tiền thu hộ và trách nhiệm với đơn giao thiếu một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-delivery-010
+    title: Thực hành xử lý đơn ba kiện có một kiện giao thành công và một kiện bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: failed-delivery
+  title: Giao thất bại
+  childs:
+  - slug: failed-delivery-001
+    title: Phân loại kết quả không gặp người nhận, từ chối nhận và không thể tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failed-delivery-002
+    title: Phân biệt một lần liên hệ thất bại với một lần giao đã thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failed-delivery-003
+    title: Yêu cầu bằng chứng tương ứng với từng lý do giao thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failed-delivery-004
+    title: Hẹn lại thời gian giao và xác định bên xác nhận lịch mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failed-delivery-005
+    title: Sửa địa chỉ hoặc số điện thoại sau lần giao đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failed-delivery-006
+    title: Xử lý người nhận yêu cầu giữ hàng hoặc nhận tại điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failed-delivery-007
+    title: Kết thúc ca với hàng chưa giao và kiểm đếm hàng mang về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failed-delivery-008
+    title: Quyết định giao lại, chuyển điểm giữ hay đề nghị chuyển hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failed-delivery-009
+    title: Ngăn hai nhân viên cùng tiếp tục giao một kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failed-delivery-010
+    title: Thực hành kiểm tra lý do giao thất bại khi nhật ký không có dấu vết đến điểm giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: proof-of-delivery
+  title: Bằng chứng giao nhận
+  childs:
+  - slug: proof-of-delivery-001
+    title: Thành phần bằng chứng lấy hàng, bàn giao nội bộ và giao thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proof-of-delivery-002
+    title: Liên kết ảnh, chữ ký và mã xác nhận với đúng kiện và đúng lần giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proof-of-delivery-003
+    title: Ghi nhận người nhận, quan hệ nhận thay và thời điểm xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proof-of-delivery-004
+    title: Vai trò và giới hạn của vị trí định vị trong chứng minh giao hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proof-of-delivery-005
+    title: Kiểm tra ảnh mờ, thiếu trang, sai kiện và dùng lại ảnh cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proof-of-delivery-006
+    title: Xử lý giao xong nhưng chưa tải được bằng chứng lên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proof-of-delivery-007
+    title: Bổ sung bằng chứng muộn và tách thời gian xảy ra khỏi thời gian tải lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proof-of-delivery-008
+    title: Đính chính bằng chứng mà không ghi đè lịch sử ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proof-of-delivery-009
+    title: Xử lý tranh chấp khi trạng thái đã giao nhưng người nhận phủ nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proof-of-delivery-010
+    title: Thực hành xác định đủ điều kiện đóng lần giao từ bộ bằng chứng mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cod-collection
+  title: Thu hộ COD
+  childs:
+  - slug: cod-collection-001
+    title: Phân biệt tiền hàng thu hộ, phí vận chuyển và khoản thu thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-collection-002
+    title: Xác định số tiền phải thu tại từng lần giao và từng phần hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-collection-003
+    title: Kiểm tra tiền thu hộ đã thay đổi trước khi nhân viên gặp người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-collection-004
+    title: Thu tiền mặt, chuyển khoản hoặc phương thức được dịch vụ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-collection-005
+    title: Xác minh khoản thanh toán đã nhận và tránh dựa riêng vào ảnh chuyển tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-collection-006
+    title: Xử lý người nhận trả thiếu, trả thừa hoặc không có tiền lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-collection-007
+    title: Ngăn thu hai lần khi người nhận thanh toán lại sau lỗi kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-collection-008
+    title: Giao hàng đã thanh toán trước nhưng vận đơn vẫn hiển thị cần thu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-collection-009
+    title: Hủy giao hoặc trả hàng sau khi đã thu tiền và xác định hướng xử lý tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-collection-010
+    title: Thực hành xử lý giao một phần kèm yêu cầu giảm số tiền thu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cod-reconciliation
+  title: Đối soát COD
+  childs:
+  - slug: cod-reconciliation-001
+    title: Theo dõi tiền phải thu, đã thu, phải nộp và đã nộp theo người giữ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-reconciliation-002
+    title: Lập bảng kê thu hộ theo ca, nhân viên, điểm nhận và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-reconciliation-003
+    title: Đối chiếu kết quả giao hàng với số tiền thực thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-reconciliation-004
+    title: Bàn giao tiền giữa nhân viên giao, thu ngân và đơn vị nộp tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-reconciliation-005
+    title: Đối chiếu tiền mặt nộp quỹ với khoản chuyển vào ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-reconciliation-006
+    title: Xử lý thiếu tiền, thừa tiền và khoản nộp chưa rõ vận đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-reconciliation-007
+    title: Đối soát tiền thu hộ từ đối tác giao hàng theo từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-reconciliation-008
+    title: Xác định khoản được chuyển trả chủ hàng và khoản đang chờ xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-reconciliation-009
+    title: Điều chỉnh bảng kê đã chốt với dấu vết và quyền phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cod-reconciliation-010
+    title: Thực hành truy vết chênh lệch COD qua lần giao, bảng kê và chứng từ nộp tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: return-to-sender
+  title: Chuyển hoàn
+  childs:
+  - slug: return-to-sender-001
+    title: Điều kiện đề nghị chuyển hoàn sau khi không thể giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-sender-002
+    title: Phê duyệt chuyển hoàn và xử lý yêu cầu giữ hàng để giao tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-sender-003
+    title: Tạo hành trình hoàn liên kết với vận đơn và kiện ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-sender-004
+    title: Kiểm đếm hàng trước khi rời bưu cục giao để chuyển hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-sender-005
+    title: Theo dõi kiện hoàn đi qua các điểm trung chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-sender-006
+    title: Tính thời gian lưu, thời gian hoàn và phí hoàn theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-sender-007
+    title: Bàn giao hàng hoàn cho người gửi hoặc kho được chỉ định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-sender-008
+    title: Xử lý người gửi từ chối nhận hàng hoàn hoặc không còn liên hệ được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-sender-009
+    title: Chốt tiền thu hộ và các khoản phí khi một phần hàng đã giao rồi hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-sender-010
+    title: Thực hành xử lý yêu cầu giao tiếp đến sau khi chuyến hoàn đã xuất phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: returns-exchanges-and-recalls
+  title: Đổi trả và thu hồi
+  childs:
+  - slug: returns-exchanges-and-recalls-001
+    title: Phân biệt trả hàng sau giao thành công với chuyển hoàn do giao thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-exchanges-and-recalls-002
+    title: Tiếp nhận yêu cầu trả hàng và mã cho phép nhận lại hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-exchanges-and-recalls-003
+    title: Lấy hàng trả tại người mua và đối chiếu điều kiện nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-exchanges-and-recalls-004
+    title: Kiểm tra đúng sản phẩm, phụ kiện và số sê ri khi nhận hàng trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-exchanges-and-recalls-005
+    title: Giao hàng đổi mới gắn với việc thu lại hàng cũ theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-exchanges-and-recalls-006
+    title: Tiếp nhận hàng trả về kho và kiểm định để phân loại xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-exchanges-and-recalls-007
+    title: Đưa hàng về tồn bán được, khu sửa chữa hoặc khu chờ hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-exchanges-and-recalls-008
+    title: Liên kết kết quả nhận lại hàng với yêu cầu hoàn tiền của chủ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-exchanges-and-recalls-009
+    title: Tổ chức thu hồi một lô sản phẩm đang ở kho, trên đường và tại người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-exchanges-and-recalls-010
+    title: Thực hành xử lý hàng trả về khác số sê ri với sản phẩm đã giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: damage-and-loss
+  title: Hư hỏng và thất lạc
+  childs:
+  - slug: damage-and-loss-001
+    title: Phát hiện dấu hiệu hỏng, thiếu ruột và mất kiện theo từng công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: damage-and-loss-002
+    title: Cách ly hàng bất thường và bảo toàn bằng chứng ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: damage-and-loss-003
+    title: Phân biệt kiện chưa tìm thấy với kiện đã kết luận thất lạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: damage-and-loss-004
+    title: Khoanh vùng điểm kiểm đếm cuối cùng có bằng chứng đáng tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: damage-and-loss-005
+    title: Xử lý kiện rơi khỏi bao, rách nhãn hoặc không xác định được chủ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: damage-and-loss-006
+    title: Ghi nhận tổn thất liên quan đến nước, nhiệt độ và va đập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: damage-and-loss-007
+    title: Xử lý mất một kiện trong vận đơn nhiều kiện đang tiếp tục giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: damage-and-loss-008
+    title: Bàn giao hàng hỏng để giám định, trả lại hoặc xử lý theo quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: damage-and-loss-009
+    title: Khôi phục hành trình khi tìm thấy kiện sau khi đã kết luận mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: damage-and-loss-010
+    title: Thực hành lần theo chuỗi bàn giao để xác định phạm vi trách nhiệm tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shipment-inquiries-and-claims
+  title: Tra soát và khiếu nại
+  childs:
+  - slug: shipment-inquiries-and-claims-001
+    title: Tiếp nhận tra soát theo đơn, kiện, vận đơn hoặc khoản thu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-inquiries-and-claims-002
+    title: Phân loại hỏi hành trình, tranh chấp giao hàng và yêu cầu bồi thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-inquiries-and-claims-003
+    title: Tập hợp nhật ký quét, bảng kê, bằng chứng giao nhận và chứng từ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-inquiries-and-claims-004
+    title: Chuyển hồ sơ đến đơn vị đang giữ hàng hoặc giữ bằng chứng liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-inquiries-and-claims-005
+    title: Quản lý thời hạn phản hồi và thời gian chờ bổ sung thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-inquiries-and-claims-006
+    title: Đối chiếu lời khai giữa người gửi, người nhận, nhân viên và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-inquiries-and-claims-007
+    title: Xác định trách nhiệm theo điểm bàn giao và thỏa thuận dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-inquiries-and-claims-008
+    title: Tính khoản bồi thường, hoàn phí hoặc từ chối theo chính sách áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-inquiries-and-claims-009
+    title: Mở lại khiếu nại khi xuất hiện bằng chứng mới hoặc tìm thấy hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-inquiries-and-claims-010
+    title: Thực hành giải quyết khiếu nại đã thu COD nhưng chủ hàng chưa nhận tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shipping-documents-and-charges
+  title: Chứng từ và cước
+  childs:
+  - slug: shipping-documents-and-charges-001
+    title: Bộ chứng từ đi cùng hàng ở từng chặng vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-documents-and-charges-002
+    title: Phân biệt vận đơn, bảng kê bàn giao, phiếu xuất và chứng từ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-documents-and-charges-003
+    title: Xác định khối lượng tính cước từ số đo và quy tắc dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-documents-and-charges-004
+    title: Tính cước theo vùng, loại hàng, cấp dịch vụ và phụ phí được thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-documents-and-charges-005
+    title: Phân bổ cước khi đơn bị chia thành nhiều kiện hoặc nhiều đợt giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-documents-and-charges-006
+    title: Thu phí người gửi, người nhận hoặc bên thứ ba theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-documents-and-charges-007
+    title: Tính phí lưu, giao lại, đổi địa chỉ và chuyển hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-documents-and-charges-008
+    title: Điều chỉnh cước khi cân đo lại hoặc thay đổi dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-documents-and-charges-009
+    title: Đối chiếu phí đã tính với hóa đơn và bảng kê của đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-documents-and-charges-010
+    title: Thực hành kiểm tra cước của đơn giao một phần rồi chuyển hoàn phần còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: special-handling-shipments
+  title: Hàng có điều kiện
+  childs:
+  - slug: special-handling-shipments-001
+    title: Xác định luồng xử lý riêng cho hàng dễ vỡ và hàng giá trị cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: special-handling-shipments-002
+    title: Theo dõi yêu cầu nhiệt độ và thời gian ngoài vùng bảo quản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: special-handling-shipments-003
+    title: Giao hàng tươi sống theo hạn sử dụng và thời gian người nhận có mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: special-handling-shipments-004
+    title: Xử lý kiện cồng kềnh cần nhiều người bốc xếp hoặc thiết bị hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: special-handling-shipments-005
+    title: Bàn giao hàng cần lắp đặt, kiểm tra hoặc xác nhận tại chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: special-handling-shipments-006
+    title: Nhận và vận chuyển hàng thuộc nhóm hạn chế theo hồ sơ được yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: special-handling-shipments-007
+    title: Kiểm soát điều kiện trộn tải giữa các nhóm hàng không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: special-handling-shipments-008
+    title: Phát hiện vi phạm điều kiện bảo quản và quyết định dừng giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: special-handling-shipments-009
+    title: Thu hồi bao bì luân chuyển, thùng giữ nhiệt và thiết bị đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: special-handling-shipments-010
+    title: Thực hành xử lý kiện cần giữ lạnh bị chờ tại điểm giao quá thời gian cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-border-logistics
+  title: Luồng xuyên biên giới
+  childs:
+  - slug: cross-border-logistics-001
+    title: Các bên tham gia trong chặng xuất, chặng quốc tế và chặng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-border-logistics-002
+    title: Liên kết mã vận đơn nội địa với mã theo dõi quốc tế và mã đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-border-logistics-003
+    title: Chuẩn bị dữ liệu hàng hóa và chứng từ theo yêu cầu của luồng vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-border-logistics-004
+    title: Phân biệt hàng chờ hồ sơ, chờ kiểm tra và đã được phép đi tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-border-logistics-005
+    title: Bàn giao hàng giữa kho gom, đơn vị vận tải và điểm tiếp nhận tại nước đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-border-logistics-006
+    title: Xử lý chênh lệch số kiện hoặc nội dung khai báo khi kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-border-logistics-007
+    title: Xác định bên nộp thuế, phí và khoản ứng hộ theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-border-logistics-008
+    title: Theo dõi múi giờ và lịch làm việc khi tính thời gian hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-border-logistics-009
+    title: Chuyển hoàn quốc tế khi người nhận từ chối hoặc không hoàn tất thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-border-logistics-010
+    title: Thực hành tra soát đơn bị giữ tại điểm thông quan nhưng hệ thống vẫn báo đang giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-networks-and-partners
+  title: Mạng lưới và đối tác
+  childs:
+  - slug: logistics-networks-and-partners-001
+    title: Phân định trách nhiệm giữa chủ hàng, nhà kho và các đơn vị vận tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-networks-and-partners-002
+    title: Bàn giao giữa đối tác lấy hàng, vận tải đường dài và giao chặng cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-networks-and-partners-003
+    title: Chuyển hàng giữa đường bộ, đường hàng không, đường biển và đường sắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-networks-and-partners-004
+    title: Theo dõi hàng theo lô khi chia lô giao cho nhiều điểm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-networks-and-partners-005
+    title: Giao tới kho doanh nghiệp với lịch hẹn và quy định tiếp nhận riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-networks-and-partners-006
+    title: Xử lý đơn do nhà cung cấp xuất thẳng thay cho kho của người bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-networks-and-partners-007
+    title: Phân bổ đơn đa kênh cho nhiều kho và nhiều đơn vị giao hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-networks-and-partners-008
+    title: Thay đối tác khi hàng đang chờ nhận hoặc đã được một bên tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-networks-and-partners-009
+    title: Đối chiếu xác nhận bàn giao khi hai đối tác dùng mã và trạng thái khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-networks-and-partners-010
+    title: Thực hành truy vết trách nhiệm trong hành trình có ba đơn vị vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: barcode-scans-and-duplicates
+  title: Quét mã và trùng lặp
+  childs:
+  - slug: barcode-scans-and-duplicates-001
+    title: Phân biệt quét để nhận hàng, kiểm đếm, chia chọn và kiểm tra thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcode-scans-and-duplicates-002
+    title: Xác định một lượt thao tác hợp lệ từ mã kiện và ngữ cảnh công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcode-scans-and-duplicates-003
+    title: Quét cùng kiện nhiều lần trong một phiên kiểm đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcode-scans-and-duplicates-004
+    title: Nhận lại cùng sự kiện do thiết bị gửi lại hoặc đối tác gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcode-scans-and-duplicates-005
+    title: Phân biệt sự kiện trùng với hai lần bàn giao thực tế khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcode-scans-and-duplicates-006
+    title: Ngăn một kiện được ghi vào hai bao hoặc hai chuyến đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcode-scans-and-duplicates-007
+    title: Quét mã bao và điều kiện ghi nhận sự kiện cho các kiện bên trong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcode-scans-and-duplicates-008
+    title: Quét nhầm mã vận đơn thay cho mã kiện trong đơn nhiều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcode-scans-and-duplicates-009
+    title: Xử lý nhãn cũ và nhãn mới cùng được quét sau khi đổi mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: barcode-scans-and-duplicates-010
+    title: Thực hành xác định số kiện thực nhận từ nhật ký có quét trùng và quét nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-and-out-of-order-events
+  title: Sai thứ tự và mất mạng
+  childs:
+  - slug: offline-and-out-of-order-events-001
+    title: Phân biệt thời điểm sự kiện xảy ra với thời điểm hệ thống nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-and-out-of-order-events-002
+    title: Sự kiện nhận tại điểm đến xuất hiện trước sự kiện xuất tại điểm đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-and-out-of-order-events-003
+    title: Sự kiện giao thất bại đến muộn sau khi lần giao sau đã thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-and-out-of-order-events-004
+    title: Quét nhận hàng cũ đến sau sự kiện chuyển hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-and-out-of-order-events-005
+    title: Nhân viên giao ghi nhận kết quả khi thiết bị không có kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-and-out-of-order-events-006
+    title: Đồng bộ số tiền đã thu và bằng chứng sau khi có mạng trở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-and-out-of-order-events-007
+    title: Xử lý hai thiết bị cùng cập nhật một kiện trong thời gian mất mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-and-out-of-order-events-008
+    title: Kiểm soát lệch giờ thiết bị và giới hạn độ tin cậy của dấu thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-and-out-of-order-events-009
+    title: Giữ hàng chờ xác minh khi không thể suy ra trạng thái an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-and-out-of-order-events-010
+    title: Thực hành tái dựng hành trình từ sự kiện đến muộn, trùng lặp và thiếu kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-data-integration
+  title: Dữ liệu và tích hợp
+  childs:
+  - slug: logistics-data-integration-001
+    title: Vai trò của hệ thống quản lý đơn, quản lý kho và quản lý vận tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-data-integration-002
+    title: Thống nhất địa chỉ, tuyến, điểm khai thác và mã chủ hàng giữa các bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-data-integration-003
+    title: Ánh xạ trạng thái đối tác vào ý nghĩa vận hành nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-data-integration-004
+    title: Chuyển đổi đơn vị đo, tiền tệ và múi giờ khi nhận dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-data-integration-005
+    title: Phân biệt yêu cầu đã gửi, đối tác đã nhận và công việc đã thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-data-integration-006
+    title: Xử lý tạo vận đơn thành công ở đối tác nhưng phía gửi chưa nhận phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-data-integration-007
+    title: Theo dõi thông báo cập nhật hành trình bị thiếu hoặc bị gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-data-integration-008
+    title: Đối chiếu định kỳ dữ liệu hệ thống với bảng kê và hàng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-data-integration-009
+    title: Thay đổi dữ liệu tuyến hoặc biểu phí mà vẫn xử lý được đơn đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-data-integration-010
+    title: Thực hành xử lý sai lệch giữa trạng thái trong kho và trạng thái của hãng giao hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-devices-and-automation
+  title: Thiết bị và tự động hóa
+  childs:
+  - slug: logistics-devices-and-automation-001
+    title: Máy quét mã và điều kiện sử dụng tại cửa nhập, cửa xuất và tuyến giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-devices-and-automation-002
+    title: Máy in nhãn, chất lượng mã và ảnh hưởng của nhãn lỗi đến chia chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-devices-and-automation-003
+    title: Cân điện tử và thiết bị đo kích thước trong việc chốt dữ liệu kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-devices-and-automation-004
+    title: Băng tải và máy chia chọn gắn với điểm xác nhận hàng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-devices-and-automation-005
+    title: Nhận dạng bằng RFID và cách đối chiếu với kiểm đếm thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-devices-and-automation-006
+    title: Ứng dụng di động hỗ trợ nhận tuyến, giao hàng và nộp tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-devices-and-automation-007
+    title: Định vị phương tiện và giới hạn khi suy ra vị trí của từng kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-devices-and-automation-008
+    title: Cảm biến nhiệt độ và luồng xử lý khi chỉ số vượt điều kiện bảo quản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-devices-and-automation-009
+    title: Vận hành thủ công có kiểm soát khi thiết bị hoặc dây chuyền dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-devices-and-automation-010
+    title: Thực hành xác định số kiện cần kiểm lại sau khi băng tải bị kẹt và máy quét gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: peak-volume-and-capacity
+  title: Năng lực và cao điểm
+  childs:
+  - slug: peak-volume-and-capacity-001
+    title: Ước lượng lượng hàng theo điểm nhập, tuyến và giờ chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-volume-and-capacity-002
+    title: Xác định công suất nhận hàng, chia chọn, đóng gói và xuất chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-volume-and-capacity-003
+    title: Nhận diện ùn tắc khi hàng đến vượt khả năng xử lý trong ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-volume-and-capacity-004
+    title: Phân ca, bổ sung nhân lực và bàn giao công việc đang dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-volume-and-capacity-005
+    title: Điều phối cửa kho, vị trí chờ và phương tiện theo năng lực thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-volume-and-capacity-006
+    title: Ưu tiên hàng sắp hết cam kết và hàng có điều kiện bảo quản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-volume-and-capacity-007
+    title: Giới hạn nhận thêm đơn hoặc điều chỉnh cam kết theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-volume-and-capacity-008
+    title: Theo dõi hàng tồn qua ca và hàng không có lượt xử lý tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-volume-and-capacity-009
+    title: Khôi phục vận hành sau mất điện, gián đoạn mạng hoặc đóng điểm khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-volume-and-capacity-010
+    title: Thực hành lập phương án xử lý đợt tăng hàng làm lỡ chuyến cuối ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-metrics-and-quality
+  title: Chỉ số và chất lượng
+  childs:
+  - slug: logistics-metrics-and-quality-001
+    title: Định nghĩa mẫu số và thời điểm chốt của chỉ số vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-metrics-and-quality-002
+    title: Tỷ lệ lấy hàng đúng hẹn theo yêu cầu đã đủ điều kiện thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-metrics-and-quality-003
+    title: Thời gian nằm tại kho, tại hub và tại điểm giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-metrics-and-quality-004
+    title: Tỷ lệ kết nối đúng chuyến và sản lượng bị dồn sang chuyến sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-metrics-and-quality-005
+    title: Tỷ lệ giao thành công theo đơn, kiện, vận đơn và lần giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-metrics-and-quality-006
+    title: Đo đúng hạn khi có giao một phần, hẹn lại và ngày không làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-metrics-and-quality-007
+    title: Tỷ lệ chuyển hoàn theo nguyên nhân và nhóm khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-metrics-and-quality-008
+    title: Tỷ lệ thiếu, hỏng, mất và mức độ đầy đủ của bằng chứng bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-metrics-and-quality-009
+    title: Chênh lệch COD và thời gian chuyển trả tiền cho chủ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-metrics-and-quality-010
+    title: Thực hành phát hiện chỉ số giao thành công bị tăng sai do quét trùng và đóng đơn sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-controls
+  title: Kiểm soát vận hành
+  childs:
+  - slug: logistics-controls-001
+    title: Phân quyền nhận hàng, điều chỉnh tồn, chuyển trạng thái và sửa tiền thu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-controls-002
+    title: Tách trách nhiệm giữ hàng, giữ tiền và phê duyệt điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-controls-003
+    title: Xác nhận tăng cường khi sửa thông tin sau khi hàng đã bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-controls-004
+    title: Nhật ký thao tác phục vụ xác định người thực hiện và lý do thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-controls-005
+    title: Kiểm soát truy cập địa chỉ, số điện thoại và ảnh giao nhận theo công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-controls-006
+    title: Chia sẻ bằng chứng với đối tác và quản lý thời hạn lưu theo chính sách áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-controls-007
+    title: Phát hiện giao khống, quét khống và thu tiền ngoài bảng kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-controls-008
+    title: Thu hồi quyền thiết bị khi đổi ca, mất máy hoặc nhân viên nghỉ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-controls-009
+    title: Kiểm tra hàng và tiền khi kết thúc ca hoặc chấm dứt hợp tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-controls-010
+    title: Thực hành điều tra việc sửa COD sau giao hàng nhưng trước khi nộp tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-acceptance-testing
+  title: Nghiệm thu vận hành
+  childs:
+  - slug: logistics-acceptance-testing-001
+    title: Điều kiện chấp nhận đơn khi thiếu địa chỉ hoặc chưa rõ số kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-acceptance-testing-002
+    title: Tiêu chí chốt nhận hàng khi số kiện thực nhận khác bảng kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-acceptance-testing-003
+    title: Tiêu chí nghiệm thu chia kiện và truy ngược hàng trong từng kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-acceptance-testing-004
+    title: Điều kiện đóng chuyến khi có kiện bị rút hoặc thay phương tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-acceptance-testing-005
+    title: Tiêu chí cập nhật trạng thái khi quét trùng tại cùng một điểm bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-acceptance-testing-006
+    title: Tiêu chí xử lý sự kiện sai thứ tự mà vẫn bảo toàn hành trình thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-acceptance-testing-007
+    title: Điều kiện công nhận giao một phần khi bằng chứng và số tiền đã thu khác dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-acceptance-testing-008
+    title: Tiêu chí đồng bộ kết quả giao và COD sau thời gian mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-acceptance-testing-009
+    title: Điều kiện chốt đối soát khi còn khoản thu hộ chưa khớp chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-acceptance-testing-010
+    title: Thực hành nghiệm thu luồng hoàn tất đơn dựa trên nhật ký quét, bằng chứng và bảng kê COD
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parcel-and-cod-case-study
+  title: Bài tập tổng hợp
+  childs:
+  - slug: parcel-and-cod-case-study-001
+    title: Theo dõi đơn hai kho xuất thành ba kiện đến người nhận trong hai ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-and-cod-case-study-002
+    title: Đối chiếu lần lấy hàng nhận thiếu với kiện phát sinh ở chuyến sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-and-cod-case-study-003
+    title: Tìm kiện thất lạc giữa hai hub từ bảng kê, niêm phong và nhật ký quét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-and-cod-case-study-004
+    title: Xử lý đổi địa chỉ khi kiện đã xuất tuyến giao chặng cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-and-cod-case-study-005
+    title: Hoàn tất đơn giao một phần, thu hộ một phần và chuyển hoàn phần bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-and-cod-case-study-006
+    title: Tái dựng hai lần giao khi thiết bị mất mạng rồi gửi dữ liệu sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-and-cod-case-study-007
+    title: Đối soát khoản COD bị ghi hai lần trong khi người nhận chỉ trả một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-and-cod-case-study-008
+    title: Giải quyết tranh chấp đã giao khi ảnh đúng địa chỉ nhưng sai kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-and-cod-case-study-009
+    title: Tổ chức thu hồi lô hàng có sản phẩm đang lưu kho, đang giao và đã trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-and-cod-case-study-010
+    title: Thiết kế bộ quy tắc vận hành cho một mạng logistics có nhiều kho và nhiều đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

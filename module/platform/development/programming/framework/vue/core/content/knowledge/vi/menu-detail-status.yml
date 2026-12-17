@@ -1,0 +1,2719 @@
+menu:
+- slug: thinking-in-vue
+  title: Tư duy Vue
+  childs:
+  - slug: thinking-in-vue-001
+    title: Vai trò của Vue trong xây dựng giao diện phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thinking-in-vue-002
+    title: Mô tả giao diện theo trạng thái bằng lập trình khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thinking-in-vue-003
+    title: Phân rã giao diện thành cây component có trách nhiệm rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thinking-in-vue-004
+    title: Phân biệt dữ liệu phản ứng, dữ liệu dẫn xuất và tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thinking-in-vue-005
+    title: Hiểu luồng props đi xuống và sự kiện đi lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thinking-in-vue-006
+    title: Phân biệt Composition API, Options API và script setup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thinking-in-vue-007
+    title: Xác định phạm vi của Vue core so với router và thư viện quản lý trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thinking-in-vue-008
+    title: Xây dựng component từ giao diện tĩnh đến tương tác có trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-tools
+  title: Môi trường phát triển
+  childs:
+  - slug: development-tools-001
+    title: Chuẩn bị kiến thức JavaScript cần dùng trong Vue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-002
+    title: Ôn sự kiện DOM và cách xử lý phản hồi HTTP bằng fetch trước khi đưa dữ liệu vào component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-003
+    title: Thiết lập dự án hỗ trợ tệp .vue và công cụ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-004
+    title: Khởi tạo ứng dụng và gắn cây component vào phần tử gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-005
+    title: Tổ chức mã nguồn, tài nguyên và component gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-006
+    title: Quản lý package, tệp khóa và phiên bản Vue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-007
+    title: Phát hiện lỗi kiểu trong template bằng Vue - Official và vue-tsc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-008
+    title: Thiết lập ESLint và công cụ định dạng cho các khối trong tệp .vue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-009
+    title: Sử dụng Vue Devtools để quan sát component và trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-010
+    title: Đọc lỗi biên dịch template, cảnh báo runtime và dấu vết component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: single-file-components
+  title: Tệp .vue
+  childs:
+  - slug: single-file-components-001
+    title: Cấu trúc template, script và style trong Single-File Component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-file-components-002
+    title: Sử dụng script setup để tổ chức logic Composition API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-file-components-003
+    title: Đưa biến, hàm và component đã import vào template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-file-components-004
+    title: Phân biệt macro biên dịch với hàm được gọi khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-file-components-005
+    title: Hiểu mã khởi tạo theo instance và mã ở phạm vi module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-file-components-006
+    title: Kết hợp script setup với cấu hình component khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-file-components-007
+    title: Chuyển data, computed và methods từ Options API sang <script setup> và kiểm tra hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-file-components-008
+    title: Sử dụng tên tệp, tên component và quy ước import rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-file-components-009
+    title: Thiết lập lang và scoped cho các khối phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-file-components-010
+    title: Phân biệt phạm vi đóng gói của component với giao diện được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: template-syntax
+  title: Template
+  childs:
+  - slug: template-syntax-001
+    title: Hiển thị văn bản bằng nội suy và biểu thức JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-syntax-002
+    title: Sử dụng directive và phân biệt đối số với modifier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-syntax-003
+    title: Liên kết dữ liệu với thuộc tính và thuộc tính DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-syntax-004
+    title: Hiểu phạm vi biểu thức template và các giới hạn cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-syntax-005
+    title: Sử dụng template làm vùng nhóm không tạo phần tử bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-syntax-006
+    title: Đọc giá trị phản ứng trong template và quy tắc tự mở ref
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-syntax-007
+    title: Hiển thị HTML động và kiểm soát nội dung không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-syntax-008
+    title: Giữ biểu thức ngắn và đưa logic phức tạp về script
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-syntax-009
+    title: Phân biệt template nguồn với cây DOM được trình duyệt tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attribute-and-style-bindings
+  title: Binding
+  childs:
+  - slug: attribute-and-style-bindings-001
+    title: Sử dụng v-bind với tên thuộc tính tĩnh và động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-and-style-bindings-002
+    title: Truyền nhiều thuộc tính từ đối tượng có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-and-style-bindings-003
+    title: Xử lý thuộc tính boolean, null và undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-and-style-bindings-004
+    title: Liên kết class bằng chuỗi, đối tượng và mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-and-style-bindings-005
+    title: Liên kết style với giá trị động và nhiều lớp cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-and-style-bindings-006
+    title: Kết hợp class hoặc style tĩnh với giá trị phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-and-style-bindings-007
+    title: Phân biệt binding một chiều với cập nhật trạng thái từ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-and-style-bindings-008
+    title: Tránh tạo tác dụng phụ trong biểu thức binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conditional-rendering
+  title: Hiển thị điều kiện
+  childs:
+  - slug: conditional-rendering-001
+    title: Sử dụng v-if, v-else-if và v-else để chọn nhánh giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-rendering-002
+    title: Sử dụng v-show khi cần thay đổi trạng thái hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-rendering-003
+    title: Phân biệt tháo component với ẩn phần tử bằng CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-rendering-004
+    title: Lựa chọn điều kiện theo chi phí khởi tạo và tần suất chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-rendering-005
+    title: Thiết kế trạng thái tải, rỗng, lỗi và có dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-rendering-006
+    title: Nhóm nhiều phần tử bằng template có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-rendering-007
+    title: Tránh kết hợp v-if và v-for theo cách khó dự đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-rendering-008
+    title: Theo dõi vòng đời và trạng thái khi nhánh giao diện thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: list-rendering-and-keys
+  title: Danh sách và key
+  childs:
+  - slug: list-rendering-and-keys-001
+    title: Dựng danh sách từ mảng, đối tượng và khoảng số bằng v-for
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: list-rendering-and-keys-002
+    title: Sử dụng phạm vi biến và destructuring trong vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: list-rendering-and-keys-003
+    title: Đặt key ổn định theo định danh dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: list-rendering-and-keys-004
+    title: Hiểu key ảnh hưởng đến tái sử dụng phần tử và trạng thái component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: list-rendering-and-keys-005
+    title: Nhận diện rủi ro khi dùng chỉ số hoặc key ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: list-rendering-and-keys-006
+    title: Hiển thị danh sách lồng nhau và nhóm bằng template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: list-rendering-and-keys-007
+    title: Lọc, sắp xếp và tổng hợp dữ liệu trước khi đưa vào template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: list-rendering-and-keys-008
+    title: Kiểm tra trạng thái khi thêm, xóa hoặc đổi thứ tự phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: list-rendering-and-keys-009
+    title: Truyền dữ liệu và sự kiện giữa component danh sách với từng mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dom-events
+  title: Sự kiện DOM
+  childs:
+  - slug: dom-events-001
+    title: Đăng ký sự kiện bằng v-on và cú pháp rút gọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-events-002
+    title: Phân biệt handler dạng hàm với biểu thức xử lý tại chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-events-003
+    title: Truyền tham số và truy cập đối tượng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-events-004
+    title: Sử dụng modifier để ngăn hành vi mặc định hoặc sự lan truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-events-005
+    title: Xử lý bàn phím và tổ hợp phím theo nhu cầu tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-events-006
+    title: Phân biệt @click trên nút HTML với sự kiện click được component khai báo trong emits
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-events-007
+    title: Tách xử lý tương tác khỏi watcher đồng bộ trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-events-008
+    title: Quản lý tác vụ bất đồng bộ và ngăn thao tác gửi lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: form-input-bindings
+  title: Biểu mẫu
+  childs:
+  - slug: form-input-bindings-001
+    title: Sử dụng v-model với input, textarea và select
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-input-bindings-002
+    title: Quản lý checkbox đơn, nhóm checkbox và radio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-input-bindings-003
+    title: Liên kết giá trị không phải chuỗi trong control biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-input-bindings-004
+    title: Sử dụng modifier phù hợp cho số, khoảng trắng và thời điểm cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-input-bindings-005
+    title: Thiết kế đối tượng dữ liệu cho biểu mẫu nhiều trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-input-bindings-006
+    title: Kiểm tra trường bắt buộc, điều kiện liên trường và lỗi bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-input-bindings-007
+    title: Hiển thị trạng thái chạm, thay đổi và thông báo lỗi dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-input-bindings-008
+    title: Xử lý submit, trạng thái đang lưu và kết quả từ máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-input-bindings-009
+    title: Đặt lại biểu mẫu và bảo toàn dữ liệu người dùng đang sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reactive-refs
+  title: Ref
+  childs:
+  - slug: reactive-refs-001
+    title: Tạo trạng thái phản ứng bằng ref và truy cập giá trị trong script
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-refs-002
+    title: Phân biệt ref với biến JavaScript thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-refs-003
+    title: Hiểu giá trị nguyên thủy và đối tượng được chứa trong ref
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-refs-004
+    title: Sử dụng ref trong template và nhận diện các trường hợp không tự mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-refs-005
+    title: Quản lý ref trong mảng, collection và đối tượng lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-refs-006
+    title: Thay thế giá trị ref và theo dõi cập nhật phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-refs-007
+    title: Lựa chọn shallowRef khi cần giữ nguyên đối tượng bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-refs-008
+    title: Kiểm tra, mở và chuẩn hóa giá trị ref trong API dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-refs-009
+    title: Phân biệt ref trạng thái với template ref đến phần tử hoặc component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reactive-objects
+  title: Reactive
+  childs:
+  - slug: reactive-objects-001
+    title: Tạo đối tượng phản ứng bằng reactive
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-objects-002
+    title: Hiểu Proxy và sự khác biệt giữa đối tượng gốc với đối tượng phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-objects-003
+    title: Theo dõi truy cập và cập nhật thuộc tính trong hệ thống phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-objects-004
+    title: Quản lý phản ứng sâu với đối tượng, mảng và collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-objects-005
+    title: Nhận diện giới hạn khi thay thế hoặc destructuring đối tượng reactive
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-objects-006
+    title: Sử dụng toRef và toRefs để duy trì liên kết phản ứng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-objects-007
+    title: Phân biệt reactive, readonly và các biến thể phản ứng nông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-objects-008
+    title: Tích hợp đối tượng ngoài Vue bằng markRaw hoặc cơ chế phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-objects-009
+    title: Lựa chọn ref hoặc reactive theo quyền sở hữu và cách cập nhật dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: computed-properties
+  title: Computed
+  childs:
+  - slug: computed-properties-001
+    title: Tạo dữ liệu dẫn xuất từ trạng thái bằng computed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-properties-002
+    title: Hiểu theo dõi phụ thuộc và cơ chế lưu kết quả tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-properties-003
+    title: Phân biệt computed với method được gọi từ template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-properties-004
+    title: Giữ getter thuần và tránh sửa dữ liệu trong quá trình tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-properties-005
+    title: Xây dựng computed cho lọc, sắp xếp và tổng hợp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-properties-006
+    title: Sử dụng writable computed khi cần hợp đồng đọc và ghi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-properties-007
+    title: Không sửa trực tiếp giá trị dẫn xuất chỉ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-properties-008
+    title: Nhận diện dữ liệu không phản ứng và phụ thuộc khiến kết quả không cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: watchers
+  title: Watcher
+  childs:
+  - slug: watchers-001
+    title: Lựa chọn watch cho tác dụng phụ theo nguồn dữ liệu xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-002
+    title: Theo dõi ref, getter và nhiều nguồn phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-003
+    title: Phân biệt watch với watchEffect và cách thu thập phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-004
+    title: Lựa chọn theo dõi ngay từ đầu hoặc khi dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-005
+    title: Đánh giá theo dõi sâu và chi phí duyệt cấu trúc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-006
+    title: Hiểu giá trị cũ và mới khi đối tượng lồng nhau bị thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-007
+    title: Dùng đối số onCleanup của watcher để hủy yêu cầu hoặc dọn bộ hẹn giờ cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-008
+    title: Đăng ký onWatcherCleanup trước await để hủy fetch bằng AbortController trong Vue 3.5 trở lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-009
+    title: Xử lý watcher bất đồng bộ và tránh kết quả phản hồi lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-010
+    title: Hiểu phạm vi thu thập phụ thuộc khi watchEffect chứa await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-011
+    title: Dừng, quản lý vòng đời và tránh tạo watcher không được theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watchers-012
+    title: Tránh dùng watcher để lưu lại dữ liệu có thể tính bằng computed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: update-timing
+  title: Lịch cập nhật
+  childs:
+  - slug: update-timing-001
+    title: Hiểu cách Vue gộp nhiều thay đổi phản ứng trước khi cập nhật DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-timing-002
+    title: Phân biệt thời điểm sửa state với thời điểm DOM phản ánh thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-timing-003
+    title: Sử dụng nextTick khi cần truy cập DOM sau cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-timing-004
+    title: Lựa chọn thời điểm chạy watcher trước hoặc sau cập nhật giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-timing-005
+    title: Đánh giá watcher đồng bộ và rủi ro chạy nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-timing-006
+    title: Tránh vòng lặp watcher tự sửa nguồn đang theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-timing-007
+    title: Phân biệt chờ cập nhật DOM với chờ yêu cầu mạng hoặc animation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-timing-008
+    title: Kiểm tra thứ tự cập nhật giữa component cha và component con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lifecycle-hooks
+  title: Vòng đời
+  childs:
+  - slug: lifecycle-hooks-001
+    title: Hiểu quá trình khởi tạo, gắn, cập nhật và tháo component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-hooks-002
+    title: Đăng ký lifecycle hook đồng bộ trong ngữ cảnh setup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-hooks-003
+    title: Khởi tạo tích hợp DOM bằng onMounted khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-hooks-004
+    title: Sử dụng hook trước và sau cập nhật mà không gây vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-hooks-005
+    title: Dọn timer, listener và kết nối khi component bị tháo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-hooks-006
+    title: Phân biệt vòng đời component với thời gian tồn tại của tác vụ bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-hooks-007
+    title: Quản lý effect scope và cleanup cho logic có vòng đời riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-hooks-008
+    title: Hiểu giới hạn hook khi kết xuất phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-hooks-009
+    title: Kiểm tra vòng đời khi điều kiện hiển thị hoặc key thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: props
+  title: Props
+  childs:
+  - slug: props-001
+    title: Khai báo hợp đồng props bằng defineProps trong script setup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: props-002
+    title: Lựa chọn khai báo runtime hoặc kiểu TypeScript theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: props-003
+    title: Thiết lập giá trị mặc định và kiểm tra props ở môi trường phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: props-004
+    title: Truyền props tĩnh, động và giá trị không phải chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: props-005
+    title: Hiểu luồng một chiều và tránh sửa dữ liệu thuộc sở hữu component cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: props-006
+    title: Phân biệt sửa props trực tiếp với sửa đối tượng lồng nhau được truyền vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: props-007
+    title: Tạo state cục bộ từ props khi cần bản nháp độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: props-008
+    title: Dẫn xuất dữ liệu từ props bằng computed hoặc getter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: props-009
+    title: Kiểm tra ảnh hưởng phiên bản đến destructuring props trong script setup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: props-010
+    title: Thiết kế API props tối thiểu và dễ hiểu cho component dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: component-events
+  title: Sự kiện component
+  childs:
+  - slug: component-events-001
+    title: Khai báo sự kiện công khai bằng defineEmits
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-events-002
+    title: Phát sự kiện từ script setup với dữ liệu cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-events-003
+    title: Lắng nghe sự kiện và cập nhật trạng thái ở component cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-events-004
+    title: Đặt tên sự kiện nhất quán với hành động hoặc thay đổi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-events-005
+    title: Khai báo kiểu và kiểm tra payload của sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-events-006
+    title: Hiểu sự kiện component không tự lan qua mọi cấp cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-events-007
+    title: Phân biệt listener DOM với listener đã khai báo trong emits
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-events-008
+    title: Thiết kế callback giao tiếp mà không ràng buộc component con với cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-events-009
+    title: Dùng wrapper.emitted() để kiểm tra số lần phát, thứ tự và dữ liệu sự kiện của component Vue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: component-v-model
+  title: v-model component
+  childs:
+  - slug: component-v-model-001
+    title: Thiết kế hợp đồng dữ liệu hai chiều cho component nhập liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-v-model-002
+    title: Sử dụng defineModel theo khả năng của phiên bản Vue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-v-model-003
+    title: Hiểu quan hệ giữa giá trị model và sự kiện cập nhật tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-v-model-004
+    title: Xây dựng hợp đồng model bằng props và emits khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-v-model-005
+    title: Hỗ trợ nhiều model có tên trên một component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-v-model-006
+    title: Xử lý modifier và chuẩn hóa dữ liệu trong component tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-v-model-007
+    title: Tránh mất đồng bộ giữa giá trị mặc định và trạng thái component cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-v-model-008
+    title: Phân biệt cập nhật ngay với lưu bản nháp rồi xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: slots
+  title: Slot
+  childs:
+  - slug: slots-001
+    title: Truyền nội dung vào slot mặc định của component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slots-002
+    title: Sử dụng nội dung dự phòng khi không có slot được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slots-003
+    title: Thiết kế nhiều vùng giao diện bằng named slot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slots-004
+    title: Hiểu phạm vi dữ liệu của nội dung slot ở component cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slots-005
+    title: Cung cấp dữ liệu cho scoped slot qua slot props
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slots-006
+    title: Sử dụng tên slot động khi hợp đồng giao diện yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slots-007
+    title: Kết hợp slot với props để cân bằng cấu hình và khả năng mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slots-008
+    title: Xây dựng component không áp đặt cách trình bày bằng scoped slot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slots-009
+    title: Kiểm thử slot có nội dung, thiếu nội dung và các dữ liệu được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fallthrough-attributes
+  title: Thuộc tính kế thừa
+  childs:
+  - slug: fallthrough-attributes-001
+    title: Hiểu fallthrough attribute và listener không khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fallthrough-attributes-002
+    title: Theo dõi class, style và thuộc tính truyền xuống phần tử gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fallthrough-attributes-003
+    title: Kiểm soát kế thừa bằng cấu hình inheritAttrs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fallthrough-attributes-004
+    title: Chuyển tiếp thuộc tính có chủ đích bằng attrs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fallthrough-attributes-005
+    title: Xử lý component có nhiều phần tử gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fallthrough-attributes-006
+    title: Phân biệt props được khai báo với thuộc tính giao diện cần chuyển tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fallthrough-attributes-007
+    title: Thiết kế wrapper giữ đúng hành vi sự kiện và thuộc tính tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fallthrough-attributes-008
+    title: Tránh để thuộc tính nội bộ xuất hiện ngoài ý muốn trên DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: template-refs
+  title: Template ref
+  childs:
+  - slug: template-refs-001
+    title: Truy cập phần tử DOM sau khi component được gắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-refs-002
+    title: Lựa chọn API khai báo template ref phù hợp phiên bản Vue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-refs-003
+    title: Điều khiển focus, cuộn và tích hợp thư viện DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-refs-004
+    title: Xử lý ref chưa có giá trị hoặc phần tử bị tháo theo điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-refs-005
+    title: Quản lý tập ref trong danh sách và tránh dựa vào thứ tự không bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-refs-006
+    title: Sử dụng callback ref cho tình huống quản lý phần tử linh hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-refs-007
+    title: Truy cập instance component con và giới hạn giao diện bằng defineExpose
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-refs-008
+    title: Ưu tiên props và sự kiện khi không cần điều khiển trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: provide-and-inject
+  title: Provide và inject
+  childs:
+  - slug: provide-and-inject-001
+    title: Chia sẻ phụ thuộc qua nhiều cấp bằng provide và inject
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provide-and-inject-002
+    title: Xác định provider gần nhất và giá trị dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provide-and-inject-003
+    title: Sử dụng Symbol hoặc khóa có kiểu để tránh trùng tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provide-and-inject-004
+    title: Cung cấp ref hoặc reactive khi dữ liệu cần giữ liên kết phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provide-and-inject-005
+    title: Giữ quyền cập nhật ở provider và công bố hành động rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provide-and-inject-006
+    title: Cung cấp dữ liệu chỉ đọc khi consumer không được phép sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provide-and-inject-007
+    title: Phân biệt phạm vi component với phạm vi toàn ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provide-and-inject-008
+    title: Kiểm thử consumer khi có provider, thiếu provider hoặc provider lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: composables
+  title: Composable
+  childs:
+  - slug: composables-001
+    title: Trích xuất logic có trạng thái thành hàm composable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-002
+    title: Đặt tên và thiết kế đầu vào theo mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-003
+    title: Nhận giá trị, ref hoặc getter và chuẩn hóa đầu vào phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-004
+    title: Trả về các ref để consumer có thể destructuring an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-005
+    title: Kết hợp computed, watcher và lifecycle hook trong composable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-006
+    title: Quản lý tác dụng phụ và giải phóng tài nguyên theo phạm vi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-007
+    title: So sánh composable lắng nghe sự kiện tự viết với useEventListener của VueUse
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-008
+    title: Đổi phần tử đích và kiểm tra listener cũ được gỡ khi component bị tháo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-009
+    title: Trì hoãn truy cập window trong composable để dùng được khi kết xuất trên máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-010
+    title: Phân biệt trạng thái riêng từng lần gọi với trạng thái dùng chung cấp module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-011
+    title: Thiết kế composable tải dữ liệu có hủy, thử lại và xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-012
+    title: Tránh composable quá tổng quát làm ẩn quyền sở hữu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-013
+    title: Kiểm thử composable thuần và composable cần ngữ cảnh component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: custom-directives
+  title: Directive tùy chỉnh
+  childs:
+  - slug: custom-directives-001
+    title: Xác định nhu cầu directive khi cần hành vi trực tiếp trên DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-directives-002
+    title: Khai báo directive cục bộ trong script setup hoặc đăng ký ở ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-directives-003
+    title: Sử dụng các hook của directive theo vòng đời phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-directives-004
+    title: Đọc giá trị, đối số và modifier của directive
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-directives-005
+    title: Theo dõi thay đổi binding mà không sửa dữ liệu ngoài hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-directives-006
+    title: Dọn listener và tài nguyên khi phần tử bị tháo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-directives-007
+    title: Phân biệt directive với component và composable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-directives-008
+    title: Kiểm thử directive khi gắn, cập nhật và tháo phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dynamic-and-async-components
+  title: Component động
+  childs:
+  - slug: dynamic-and-async-components-001
+    title: Lựa chọn component hiển thị bằng component động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-and-async-components-002
+    title: Truyền props và sự kiện nhất quán qua các loại component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-and-async-components-003
+    title: Giữ hoặc đặt lại danh tính khi thay đổi component và key
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-and-async-components-004
+    title: Duy trì trạng thái component không hoạt động bằng KeepAlive
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-and-async-components-005
+    title: Lựa chọn phạm vi cache và giới hạn số instance được giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-and-async-components-006
+    title: Quản lý trạng thái kích hoạt, vô hiệu hóa và tài nguyên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-and-async-components-007
+    title: Nạp component bằng defineAsyncComponent và hiển thị loadingComponent hoặc errorComponent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-and-async-components-008
+    title: Đặt thời gian chờ và giới hạn số lần thử lại khi tải component bất đồng bộ thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-and-async-components-009
+    title: Thử nghiệm Suspense với async setup, nội dung dự phòng và nhánh xử lý lỗi bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-and-async-components-010
+    title: Kiểm thử chuyển component, tải lại và khôi phục trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transitions-and-animations
+  title: Chuyển động
+  childs:
+  - slug: transitions-and-animations-001
+    title: Áp dụng Transition khi phần tử hoặc component xuất hiện và biến mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transitions-and-animations-002
+    title: Tổ chức class chuyển cảnh và phối hợp transition với animation CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transitions-and-animations-003
+    title: Xử lý chuyển đổi giữa các nhánh và thứ tự vào ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transitions-and-animations-004
+    title: Sử dụng hook JavaScript cho hành vi chuyển động cần điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transitions-and-animations-005
+    title: Áp dụng TransitionGroup cho danh sách có key ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transitions-and-animations-006
+    title: Thiết kế chuyển động khi thêm, xóa và đổi vị trí phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transitions-and-animations-007
+    title: Tránh xung đột giữa cập nhật trạng thái và thời gian chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transitions-and-animations-008
+    title: Tôn trọng tùy chọn giảm chuyển động và giữ khả năng tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: teleport
+  title: Teleport
+  childs:
+  - slug: teleport-001
+    title: Đưa nội dung DOM ra vị trí khác bằng Teleport
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teleport-002
+    title: Phân biệt vị trí DOM với quan hệ component và dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teleport-003
+    title: Xây dựng dialog, menu nổi và lớp phủ theo vị trí hiển thị phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teleport-004
+    title: Quản lý phần tử đích, thời điểm xuất hiện và chế độ bật tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teleport-005
+    title: Xử lý nhiều nội dung cùng chuyển đến một vùng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teleport-006
+    title: Phối hợp Teleport với focus, bàn phím và khả năng tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teleport-007
+    title: Kiểm thử gắn, tháo và tương tác khi nội dung nằm ngoài cây DOM cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: component-styling
+  title: Style component
+  childs:
+  - slug: component-styling-001
+    title: Sử dụng scoped CSS và hiểu cách giới hạn phạm vi style
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-002
+    title: Phân biệt style toàn cục với style của từng component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-003
+    title: Tùy chỉnh nội dung con bằng cơ chế deep hoặc slot có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-004
+    title: Tích hợp CSS Modules khi cần ánh xạ class theo module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-005
+    title: Đưa trạng thái phản ứng vào CSS qua cơ chế được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-006
+    title: Thiết kế biến CSS, theme và hệ thống thành phần nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-007
+    title: Tránh phụ thuộc sâu vào cấu trúc DOM nội bộ của component khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-008
+    title: Kiểm tra style khi có nhiều phần tử gốc hoặc nội dung Teleport
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typescript-in-components
+  title: TypeScript
+  childs:
+  - slug: typescript-in-components-001
+    title: Sử dụng TypeScript trong script setup và kiểm tra template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-in-components-002
+    title: Khai báo kiểu props, sự kiện và model của component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-in-components-003
+    title: Suy luận và khai báo kiểu cho ref, reactive cùng computed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-in-components-004
+    title: Xử lý giá trị null của template ref an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-in-components-005
+    title: Khai báo kiểu sự kiện DOM và giá trị nhập liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-in-components-006
+    title: Sử dụng khóa inject có kiểu cho hợp đồng provide và inject
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-in-components-007
+    title: Thiết kế kiểu trả về và tham số cho composable dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-in-components-008
+    title: Mô hình hóa trạng thái hợp lệ bằng union có phân biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: runtime-and-compiler
+  title: Runtime và compiler
+  childs:
+  - slug: runtime-and-compiler-001
+    title: Theo dõi SFC qua các bước phân tích và biên dịch script, template cùng style trước khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-compiler-002
+    title: Quan sát template AST, bước biến đổi và sinh render function từ cấu trúc mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-compiler-003
+    title: Đọc render function được sinh để truy nguyên binding, điều kiện và vòng lặp về template nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-compiler-004
+    title: Phân biệt VNode với DOM node và tạo cây VNode nhỏ bằng hàm h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-compiler-005
+    title: Theo dõi renderer qua mount, patch và unmount khi so sánh cây VNode trước sau cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-compiler-006
+    title: Phân tích cách renderer dùng type và key để giữ, di chuyển hoặc thay instance cùng trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-compiler-007
+    title: Đọc compiler hint về nội dung tĩnh, patch flag và block tree theo phiên bản để hiểu phần việc được bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-compiler-008
+    title: Liên hệ việc đọc dữ liệu phản ứng trong render với thu thập phụ thuộc và kích hoạt render effect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-compiler-009
+    title: Theo dõi render effect qua hàng đợi cập nhật để giải thích gộp thay đổi và thời điểm patch DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-compiler-010
+    title: Thực hành đối chiếu template, mã sinh và dấu vết cập nhật để khoanh vùng lỗi compiler, phản ứng hoặc renderer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debugging-reactivity
+  title: Chẩn đoán phản ứng
+  childs:
+  - slug: debugging-reactivity-001
+    title: Theo dõi nguồn dữ liệu khiến component cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-reactivity-002
+    title: Phát hiện mất liên kết phản ứng do destructuring hoặc thay thế tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-reactivity-003
+    title: Chẩn đoán computed không đổi vì phụ thuộc không được theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-reactivity-004
+    title: Xác định watcher chạy dư, không chạy hoặc tạo vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-reactivity-005
+    title: Chẩn đoán trạng thái sai khi key hoặc cây component thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-reactivity-006
+    title: Phân biệt cảnh báo runtime với lỗi logic nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-reactivity-007
+    title: Dùng công cụ phát triển và hook chẩn đoán trong môi trường phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-reactivity-008
+    title: Tạo ví dụ tối thiểu để kiểm tra giả định về phản ứng và vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-component-behavior
+  title: Kiểm thử component
+  childs:
+  - slug: testing-component-behavior-001
+    title: Xác định hành vi quan sát được thay vì chi tiết triển khai nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-component-behavior-002
+    title: Kiểm thử props, sự kiện và các nhánh hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-component-behavior-003
+    title: Kiểm thử slot, attrs và hợp đồng v-model tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-component-behavior-004
+    title: Mô phỏng tương tác biểu mẫu, bàn phím và focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-component-behavior-005
+    title: Kiểm soát nextTick, Promise và timer trong ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-component-behavior-006
+    title: Kiểm thử watcher cleanup và xử lý yêu cầu bất đồng bộ lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-component-behavior-007
+    title: Kiểm thử provide, inject và composable trong ngữ cảnh phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-component-behavior-008
+    title: Dùng Vue Test Utils để xác nhận composable dừng lắng nghe sau khi gọi unmount
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-component-behavior-009
+    title: Kiểm tra trạng thái khi gắn, tháo, kích hoạt lại hoặc đổi thứ tự danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: update-optimization
+  title: Tối ưu cập nhật
+  childs:
+  - slug: update-optimization-001
+    title: Đo chi phí cập nhật bằng công cụ phân tích trước khi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-optimization-002
+    title: Giữ trạng thái gần nơi sử dụng và ổn định dữ liệu truyền qua props
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-optimization-003
+    title: Giảm tính toán trong template bằng dữ liệu dẫn xuất phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-optimization-004
+    title: Tránh watcher sâu hoặc tác dụng phụ chạy trên dữ liệu quá rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-optimization-005
+    title: Lựa chọn phản ứng nông cho dữ liệu lớn hoặc đối tượng ngoài hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-optimization-006
+    title: Tối ưu danh sách, định danh và số lượng phần tử cần hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-optimization-007
+    title: Sử dụng cơ chế bỏ qua cập nhật có chọn lọc khi có căn cứ đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-optimization-008
+    title: Kiểm tra tính đúng đắn sau tối ưu và tránh phá liên kết phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

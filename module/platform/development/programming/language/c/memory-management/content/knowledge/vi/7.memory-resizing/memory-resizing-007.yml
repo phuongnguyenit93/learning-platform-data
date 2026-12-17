@@ -1,0 +1,3 @@
+menuLevel1: Thay đổi kích thước vùng nhớ
+menuLevel2: Tách nhánh giải phóng khi kích thước bằng 0 để tránh hành vi không xác định của realloc trong C23
+status: ""

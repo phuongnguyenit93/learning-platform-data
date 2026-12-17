@@ -1,0 +1,31 @@
+roadmap:
+- id: tooling
+  title: SDK và dự án
+  purpose: Tổ chức một solution có thể dựng lại.
+  objectives:
+  - Phân biệt SDK, runtime, TFM và RID.
+  - Quản lý phụ thuộc và mục tiêu build.
+- id: contracts
+  title: Hợp đồng dữ liệu
+  purpose: Giữ nhất quán dữ liệu qua các lớp.
+  objectives:
+  - Chọn biểu diễn thời gian và khóa đối soát.
+  - Tách quy tắc nghiệp vụ khỏi I/O.
+- id: integration
+  title: Tệp và dịch vụ
+  purpose: Phối hợp các nguồn dữ liệu một cách có giới hạn.
+  objectives:
+  - Xử lý theo luồng và truyền yêu cầu hủy.
+  - Kết nối HTTP, tiến trình và kênh cục bộ.
+- id: quality
+  title: Kiểm thử và đo lường
+  purpose: Kiểm tra tính đúng đắn và chi phí xử lý.
+  objectives:
+  - Đối chiếu kết quả trên nhiều môi trường.
+  - Đọc trace và tìm nguyên nhân giữ tài nguyên.
+- id: release
+  title: Phát hành và nâng cấp
+  purpose: Phân phối CLI cùng thư viện có thể sử dụng lại.
+  objectives:
+  - Kiểm thử gói trên máy sạch.
+  - So sánh hành vi trước và sau khi đổi TFM.

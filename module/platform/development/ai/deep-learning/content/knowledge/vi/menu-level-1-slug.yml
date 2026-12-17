@@ -1,0 +1,130 @@
+menu:
+  - title: "Tổng quan học sâu"
+    slug: deep-learning-overview
+    index: 0
+  - title: "Toán học nền tảng"
+    slug: mathematical-foundations
+    index: 1
+  - title: "Tensor và autograd"
+    slug: tensor-operations-and-autograd
+    index: 2
+  - title: "Công cụ thực hành"
+    slug: frameworks-and-experiment-tools
+    index: 3
+  - title: "Dữ liệu và pipeline"
+    slug: data-pipelines
+    index: 4
+  - title: "Mạng truyền thẳng"
+    slug: feedforward-networks
+    index: 5
+  - title: "Lan truyền ngược"
+    slug: backpropagation
+    index: 6
+  - title: "Kích hoạt và khởi tạo"
+    slug: activations-and-initialization
+    index: 7
+  - title: "Hàm mất mát"
+    slug: loss-functions
+    index: 8
+  - title: "Tối ưu hóa"
+    slug: gradient-based-optimization
+    index: 9
+  - title: "Chuẩn hóa và điều chuẩn"
+    slug: normalization-and-regularization
+    index: 10
+  - title: "Quy trình huấn luyện"
+    slug: training-workflow
+    index: 11
+  - title: "Thiết kế thực nghiệm"
+    slug: experimental-design
+    index: 12
+  - title: "Đánh giá mô hình"
+    slug: model-evaluation
+    index: 13
+  - title: "Mạng tích chập"
+    slug: convolutional-networks
+    index: 14
+  - title: "Kiến trúc thị giác"
+    slug: vision-architectures
+    index: 15
+  - title: "Phát hiện và phân đoạn"
+    slug: detection-and-segmentation
+    index: 16
+  - title: "Mạng tuần tự"
+    slug: sequence-models
+    index: 17
+  - title: "Attention và Transformer"
+    slug: attention-and-transformers
+    index: 18
+  - title: "Biểu diễn văn bản"
+    slug: text-representations
+    index: 19
+  - title: "Mô hình ngôn ngữ"
+    slug: language-models
+    index: 20
+  - title: "Biểu diễn âm thanh"
+    slug: audio-representations
+    index: 21
+  - title: "Mạng cho giọng nói"
+    slug: speech-networks
+    index: 22
+  - title: "Chuỗi thời gian"
+    slug: time-series-modeling
+    index: 23
+  - title: "Mạng đồ thị"
+    slug: graph-neural-networks
+    index: 24
+  - title: "Autoencoder"
+    slug: autoencoders
+    index: 25
+  - title: "Học tự giám sát"
+    slug: self-supervised-learning
+    index: 26
+  - title: "Mạng sinh đối kháng"
+    slug: generative-adversarial-networks
+    index: 27
+  - title: "Mô hình khuếch tán"
+    slug: diffusion-and-flow-models
+    index: 28
+  - title: "Học chuyển giao"
+    slug: transfer-learning
+    index: 29
+  - title: "Học đa nhiệm"
+    slug: multitask-learning
+    index: 30
+  - title: "Học đa phương thức"
+    slug: multimodal-learning
+    index: 31
+  - title: "Học ít dữ liệu"
+    slug: data-efficient-learning
+    index: 32
+  - title: "Học tăng cường sâu"
+    slug: deep-reinforcement-learning
+    index: 33
+  - title: "Độ tin cậy mô hình"
+    slug: model-reliability-and-uncertainty
+    index: 34
+  - title: "Giải thích mô hình"
+    slug: model-interpretability
+    index: 35
+  - title: "Huấn luyện phân tán"
+    slug: distributed-training
+    index: 36
+  - title: "Tối ưu tài nguyên"
+    slug: resource-optimization
+    index: 37
+  - title: "Nén mô hình"
+    slug: model-compression
+    index: 38
+  - title: "Triển khai suy luận"
+    slug: inference-deployment
+    index: 39
+  - title: "Trách nhiệm nghiên cứu"
+    slug: responsible-research
+    index: 40
+  - title: "So sánh thực nghiệm"
+    slug: comparative-experiments
+    index: 41
+  - title: "Dự án thực hành"
+    slug: hands-on-projects
+    index: 42

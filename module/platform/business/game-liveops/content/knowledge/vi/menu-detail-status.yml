@@ -1,0 +1,2233 @@
+menu:
+- slug: liveops-foundations
+  title: Nền tảng LiveOps
+  childs:
+  - slug: liveops-foundations-001
+    title: Vai trò và mục tiêu của vận hành trò chơi sau phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liveops-foundations-002
+    title: Phân biệt LiveOps, phát triển sản phẩm và vận hành hạ tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liveops-foundations-003
+    title: Mô hình trò chơi và tác động đến cách tổ chức LiveOps
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liveops-foundations-004
+    title: Vòng đời sự kiện từ ý tưởng đến tổng kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liveops-foundations-005
+    title: Các loại hoạt động LiveOps và tình huống sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liveops-foundations-006
+    title: Quan hệ giữa trải nghiệm người chơi, giữ chân và doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liveops-foundations-007
+    title: Nguyên tắc công bằng, minh bạch và tôn trọng người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liveops-foundations-008
+    title: Năng lực cốt lõi và mô hình trưởng thành LiveOps
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liveops-foundations-009
+    title: Thuật ngữ, đối tượng cấu hình và luồng nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liveops-foundations-010
+    title: Những sai lầm thường gặp khi xây dựng LiveOps
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-strategy
+  title: Chiến lược vận hành
+  childs:
+  - slug: operations-strategy-001
+    title: Xác định mục tiêu LiveOps theo giai đoạn phát triển trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-strategy-002
+    title: Xây dựng cây chỉ số và giả thuyết tạo giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-strategy-003
+    title: Chuyển mục tiêu sản phẩm thành danh mục hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-strategy-004
+    title: Ưu tiên sáng kiến theo tác động, chi phí và rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-strategy-005
+    title: Phân bổ ngân sách nội dung, phần thưởng và truyền thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-strategy-006
+    title: Lập kế hoạch quý, tháng, tuần và các mốc phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-strategy-007
+    title: Cân bằng nội dung thường trực, sự kiện ngắn và mùa dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-strategy-008
+    title: Đánh giá năng lực sản xuất và giới hạn vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-strategy-009
+    title: Thiết lập ngưỡng thành công, điều chỉnh và dừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-strategy-010
+    title: Quản lý rủi ro và phương án dự phòng trong kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: player-data
+  title: Dữ liệu người chơi
+  childs:
+  - slug: player-data-001
+    title: Xây dựng hồ sơ người chơi phục vụ quyết định LiveOps
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-data-002
+    title: Thiết kế sự kiện phân tích và chuẩn hóa thuộc tính dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-data-003
+    title: Theo dõi đăng nhập, phiên chơi và hành trình tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-data-004
+    title: Đo tiến trình, năng lực và mức độ tiếp cận nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-data-005
+    title: Phân tích nguồn lực, hành vi chi tiêu và lịch sử nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-data-006
+    title: Phân tích đoàn hệ theo ngày tham gia và nguồn thu hút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-data-007
+    title: Nhận diện dấu hiệu giảm tương tác và nguy cơ rời bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-data-008
+    title: Kết hợp dữ liệu hành vi với phản hồi định tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-data-009
+    title: Kiểm tra chất lượng, độ trễ và tính đầy đủ của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-data-010
+    title: Quản lý định danh, sự đồng ý và quyền truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: player-segmentation
+  title: Phân khúc người chơi
+  childs:
+  - slug: player-segmentation-001
+    title: Chọn tiêu chí phân khúc theo mục tiêu từng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-segmentation-002
+    title: Phân nhóm theo vòng đời, tiến trình và tần suất chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-segmentation-003
+    title: Phân nhóm theo khu vực, múi giờ, nền tảng và phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-segmentation-004
+    title: Phân nhóm theo hành vi mua và giá trị người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-segmentation-005
+    title: Thiết kế điều kiện tham gia và điều kiện loại trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-segmentation-006
+    title: Kết hợp nhiều điều kiện và xử lý nhóm chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-segmentation-007
+    title: Phân biệt nhóm cố định và nhóm cập nhật theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-segmentation-008
+    title: Chọn nhóm đối chứng và giữ ổn định phân bổ người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-segmentation-009
+    title: Xử lý người chơi thay đổi nhóm hoặc đổi thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-segmentation-010
+    title: Kiểm tra quy mô, độ bao phủ và công bằng trước kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-calendar
+  title: Lịch nội dung
+  childs:
+  - slug: content-calendar-001
+    title: Xây dựng lịch LiveOps tổng thể theo ngày, tuần và mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-calendar-002
+    title: Lập lịch theo dịp lễ, văn hóa địa phương và cột mốc trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-calendar-003
+    title: Quy định thời điểm mở, đóng, gia hạn và nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-calendar-004
+    title: Xử lý múi giờ, giờ mùa hè và thời điểm đặt lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-calendar-005
+    title: Quản lý phụ thuộc giữa nội dung, phiên bản và sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-calendar-006
+    title: Kiểm soát chồng lịch, xung đột và cạnh tranh sự chú ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-calendar-007
+    title: Thiết kế nhịp sự kiện và khoảng nghỉ cho người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-calendar-008
+    title: Quản lý lịch theo máy chủ, khu vực và tuổi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-calendar-009
+    title: Điều chỉnh lịch khi trì hoãn phát hành hoặc phát sinh sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-calendar-010
+    title: Công bố lịch, khóa thay đổi và lưu lịch sử điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-design
+  title: Thiết kế sự kiện
+  childs:
+  - slug: event-design-001
+    title: Xây dựng bản mô tả sự kiện và giả thuyết trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-design-002
+    title: Chọn cơ chế phù hợp với động lực và hành vi người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-design-003
+    title: Thiết kế nhiệm vụ, thử thách và điều kiện hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-design-004
+    title: Tổ chức sự kiện thu thập, chế tạo và đổi vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-design-005
+    title: Tổ chức sự kiện hợp tác, bang hội và mục tiêu cộng đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-design-006
+    title: Tổ chức sự kiện thi đấu, bảng xếp hạng và giải đấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-design-007
+    title: Thiết kế sự kiện cốt truyện, khám phá và nội dung giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-design-008
+    title: Cân chỉnh độ khó, thời lượng và công sức tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-design-009
+    title: Xử lý tham gia muộn, bỏ lỡ ngày và cơ chế bắt kịp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-design-010
+    title: Thiết kế luồng kết thúc, quyết toán và đóng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seasons-and-progression
+  title: Mùa giải và tiến trình
+  childs:
+  - slug: seasons-and-progression-001
+    title: Thiết kế cấu trúc mùa giải và các giai đoạn nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-progression-002
+    title: Thiết kế hành trình tiến trình và các mốc mở khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-progression-003
+    title: Xây dựng nhiệm vụ ngày, tuần và mục tiêu cả mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-progression-004
+    title: Thiết kế vé mùa, nhánh miễn phí và nhánh trả phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-progression-005
+    title: Phân bổ điểm tiến trình và tốc độ hoàn thành kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-progression-006
+    title: Thiết kế đặt lại xếp hạng và ghép nhóm khi sang mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-progression-007
+    title: Xử lý phần thưởng chưa nhận và vật phẩm hết hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-progression-008
+    title: Quản lý chuyển tiếp tiến trình giữa các mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-progression-009
+    title: Cân bằng khả năng hoàn thành cho nhiều kiểu người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-progression-010
+    title: Đánh giá sự mệt mỏi và điều chỉnh nhịp mùa giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-management
+  title: Quản lý nội dung
+  childs:
+  - slug: content-management-001
+    title: Xây dựng danh mục nội dung và thư viện mẫu tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-management-002
+    title: Quản lý yêu cầu thiết kế, mỹ thuật, âm thanh và văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-management-003
+    title: Theo dõi vòng đời tài nguyên và tình trạng sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-management-004
+    title: Thiết kế nội dung theo chủ đề và tính nhất quán thế giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-management-005
+    title: Quản lý phiên bản, phụ thuộc và tương thích tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-management-006
+    title: Lập kế hoạch phân phối, tải trước và dung lượng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-management-007
+    title: Tái sử dụng nội dung cũ và làm mới sự kiện quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-management-008
+    title: Kiểm soát độ đa dạng và chất lượng trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-management-009
+    title: Xử lý thiếu tài nguyên và thay thế nội dung sát ngày mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-management-010
+    title: Thu hồi nội dung và lưu trữ tài nguyên sau sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rewards-and-gifts
+  title: Phần thưởng và quà
+  childs:
+  - slug: rewards-and-gifts-001
+    title: Xác định mục tiêu và nguyên tắc thiết kế phần thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-and-gifts-002
+    title: Xây dựng danh mục vật phẩm, tiền tệ và quyền lợi thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-and-gifts-003
+    title: Thiết kế bảng thưởng theo mốc, thành tích và xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-and-gifts-004
+    title: Cân đối phần thưởng bảo đảm và phần thưởng ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-and-gifts-005
+    title: Định nghĩa điều kiện nhận, giới hạn và hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-and-gifts-006
+    title: Thiết kế nhận thưởng tự động, thủ công và qua hộp thư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-and-gifts-007
+    title: Bảo đảm cấp thưởng đúng một lần khi yêu cầu bị gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-and-gifts-008
+    title: Xử lý túi đồ đầy, vật phẩm trùng và vật phẩm thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-and-gifts-009
+    title: Đối soát phần thưởng thiếu, sai hoặc được cấp nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-and-gifts-010
+    title: Lập kế hoạch đền bù và xác minh người chơi đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-economy
+  title: Kinh tế trò chơi
+  childs:
+  - slug: game-economy-001
+    title: Mô hình hóa nguồn tạo và điểm tiêu hao tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-002
+    title: Đánh giá tác động kinh tế trước khi mở sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-003
+    title: Định giá vật phẩm và tỷ lệ quy đổi tiền tệ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-004
+    title: Dự báo lượng tài nguyên phát hành và nhu cầu tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-005
+    title: Kiểm soát lạm phát, tích trữ và chênh lệch tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-006
+    title: Cân bằng lợi ích giữa người chơi miễn phí và trả phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-007
+    title: Thiết kế giới hạn mua, nhận thưởng và sử dụng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-008
+    title: Quản lý chuyển đổi tài nguyên khi sự kiện kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-009
+    title: Phân tích tác động dây chuyền giữa nhiều sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-010
+    title: Điều chỉnh kinh tế đang vận hành và theo dõi hậu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offers-and-store
+  title: Ưu đãi và cửa hàng
+  childs:
+  - slug: offers-and-store-001
+    title: Xác định mục tiêu và đối tượng của từng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offers-and-store-002
+    title: Thiết kế gói vật phẩm, khuyến mãi và cửa hàng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offers-and-store-003
+    title: Thiết kế ưu đãi theo tiến trình và lịch sử tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offers-and-store-004
+    title: Đặt giá, giới hạn mua và thời gian hiển thị ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offers-and-store-005
+    title: Kiểm tra giá trị gói và tính nhất quán giữa các kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offers-and-store-006
+    title: Phối hợp ưu đãi với vé mùa, phần thưởng và nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offers-and-store-007
+    title: Quản lý điều kiện mở khóa, hết hàng và làm mới cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offers-and-store-008
+    title: Xử lý giao dịch chậm, thất bại và quyền lợi chưa cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offers-and-store-009
+    title: Đối soát mua hàng, hoàn tiền và quyền lợi bị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offers-and-store-010
+    title: Đo hiệu quả ưu đãi và tác động đến trải nghiệm dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-and-release
+  title: Cấu hình và phát hành
+  childs:
+  - slug: configuration-and-release-001
+    title: Thiết kế mô hình cấu hình sự kiện và các tham số vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-release-002
+    title: Quản lý môi trường phát triển, kiểm thử và vận hành thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-release-003
+    title: Quản lý phiên bản cấu hình và lịch sử thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-release-004
+    title: Kiểm soát quyền chỉnh sửa, phê duyệt và xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-release-005
+    title: Kiểm tra ràng buộc và phụ thuộc trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-release-006
+    title: Lập lịch kích hoạt và đồng bộ cấu hình giữa hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-release-007
+    title: Triển khai theo tỷ lệ, khu vực hoặc nhóm máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-release-008
+    title: Quản lý cờ tính năng và công tắc dừng khẩn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-release-009
+    title: Xử lý bộ nhớ đệm, cấu hình cũ và máy khách ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-release-010
+    title: Quay lui cấu hình và xác minh trạng thái sau phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-testing
+  title: Kiểm thử sự kiện
+  childs:
+  - slug: event-testing-001
+    title: Lập kế hoạch kiểm thử theo rủi ro và phạm vi sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-testing-002
+    title: Chuẩn bị tài khoản, dữ liệu và nhóm người chơi thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-testing-003
+    title: Kiểm thử thời gian mở, đóng và các ranh giới lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-testing-004
+    title: Kiểm thử điều kiện tham gia, nhiệm vụ và tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-testing-005
+    title: Kiểm thử phần thưởng, cửa hàng và luồng thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-testing-006
+    title: Kiểm thử thay đổi nhóm, đổi thiết bị và kết nối gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-testing-007
+    title: Kiểm thử tương thích phiên bản, nền tảng và khu vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-testing-008
+    title: Kiểm thử tải, độ trễ và khả năng chịu đột biến truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-testing-009
+    title: Diễn tập phát hành, dừng sự kiện và phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-testing-010
+    title: Thực hiện kiểm tra sẵn sàng và nghiệm thu trước mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experimentation-and-personalization
+  title: Thử nghiệm và cá nhân hóa
+  childs:
+  - slug: experimentation-and-personalization-001
+    title: Xây dựng giả thuyết và thiết kế thử nghiệm LiveOps
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-personalization-002
+    title: Chọn đơn vị phân bổ, cỡ mẫu và thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-personalization-003
+    title: Phân bổ ngẫu nhiên và kiểm tra cân bằng giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-personalization-004
+    title: Thiết lập chỉ số chính và chỉ số bảo vệ trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-personalization-005
+    title: Kiểm soát thử nghiệm chồng lấn và tác động lan truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-personalization-006
+    title: Thử nghiệm cơ chế, độ khó, phần thưởng và ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-personalization-007
+    title: Cá nhân hóa lịch, thông điệp và hành trình nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-personalization-008
+    title: Xử lý người chơi đổi nhóm và thay đổi cấu hình thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-personalization-009
+    title: Phân tích độ tin cậy, khác biệt phân khúc và thiên lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-personalization-010
+    title: Quyết định mở rộng, điều chỉnh hoặc kết thúc thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-communications
+  title: Truyền thông sự kiện
+  childs:
+  - slug: event-communications-001
+    title: Xây dựng thông điệp, giá trị sự kiện và lời kêu gọi tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-communications-002
+    title: Lập kế hoạch truyền thông trước, trong và sau sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-communications-003
+    title: Phối hợp thông báo trong game, thư, đẩy và mạng xã hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-communications-004
+    title: Thiết kế thông điệp theo phân khúc và hành trình người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-communications-005
+    title: Quản lý tần suất, thời điểm gửi và chống làm phiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-communications-006
+    title: Đồng bộ thể lệ, lịch và phần thưởng trên mọi kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-communications-007
+    title: Chuẩn bị hình ảnh, bản dịch và hướng dẫn tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-communications-008
+    title: Phối hợp người sáng tạo nội dung và đối tác truyền thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-communications-009
+    title: Truyền thông khi thay đổi lịch, thể lệ hoặc dừng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-communications-010
+    title: Đo tiếp cận, chuyển đổi và mức độ hiểu thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: community-and-support
+  title: Cộng đồng và hỗ trợ
+  childs:
+  - slug: community-and-support-001
+    title: Chuẩn bị câu hỏi thường gặp và kịch bản hỗ trợ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-and-support-002
+    title: Đào tạo đội hỗ trợ về thể lệ, ưu đãi và lỗi đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-and-support-003
+    title: Tổ chức hoạt động cộng đồng gắn với mục tiêu sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-and-support-004
+    title: Thu thập phản hồi từ diễn đàn, mạng xã hội và phiếu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-and-support-005
+    title: Phân loại phản hồi và chuyển vấn đề đến đúng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-and-support-006
+    title: Xử lý khiếu nại về điều kiện tham gia và kết quả xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-and-support-007
+    title: Xử lý yêu cầu thiếu thưởng, mất tiến trình và lỗi mua hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-and-support-008
+    title: Điều phối phản hồi khi cộng đồng bất mãn hoặc tranh cãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-and-support-009
+    title: Thông báo tiến độ khắc phục và chính sách đền bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-and-support-010
+    title: Tổng hợp tiếng nói người chơi để cải tiến hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: results-monitoring
+  title: Theo dõi kết quả
+  childs:
+  - slug: results-monitoring-001
+    title: Thiết kế bảng theo dõi theo mục tiêu và giai đoạn sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-monitoring-002
+    title: Đo người đủ điều kiện, nhìn thấy, tham gia và hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-monitoring-003
+    title: Phân tích phễu nhiệm vụ và điểm rơi bỏ dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-monitoring-004
+    title: Đo giữ chân, quay lại và mức độ gắn bó theo đoàn hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-monitoring-005
+    title: Đo doanh thu, tỷ lệ mua và giá trị giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-monitoring-006
+    title: Theo dõi phân phối phần thưởng và biến động kinh tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-monitoring-007
+    title: Đánh giá công bằng giữa phân khúc và nhóm xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-monitoring-008
+    title: So sánh với đường cơ sở, nhóm đối chứng và sự kiện trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-monitoring-009
+    title: Thiết lập cảnh báo kinh doanh, kỹ thuật và trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: results-monitoring-010
+    title: Xử lý số liệu trễ, sai lệch và diễn giải chưa chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-adjustments-and-stopping
+  title: Điều chỉnh và dừng
+  childs:
+  - slug: event-adjustments-and-stopping-001
+    title: Thiết lập nhịp rà soát và người có quyền quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-adjustments-and-stopping-002
+    title: Phân biệt biến động bình thường với tín hiệu cần can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-adjustments-and-stopping-003
+    title: Chẩn đoán nguyên nhân trước khi thay đổi sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-adjustments-and-stopping-004
+    title: Đánh giá phương án điều chỉnh độ khó và tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-adjustments-and-stopping-005
+    title: Đánh giá phương án sửa thưởng, ưu đãi và giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-adjustments-and-stopping-006
+    title: Đánh giá gia hạn, rút ngắn hoặc thay thế hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-adjustments-and-stopping-007
+    title: Áp dụng ngưỡng dừng theo mức độ ảnh hưởng người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-adjustments-and-stopping-008
+    title: Quản lý tác động đến quyền lợi đã mua và công sức đã bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-adjustments-and-stopping-009
+    title: Ghi nhận quyết định, thông báo thay đổi và triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-adjustments-and-stopping-010
+    title: Theo dõi sau can thiệp và xác nhận hiệu quả điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incidents-and-recovery
+  title: Sự cố và khôi phục
+  childs:
+  - slug: incidents-and-recovery-001
+    title: Nhận diện và phân cấp sự cố LiveOps
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-recovery-002
+    title: Thiết lập trực vận hành, đầu mối và tuyến báo động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-recovery-003
+    title: Đánh giá phạm vi ảnh hưởng theo người chơi và hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-recovery-004
+    title: Khoanh vùng lỗi cấu hình, lịch, nội dung và dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-recovery-005
+    title: Tạm dừng nhiệm vụ, cửa hàng hoặc toàn bộ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-recovery-006
+    title: Khôi phục cấu hình, tiến trình và trạng thái sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-recovery-007
+    title: Đối soát giao dịch và phần thưởng trong thời gian sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-recovery-008
+    title: Phối hợp thông báo nội bộ, cộng đồng và hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-recovery-009
+    title: Thực hiện đền bù, mở lại và theo dõi ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incidents-and-recovery-010
+    title: Phân tích nguyên nhân gốc và theo dõi hành động phòng ngừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fairness-and-abuse-prevention
+  title: Công bằng và chống lạm dụng
+  childs:
+  - slug: fairness-and-abuse-prevention-001
+    title: Đánh giá nguy cơ gian lận trong từng cơ chế sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fairness-and-abuse-prevention-002
+    title: Xác thực tiến trình, điều kiện và kết quả ở phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fairness-and-abuse-prevention-003
+    title: Phát hiện lạm dụng thời gian, gửi lại yêu cầu và nhiều tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fairness-and-abuse-prevention-004
+    title: Phát hiện tự động hóa, thông đồng và thao túng xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fairness-and-abuse-prevention-005
+    title: Kiểm soát khai thác lỗi nhân bản vật phẩm và tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fairness-and-abuse-prevention-006
+    title: Thiết kế giới hạn tốc độ và hàng rào chống lạm dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fairness-and-abuse-prevention-007
+    title: Phân biệt hành vi bất thường với người chơi hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fairness-and-abuse-prevention-008
+    title: Xử lý vi phạm và bảo toàn bằng chứng vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fairness-and-abuse-prevention-009
+    title: Điều chỉnh xếp hạng, thu hồi lợi ích và giải quyết khiếu nại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fairness-and-abuse-prevention-010
+    title: Đánh giá tác động của biện pháp kiểm soát đến người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: player-lifecycle
+  title: Vòng đời người chơi
+  childs:
+  - slug: player-lifecycle-001
+    title: Thiết kế hoạt động cho người chơi mới và giai đoạn làm quen
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-lifecycle-002
+    title: Kết nối hướng dẫn ban đầu với sự kiện đang diễn ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-lifecycle-003
+    title: Xây dựng nhịp quay lại cho người chơi thường xuyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-lifecycle-004
+    title: Thiết kế mục tiêu cho người chơi đã hoàn thành nội dung chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-lifecycle-005
+    title: Chăm sóc người chơi giá trị cao bằng quyền lợi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-lifecycle-006
+    title: Nhận diện và hỗ trợ người chơi giảm tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-lifecycle-007
+    title: Thiết kế chiến dịch mời quay lại và phần thưởng trở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-lifecycle-008
+    title: Xử lý khoảng cách tiến trình sau thời gian nghỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-lifecycle-009
+    title: Điều phối thông điệp và ưu đãi xuyên suốt vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-lifecycle-010
+    title: Đo hiệu quả giữ chân và tái kích hoạt theo nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-market-operations
+  title: Vận hành đa thị trường
+  childs:
+  - slug: multi-market-operations-001
+    title: Thiết kế lịch toàn cầu và lịch riêng cho từng thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-market-operations-002
+    title: Bản địa hóa chủ đề, văn bản và tài nguyên sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-market-operations-003
+    title: Kiểm tra độ phù hợp văn hóa và các dịp lễ địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-market-operations-004
+    title: Quản lý khác biệt nền tảng, máy chủ và kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-market-operations-005
+    title: Phối hợp giá, tiền tệ và cách hiển thị ưu đãi địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-market-operations-006
+    title: Vận hành khi người chơi chuyển vùng hoặc đổi múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-market-operations-007
+    title: Điều phối trực hỗ trợ và bàn giao giữa các khu vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-market-operations-008
+    title: Quản lý khác biệt cấu hình và quyền lợi giữa thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-market-operations-009
+    title: Kiểm tra khả năng tiếp cận và hạn chế thiết bị, kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-market-operations-010
+    title: So sánh kết quả giữa thị trường và điều chỉnh cách triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: team-and-workflows
+  title: Tổ chức và quy trình
+  childs:
+  - slug: team-and-workflows-001
+    title: Phân công vai trò và trách nhiệm trong đội LiveOps
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: team-and-workflows-002
+    title: Phối hợp thiết kế, kỹ thuật, dữ liệu, kinh tế và nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: team-and-workflows-003
+    title: Phối hợp marketing, cộng đồng, hỗ trợ và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: team-and-workflows-004
+    title: Thiết kế luồng đề xuất, duyệt, triển khai và đóng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: team-and-workflows-005
+    title: Quản lý công việc, phụ thuộc và các mốc bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: team-and-workflows-006
+    title: Chuẩn hóa tài liệu vận hành và danh sách kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: team-and-workflows-007
+    title: Quản lý quyền truy cập và phân tách nhiệm vụ nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: team-and-workflows-008
+    title: Tổ chức họp vận hành, bàn giao ca và nhật ký quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: team-and-workflows-009
+    title: Quản lý năng lực đội ngũ, tải công việc và lịch trực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: team-and-workflows-010
+    title: Đánh giá công cụ, tự động hóa và nhu cầu cải tiến hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: governance-and-improvement
+  title: Quản trị và cải tiến
+  childs:
+  - slug: governance-and-improvement-001
+    title: Rà soát thể lệ, điều kiện ưu đãi và cách công bố xác suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-improvement-002
+    title: Bảo vệ dữ liệu cá nhân và thiết kế phù hợp nhóm tuổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-improvement-003
+    title: Quản lý quyền sử dụng nội dung, hình ảnh và tài sản đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-improvement-004
+    title: Lưu dấu vết phê duyệt, thay đổi và quyết định vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-improvement-005
+    title: Tổng kết sự kiện theo mục tiêu, chi phí và kết quả thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-improvement-006
+    title: Đánh giá tác động dài hạn đến niềm tin và sức khỏe trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-improvement-007
+    title: Phân tích sự mệt mỏi, bão hòa và hiệu quả danh mục sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-improvement-008
+    title: Chuẩn hóa bài học và cập nhật thư viện mẫu vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-improvement-009
+    title: Ưu tiên cải tiến sản phẩm, công cụ và quy trình sau tổng kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-improvement-010
+    title: Xây dựng kế hoạch thử nghiệm và vận hành cho chu kỳ tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

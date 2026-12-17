@@ -1,0 +1,7 @@
+# Nền tảng Rust
+
+Rust giúp xây dựng chương trình với khả năng kiểm soát bộ nhớ và kiểm tra kiểu chặt chẽ. Trọng tâm của phần nền tảng là hiểu dữ liệu thuộc về ai, khi nào quyền sở hữu được chuyển đi và một tham chiếu còn hợp lệ đến đâu. Ownership, borrowing và lifetime giúp compiler kiểm tra tính hợp lệ của tham chiếu và quyền truy cập dữ liệu trong safe Rust. Hiểu các cơ chế này giúp người học đọc chẩn đoán của compiler và thiết kế giao diện hàm rõ ràng.
+
+Hành trình bắt đầu với rustup, rustc và Cargo, rồi đi qua kiểu dữ liệu, luồng điều khiển, quyền sở hữu, slice và lifetime. Phiên bản trình biên dịch cho biết bản `rustc` đang dùng, còn edition xác định bộ quy tắc ngôn ngữ cho từng crate. MSRV là phiên bản Rust tối thiểu mà package cam kết hỗ trợ và có thể khai báo qua trường `rust-version`. [Edition 2024](https://doc.rust-lang.org/edition-guide/rust-2024/index.html) được chọn bằng `edition = "2024"` trong `Cargo.toml` và yêu cầu compiler từ 1.85.0. [MSRV của package](https://doc.rust-lang.org/cargo/reference/rust-version.html) còn phụ thuộc vào tính năng và dependency được dùng, nên có thể cao hơn mức tối thiểu của edition.
+
+Nội dung phù hợp với người đã biết các khái niệm lập trình cơ bản và muốn chuyển sang tư duy của Rust. Qua struct, enum, generic và trait, người học tập biểu diễn dữ liệu cùng các trạng thái hợp lệ. Qua collection, iterator, Option và Result, người học tổ chức xử lý dữ liệu và thất bại một cách tường minh. Kết quả hướng tới là tự xây dựng chương trình nhỏ, lựa chọn cách sở hữu hoặc vay mượn phù hợp và xử lý lỗi có chủ đích.

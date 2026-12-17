@@ -1,0 +1,3 @@
+menuLevel1: 'ES2015: Promise và module'
+menuLevel2: 'Promise: Chuyển callback sang resolve/reject mà giữ kết quả và lỗi'
+status: ""

@@ -1,0 +1,3 @@
+menuLevel1: Giao dịch và migration
+menuLevel2: Đặt ranh giới commit và rollback cho một thao tác nghiệp vụ qua CLI, API hoặc worker
+status: WRITTEN

@@ -1,0 +1,64 @@
+roadmap:
+  - id: kien-truc-va-vong-doi-cpython
+    title: "Kiến trúc và vòng đời thực thi CPython"
+    purpose: "Hiểu cách CPython biên dịch mã nguồn thành bytecode và thực thi trên máy ảo."
+    objectives:
+      - "Theo dõi luồng chuyển đổi từ mã nguồn sang AST, code object và bytecode."
+      - "Đọc và phân tích tập lệnh bytecode bằng mô-đun dis và khung thực thi (frame)."
+      - "Nhận diện vai trò của PyObject và cơ chế tối ưu hóa thích nghi trong trình thông dịch."
+
+  - id: quan-ly-tham-chieu-va-thu-gom-rac
+    title: "Quản lý tham chiếu và thu gom rác"
+    purpose: "Nắm cách CPython cấp phát đối tượng, đếm tham chiếu và xử lý chu trình tham chiếu."
+    objectives:
+      - "Hiểu cơ chế đếm tham chiếu (reference counting) và thời điểm giải phóng đối tượng."
+      - "Phân tích bộ thu gom rác theo thế hệ (generational GC) xử lý tham chiếu vòng."
+      - "Kiểm soát rò rỉ logic, weakref và tương tác với mô-đun gc trong ứng dụng thực tế."
+
+  - id: gil-va-dieu-phoi-luong
+    title: "GIL và điều phối luồng thực thi"
+    purpose: "Hiểu tác động của Global Interpreter Lock và cách CPython chuyển đổi giữa các luồng."
+    objectives:
+      - "Giải thích lý do tồn tại của GIL, cơ chế nhả khóa và tác động lên tác vụ CPU-bound hay I/O-bound."
+      - "Phân biệt threading, multiprocessing, subinterpreter và hướng hỗ trợ free-threading."
+      - "Lựa chọn mô hình đồng thời phù hợp với đặc thù khối lượng công việc."
+
+  - id: do-hieu-nang-va-tim-diem-nghen
+    title: "Đo hiệu năng và tìm điểm nghẽn"
+    purpose: "Sử dụng công cụ profiling để định lượng chi phí thời gian thực thi trong ứng dụng Python."
+    objectives:
+      - "Đo hàm nóng và biểu đồ gọi bằng cProfile, pstats và các công cụ sampling profiler."
+      - "Phân biệt thời gian CPU, thời gian chờ I/O và chi phí gọi hàm hoặc tạo đối tượng."
+      - "Đánh giá kết quả đo trước khi quyết định tái cấu trúc thuật toán hay tầng thực thi."
+
+  - id: theo-doi-va-toi-uu-bo-nho
+    title: "Theo dõi và tối ưu bộ nhớ"
+    purpose: "Quan sát phân bổ bộ nhớ trên runtime và xử lý tăng trưởng bộ nhớ ngoài ý muốn."
+    objectives:
+      - "Hiểu bộ cấp phát pymalloc của CPython và sự khác biệt với mức RSS hệ điều hành."
+      - "Sử dụng tracemalloc để chụp snapshot, so sánh chênh lệch và truy vết điểm cấp phát."
+      - "Áp dụng __slots__, cấu trúc dữ liệu gọn nhẹ và giải phóng tham chiếu thừa."
+
+  - id: mo-rong-voi-c-va-cpp
+    title: "Đánh giá và dùng phần mở rộng C/C++"
+    purpose: "Xác định thời điểm chuyển nút thắt hiệu năng sang mã gốc viết bằng C hoặc C++."
+    objectives:
+      - "Đánh giá chi phí biên giới giữa Python và C/C++ so với lợi ích tăng tốc tính toán."
+      - "Nắm nguyên tắc của Python C API, giải phóng GIL trong vùng tính toán và quản lý tham chiếu."
+      - "So sánh các hướng tích hợp phổ biến như C extension thuần, Cython, ctypes hoặc pybind11."
+
+  - id: kiem-chung-free-threading
+    title: "Kiểm chứng free-threading"
+    purpose: "Đánh giá khả năng chuyển ứng dụng sang bản CPython hỗ trợ chạy không GIL."
+    objectives:
+      - "Đối chiếu bản dựng, trạng thái GIL và khả năng tương thích của phần mở rộng."
+      - "Tái hiện lỗi tranh chấp dữ liệu và kiểm thử lại sau khi đồng bộ."
+      - "So sánh tính đúng đắn và thông lượng trước khi đề xuất phương án chuyển đổi."
+
+  - id: thu-nghiem-tuong-thich
+    title: "Tự chọn · PyPy hoặc Rust"
+    purpose: "Đánh giá tính tương thích hoặc cơ hội tăng tốc trên cùng một bài toán."
+    objectives:
+      - "Chạy cùng bộ kiểm thử trên CPython và PyPy để phát hiện giả định về vòng đời đối tượng."
+      - "Tạo phần mở rộng Rust với PyO3, dùng maturin tạo wheel và thử cài đặt trong môi trường sạch."
+      - "Đối chiếu kết quả và thời gian thực thi với phiên bản Python trên cùng dữ liệu."

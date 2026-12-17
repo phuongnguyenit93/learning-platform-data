@@ -1,0 +1,118 @@
+menu:
+  - title: "Nền tảng dự án"
+    slug: project-fundamentals
+    index: 0
+  - title: "Khởi tạo"
+    slug: project-initiation
+    index: 1
+  - title: "Quản trị"
+    slug: governance
+    index: 2
+  - title: "Bên liên quan"
+    slug: stakeholder-management
+    index: 3
+  - title: "Yêu cầu"
+    slug: requirements-management
+    index: 4
+  - title: "Phạm vi"
+    slug: scope-management
+    index: 5
+  - title: "Kế hoạch tổng thể"
+    slug: project-planning
+    index: 6
+  - title: "Tiến độ"
+    slug: scheduling
+    index: 7
+  - title: "Ngân sách"
+    slug: budgeting
+    index: 8
+  - title: "Nguồn lực"
+    slug: resource-planning
+    index: 9
+  - title: "Đội dự án"
+    slug: project-teams
+    index: 10
+  - title: "Giao tiếp"
+    slug: communication
+    index: 11
+  - title: "Chất lượng"
+    slug: quality-management
+    index: 12
+  - title: "Rủi ro"
+    slug: risk-management
+    index: 13
+  - title: "Vấn đề"
+    slug: issue-management
+    index: 14
+  - title: "Thay đổi"
+    slug: change-control
+    index: 15
+  - title: "Mua sắm"
+    slug: procurement
+    index: 16
+  - title: "Nhà cung cấp"
+    slug: vendor-management
+    index: 17
+  - title: "Hợp đồng"
+    slug: contracts
+    index: 18
+  - title: "Điều phối thực hiện"
+    slug: execution-and-coordination
+    index: 19
+  - title: "Linh hoạt"
+    slug: agile-project-management
+    index: 20
+  - title: "Hồ sơ dự án"
+    slug: project-records
+    index: 21
+  - title: "Biểu mẫu dự án"
+    slug: project-templates
+    index: 22
+  - title: "Công cụ"
+    slug: project-management-tools
+    index: 23
+  - title: "Thực hành công cụ dự án"
+    slug: project-tool-workshops
+    index: 24
+  - title: "Giám sát"
+    slug: project-monitoring
+    index: 25
+  - title: "Thực hành dự báo"
+    slug: forecasting-exercises
+    index: 26
+  - title: "Báo cáo"
+    slug: project-reporting
+    index: 27
+  - title: "AI hỗ trợ điều phối dự án"
+    slug: ai-for-project-coordination
+    index: 28
+  - title: "Nghiệm thu"
+    slug: deliverable-acceptance
+    index: 29
+  - title: "Bàn giao"
+    slug: handover
+    index: 30
+  - title: "Thay đổi tổ chức"
+    slug: organizational-change
+    index: 31
+  - title: "Kết thúc"
+    slug: project-closure
+    index: 32
+  - title: "Lợi ích"
+    slug: benefits-realization
+    index: 33
+  - title: "Chương trình và danh mục"
+    slug: programs-and-portfolios
+    index: 34
+  - title: "Dự án phần mềm"
+    slug: software-projects
+    index: 35
+  - title: "Dự án thuê ngoài và triển khai"
+    slug: outsourcing-and-implementation
+    index: 36
+  - title: "Phục hồi dự án trễ"
+    slug: schedule-recovery
+    index: 37
+  - title: "Nghề quản lý dự án"
+    slug: project-management-careers
+    index: 38

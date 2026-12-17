@@ -1,0 +1,63 @@
+roadmap:
+  - id: bien-dich-va-ket-xuat
+    title: "Biên dịch và kết xuất"
+    purpose: "Hiểu quá trình chuyển mã Angular thành ứng dụng chạy trong trình duyệt."
+    objectives:
+      - "Phân biệt biên dịch AOT với JIT và vai trò của kiểm tra kiểu template."
+      - "Theo dõi quan hệ giữa template, cây view và cập nhật DOM."
+      - "Đọc kết quả build để nhận diện bundle, phụ thuộc và khả năng loại bỏ mã không dùng."
+  - id: phat-hien-thay-doi
+    title: "Phát hiện thay đổi"
+    purpose: "Giải thích khi nào Angular cần kiểm tra view và cách giới hạn công việc cập nhật."
+    objectives:
+      - "Xác định các thông báo thay đổi từ input, sự kiện, signal và tác vụ bất đồng bộ."
+      - "Phân tích phạm vi kiểm tra với OnPush và ảnh hưởng của dữ liệu bị sửa tại chỗ."
+      - "Đánh giá cơ chế dùng ZoneJS hoặc zoneless theo cấu hình và phụ thuộc dự án."
+      - "Giảm tính toán lặp và bảo đảm view được thông báo khi trạng thái thay đổi."
+  - id: tai-tri-hoan
+    title: "Tải trì hoãn"
+    purpose: "Giảm công việc tải ban đầu mà vẫn bảo đảm trải nghiệm điều hướng và tương tác."
+    objectives:
+      - "Chọn ranh giới tải ngay, tải theo route và tải trì hoãn theo nhu cầu."
+      - "Dùng @defer với điều kiện kích hoạt, tải trước và trạng thái chờ, lỗi phù hợp."
+      - "Kiểm tra phụ thuộc dùng chung, kích thước chunk và chuỗi yêu cầu nối tiếp."
+      - "Đo tác động đến tải trang đầu và lần đầu sử dụng tính năng."
+  - id: ssr-va-hydration
+    title: "SSR và hydration"
+    purpose: "Kết hợp kết xuất phía máy chủ với tái sử dụng giao diện ở phía trình duyệt."
+    objectives:
+      - "Chọn CSR, SSR hoặc prerender theo đặc điểm từng route."
+      - "Tổ chức truy cập dữ liệu và mã phụ thuộc trình duyệt để chạy đúng môi trường."
+      - "Hiểu cách hydration khôi phục ứng dụng và tái sử dụng DOM đã kết xuất."
+      - "Chẩn đoán sai khác DOM, dữ liệu không nhất quán và độ trễ tương tác."
+  - id: do-luong-va-toi-uu
+    title: "Đo lường và tối ưu"
+    purpose: "Ưu tiên cải thiện từ dấu vết thực thi và trải nghiệm đo được."
+    objectives:
+      - "Lập mốc đo trên bản build phù hợp với thiết bị, mạng và thao tác đại diện."
+      - "Dùng Angular DevTools và công cụ trình duyệt để tìm view hoặc tác vụ tốn thời gian."
+      - "Đánh giá tải trang, khả năng tương tác, dịch chuyển bố cục và bộ nhớ."
+      - "So sánh trước, sau thay đổi và đưa ngân sách hiệu năng vào quy trình kiểm tra."
+  - id: thu-vien-dung-chung
+    title: "Thư viện dùng chung"
+    purpose: "Đóng gói khả năng tái sử dụng thành thư viện có hợp đồng ổn định."
+    objectives:
+      - "Xác định ranh giới thư viện, API công khai và phạm vi phụ thuộc."
+      - "Cấu hình build, định dạng gói và peer dependency theo hướng dẫn Angular."
+      - "Kiểm thử thư viện trong ứng dụng SSR và kiểm tra Angular Elements trên trang HTML thuần."
+      - "Quản lý phiên bản, tài liệu, thay đổi API và quy trình phát hành."
+  - id: quan-ly-workspace
+    title: "Quản lý workspace"
+    purpose: "Quản lý phụ thuộc và chi phí kiểm thử khi nhiều ứng dụng dùng chung thư viện."
+    objectives:
+      - "Xác định khi nào cần tách microfrontend và định nghĩa hợp đồng với ứng dụng chủ."
+      - "Tạo thư viện theo quy ước bằng generator của Nx và kiểm tra hướng phụ thuộc."
+      - "Chạy nx affected với mốc so sánh phù hợp và đối chiếu kết quả với kiểm thử toàn workspace."
+  - id: nang-cap-quy-mo-lon
+    title: "Nâng cấp quy mô lớn"
+    purpose: "Duy trì dự án Angular qua các thay đổi phiên bản và kiến trúc có kiểm soát."
+    objectives:
+      - "Kiểm kê ứng dụng, thư viện, mã tùy biến và ma trận tương thích phụ thuộc."
+      - "Lập lộ trình theo Update Guide, chạy ng update và kiểm tra thay đổi do migration tạo ra."
+      - "Chia thay đổi thành bước có thể kiểm tra, phối hợp cập nhật các thư viện dùng chung."
+      - "Kiểm tra hồi quy chức năng, SSR và hiệu năng trước triển khai từng giai đoạn."

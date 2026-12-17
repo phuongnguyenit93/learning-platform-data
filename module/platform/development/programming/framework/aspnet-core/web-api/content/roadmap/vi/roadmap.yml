@@ -1,0 +1,36 @@
+roadmap:
+- id: contract
+  title: Hợp đồng HTTP
+  purpose: Xác định hành vi mà ứng dụng gọi API có thể quan sát.
+  objectives:
+  - Mô tả tài nguyên và mã phản hồi.
+  - Quy định phân trang và cấu trúc lỗi.
+  - Xác định phản hồi khi cùng một yêu cầu tạo đơn được gửi hai lần.
+- id: endpoints
+  title: Hai mô hình endpoint
+  purpose: Triển khai cùng chức năng bằng handler và controller.
+  objectives:
+  - Đối chiếu nguồn binding và kiểm tra đầu vào.
+  - Kiểm soát thay đổi dữ liệu theo request.
+  - So sánh phản hồi khi gửi cùng DTO sai cho Minimal APIs và controller.
+- id: openapi
+  title: Tương thích hợp đồng
+  purpose: Giữ tài liệu khớp với ứng dụng.
+  objectives:
+  - Sinh mô tả OpenAPI và kiểm tra schema.
+  - Chạy lại các yêu cầu của client cũ.
+  - Phát hiện một trường bắt buộc mới qua bản so sánh tài liệu OpenAPI.
+- id: services
+  title: Giao tiếp dịch vụ
+  purpose: Chọn kiểu trao đổi theo vòng đời kết nối.
+  objectives:
+  - Kiểm tra thông báo SignalR khi kết nối lại.
+  - Áp dụng deadline và hủy đối với gRPC.
+  - Xác định dữ liệu cần đồng bộ lại nếu ứng dụng bỏ lỡ thông báo.
+- id: orders
+  title: Dự án đơn hàng
+  purpose: Kiểm tra toàn bộ đường đi của một lệnh ghi.
+  objectives:
+  - Kiểm tra mã yêu cầu để tránh tạo thêm đơn khi gửi lại.
+  - Đối chiếu hợp đồng khi nâng phiên bản.
+  - Xác nhận cập nhật với ETag cũ bị từ chối và giữ nguyên dữ liệu.

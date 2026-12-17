@@ -1,0 +1,76 @@
+menu:
+  - title: "Sử dụng mẫu"
+    slug: using-recipes
+    index: 0
+  - title: "Khung tài liệu"
+    slug: document-skeletons
+    index: 1
+  - title: "Đầu trang và điều hướng"
+    slug: headers-and-navigation
+    index: 2
+  - title: "Liên kết và mục lục"
+    slug: links-and-tables-of-contents
+    index: 3
+  - title: "Nội dung văn bản"
+    slug: text-content
+    index: 4
+  - title: "Danh sách và thẻ"
+    slug: lists-and-cards
+    index: 5
+  - title: "Trường biểu mẫu"
+    slug: form-fields
+    index: 6
+  - title: "Nhóm và lựa chọn"
+    slug: groups-and-choices
+    index: 7
+  - title: "Biểu mẫu thực tế"
+    slug: practical-forms
+    index: 8
+  - title: "Lỗi và phản hồi"
+    slug: errors-and-feedback
+    index: 9
+  - title: "Bảng dữ liệu"
+    slug: data-tables
+    index: 10
+  - title: "Ảnh và đồ họa"
+    slug: images-and-graphics
+    index: 11
+  - title: "Âm thanh và video"
+    slug: audio-and-video
+    index: 12
+  - title: "Nội dung nhúng"
+    slug: embedded-content
+    index: 13
+  - title: "Hộp thoại và popover"
+    slug: dialogs-and-popovers
+    index: 14
+  - title: "Nội dung tương tác"
+    slug: interactive-content
+    index: 15
+  - title: "Tìm kiếm và lọc"
+    slug: search-and-filtering
+    index: 16
+  - title: "Trang nội dung"
+    slug: content-pages
+    index: 17
+  - title: "Trang dịch vụ"
+    slug: service-pages
+    index: 18
+  - title: "Trang tài khoản"
+    slug: account-pages
+    index: 19
+  - title: "Trang dữ liệu"
+    slug: data-pages
+    index: 20
+  - title: "Trang trạng thái"
+    slug: status-pages
+    index: 21
+  - title: "Khung email"
+    slug: email-layouts
+    index: 22
+  - title: "Mẫu email"
+    slug: email-recipes
+    index: 23
+  - title: "Kiểm tra mẫu"
+    slug: recipe-validation
+    index: 24

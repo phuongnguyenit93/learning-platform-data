@@ -1,0 +1,97 @@
+menu:
+  - title: "Tư duy tác vụ nền"
+    slug: background-task-fundamentals
+    index: 0
+  - title: "Môi trường thực hành"
+    slug: practice-environment
+    index: 1
+  - title: "Thực hành đầu tiên"
+    slug: first-task-walkthrough
+    index: 2
+  - title: "Ứng dụng Celery"
+    slug: application-configuration
+    index: 3
+  - title: "Gửi tác vụ"
+    slug: task-dispatch
+    index: 4
+  - title: "Hợp đồng thông điệp"
+    slug: message-contracts
+    index: 5
+  - title: "Thiết kế task"
+    slug: task-design
+    index: 6
+  - title: "Kết quả và trạng thái"
+    slug: results-and-states
+    index: 7
+  - title: "RabbitMQ làm broker"
+    slug: rabbitmq-broker
+    index: 8
+  - title: "Redis làm broker"
+    slug: redis-broker
+    index: 9
+  - title: "Lựa chọn broker thực tế"
+    slug: broker-evaluation
+    index: 10
+  - title: "Bảo đảm phân phối"
+    slug: delivery-guarantees
+    index: 11
+  - title: "Hàng đợi và định tuyến"
+    slug: queues-and-routing
+    index: 12
+  - title: "Retry và timeout"
+    slug: retries-and-timeouts
+    index: 13
+  - title: "Chống xử lý trùng"
+    slug: idempotency-and-deduplication
+    index: 14
+  - title: "Worker và concurrency"
+    slug: workers-and-concurrency
+    index: 15
+  - title: "Tối ưu tài nguyên"
+    slug: resource-optimization
+    index: 16
+  - title: "Canvas tuần tự"
+    slug: sequential-canvas-workflows
+    index: 17
+  - title: "Canvas song song"
+    slug: parallel-canvas-workflows
+    index: 18
+  - title: "Quy trình bền vững"
+    slug: durable-workflows
+    index: 19
+  - title: "Lập lịch với Beat"
+    slug: beat-scheduling
+    index: 20
+  - title: "Giao dịch và outbox"
+    slug: transactions-and-outbox
+    index: 21
+  - title: "Tích hợp Django"
+    slug: django-integration
+    index: 22
+  - title: "Tích hợp Flask"
+    slug: flask-integration
+    index: 23
+  - title: "Tích hợp FastAPI"
+    slug: fastapi-integration
+    index: 24
+  - title: "Kiểm thử tác vụ"
+    slug: task-testing
+    index: 25
+  - title: "Kiểm thử sự cố"
+    slug: failure-testing
+    index: 26
+  - title: "Quan sát hệ thống"
+    slug: system-observability
+    index: 27
+  - title: "Bảo mật tác vụ"
+    slug: task-security
+    index: 28
+  - title: "Triển khai và nâng cấp"
+    slug: deployment-and-upgrades
+    index: 29
+  - title: "Phục hồi vận hành"
+    slug: operational-recovery
+    index: 30
+  - title: "Dự án xử lý đơn"
+    slug: order-processing-project
+    index: 31

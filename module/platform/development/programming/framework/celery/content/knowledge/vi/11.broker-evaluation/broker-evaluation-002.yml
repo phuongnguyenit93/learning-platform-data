@@ -1,0 +1,3 @@
+menuLevel1: Lựa chọn broker thực tế
+menuLevel2: Chạy cùng producer, worker, payload và tài nguyên với RabbitMQ và Redis
+status: ""

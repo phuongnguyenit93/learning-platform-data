@@ -1,0 +1,37 @@
+roadmap:
+  - id: ho-so-va-giai-ngan
+    title: "Hồ sơ và giải ngân"
+    purpose: "Xác định danh mục cần theo dõi từ hồ sơ ban đầu."
+    objectives:
+      - "Ghép hồ sơ xét lại và khoản rút vốn nhiều đợt."
+      - "Nhận diện giới hạn khi chỉ có kết quả nhóm được duyệt."
+  - id: lich-su-khoan-vay
+    title: "Lịch sử khoản vay"
+    purpose: "Dựng dư nợ đúng tại ngày báo cáo."
+    objectives:
+      - "Chọn phiên bản lịch trả có hiệu lực."
+      - "Đối chiếu gốc đã trả và điều chỉnh hồi tố."
+  - id: lua-giai-ngan
+    title: "Lứa giải ngân"
+    purpose: "So sánh kết quả ở cùng tuổi khoản vay."
+    objectives:
+      - "Dựng tam giác theo tháng kể từ giải ngân."
+      - "Phân biệt đang quá hạn và từng quá hạn."
+  - id: dich-chuyen-du-no
+    title: "Dịch chuyển dư nợ"
+    purpose: "Theo dõi chuyển trạng thái theo khoản và theo tiền."
+    objectives:
+      - "Lập ma trận chuyển nhóm theo dư nợ đầu kỳ."
+      - "Tách phục hồi, tái quá hạn và cơ cấu lại."
+  - id: tat-toan-va-thu-hoi
+    title: "Tất toán và thu hồi"
+    purpose: "Đánh giá phần danh mục rời khỏi quan sát."
+    objectives:
+      - "Đo sai lệch do loại các khoản trả trước hạn."
+      - "So sánh tiền thu ròng ở cùng thời gian theo dõi."
+  - id: bien-dong-danh-muc
+    title: "Biến động danh mục"
+    purpose: "Giải thích thay đổi chất lượng danh mục qua các kỳ."
+    objectives:
+      - "Chuẩn hóa kênh, tuổi khoản vay và cơ cấu sản phẩm."
+      - "Kiểm tra độ nhạy của kết luận với lựa chọn mẫu số."

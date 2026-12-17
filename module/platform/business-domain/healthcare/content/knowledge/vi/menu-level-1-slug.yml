@@ -1,0 +1,121 @@
+menu:
+  - title: "Bản đồ vận hành"
+    slug: healthcare-operations
+    index: 0
+  - title: "Cấu trúc cơ sở"
+    slug: facility-structure
+    index: 1
+  - title: "Hồ sơ người bệnh"
+    slug: patient-records
+    index: 2
+  - title: "Trùng hồ sơ"
+    slug: duplicate-patient-records
+    index: 3
+  - title: "Quyền dữ liệu"
+    slug: patient-data-access
+    index: 4
+  - title: "Danh mục dịch vụ"
+    slug: healthcare-service-catalog
+    index: 5
+  - title: "Năng lực phục vụ"
+    slug: service-capacity
+    index: 6
+  - title: "Đặt lịch"
+    slug: appointment-booking
+    index: 7
+  - title: "Thay đổi lịch"
+    slug: appointment-changes
+    index: 8
+  - title: "Tiếp nhận"
+    slug: patient-check-in
+    index: 9
+  - title: "Hàng đợi"
+    slug: patient-queues
+    index: 10
+  - title: "Lượt khám"
+    slug: patient-encounters
+    index: 11
+  - title: "Chuyển tiếp phục vụ"
+    slug: patient-transfers-and-handoffs
+    index: 12
+  - title: "Chỉ định dịch vụ"
+    slug: clinical-service-orders
+    index: 13
+  - title: "Điều phối dịch vụ"
+    slug: service-coordination
+    index: 14
+  - title: "Luồng xét nghiệm"
+    slug: laboratory-workflow
+    index: 15
+  - title: "Luồng hình ảnh"
+    slug: imaging-workflow
+    index: 16
+  - title: "Quản lý kết quả"
+    slug: test-result-management
+    index: 17
+  - title: "Điều chỉnh kết quả"
+    slug: result-amendments
+    index: 18
+  - title: "Cung cấp hồ sơ"
+    slug: medical-records-release
+    index: 19
+  - title: "Đơn thuốc"
+    slug: prescription-management
+    index: 20
+  - title: "Cấp phát thuốc"
+    slug: medication-dispensing
+    index: 21
+  - title: "Kho thuốc"
+    slug: pharmacy-inventory
+    index: 22
+  - title: "Hoàn trả thuốc"
+    slug: medication-returns
+    index: 23
+  - title: "Vận hành nội trú"
+    slug: inpatient-operations
+    index: 24
+  - title: "Danh mục giá"
+    slug: healthcare-price-lists
+    index: 25
+  - title: "Viện phí"
+    slug: patient-billing
+    index: 26
+  - title: "Thu tiền"
+    slug: patient-payment-collection
+    index: 27
+  - title: "Hủy và hoàn tiền"
+    slug: service-cancellations-and-refunds
+    index: 28
+  - title: "Quyền lợi bảo hiểm"
+    slug: health-insurance-benefits
+    index: 29
+  - title: "Bảo lãnh thanh toán"
+    slug: payment-guarantees
+    index: 30
+  - title: "Đề nghị thanh toán"
+    slug: healthcare-claim-submission
+    index: 31
+  - title: "Đối soát bảo hiểm"
+    slug: health-insurance-reconciliation
+    index: 32
+  - title: "Đối soát thu ngân"
+    slug: cashier-reconciliation
+    index: 33
+  - title: "Liên thông dữ liệu"
+    slug: healthcare-interoperability
+    index: 34
+  - title: "Nhật ký và đối chứng"
+    slug: audit-logs-and-evidence
+    index: 35
+  - title: "Sự cố vận hành"
+    slug: healthcare-service-incidents
+    index: 36
+  - title: "Báo cáo vận hành"
+    slug: healthcare-operations-reporting
+    index: 37
+  - title: "Dữ liệu thực hành"
+    slug: patient-encounter-test-data
+    index: 38
+  - title: "Nghiệm thu liên thông"
+    slug: healthcare-integration-acceptance
+    index: 39

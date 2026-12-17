@@ -1,0 +1,2595 @@
+menu:
+- slug: seo-tool-selection
+  title: Chọn công cụ SEO
+  childs:
+  - slug: seo-tool-selection-001
+    title: Chuyển câu hỏi kinh doanh thành phép đo có đơn vị và nguồn đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-tool-selection-002
+    title: Phân biệt dữ liệu do website ghi nhận, dữ liệu nền tảng và ước lượng của nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-tool-selection-003
+    title: Chọn công cụ theo quy mô URL, độ mới, chi phí và khả năng xuất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-tool-selection-004
+    title: Xác định cửa sổ báo cáo, múi giờ và thời điểm dữ liệu đã đủ để so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-tool-selection-005
+    title: Lập từ điển dữ liệu ghi định nghĩa chỉ số, đơn vị, khóa nối và người phụ trách từng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-tool-selection-006
+    title: Lập danh sách quyền đọc, quyền chỉnh sửa và người sở hữu từng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-tool-selection-007
+    title: Tạo bộ URL chuẩn để so sánh kết quả của hai công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-tool-selection-008
+    title: Đánh giá độ mới và cách nhà cung cấp lấy mẫu bằng tập URL đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-tool-selection-009
+    title: Ghi lại cấu hình và phiên bản công cụ để người khác tái hiện được kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: google-trends-and-keyword-planner
+  title: Google Trends và Keyword Planner
+  childs:
+  - slug: google-trends-and-keyword-planner-001
+    title: So sánh cụm từ và chủ đề trong Google Trends theo cùng địa điểm và khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-trends-and-keyword-planner-002
+    title: Giải thích chỉ số tương đối khi đổi từ khóa đối chứng hoặc phạm vi ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-trends-and-keyword-planner-003
+    title: Đọc biến động theo mùa và truy vấn tăng nhanh mà không suy diễn lượng tìm tuyệt đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-trends-and-keyword-planner-004
+    title: Mở rộng danh sách từ khóa từ trang đích và sản phẩm trong Keyword Planner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-trends-and-keyword-planner-005
+    title: Chọn vị trí, ngôn ngữ và mạng tìm kiếm phù hợp trước khi xuất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-trends-and-keyword-planner-006
+    title: Phân biệt mức cạnh tranh quảng cáo với mức khó của kết quả tự nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-trends-and-keyword-planner-007
+    title: Ghép dữ liệu xu hướng với ước lượng nhu cầu để chọn thời điểm xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ahrefs-and-semrush
+  title: Ahrefs và Semrush
+  childs:
+  - slug: ahrefs-and-semrush-001
+    title: Chọn cơ sở dữ liệu thị trường và phạm vi tên miền trước khi so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ahrefs-and-semrush-002
+    title: Khám phá từ khóa đối thủ và nhận diện trang đang thu hút nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ahrefs-and-semrush-003
+    title: Đối chiếu khoảng trống từ khóa với danh mục sản phẩm thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ahrefs-and-semrush-004
+    title: Phân tích tên miền giới thiệu, liên kết mới và liên kết bị mất theo URL đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ahrefs-and-semrush-005
+    title: Kiểm tra thủ công mẫu backlink trước khi sử dụng chỉ số uy tín
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ahrefs-and-semrush-006
+    title: Tạo danh sách theo dõi thứ hạng có vị trí, thiết bị và nhóm truy vấn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ahrefs-and-semrush-007
+    title: Giải thích sai lệch giữa lưu lượng ước tính và lượt nhấp do Search Console ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ahrefs-and-semrush-008
+    title: Hợp nhất hai tệp xuất có tên cột, mã thị trường và ngày cập nhật khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: google-search-console
+  title: Google Search Console
+  childs:
+  - slug: google-search-console-001
+    title: Chọn thuộc tính tên miền hoặc tiền tố URL và kiểm tra phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-search-console-002
+    title: Xác minh quyền sở hữu và bàn giao quyền cho nhóm vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-search-console-003
+    title: Lọc báo cáo hiệu suất theo loại tìm kiếm, quốc gia, thiết bị và trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-search-console-004
+    title: Tìm truy vấn có nhiều lượt hiển thị nhưng ít nhấp bằng bộ lọc và biểu thức chính quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-search-console-005
+    title: Kiểm tra giới hạn vị trí trung bình khi đổi truy vấn, thiết bị và mức tổng hợp trước khi báo cáo thứ hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-search-console-006
+    title: Đọc báo cáo lập chỉ mục theo nhóm nguyên nhân và chọn URL để xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-search-console-007
+    title: Đối chiếu bản đã lập chỉ mục, URL chính tắc và kết quả kiểm tra trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-search-console-008
+    title: So sánh trạng thái sitemap đã gửi với URL thực tế trong từng tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-search-console-009
+    title: Dùng Crawl Stats để khoanh vùng biến động phản hồi theo máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-search-console-010
+    title: Xuất dữ liệu có ghi rõ điều kiện lọc và lý giải chênh lệch tổng với bảng chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bing-webmaster-and-indexnow
+  title: Bing và IndexNow
+  childs:
+  - slug: bing-webmaster-and-indexnow-001
+    title: Thêm website vào Bing Webmaster Tools và xác nhận phạm vi quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-webmaster-and-indexnow-002
+    title: Kiểm tra URL và sitemap trên Bing khi kết quả khác Google
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-webmaster-and-indexnow-003
+    title: Dùng báo cáo tìm kiếm để so sánh trang đích giữa hai công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-webmaster-and-indexnow-004
+    title: Lấy dữ liệu truy vấn và trang qua Bing Webmaster API, phân biệt với gửi URL qua IndexNow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-webmaster-and-indexnow-005
+    title: Chuẩn hóa ngày, URL và chỉ số từ Bing Webmaster API rồi đối chiếu với giao diện Bing cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-webmaster-and-indexnow-006
+    title: Chọn URL mới, cập nhật hoặc đã xóa để gửi qua IndexNow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-webmaster-and-indexnow-007
+    title: Xác minh quyền sở hữu khóa IndexNow và phạm vi đường dẫn được gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-webmaster-and-indexnow-008
+    title: Đọc mã phản hồi khi gửi một URL hoặc một lô URL thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-webmaster-and-indexnow-009
+    title: Ngăn gửi lặp và theo dõi riêng trạng thái tiếp nhận với trạng thái lập chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: screaming-frog-and-sitebulb
+  title: Screaming Frog và Sitebulb
+  childs:
+  - slug: screaming-frog-and-sitebulb-001
+    title: Chọn thu thập từ trang bắt đầu hoặc kiểm tra một danh sách URL có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: screaming-frog-and-sitebulb-002
+    title: Cấu hình tên miền phụ, đường dẫn loại trừ và giới hạn URL trước khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: screaming-frog-and-sitebulb-003
+    title: Kiểm soát tốc độ thu thập và theo dõi ảnh hưởng lên máy chủ được phép kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: screaming-frog-and-sitebulb-004
+    title: So sánh thu thập HTML với kết xuất JavaScript trên cùng một bộ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: screaming-frog-and-sitebulb-005
+    title: Tái hiện timeout khi render và chạy lại URL mẫu với thời gian chờ phù hợp để xác minh nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: screaming-frog-and-sitebulb-006
+    title: Đọc liên kết vào, liên kết ra và độ sâu để tìm cụm trang bị cô lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: screaming-frog-and-sitebulb-007
+    title: Hợp nhất danh sách từ sitemap, Search Console và GA4 để tìm URL bị bỏ sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: screaming-frog-and-sitebulb-008
+    title: Dùng bộ chọn CSS và XPath trích xuất mã sản phẩm, tác giả và ngày cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: screaming-frog-and-sitebulb-009
+    title: Kiểm chứng cảnh báo của Sitebulb và Screaming Frog trên phản hồi gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: screaming-frog-and-sitebulb-010
+    title: So sánh hai lượt thu thập trước và sau khi sửa mẫu trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: devtools-and-rendering
+  title: DevTools và kết xuất
+  childs:
+  - slug: devtools-and-rendering-001
+    title: Đọc chuỗi yêu cầu tài liệu và đích cuối trong bảng Network
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devtools-and-rendering-002
+    title: Kiểm tra header HTTP, X-Robots-Tag và phản hồi theo cơ chế lưu đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devtools-and-rendering-003
+    title: Kiểm tra header và nội dung phản hồi 403, 429 và 2xx để phân biệt chặn truy cập, giới hạn tốc độ và lỗi mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devtools-and-rendering-004
+    title: Kiểm tra Cache-Control, Content-Encoding và dung lượng truyền để nghiệm thu lưu đệm và nén HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devtools-and-rendering-005
+    title: So sánh mã nguồn ban đầu với DOM sau khi JavaScript chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devtools-and-rendering-006
+    title: Tái hiện lỗi mất nội dung khi yêu cầu dữ liệu thất bại hoặc trả về chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devtools-and-rendering-007
+    title: Kiểm tra liên kết, canonical và dữ liệu có cấu trúc sau điều hướng trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devtools-and-rendering-008
+    title: Mô phỏng thiết bị di động để kiểm tra ảnh tải muộn và thành phần cần tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devtools-and-rendering-009
+    title: Lưu bằng chứng tái hiện lỗi và loại bỏ thông tin riêng tư trước khi chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: server-log-analysis
+  title: Nhật ký máy chủ
+  childs:
+  - slug: server-log-analysis-001
+    title: Chọn trường nhật ký cần dùng và loại dữ liệu nhận diện không phục vụ phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-log-analysis-002
+    title: Chuẩn hóa thời gian và đường dẫn từ CDN, bộ cân bằng tải và máy chủ gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-log-analysis-003
+    title: Xác minh trình thu thập từ nguồn công bố của nhà cung cấp trước khi đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-log-analysis-004
+    title: Phân nhóm lượt tải theo thư mục, loại tài nguyên và mã HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-log-analysis-005
+    title: Tìm bộ lọc và chuỗi chuyển hướng chiếm tỷ lệ lớn trong lượt truy cập bot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-log-analysis-006
+    title: Đối chiếu lần bot tải gần nhất với thời điểm cập nhật sitemap và nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-log-analysis-007
+    title: So sánh URL có trong log với tập đã lập chỉ mục để chọn mẫu điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-log-analysis-008
+    title: Nhập log mẫu vào Screaming Frog Log File Analyser, lọc bot và đối chiếu URL lỗi với dòng log gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-core-web-vitals
+  title: Hiệu năng và Core Web Vitals
+  childs:
+  - slug: performance-and-core-web-vitals-001
+    title: Đọc PageSpeed Insights khi có dữ liệu riêng của URL hoặc chỉ có dữ liệu cấp origin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-core-web-vitals-002
+    title: So sánh phân vị 75 trong CrUX với một lần chạy Lighthouse
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-core-web-vitals-003
+    title: Thu thập dữ liệu RUM của website và đối chiếu với CrUX theo phạm vi URL, thiết bị và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-core-web-vitals-004
+    title: Thiết lập điều kiện đo lặp lại cho thiết bị, mạng và trạng thái bộ nhớ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-core-web-vitals-005
+    title: Xác định phần tử LCP và yêu cầu tài nguyên làm chậm hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-core-web-vitals-006
+    title: Dùng bản ghi Performance để khảo sát tương tác chậm và tác vụ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-core-web-vitals-007
+    title: Truy tìm nguyên nhân dịch chuyển bố cục theo khung hình và nhóm phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-core-web-vitals-008
+    title: Đọc biểu đồ tải tài nguyên trong WebPageTest để kiểm tra giả thuyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-core-web-vitals-009
+    title: Đặt ngưỡng hồi quy theo mẫu trang và xác minh lại bằng dữ liệu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structured-data-validation
+  title: Dữ liệu có cấu trúc
+  childs:
+  - slug: structured-data-validation-001
+    title: Chọn mẫu URL và loại dữ liệu cần kiểm tra theo tính năng tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-validation-002
+    title: Kiểm tra từ vựng và quan hệ thực thể bằng Schema Markup Validator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-validation-003
+    title: Dùng Rich Results Test với đoạn mã thử và URL đã xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-validation-004
+    title: So sánh JSON-LD trước và sau khi ứng dụng kết xuất trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-validation-005
+    title: Phân biệt lỗi bắt buộc, cảnh báo khuyến nghị và tính năng không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-validation-006
+    title: Lần theo trường sai từ kết quả kiểm tra về dữ liệu gốc hoặc cấu hình CMS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-validation-007
+    title: Theo dõi báo cáo cải tiến sau khi sửa và lấy mẫu ở nhiều loại trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: google-business-profile
+  title: Hồ sơ doanh nghiệp
+  childs:
+  - slug: google-business-profile-001
+    title: Kiểm tra điều kiện, quyền sở hữu và trạng thái xác minh Google Business Profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-002
+    title: Thiết lập danh mục, khu vực phục vụ, địa chỉ và giờ đặc biệt theo mô hình kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-003
+    title: Chọn danh mục chính và phụ từ dịch vụ thực tế rồi kiểm tra hiển thị trên Google Business Profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-004
+    title: Tạo bộ dịch vụ, ảnh, video và bài đăng cho một chi nhánh rồi kiểm tra hồ sơ sau cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-005
+    title: Lập bảng đối soát thông tin website, hồ sơ địa điểm và danh bạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-006
+    title: Phát hiện hồ sơ trùng và chuẩn bị bằng chứng khi chuyển địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-007
+    title: Quản lý yêu cầu cập nhật và phản hồi đánh giá theo từng chi nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-008
+    title: Lập hàng đợi giám sát đánh giá tiêu cực và soạn phản hồi có người phụ trách duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-009
+    title: Gắn tham số theo dõi vào liên kết website và kiểm tra nguồn phiên trong GA4
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-010
+    title: Lập báo cáo cuộc gọi, chỉ đường và lượt truy cập theo địa điểm với giới hạn đo rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-business-profile-011
+    title: Ánh xạ mã địa điểm Google Business Profile với bảng chi nhánh và liên kết theo dõi để kiểm tra nguồn báo cáo từng
+      cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: google-merchant-center
+  title: Google Merchant Center
+  childs:
+  - slug: google-merchant-center-001
+    title: Xác minh website và chọn cách cung cấp dữ liệu theo quy mô danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-merchant-center-002
+    title: Ánh xạ mã sản phẩm, mã nhóm biến thể và thông tin nhận diện từ hệ thống bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-merchant-center-003
+    title: Kiểm tra giá, tiền tệ, tình trạng còn hàng và URL đích trước khi gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-merchant-center-004
+    title: Đối chiếu chính sách giao hàng và đổi trả giữa website và nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-merchant-center-005
+    title: Kiểm tra chính sách niêm yết sản phẩm trên nguồn cấp và website trước khi yêu cầu đánh giá lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-merchant-center-006
+    title: Phân tích sản phẩm bị từ chối theo nguồn lỗi và phạm vi ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-merchant-center-007
+    title: Tái hiện sai lệch giá theo biến thể, thị trường và độ trễ cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-merchant-center-008
+    title: Theo dõi kết quả miễn phí và tách số liệu quảng cáo khi lập báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-merchant-center-009
+    title: Kiểm tra lại một lô sản phẩm sau khi sửa nguồn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: wordpress
+  title: WordPress
+  childs:
+  - slug: wordpress-001
+    title: Kiểm tra permalink, trang lưu trữ và sitemap do WordPress tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wordpress-002
+    title: Phát hiện thẻ SEO trùng khi giao diện và plugin cùng tạo metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wordpress-003
+    title: Cấu hình lập chỉ mục cho chuyên mục và thẻ WordPress rồi kiểm tra robots, canonical và sitemap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wordpress-004
+    title: Thiết lập mẫu title, canonical và sitemap trong một plugin SEO rồi kiểm tra đầu ra trên trang mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wordpress-005
+    title: So sánh hiệu năng WordPress trước và sau đổi giao diện hoặc plugin trên cùng bộ trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wordpress-006
+    title: Truy nguồn schema bị sinh trùng từ giao diện và plugin rồi xác minh đầu ra sau xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: woocommerce
+  title: WooCommerce
+  childs:
+  - slug: woocommerce-001
+    title: Đối chiếu bộ lọc thuộc tính và URL sản phẩm trên WooCommerce
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: woocommerce-002
+    title: Kiểm tra khả năng lập chỉ mục của danh mục, thẻ sản phẩm và thuộc tính trong WooCommerce
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: woocommerce-003
+    title: Cấu hình metadata theo danh mục và sản phẩm WooCommerce rồi kiểm tra ngoại lệ trên danh mục mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: woocommerce-004
+    title: Tái hiện xung đột plugin SEO, biến thể và schema trên cửa hàng WooCommerce thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: woocommerce-005
+    title: Đo hiệu năng danh mục và trang sản phẩm WooCommerce khi bật bộ lọc và tiện ích bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shopify
+  title: Shopify
+  childs:
+  - slug: shopify-001
+    title: Kiểm tra URL bộ sưu tập, biến thể và canonical trên Shopify
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopify-002
+    title: Chỉnh metadata trong Shopify theme rồi kiểm tra ảnh hưởng từ app SEO trên trang mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopify-003
+    title: Đo ảnh hưởng của từng nhóm ứng dụng và script trên bản thử nghiệm của cửa hàng Shopify
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopify-004
+    title: Lập bản đồ chuyển hướng và kiểm tra metadata khi chuyển sang storefront Shopify mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: headless-cms
+  title: CMS tách rời
+  childs:
+  - slug: headless-cms-001
+    title: So sánh đường dẫn và thẻ trong bản dựng thử của Next.js, Nuxt hoặc Astro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headless-cms-002
+    title: Xác minh dữ liệu xem trước của CMS tách rời không bị xuất sang môi trường thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headless-cms-003
+    title: Thiết kế content model cho các trường SEO và quy tắc kiểm tra trước khi xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headless-cms-004
+    title: Thống nhất quy tắc truyền metadata từ CMS đến giao diện và kiểm tra trường bị thiếu hoặc ghi đè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headless-cms-005
+    title: Đồng bộ sitemap và bảng redirect khi nội dung headless CMS được tạo, đổi slug hoặc xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: platform-regression-testing
+  title: Kiểm thử nền tảng
+  childs:
+  - slug: platform-regression-testing-001
+    title: Lập danh sách kiểm tra hồi quy sau khi đổi giao diện hoặc cập nhật tiện ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-regression-testing-002
+    title: Crawl staging có xác thực và đối chiếu URL với môi trường thật trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-regression-testing-003
+    title: Lưu baseline JSON-LD theo mẫu trang và kiểm tra khác biệt schema trong bản dựng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-regression-testing-004
+    title: Chạy kiểm thử hiệu năng với baseline cố định và lập bảng hồi quy trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: google-tag-manager
+  title: Google Tag Manager
+  childs:
+  - slug: google-tag-manager-001
+    title: Vẽ luồng từ hành động của người dùng qua dataLayer, trình kích hoạt và thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-tag-manager-002
+    title: Đặt quy ước tên cho biến, sự kiện và phiên bản vùng chứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-tag-manager-003
+    title: Chọn điều kiện kích hoạt khi gửi biểu mẫu thành công thay vì chỉ nhấn nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-tag-manager-004
+    title: Theo dõi thay đổi trang trong ứng dụng một trang và tránh gửi lượt xem trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-tag-manager-005
+    title: Đọc thứ tự sự kiện và lý do thẻ không chạy qua Tag Assistant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-tag-manager-006
+    title: Kiểm tra hành vi thẻ theo lựa chọn đồng ý của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-tag-manager-007
+    title: Soát tham số để tránh đưa dữ liệu cá nhân vào URL hoặc sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-tag-manager-008
+    title: Xem trước, phê duyệt, xuất bản và khôi phục phiên bản đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: google-analytics-4
+  title: Google Analytics 4
+  childs:
+  - slug: google-analytics-4-001
+    title: Chọn luồng dữ liệu và xác nhận sự kiện từ website thử trong DebugView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-analytics-4-002
+    title: Liên kết Search Console với luồng web GA4 và kiểm tra quyền, thuộc tính cùng phạm vi URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-analytics-4-003
+    title: Phân biệt nguồn người dùng đầu tiên, nguồn phiên và nguồn gắn với sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-analytics-4-004
+    title: Đối chiếu số người dùng và số phiên khi thay đổi phạm vi của chiều dữ liệu trong GA4
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-analytics-4-005
+    title: Đối chiếu AI Assistant và Referral trong nhóm kênh mặc định GA4 bằng source, medium và referrer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-analytics-4-006
+    title: Kiểm tra cách nguồn Google từ AI Overviews và AI Mode được phân loại vào Organic Search trong GA4
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-analytics-4-007
+    title: Tạo báo cáo trang đích của phiên tìm kiếm tự nhiên theo công cụ tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-analytics-4-008
+    title: Đọc lượt hiển thị, lượt nhấp và CTR từ Search Console trong báo cáo Generative AI của GA4
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ga4-events-and-conversions
+  title: Sự kiện và chuyển đổi trong GA4
+  childs:
+  - slug: ga4-events-and-conversions-001
+    title: Kiểm tra generate_lead với trường hợp thành công, gửi lỗi và gửi lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ga4-events-and-conversions-002
+    title: Theo dõi view_item, add_to_cart, begin_checkout và purchase theo mã sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ga4-events-and-conversions-003
+    title: Đối chiếu transaction_id và doanh thu khi người mua tải lại trang xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ga4-events-and-conversions-004
+    title: Chọn sự kiện chính và kiểm tra cách đếm theo phiên hoặc theo lần phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ga4-events-and-conversions-005
+    title: Kiểm tra đo lường liên miền khi chuyển sang trang thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ga4-events-and-conversions-006
+    title: Đánh giá ảnh hưởng của bộ lọc nội bộ, sự đồng ý và ngưỡng dữ liệu trên báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ga4-events-and-conversions-007
+    title: Kiểm tra phạm vi loại trừ bot và thử bộ lọc internal traffic trước khi áp dụng chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ga4-events-and-conversions-008
+    title: Phân biệt sampling với thresholding và lưu bằng chứng giới hạn dữ liệu của từng báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ga4-events-and-conversions-009
+    title: Giải thích khác biệt giữa đơn hàng thực tế, sự kiện mua và giá trị được phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seo-data-reconciliation
+  title: Đối soát dữ liệu SEO
+  childs:
+  - slug: seo-data-reconciliation-001
+    title: Chọn các ngày có đủ dữ liệu và lọc cùng phạm vi tìm kiếm tự nhiên của Google ở hai nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-data-reconciliation-002
+    title: So sánh lượt nhấp Search Console với phiên GA4 theo trang đích và thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-data-reconciliation-003
+    title: Xác định phần dữ liệu AI đã nằm trong báo cáo Web của Search Console khi đối soát với GA4
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-data-reconciliation-004
+    title: Xử lý trường hợp Google ghi nhận URL chính tắc còn GA4 ghi nhận URL truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-data-reconciliation-005
+    title: Ước lượng phần dữ liệu không thể chia theo truy vấn do giới hạn riêng tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-data-reconciliation-006
+    title: Phát hiện thay đổi thẻ đo khi lượt nhấp ổn định nhưng phiên giảm mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-data-reconciliation-007
+    title: Nối số liệu khách hàng tiềm năng với kết quả bán hàng ở mức tổng hợp phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-data-reconciliation-008
+    title: Đối chiếu tử số và mẫu số của tỷ lệ chuyển đổi theo người dùng và theo phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-data-reconciliation-009
+    title: Ghi rõ sai số còn lại và ngưỡng cần điều tra thay vì ép hai nguồn khớp tuyệt đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spreadsheets-and-regex
+  title: Bảng tính và Regex
+  childs:
+  - slug: spreadsheets-and-regex-001
+    title: Nhập CSV vào Excel hoặc Google Sheets và bảo toàn mã, dấu tiếng Việt và ngày tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spreadsheets-and-regex-002
+    title: Tách hostname, đường dẫn và tham số từ URL bằng công thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spreadsheets-and-regex-003
+    title: Xây dựng quy tắc chuẩn hóa URL có danh sách ngoại lệ theo website
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spreadsheets-and-regex-004
+    title: Dùng biểu thức chính quy phân loại truy vấn thương hiệu và biến thể chính tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spreadsheets-and-regex-005
+    title: Kiểm tra giới hạn cú pháp Regex giữa bảng tính và bộ lọc Search Console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spreadsheets-and-regex-006
+    title: Dùng hàm tra cứu đối chiếu trang đích với bảng chuyển hướng cũ và mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spreadsheets-and-regex-007
+    title: Tạo bảng tổng hợp theo nhóm trang và tính CTR từ tổng lượt nhấp và lượt hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spreadsheets-and-regex-008
+    title: Dùng tập kiểm thử nhỏ để phát hiện lỗi công thức và khóa trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sql-and-bigquery
+  title: SQL và BigQuery
+  childs:
+  - slug: sql-and-bigquery-001
+    title: Chọn xuất dữ liệu hàng loạt từ Search Console theo quy mô và độ dài lịch sử cần giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-bigquery-002
+    title: Kiểm tra ngày bắt đầu, nhật ký xuất và các phân vùng chưa có dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-bigquery-003
+    title: Phân biệt bảng theo website và theo URL trước khi viết câu truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-bigquery-004
+    title: Tổng hợp lượt nhấp, lượt hiển thị và vị trí theo định nghĩa của bảng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-bigquery-005
+    title: Phát hiện khóa trùng và kết quả nhân dòng khi nối nhiều truy vấn với một trang đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-bigquery-006
+    title: Tạo bảng theo ngày và trang đích để nối chỉ số tìm kiếm với chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-bigquery-007
+    title: So sánh nhóm URL mới, đã mất và còn hoạt động giữa hai giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-bigquery-008
+    title: Tách nhóm URL cũ và mới theo ngày xuất bản để so sánh trên cùng số ngày quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-bigquery-009
+    title: Giới hạn dữ liệu quét, theo dõi chi phí và phân quyền cho bảng báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-for-seo
+  title: Python cho SEO
+  childs:
+  - slug: python-for-seo-001
+    title: Thiết lập môi trường Python và tách cấu hình chạy khỏi dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-for-seo-002
+    title: Đọc danh sách URL từ CSV và kiểm tra cột bắt buộc trước khi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-for-seo-003
+    title: Gửi yêu cầu HTTP có giới hạn thời gian và tốc độ tới website được phép kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-for-seo-004
+    title: Ghi mã phản hồi, đích cuối và chuỗi chuyển hướng cho từng URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-for-seo-005
+    title: Phân tích HTML để trích xuất tiêu đề, liên kết, canonical và chỉ thị robots
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-for-seo-006
+    title: Đọc sitemap XML lồng nhau và phát hiện URL lặp giữa các tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-for-seo-007
+    title: Gom dữ liệu theo mẫu trang và xuất báo cáo lỗi có thể lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-for-seo-008
+    title: Kiểm thử bộ phân tích trên phản hồi mẫu bị thiếu thẻ hoặc sai mã hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-console-api
+  title: Search Console API
+  childs:
+  - slug: search-console-api-001
+    title: Thiết lập OAuth chỉ đọc và xác nhận quyền truy cập thuộc tính Search Console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-002
+    title: Chọn chiều dữ liệu, bộ lọc và loại tìm kiếm khi truy vấn Search Analytics
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-003
+    title: Chọn khoảng ngày và lịch lấy dữ liệu theo múi giờ báo cáo, độ trễ và trạng thái dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-004
+    title: Phân trang bằng rowLimit và startRow rồi kiểm tra trang lặp hoặc kết quả thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-005
+    title: Nhận diện giới hạn top rows và truy vấn bị ẩn để không coi dữ liệu trả về là toàn bộ lượt tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-006
+    title: Đối chiếu số liệu theo website và theo trang, tính CTR từ tổng lượt nhấp và hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-007
+    title: Đọc kết quả URL Inspection API và phân biệt trạng thái trong chỉ mục với Live URL Test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-008
+    title: Lưu ảnh chụp trạng thái URL để theo dõi thay đổi lập chỉ mục và canonical giữa các lần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-009
+    title: Thiết kế lịch chạy, checkpoint và nạp bù theo ngày với khóa dữ liệu giúp cập nhật không trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-010
+    title: Theo dõi hạn mức, lỗi quyền truy cập và thay đổi cấu trúc phản hồi của Search Console API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-api-011
+    title: Đối chiếu báo cáo định kỳ với giao diện Search Console cùng ngày, bộ lọc và mức tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analytics-and-performance-apis
+  title: API đo lường và hiệu năng
+  childs:
+  - slug: analytics-and-performance-apis-001
+    title: Chọn quyền chỉ đọc và cấu hình dự án dùng Google Analytics Data API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-performance-apis-002
+    title: Chọn chiều và chỉ số tương thích cho báo cáo trang đích theo phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-performance-apis-003
+    title: Phân trang báo cáo và đối chiếu với giao diện GA4 ở cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-performance-apis-004
+    title: Đọc thông tin ngưỡng và giới hạn dữ liệu trong phản hồi Analytics
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-performance-apis-005
+    title: Gọi PageSpeed Insights API cho tập URL đại diện theo thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-performance-apis-006
+    title: Phân biệt dữ liệu thực tế bị thiếu với phép đo phòng thử nghiệm thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-performance-apis-007
+    title: Truy vấn CrUX theo URL hoặc origin và lưu mốc thời gian của mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-performance-apis-008
+    title: Xử lý lỗi tạm thời và hạn mức theo từng dịch vụ khi chạy nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduled-data-pipelines
+  title: Quy trình dữ liệu định kỳ
+  childs:
+  - slug: scheduled-data-pipelines-001
+    title: Thiết kế các bước lấy dữ liệu, lưu bản gốc, biến đổi và xuất báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-data-pipelines-002
+    title: Tự động cập nhật bảng kiểm kê nội dung từ CMS và dữ liệu crawl rồi làm mới dashboard sau đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-data-pipelines-003
+    title: Chọn khóa duy nhất để lần chạy lại không tạo thêm bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-data-pipelines-004
+    title: Lập lịch theo độ trễ của từng nguồn và nạp bù khi dữ liệu được cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-data-pipelines-005
+    title: Kiểm tra thay đổi cấu trúc cột, tỷ lệ giá trị rỗng và ngày bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-data-pipelines-006
+    title: Tách bản ghi lỗi để xử lý lại mà không làm mất dữ liệu hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-data-pipelines-007
+    title: Theo dõi lần chạy thành công gần nhất và gửi cảnh báo theo mức độ ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-data-pipelines-008
+    title: Quy định thời hạn lưu, quyền truy cập và cách khôi phục từ bản dữ liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: automation-controls
+  title: Kiểm soát tự động hóa
+  childs:
+  - slug: automation-controls-001
+    title: Xác định tên miền, đường dẫn được phép thu thập và đối chiếu robots.txt với điều khoản dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-controls-002
+    title: Tách khóa API khỏi bảng tính, mã nguồn và nhật ký của tác vụ định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-controls-003
+    title: Phân quyền đọc báo cáo và quyền cập nhật website cho từng tài khoản dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-controls-004
+    title: Chạy thử trên nhóm URL đại diện và xuất danh sách thay đổi để người phụ trách duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-controls-005
+    title: Sao lưu cấu hình SEO và diễn tập phục hồi khi một lô cập nhật bị lỗi giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-controls-006
+    title: Giới hạn số lần thử lại theo loại lỗi và dừng hàng đợi khi vượt hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-controls-007
+    title: Ghi người duyệt, thời gian, dữ liệu đầu vào và kết quả của từng lần chạy để đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: automated-seo-testing
+  title: Kiểm thử SEO tự động
+  childs:
+  - slug: automated-seo-testing-001
+    title: Tạo bộ URL đại diện cho trang chủ, danh mục, sản phẩm và bài viết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automated-seo-testing-002
+    title: Kiểm tra robots.txt, noindex và canonical theo môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automated-seo-testing-003
+    title: Chạy bộ kiểm thử bản đồ chuyển hướng với URL hợp lệ và ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automated-seo-testing-004
+    title: So sánh liên kết nội bộ, tiêu đề và nội dung chính trước và sau khi kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automated-seo-testing-005
+    title: Kiểm tra sitemap không chứa URL lỗi, chuyển hướng hoặc bị loại khỏi chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automated-seo-testing-006
+    title: Phân biệt cảnh báo cần xem xét với lỗi làm dừng phát hành trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automated-seo-testing-007
+    title: Lưu ảnh chụp HTML và khác biệt theo mẫu trang để nhóm kỹ thuật tái hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automated-seo-testing-008
+    title: Kiểm tra nhanh sau phát hành và diễn tập hoàn tác khi mất khả năng lập chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ai-assisted-seo
+  title: AI hỗ trợ công việc SEO
+  childs:
+  - slug: ai-assisted-seo-001
+    title: Chọn tác vụ có thể giao cho AI và xác định dữ liệu cần loại bỏ trước khi gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-002
+    title: Soạn yêu cầu phân loại truy vấn có tiêu chí, ví dụ và định dạng đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-003
+    title: Đo độ chính xác của nhóm ý định trên mẫu đã được chuyên viên gắn nhãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-004
+    title: Soạn đề cương từ câu hỏi khách hàng và truy ngược mỗi gợi ý về nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-005
+    title: Dùng AI viết thân bài từ bộ nguồn đã xác minh và dữ liệu gốc có mã tham chiếu cho từng luận điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-006
+    title: Lập bảng đối chiếu từng luận điểm trong thân bài với nguồn và dữ liệu gốc để phát hiện phần chưa được chứng minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-007
+    title: So sánh bản nháp với bản đã sửa và duyệt từng luận điểm theo nguồn đã xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-008
+    title: Mời chuyên gia kiểm chứng bản thảo và bổ sung phân tích gốc từ dữ liệu hoặc kinh nghiệm thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-009
+    title: Thiết lập luồng duyệt chuyên môn cho chủ đề nhạy cảm và ghi người chịu trách nhiệm trước khi xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-010
+    title: Kiểm tra bản nháp tiêu đề và mô tả theo dữ kiện riêng của từng trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-011
+    title: Tóm tắt lỗi thu thập dữ liệu với danh sách URL làm bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-012
+    title: Phát hiện nguồn trích dẫn bịa, số liệu sai và nội dung lặp trong kết quả AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-013
+    title: Kiểm tra lô nội dung AI và dừng xuất bản khi thiếu giá trị gốc hoặc có dấu hiệu lạm dụng nội dung quy mô lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-014
+    title: So sánh thời gian, chi phí và số lần phải sửa với quy trình thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-seo-015
+    title: Thiết lập bước duyệt trước khi đưa nội dung hoặc cấu hình lên website thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: looker-studio-and-reporting
+  title: Looker Studio và báo cáo
+  childs:
+  - slug: looker-studio-and-reporting-001
+    title: Chọn chỉ số và hành động cho người vận hành, biên tập viên và quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: looker-studio-and-reporting-002
+    title: Tạo dashboard theo dõi chỉ số dẫn dắt và chỉ số kết quả với mốc triển khai để kiểm chứng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: looker-studio-and-reporting-003
+    title: Kết nối dữ liệu Search Console, GA4 và bảng đã tổng hợp trong BigQuery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: looker-studio-and-reporting-004
+    title: Kiểm tra trường ngày, khóa nối và mức tổng hợp khi phối hợp nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: looker-studio-and-reporting-005
+    title: Tính tỷ lệ từ tổng thành phần và xử lý trường hợp mẫu số bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: looker-studio-and-reporting-006
+    title: Thiết kế bộ lọc thị trường, thiết bị và nhóm trang không làm sai tổng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: looker-studio-and-reporting-007
+    title: Lập báo cáo cơ hội từ nhóm trang nhiều hiển thị, ít nhấp và có chuyển đổi đã được đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: looker-studio-and-reporting-008
+    title: Thiết kế dashboard từng chi nhánh với nguồn, mã địa điểm và giới hạn ghi nhận chuyển đổi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: looker-studio-and-reporting-009
+    title: Hiển thị độ mới dữ liệu, mốc triển khai và phần dữ liệu còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: looker-studio-and-reporting-010
+    title: Kiểm tra quyền người xem và đối chiếu mẫu với báo cáo gốc trước khi chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: alerts-and-operations
+  title: Cảnh báo và vận hành
+  childs:
+  - slug: alerts-and-operations-001
+    title: Thiết lập đường cơ sở theo ngày trong tuần và mùa vụ của từng nhóm trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-operations-002
+    title: Phân biệt dữ liệu chưa về với lưu lượng thực sự sụt giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-operations-003
+    title: Theo dõi biến động mã phản hồi, robots, canonical và URL mất chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-operations-004
+    title: Gộp cảnh báo cùng nguyên nhân để tránh gửi lặp cho nhiều nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-operations-005
+    title: Đặt mức ưu tiên theo số URL, giá trị kinh doanh và độ chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-operations-006
+    title: Bàn giao cảnh báo kèm truy vấn đối chứng, URL mẫu và người chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-operations-007
+    title: Diễn tập thu hồi quyền, thay khóa và khôi phục một tác vụ bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-operations-008
+    title: Đánh giá cảnh báo sai và hiệu chỉnh ngưỡng từ lịch sử xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practical-projects
+  title: Dự án thực hành
+  childs:
+  - slug: practical-projects-001
+    title: Tạo bộ từ khóa theo thị trường từ Trends, Keyword Planner và truy vấn thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-002
+    title: Điều tra trang mồ côi trên website mẫu và xác minh lại sau khi nối liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-003
+    title: Bàn giao báo cáo hiệu năng cho ba mẫu trang kèm bằng chứng đo trước và sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-004
+    title: Kiểm tra hồ sơ và nguồn truy cập của doanh nghiệp có nhiều chi nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-005
+    title: Đối soát giá và tồn kho của một danh mục có nhiều biến thể trên Merchant Center
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-006
+    title: Tái hiện lỗi ghi nhận đơn hàng hai lần và xác nhận bản sửa với GTM và GA4
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-007
+    title: Xây dựng quy trình lấy dữ liệu tìm kiếm theo ngày có kiểm tra trùng và nạp bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-008
+    title: So sánh phân nhóm từ khóa bằng AI với bộ nhãn do chuyên viên kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-009
+    title: Bàn giao thân bài có AI hỗ trợ, bộ nguồn gốc, bảng luận điểm và nguồn đối chiếu cùng bản sửa được biên tập viên
+      duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-010
+    title: Tích hợp kiểm thử SEO vào một lần phát hành có lỗi chủ đích trên môi trường thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-011
+    title: Bàn giao bảng điều khiển và diễn tập điều tra sự cố từ lần cảnh báo đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-012
+    title: Bàn giao kiểm toán đo lường gồm sơ đồ thẻ, kết quả kiểm thử, bảng sai lệch và kế hoạch sửa được ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-projects-013
+    title: Bàn giao kiểm toán thương mại điện tử từ feed Merchant Center đến báo cáo phễu mua trong GA4
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

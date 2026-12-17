@@ -1,0 +1,3167 @@
+menu:
+- slug: timing-requirements
+  title: Yêu cầu thời gian
+  childs:
+  - slug: timing-requirements-001
+    title: RTOS giải quyết vấn đề gì trong firmware vi điều khiển?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-requirements-002
+    title: Phân biệt thời hạn cứng (hard), mềm (soft) và firm qua hậu quả trễ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-requirements-003
+    title: Mô hình công việc định kỳ, ngẫu phát có khoảng cách tối thiểu và phi chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-requirements-004
+    title: Xác định thời điểm phát hành, thời gian thực thi, chu kỳ và thời hạn của một công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-requirements-005
+    title: Phân biệt thời gian phản hồi, độ trễ đầu cuối và biến thiên thời điểm thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-requirements-006
+    title: Lập bảng yêu cầu thời gian cho lấy mẫu, hiển thị, ghi dữ liệu và đổi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-requirements-007
+    title: Chia ngân sách độ trễ từ cạnh ngắt đến bản ghi được lưu hoặc truyền đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-requirements-008
+    title: 'Chọn hành vi khi trễ hạn: bỏ mẫu, giữ mẫu mới nhất, hạ chất lượng hay dừng an toàn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-requirements-009
+    title: Viết tiêu chí chấp nhận có đơn vị, tải thử nghiệm và hậu quả khi vi phạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: single-core-architecture
+  title: Kiến trúc một lõi
+  childs:
+  - slug: single-core-architecture-001
+    title: Chốt giả định một lõi, nguồn ngắt và giới hạn phần cứng trước khi dùng RTOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-core-architecture-002
+    title: Chia tác vụ theo thời hạn, sự kiện kích hoạt và quyền sở hữu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-core-architecture-003
+    title: Khi nào giữ vòng lặp đơn, khi nào tách tác vụ và khi nào dùng máy trạng thái?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-core-architecture-004
+    title: Vẽ luồng dữ liệu giữa tác vụ lấy mẫu, hiển thị, ghi log và truyền thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-core-architecture-005
+    title: Lập danh mục bus, ngoại vi, bộ đệm và tài nguyên được nhiều ngữ cảnh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-core-architecture-006
+    title: Gắn chu kỳ, mức ưu tiên, stack và timeout vào hợp đồng của từng tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-core-architecture-007
+    title: Thiết kế điểm chờ để tác vụ nhường CPU khi không có công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-core-architecture-008
+    title: Tách phần xử lý nghiệp vụ khỏi API kernel để có thể dựng lại trên Zephyr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduling-principles
+  title: Nguyên lý lập lịch
+  childs:
+  - slug: scheduling-principles-001
+    title: Lập lịch hợp tác và có quyền chiếm CPU khác nhau ở thời điểm nào?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-principles-002
+    title: Theo dõi hàng đợi sẵn sàng trong bộ lập lịch ưu tiên cố định một lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-principles-003
+    title: Chia lát thời gian và round robin giải quyết điều gì với tác vụ cùng ưu tiên?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-principles-004
+    title: Gán ưu tiên theo Rate Monotonic khi thời hạn bằng chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-principles-005
+    title: Ví dụ Deadline Monotonic trên một lõi với thời hạn tương đối D ≤ T, không suy rộng tính tối ưu sang D > T
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-principles-006
+    title: Mô phỏng Earliest Deadline First và phân biệt với kernel ưu tiên cố định mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-principles-007
+    title: Tính hệ số sử dụng CPU và chỉ rõ phần chi phí chưa được tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-principles-008
+    title: Áp dụng giới hạn sử dụng của Rate Monotonic với đúng các giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-principles-009
+    title: Vì sao tổng sử dụng CPU dưới 100 phần trăm vẫn có thể trễ hạn?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-principles-010
+    title: Vẽ lịch thực thi bằng tay cho tác vụ định kỳ, công việc ngẫu phát và một ISR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: freertos-setup
+  title: Dựng FreeRTOS
+  childs:
+  - slug: freertos-setup-001
+    title: Chọn board Cortex-M, toolchain và phương thức nạp chương trình cho phòng thực hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-setup-002
+    title: Chọn FreeRTOS port phù hợp với kiến trúc, FPU, compiler và mô hình một lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-setup-003
+    title: Ghép kernel vào startup, vector ngắt và cấu hình clock của firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-setup-004
+    title: Thiết lập FreeRTOSConfig.h cho tick, số mức ưu tiên và các API cần dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-setup-005
+    title: Chọn chế độ chiếm CPU, chia lát và tickless bằng các tùy chọn kernel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-setup-006
+    title: Chọn cấp phát tĩnh hoặc động và cung cấp bộ nhớ cho các tác vụ hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-setup-007
+    title: Bật configASSERT, hook lỗi cấp phát và kiểm tra tràn stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-setup-008
+    title: Dựng ví dụ hai tác vụ và xác nhận thứ tự chạy bằng GPIO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-setup-009
+    title: Gỡ lỗi chương trình không chạy sau vTaskStartScheduler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-setup-010
+    title: Ghi lại phiên bản kernel, cấu hình và sơ đồ chân để tái lập phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-lifecycle
+  title: Vòng đời tác vụ
+  childs:
+  - slug: task-lifecycle-001
+    title: Nhận biết Ready, Running, Blocked và Suspended trên dòng thời gian thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-lifecycle-002
+    title: Task Control Block và stack lưu những gì cho mỗi tác vụ?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-lifecycle-003
+    title: Viết hàm tác vụ có vòng lặp, điểm chờ và đường xử lý lỗi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-lifecycle-004
+    title: Tạo tác vụ bằng xTaskCreate và kiểm tra kết quả cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-lifecycle-005
+    title: Tạo tác vụ bằng xTaskCreateStatic và quản lý vòng đời vùng nhớ được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-lifecycle-006
+    title: Truyền tham số vào tác vụ mà không dùng địa chỉ của biến đã hết thời gian sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-lifecycle-007
+    title: Theo dõi TaskHandle_t và tránh sử dụng handle sau khi tác vụ bị xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-lifecycle-008
+    title: 'Tạm dừng và tiếp tục tác vụ: vì sao vTaskSuspend không thay thế cơ chế báo sự kiện?'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-lifecycle-009
+    title: Dừng tác vụ có kiểm soát, trả tài nguyên và hiểu vai trò thu hồi của idle task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: priorities-and-context-switching
+  title: Ưu tiên và ngữ cảnh
+  childs:
+  - slug: priorities-and-context-switching-001
+    title: Đọc quy ước mức ưu tiên FreeRTOS và chọn số mức phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: priorities-and-context-switching-002
+    title: Quan sát tác vụ ưu tiên cao chiếm CPU khi chuyển từ Blocked sang Ready
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: priorities-and-context-switching-003
+    title: Thực nghiệm tác vụ cùng ưu tiên với configUSE_TIME_SLICING bật và tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: priorities-and-context-switching-004
+    title: Vì sao taskYIELD không bảo đảm tác vụ ưu tiên thấp được chạy?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: priorities-and-context-switching-005
+    title: Đổi ưu tiên bằng vTaskPrioritySet và đánh giá tác động lên lịch thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: priorities-and-context-switching-006
+    title: Theo dõi lưu và khôi phục ngữ cảnh qua PendSV trên Cortex-M
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: priorities-and-context-switching-007
+    title: Đo chi phí chuyển ngữ cảnh và tác động của việc sử dụng FPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: priorities-and-context-switching-008
+    title: Phân biệt khóa bộ lập lịch với vùng tới hạn và với việc tắt ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: priorities-and-context-switching-009
+    title: Tìm nguyên nhân starvation khi một tác vụ không bao giờ chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timekeeping-and-periodic-work
+  title: Thời gian và chu kỳ
+  childs:
+  - slug: timekeeping-and-periodic-work-001
+    title: Chọn tần số tick từ độ phân giải thời gian và chi phí xử lý ngắt tick
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-periodic-work-002
+    title: Đổi mili giây sang tick bằng pdMS_TO_TICKS và nhận diện timeout bị làm tròn về không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-periodic-work-003
+    title: So sánh vTaskDelay với xTaskDelayUntil trên công việc lấy mẫu định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-periodic-work-004
+    title: Khởi tạo mốc thức dậy và giữ pha chu kỳ bằng xTaskDelayUntil
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-periodic-work-005
+    title: Phát hiện công việc vượt chu kỳ và chọn cách bắt kịp hoặc bỏ lần phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-periodic-work-006
+    title: Đo sai lệch chu kỳ khi thời gian xử lý và ngắt thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-periodic-work-007
+    title: Đặt pha khởi động để giảm các tác vụ cùng thức dậy một lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-periodic-work-008
+    title: Xử lý tràn tick khi tính thời gian và dùng vTaskSetTimeOutState cùng xTaskCheckForTimeOut
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-periodic-work-009
+    title: Chia một ngân sách timeout cho nhiều lần chờ trong cùng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-periodic-work-010
+    title: Khi nào cần timer phần cứng thay cho độ phân giải của tick?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stacks-and-allocation
+  title: Stack và cấp phát
+  childs:
+  - slug: stacks-and-allocation-001
+    title: Lập ngân sách RAM cho TCB, stack, queue, timer và bộ đệm ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-002
+    title: Hiểu đơn vị StackType_t của độ sâu stack khi tạo tác vụ FreeRTOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-003
+    title: Ước lượng stack từ chuỗi lời gọi, biến cục bộ, thư viện và ngữ cảnh xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-004
+    title: Dùng uxTaskGetStackHighWaterMark và giải thích giới hạn của số liệu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-005
+    title: Phân biệt stack tác vụ với stack ngắt trên Cortex-M
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-006
+    title: So sánh heap_1 đến heap_5 theo thu hồi bộ nhớ, phân mảnh và bố trí vùng RAM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-007
+    title: Theo dõi heap còn trống và mức trống thấp nhất mà không nhầm với khối liên tục lớn nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-008
+    title: Xử lý lỗi xTaskCreate, xQueueCreate và cấp phát bộ đệm trong từng giai đoạn chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-009
+    title: Thiết kế pool bộ đệm cố định để giới hạn thời gian cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-010
+    title: Kiểm tra tác động của printf, thư viện C và tính tái nhập lên stack và bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stacks-and-allocation-011
+    title: Thử thiếu heap và tràn stack có kiểm soát, rồi kiểm tra đường ghi nhận và phục hồi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: queues-and-buffers
+  title: Hàng đợi và bộ đệm
+  childs:
+  - slug: queues-and-buffers-001
+    title: Thiết kế bản ghi cảm biến có dấu thời gian, số thứ tự và trạng thái chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-002
+    title: Tạo queue tĩnh hoặc động và xác định kích thước từng phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-003
+    title: Truyền bản ghi bằng xQueueSend và xQueueReceive với timeout hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-004
+    title: Tính chi phí sao chép của queue và ảnh hưởng khi bản ghi lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-005
+    title: Truyền con trỏ qua queue và quy định quyền sở hữu trước và sau khi gửi thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-006
+    title: Thu hồi bộ đệm khi gửi thất bại, giao dịch hết hạn hoặc tác vụ tiêu thụ dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-007
+    title: Tính độ dài queue từ tốc độ tạo mẫu, độ trễ đầu ra và các đợt dữ liệu dồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-008
+    title: Chọn chờ, bỏ mẫu cũ hoặc bỏ mẫu mới khi queue đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-009
+    title: Dùng xQueueOverwrite cho hộp thư một phần tử chứa giá trị mới nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-010
+    title: Vì sao kiểm tra số phần tử rồi mới gửi hoặc nhận vẫn có thể gặp tranh chấp?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-buffers-011
+    title: Phân phối một mẫu cho nhiều tác vụ mà không nhầm queue với cơ chế phát cho tất cả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-signaling
+  title: Báo hiệu tác vụ
+  childs:
+  - slug: task-signaling-001
+    title: Chọn semaphore, task notification hay queue theo số người nhận và dữ liệu cần truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-002
+    title: Dùng binary semaphore để đánh thức tác vụ và phân tích sự kiện có thể bị gộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-003
+    title: Dùng counting semaphore cho số lượng tài nguyên hoặc sự kiện chờ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-004
+    title: Phân biệt semaphore báo sự kiện với mutex có quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-005
+    title: Dùng xTaskNotifyGive và ulTaskNotifyTake cho một tác vụ nhận xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-006
+    title: Chọn xóa toàn bộ hoặc giảm bộ đếm notification theo ý nghĩa của sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-007
+    title: Truyền bit trạng thái hoặc giá trị bằng xTaskNotify và xTaskNotifyWait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-008
+    title: Chọn hành vi ghi đè notification và xử lý trường hợp người nhận chưa đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-009
+    title: Phân tách mục đích sử dụng bằng các chỉ số của notification array
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-010
+    title: Thiết kế thứ tự chờ và báo để tránh mất đánh thức khi sự kiện đến sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-signaling-011
+    title: Đo chi phí báo hiệu giữa hai tác vụ với semaphore và notification
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-flags-and-data-streams
+  title: Cờ và luồng dữ liệu
+  childs:
+  - slug: event-flags-and-data-streams-001
+    title: Dùng event group để chờ một điều kiện hoặc nhiều điều kiện đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-flags-and-data-streams-002
+    title: Chọn xóa bit sau khi chờ và phân tích tác động khi có nhiều tác vụ cùng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-flags-and-data-streams-003
+    title: Vì sao event bit không lưu được số lần một sự kiện đã xảy ra?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-flags-and-data-streams-004
+    title: Đồng bộ điểm hẹn giữa các tác vụ bằng xEventGroupSync và timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-flags-and-data-streams-005
+    title: Chọn stream buffer cho chuỗi byte và message buffer cho thông điệp có ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-flags-and-data-streams-006
+    title: Tuân thủ giả định một bên ghi, một bên đọc của stream buffer và message buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-flags-and-data-streams-007
+    title: Xử lý số byte gửi hoặc nhận thực tế và ngưỡng đánh thức của stream buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-flags-and-data-streams-008
+    title: Xử lý bộ đệm nhận quá nhỏ và phần dung lượng dành cho độ dài thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-flags-and-data-streams-009
+    title: Tránh xung đột notification giữa mã ứng dụng và cơ chế chờ của stream buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-locking
+  title: Khóa tài nguyên
+  childs:
+  - slug: resource-locking-001
+    title: Bảo vệ giao dịch trên bus dùng chung bằng mutex có chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-002
+    title: Vì sao không dùng mutex để báo sự kiện hoặc lấy mutex trong ISR?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-003
+    title: Dựng tình huống đảo ngược ưu tiên với ba tác vụ và một mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-004
+    title: Quan sát kế thừa ưu tiên khi tác vụ ưu tiên cao phải chờ mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-005
+    title: Phân tích giới hạn kế thừa ưu tiên khi một tác vụ giữ nhiều mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-006
+    title: Chọn mutex thường hay recursive mutex và kiểm soát số lần lấy, trả khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-007
+    title: Đo thời gian giữ khóa và chuyển xử lý không cần tài nguyên ra ngoài vùng khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-008
+    title: Quy định thứ tự lấy nhiều khóa và dựng đồ thị chờ để ngăn deadlock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-009
+    title: Đặt timeout lấy mutex và chọn hành động khi tài nguyên chưa sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-010
+    title: Thu dọn tài nguyên trên mọi đường thoát lỗi mà không trả khóa chưa sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-011
+    title: Vì sao không xóa hoặc treo tác vụ đang giữ mutex?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-locking-012
+    title: Thay nhiều bên cùng giữ khóa bằng một tác vụ sở hữu ngoại vi và nhận yêu cầu qua queue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-data
+  title: Dữ liệu dùng chung
+  childs:
+  - slug: shared-data-001
+    title: Phân biệt truy cập nguyên tử, tính nhìn thấy dữ liệu và thứ tự truy cập bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-002
+    title: Vì sao volatile không thay thế mutex, thao tác nguyên tử hoặc vùng tới hạn?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-003
+    title: Chọn taskENTER_CRITICAL cho đoạn cập nhật ngắn và kiểm tra phạm vi ngắt bị che
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-004
+    title: Đo ảnh hưởng của vùng tới hạn FreeRTOS tới độ trễ ngắt và lịch tác vụ, đối chiếu với bare metal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-005
+    title: Tránh gọi API có thể chặn khi đang khóa bộ lập lịch hoặc ở trong vùng tới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-006
+    title: Đọc ảnh chụp cấu hình nhất quán khi tác vụ khác đang cập nhật nhiều trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-007
+    title: Thiết kế double buffer cho số đo và hoán đổi quyền sở hữu tại một điểm rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-008
+    title: Quản lý bộ đệm DMA, hàng rào bộ nhớ và cache trên phần cứng có hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-009
+    title: Kiểm tra vòng đời dữ liệu khi cấu hình, hủy giao dịch và hoàn tất ngắt xảy ra đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interrupts-and-task-wakeup
+  title: Ngắt và đánh thức
+  childs:
+  - slug: interrupts-and-task-wakeup-001
+    title: Chia việc giữa ISR và tác vụ để xử lý ngắt ngắn, có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-002
+    title: Đối chiếu quy ước số ưu tiên NVIC với quy ước ưu tiên tác vụ FreeRTOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-003
+    title: Port RP2040 Cortex-M0+ dùng PRIMASK khác port Cortex-M4F dùng BASEPRI thế nào, và ISR nào được gọi FromISR?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-004
+    title: Cấu hình configPRIO_BITS và ngưỡng configMAX_SYSCALL_INTERRUPT_PRIORITY cho port Cortex-M4F dùng BASEPRI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-005
+    title: Nhận diện ISR được gọi kernel và ISR ưu tiên cao phải dùng đường bàn giao khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-006
+    title: Gửi bản ghi từ ISR bằng xQueueSendFromISR và kiểm tra trạng thái queue đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-007
+    title: Đánh thức tác vụ bằng vTaskNotifyGiveFromISR hoặc xTaskNotifyFromISR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-008
+    title: Dùng xSemaphoreGiveFromISR khi nhiều nguồn ngắt báo cùng một điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-009
+    title: Khởi tạo và truyền cờ xHigherPriorityTaskWoken qua các thao tác trong một ISR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-010
+    title: Yêu cầu chuyển ngữ cảnh khi thoát ISR bằng macro phù hợp với FreeRTOS port
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-011
+    title: Vì sao xTaskResumeFromISR có thể làm mất sự kiện trong thiết kế đánh thức?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-012
+    title: Hấp thụ burst ngắt bằng bộ đệm có giới hạn và bộ đếm sự kiện bị mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-and-task-wakeup-013
+    title: Đo từ cạnh ngắt đến tác vụ chạy, tách thời gian ISR, chờ sẵn sàng và chuyển ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: software-timers
+  title: Timer phần mềm
+  childs:
+  - slug: software-timers-001
+    title: Chọn hardware timer, software timer hoặc tác vụ định kỳ theo yêu cầu chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-timers-002
+    title: Hiểu tác vụ dịch vụ timer và hàng đợi lệnh timer của FreeRTOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-timers-003
+    title: Tạo timer một lần và timer tự lặp bằng cấp phát tĩnh hoặc động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-timers-004
+    title: Khởi động, dừng, đổi chu kỳ timer và kiểm tra kết quả gửi lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-timers-005
+    title: Vì sao callback timer không được chờ queue, mutex hoặc ngoại vi?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-timers-006
+    title: Chuyển xử lý dài từ callback timer sang tác vụ qua notification hoặc queue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-timers-007
+    title: Phân tích lệnh timer từ ISR và các thao tác event group được thực hiện gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-timers-008
+    title: Chọn ưu tiên, stack và độ dài queue cho tác vụ timer khi có nhiều callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-timers-009
+    title: Đo timer chạy muộn khi tác vụ dịch vụ bị chiếm CPU hoặc hàng đợi lệnh đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: peripherals-and-power
+  title: Ngoại vi và điện năng
+  childs:
+  - slug: peripherals-and-power-001
+    title: Chuyển driver chờ bận thành giao dịch có ngắt hoàn tất và timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-power-002
+    title: Tách nhận UART, phân tích khung và thực thi lệnh bằng các điểm bàn giao hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-power-003
+    title: Giữ quyền sở hữu bus trong giao dịch bất đồng bộ mà không khóa CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-power-004
+    title: Hủy giao dịch hết hạn và xử lý ngắt hoàn tất đến muộn mà không dùng lại nhầm bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-power-005
+    title: Thiết kế hàng đợi đầu ra cho màn hình, bộ nhớ lưu trữ hoặc đường truyền chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-power-006
+    title: Xác định khi nào idle task được chạy và những việc idle hook được phép làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-power-007
+    title: Bật tickless idle trên port phù hợp và xác nhận nguồn đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-power-008
+    title: Phân tích tác động của sleep lên tick, timer ngoại vi và mốc thời gian lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-power-009
+    title: Đo điện năng cùng độ trễ đánh thức để kiểm tra đánh đổi giữa tiết kiệm điện và thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: freertos-diagnostics
+  title: Chẩn đoán FreeRTOS
+  childs:
+  - slug: freertos-diagnostics-001
+    title: Đọc danh sách tác vụ, trạng thái, ưu tiên và stack tại thời điểm xảy ra lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-002
+    title: Dùng configASSERT để bắt lỗi API, ưu tiên ngắt và đối tượng kernel không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-003
+    title: Bật thống kê thời gian chạy với bộ đếm có độ phân giải phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-004
+    title: Diễn giải thống kê CPU khi ngắt, idle, sleep và chi phí công cụ cùng tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-005
+    title: Tìm nguyên nhân tác vụ Blocked quá lâu bằng đối tượng chờ và timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-006
+    title: Phân biệt deadlock, starvation, livelock và đầu ra chậm bằng bằng chứng thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-007
+    title: Chẩn đoán stack overflow, heap exhaustion và lỗi bộ nhớ xuất hiện sau nhiều giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-008
+    title: Kiểm tra dấu hiệu hỏng stack hoặc vùng nhớ từ HardFault và thanh ghi lưu lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-009
+    title: Thiết kế log có dấu thời gian và số thứ tự mà không chặn đường lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-010
+    title: Giám sát tiến độ từng tác vụ bằng watchdog và tránh nuôi watchdog khi hệ thống đã kẹt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-diagnostics-011
+    title: Lưu nguyên nhân reset và thông tin tối thiểu để điều tra lỗi không tái hiện tại bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tracing-and-latency
+  title: Trace và độ trễ
+  childs:
+  - slug: tracing-and-latency-001
+    title: Chọn GPIO, bộ đếm chu kỳ hoặc trace scheduler theo câu hỏi cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-002
+    title: Đặt điểm đo từ phát hành công việc đến hoàn tất mà không bỏ sót thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-003
+    title: Đọc timeline tác vụ, ISR, mutex và queue để giải thích một lần trễ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-004
+    title: Đo độ trễ Ready đến Running và phân biệt với thời gian tác vụ đang Blocked
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-005
+    title: Đo jitter chu kỳ lấy mẫu và xây dựng phân bố cùng giá trị cực đại quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-006
+    title: Đo độ trễ đầu cuối của một mẫu qua nhiều queue bằng dấu thời gian và số thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-007
+    title: Dùng logic analyzer đối chiếu trace phần mềm với tín hiệu GPIO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-008
+    title: Đo sai số độ phân giải, chi phí chèn điểm đo và hiện tượng mất sự kiện trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-009
+    title: Chọn bộ đếm thời gian không dừng ngoài ý muốn khi CPU vào sleep
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-010
+    title: Đối chiếu bản debug và bản tối ưu để nhận diện tác động của cấu hình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-latency-011
+    title: Lập báo cáo đo có điều kiện tải, phiên bản firmware và giới hạn diễn giải số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: wcet-estimation
+  title: Ước lượng WCET
+  childs:
+  - slug: wcet-estimation-001
+    title: Phân biệt thời gian chạy trên CPU, thời gian phản hồi và WCET của công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wcet-estimation-002
+    title: Xác định đầu vào, nhánh lỗi và số vòng lặp tạo đường thực thi dài nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wcet-estimation-003
+    title: Đặt giới hạn cho vòng lặp, số bản ghi và kích thước thông điệp được xử lý mỗi lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wcet-estimation-004
+    title: Tách thời gian tính toán khỏi chờ khóa, chờ ngoại vi và can thiệp của ISR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wcet-estimation-005
+    title: Ước lượng tác động của flash wait state, cache, DMA và tranh chấp bus lên thời gian chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wcet-estimation-006
+    title: Đo riêng các đường xử lý bình thường, đầu vào xấu và phục hồi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wcet-estimation-007
+    title: Xây dựng ngân sách chi phí API kernel, chuyển ngữ cảnh và vùng tới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wcet-estimation-008
+    title: Vì sao cực đại đo được chưa phải giới hạn WCET đã được chứng minh?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wcet-estimation-009
+    title: Lập bảng WCET ước lượng kèm giả định, nguồn bằng chứng và phần dự phòng có lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deadline-analysis
+  title: Phân tích thời hạn
+  childs:
+  - slug: deadline-analysis-001
+    title: Lập mô hình tác vụ gồm chu kỳ, thời hạn, WCET, ưu tiên và jitter phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-002
+    title: Tính blocking từ mutex và vùng không cho phép chiếm CPU theo giả định đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-003
+    title: Lập phương trình thời gian phản hồi cho bộ tác vụ ưu tiên cố định một lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-004
+    title: Lặp tính response time đến khi hội tụ hoặc vượt thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-005
+    title: Đưa ngắt định kỳ và burst ngắt có giới hạn vào ngân sách can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-006
+    title: Tính jitter phát hành và chi phí kernel mà không cộng lặp cùng một khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-007
+    title: Kiểm tra phạm vi áp dụng khi công việc tự chờ ngoại vi hoặc thời hạn dài hơn chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-008
+    title: Phân tích độ trễ đầu cuối qua pipeline thay vì chỉ kiểm tra riêng từng tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-009
+    title: Đối chiếu giới hạn suy ra từ phân tích với trace và cực đại quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-010
+    title: Chọn đổi ưu tiên, rút ngắn khóa hoặc chia nhỏ công việc khi không đáp ứng thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deadline-analysis-011
+    title: Cập nhật kết luận khả năng lập lịch khi tần suất ngắt, clock hoặc cấu hình tác vụ thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: overload-and-testing
+  title: Quá tải và kiểm thử
+  childs:
+  - slug: overload-and-testing-001
+    title: Phân biệt quá tải CPU, thiếu bộ đệm và nghẽn ngoại vi bằng các chỉ số quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-002
+    title: Định nghĩa chính sách trễ hạn và mất mẫu riêng cho lấy mẫu, hiển thị và ghi log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-003
+    title: Giới hạn công việc xử lý mỗi lượt để đầu vào dồn không chiếm CPU vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-004
+    title: Áp dụng giảm tần suất, gộp cập nhật và bỏ dữ liệu có chủ đích khi quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-005
+    title: Thiết kế backpressure có timeout mà không làm dừng dây chuyền lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-006
+    title: Bơm burst ngắt và đo queue đầy, sự kiện bị gộp cùng độ trễ lớn nhất quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-007
+    title: Làm chậm đầu ra và kiểm tra thu hồi bộ đệm trên mọi đường gửi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-008
+    title: Kéo dài vùng giữ mutex để kiểm tra blocking, kế thừa ưu tiên và thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-009
+    title: Ép một tác vụ ngừng tiến độ để kiểm tra watchdog và thông tin lưu sau reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-010
+    title: Thử đồng thời tải CPU cao, nhiều ngắt và thiếu bộ nhớ theo ngân sách đã đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-011
+    title: Chạy thử dài hạn và phát hiện rò rỉ bộ đệm, tràn bộ đếm cùng tích lũy lệch pha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-and-testing-012
+    title: Xây dựng bảng đạt hoặc không đạt theo thời hạn, jitter, bộ nhớ và tỷ lệ mất mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: freertos-monitoring-station
+  title: Trạm giám sát FreeRTOS
+  childs:
+  - slug: freertos-monitoring-station-001
+    title: Chốt phần cứng, tần suất cảm biến và yêu cầu thời gian của trạm giám sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-002
+    title: Phân chia tác vụ lấy mẫu, hiển thị, ghi dữ liệu, truyền thông và giám sát tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-003
+    title: Lập bảng ưu tiên, stack, WCET ước lượng, queue và timeout cho từng tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-004
+    title: Dùng ngắt timer phần cứng và task notification để kích hoạt lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-005
+    title: Đọc cảm biến theo giao dịch có timeout và tạo bản ghi có dấu thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-006
+    title: Phân phối mẫu qua queue cho hiển thị và ghi log với quyền sở hữu bộ đệm rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-007
+    title: Bảo vệ bus cảm biến và màn hình bằng mutex cùng thứ tự lấy khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-008
+    title: Giới hạn tần suất cập nhật màn hình để không làm tăng độ trễ lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-009
+    title: Ghi dữ liệu theo lô và giới hạn ảnh hưởng của bộ nhớ lưu trữ chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-010
+    title: Nhận lệnh thay đổi chu kỳ và áp dụng cấu hình tại ranh giới giao dịch an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-011
+    title: Cập nhật bộ đếm mất mẫu, lỗi cảm biến và độ sâu queue để quan sát tại thời gian chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-012
+    title: Giám sát tiến độ lấy mẫu, hiển thị và ghi log trước khi cho phép nuôi watchdog
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-monitoring-station-013
+    title: Khởi động, dừng và phục hồi pipeline mà không để lại khóa hoặc bộ đệm chưa trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: monitoring-station-validation
+  title: Kiểm chứng trạm giám sát
+  childs:
+  - slug: monitoring-station-validation-001
+    title: Thu trace chuẩn của một chu kỳ lấy mẫu và giải thích thứ tự tác vụ thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-002
+    title: Đo độ trễ ngắt đến tác vụ, jitter lấy mẫu và độ trễ mẫu đến đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-003
+    title: Đo stack từng tác vụ, RAM của queue và mức sử dụng CPU dưới tải mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-004
+    title: Tính lại response time từ WCET, blocking và tải ngắt của trạm đã tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-005
+    title: Mô phỏng cảm biến không phản hồi và kiểm tra timeout, hủy giao dịch cùng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-006
+    title: Làm đầy queue ghi log và xác nhận chính sách mất mẫu có ghi nhận nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-007
+    title: Tạo tranh chấp bus và đối chiếu thời gian giữ mutex với ngân sách đã đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-008
+    title: Gây treo riêng từng tác vụ và xác nhận watchdog phát hiện đúng điều kiện mất tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-009
+    title: Thử burst ngắt, đầu ra chậm và đổi cấu hình cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-010
+    title: Viết báo cáo latency với bảng thời hạn, cực đại quan sát và giới hạn phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-station-validation-011
+    title: Đóng gói cấu hình cùng kịch bản đo làm đường chuẩn cho bản Zephyr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-environment
+  title: Môi trường Zephyr
+  childs:
+  - slug: zephyr-environment-001
+    title: Hiểu workspace west, manifest và các thành phần của một ứng dụng Zephyr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-environment-002
+    title: Cài toolchain phù hợp và tạo workspace ở một phiên bản đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-environment-003
+    title: Dùng west init, west update và manifest để tái lập tập mã nguồn phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-environment-004
+    title: Chọn board target cùng biến thể phần cứng đúng với board thực hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-environment-005
+    title: Tạo ứng dụng tối thiểu với CMakeLists.txt, prj.conf và mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-environment-006
+    title: Build bằng west build và dùng pristine build khi thay đổi cấu hình nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-environment-007
+    title: Nạp, reset và debug ứng dụng bằng runner phù hợp với board
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-environment-008
+    title: Chọn board thật hoặc mô phỏng và ghi rõ giới hạn của phép đo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-environment-009
+    title: Cố định cấu hình một lõi và xác nhận các giả định được giữ như bản FreeRTOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-environment-010
+    title: Lưu manifest, phiên bản SDK và lệnh build cho bộ thực hành có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-configuration
+  title: Cấu hình Zephyr
+  childs:
+  - slug: zephyr-configuration-001
+    title: Phân biệt Kconfig cho tính năng phần mềm với devicetree cho mô tả phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-002
+    title: Thiết lập prj.conf và đọc cấu hình .config thực sự được sinh ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-003
+    title: Giải thích phụ thuộc Kconfig khi giá trị yêu cầu không được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-004
+    title: Dùng menuconfig để khảo sát tùy chọn rồi đưa thay đổi cần thiết về cấu hình dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-005
+    title: Đọc node, thuộc tính, status, alias và chosen trong devicetree
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-006
+    title: Hiểu binding và đơn vị của các thuộc tính trước khi cấu hình ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-007
+    title: Viết overlay cho cảm biến, bus và chân GPIO của trạm giám sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-008
+    title: Đọc devicetree đã hợp nhất để kiểm tra overlay được áp dụng đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-009
+    title: Lấy thiết bị bằng DEVICE_DT_GET và kiểm tra device_is_ready trước khi dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-010
+    title: Phân biệt node tồn tại, node được bật, driver được build và thiết bị sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-configuration-011
+    title: Gỡ lỗi build do binding, symbol Kconfig, overlay hoặc driver không được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-threads
+  title: Luồng Zephyr
+  childs:
+  - slug: zephyr-threads-001
+    title: Tạo thread bằng K_THREAD_DEFINE hoặc k_thread_create với stack có vòng đời phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-002
+    title: Dùng macro khai báo stack và chọn kích thước theo đơn vị của API Zephyr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-003
+    title: Theo dõi trạng thái thread qua sẵn sàng, đang chạy, chờ, tạm dừng và kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-004
+    title: Hiểu quy ước số ưu tiên Zephyr và phân biệt thread cooperative với preemptive
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-005
+    title: Thực nghiệm thread cooperative giữ CPU và ảnh hưởng lên công việc có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-006
+    title: Cấu hình time slicing và quan sát các thread cùng mức ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-007
+    title: CONFIG_SCHED_DEADLINE phân thứ tự thread cùng ưu tiên tĩnh thế nào so với EDF toàn cục?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-008
+    title: Đặt deadline bằng k_thread_deadline_set và quan sát thứ tự chạy khi ưu tiên tĩnh khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-009
+    title: Dùng k_sleep, k_uptime_get và mốc timeout tuyệt đối để giữ lịch công việc định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-010
+    title: Phân tích tick, độ phân giải timeout và thời gian thức dậy thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-011
+    title: Phân biệt k_yield, k_sched_lock và irq_lock về phạm vi tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-012
+    title: Dừng thread bằng giao thức yêu cầu kết thúc và chờ hoàn tất thay vì hủy khi đang giữ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-threads-013
+    title: Đối chiếu thread chính, idle thread và thread hệ thống với ngân sách CPU của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-communication
+  title: Truyền tin Zephyr
+  childs:
+  - slug: zephyr-communication-001
+    title: Truyền bản ghi cố định bằng k_msgq với queue có dung lượng hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-002
+    title: Chọn K_NO_WAIT, timeout hữu hạn và K_FOREVER theo ngữ cảnh gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-003
+    title: Phân tích chi phí sao chép cùng quyền sở hữu con trỏ gửi qua k_msgq
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-004
+    title: Dùng k_fifo cho phần tử liên kết và quản lý vòng đời phần tử được đưa vào hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-005
+    title: Kết hợp memory slab với queue để cấp và thu hồi bộ đệm theo giới hạn cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-006
+    title: Dùng k_sem làm bộ đếm có giới hạn và nhận diện sự kiện không được lưu khi bộ đếm đã đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-007
+    title: Bảo vệ tài nguyên bằng k_mutex và quan sát kế thừa ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-008
+    title: Đặt thứ tự khóa, timeout và đường thu dọn cho giao dịch nhiều tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-009
+    title: Dùng k_event để chờ điều kiện bit khi ứng dụng bật tính năng tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-010
+    title: Chờ nhiều nguồn sự kiện bằng k_poll và phân biệt thông báo sẵn sàng với lấy dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-011
+    title: Nhận diện tranh chấp khi nhiều thread cùng xử lý một nguồn vừa được k_poll báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-communication-012
+    title: Xử lý queue đầy và xóa queue mà vẫn thu hồi đúng các bộ đệm do ứng dụng sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-workqueues-and-timers
+  title: Workqueue và timer
+  childs:
+  - slug: zephyr-workqueues-and-timers-001
+    title: Kiểm tra API Zephyr được phép gọi từ ISR và yêu cầu không chờ trong ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-002
+    title: Bàn giao ngắt sang thread bằng k_sem hoặc k_msgq với K_NO_WAIT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-003
+    title: Hiểu thời điểm lập lịch sau ISR khi một thread ưu tiên cao được đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-004
+    title: Dùng k_work để chuyển phần xử lý dài ra khỏi ngữ cảnh ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-005
+    title: Kiểm tra ưu tiên và stack của system workqueue trước khi giao công việc có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-006
+    title: Vì sao một work handler chặn lâu có thể làm chậm toàn bộ hàng đợi?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-007
+    title: Tạo workqueue riêng để tách công việc ngoại vi chậm khỏi công việc nhạy thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-008
+    title: Hiểu trạng thái work item, việc gộp submit và vòng đời dữ liệu mà handler sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-009
+    title: Lập lịch k_work_delayable và phân biệt thời điểm hết hạn với thời điểm handler được chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-010
+    title: Hủy hoặc đổi lịch delayed work an toàn khi handler có thể đang thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-011
+    title: Dùng k_timer và nhận diện expiry callback chạy trong ngữ cảnh ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-workqueues-and-timers-012
+    title: Chuyển việc từ k_timer sang thread hoặc workqueue và đo độ trễ phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-services
+  title: Dịch vụ Zephyr
+  childs:
+  - slug: zephyr-services-001
+    title: Đọc cảm biến qua device model và API sensor thay cho truy cập driver trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-002
+    title: Dựng đường GPIO interrupt hoặc sensor trigger và kiểm tra ngữ cảnh callback của driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-003
+    title: Tổ chức giao dịch I2C hoặc SPI có chia sẻ bus, lỗi trả về và giới hạn chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-004
+    title: Chọn UART polling, interrupt hoặc async theo driver và yêu cầu thời gian của board
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-005
+    title: Quản lý vòng đời bộ đệm và sự kiện hoàn tất khi dùng UART hoặc DMA bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-006
+    title: Cấu hình logging theo module và chọn mức log phù hợp với đường lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-007
+    title: Phân biệt logging trực tiếp với trì hoãn và đo tác động của backend chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-008
+    title: Thêm lệnh shell đọc thống kê queue, lỗi cảm biến và số mẫu bị mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-009
+    title: Thiết kế lệnh shell thay đổi cấu hình mà không làm công việc chặn chạy trong thread shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-010
+    title: Dùng watchdog driver để kiểm tra giám sát tiến độ của nhiều thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-services-011
+    title: Bật quản lý điện năng phù hợp và đo lại độ trễ sau khi thiết bị hoặc CPU thức dậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-diagnostics
+  title: Chẩn đoán Zephyr
+  childs:
+  - slug: zephyr-diagnostics-001
+    title: Lập ngân sách RAM cho stack thread, workqueue, logging, message queue và driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-diagnostics-002
+    title: Chọn bộ nhớ tĩnh, memory slab hoặc heap theo kích thước và vòng đời đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-diagnostics-003
+    title: Bật thread analyzer và đọc lượng stack đã dùng cùng giới hạn của phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-diagnostics-004
+    title: Chọn cơ chế bảo vệ stack, assertion và kiểm tra thời gian chạy phù hợp với board
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-diagnostics-005
+    title: Thu thống kê thực thi thread và tách tải ứng dụng khỏi thread dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-diagnostics-006
+    title: Tìm thread chờ lâu, workqueue bị chặn và vòng chờ mutex từ dữ liệu chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-diagnostics-007
+    title: Ghi nhận fatal error, lỗi cấp phát và nguyên nhân reset để điều tra sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-diagnostics-008
+    title: Thu scheduler trace và đánh dấu GPIO để đo Ready đến Running trên Zephyr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-diagnostics-009
+    title: Đánh giá nhiễu do logging, shell, tracing và cấu hình debug tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-diagnostics-010
+    title: Thử thiếu stack, hết pool bộ đệm và burst ngắt để kiểm chứng đường xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-monitoring-station
+  title: Trạm giám sát Zephyr
+  childs:
+  - slug: zephyr-monitoring-station-001
+    title: Chuyển hợp đồng tác vụ của trạm FreeRTOS thành thread và workqueue Zephyr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-002
+    title: Viết overlay cùng prj.conf cho đúng cảm biến, bus, màn hình và bộ nhớ lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-003
+    title: Ánh xạ mức ưu tiên theo thời hạn thay vì sao chép nguyên số ưu tiên FreeRTOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-004
+    title: Chọn timer phần cứng, trigger driver hoặc k_timer theo yêu cầu lấy mẫu đã đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-005
+    title: Dựng thread lấy mẫu có dấu thời gian và queue phân phối cùng định dạng bản ghi chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-006
+    title: Kết hợp memory slab và k_msgq để giới hạn số mẫu đang lưu trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-007
+    title: Dựng đường hiển thị và ghi log với mutex, timeout cùng giới hạn công việc mỗi lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-008
+    title: Thêm shell cấu hình trạm và áp dụng thay đổi tại điểm an toàn của pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-009
+    title: Giữ nguyên chính sách quá tải, thống kê mất mẫu và giám sát tiến độ của bản chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-010
+    title: Tiêm lỗi ngoại vi, tranh chấp bus và đầu ra chậm bằng các kịch bản đã dùng cho FreeRTOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-011
+    title: Đo jitter, độ trễ, CPU, stack và RAM của trạm Zephyr trên cùng phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-monitoring-station-012
+    title: Cập nhật mô hình WCET, blocking và response time theo kiến trúc thực thi Zephyr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: freertos-vs-zephyr
+  title: Đối chiếu hai RTOS
+  childs:
+  - slug: freertos-vs-zephyr-001
+    title: Lập bảng ánh xạ task, thread, ưu tiên, timeout và ngữ cảnh thực thi giữa hai RTOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-002
+    title: So sánh queue, notification, semaphore, event và cơ chế chờ nhiều nguồn theo nhu cầu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-003
+    title: So sánh mutex và giới hạn kế thừa ưu tiên bằng cùng tình huống ba công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-004
+    title: Đối chiếu callback software timer FreeRTOS, k_timer và work handler Zephyr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-005
+    title: Kiểm tra khác biệt API dùng từ ISR và cách công việc được lập lịch sau ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-006
+    title: So sánh mô hình cấu hình, cấp phát và quyền sở hữu bộ đệm khi chuyển ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-007
+    title: Chuẩn hóa clock, tối ưu compiler, tải vào, trace và chính sách đầu ra trước khi so số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-008
+    title: So sánh tickless idle FreeRTOS và Zephyr trên cùng lịch công việc bằng sai số chu kỳ, độ trễ đánh thức và điện
+      năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-009
+    title: So sánh độ trễ ngắt đến tác vụ, Ready đến Running, jitter và độ trễ đầu cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-010
+    title: So sánh CPU, RAM, stack, lượng mẫu mất và tốc độ phục hồi khi quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-011
+    title: Giải thích chênh lệch bằng timeline, cấu hình và mô hình thực thi thay vì chỉ nhìn trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-012
+    title: Phân biệt kết quả đo của hai bản triển khai với bảo đảm thời gian theo các giả định đã nêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: freertos-vs-zephyr-013
+    title: Viết báo cáo chọn RTOS cho trạm giám sát dựa trên yêu cầu, số liệu và chi phí bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

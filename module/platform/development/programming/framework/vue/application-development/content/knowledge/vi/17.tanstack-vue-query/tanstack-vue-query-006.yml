@@ -1,0 +1,3 @@
+menuLevel1: Dữ liệu máy chủ với TanStack Vue Query
+menuLevel2: Dùng useMutation và invalidateQueries để cập nhật danh sách cùng trang chi tiết sau khi lưu
+status: ""

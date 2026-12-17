@@ -1,0 +1,2808 @@
+menu:
+- slug: game-design-career
+  title: Nghề thiết kế game
+  childs:
+  - slug: game-design-career-001
+    title: Công việc và đầu ra của Game Designer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-design-career-002
+    title: Các hướng chuyên môn trong thiết kế game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-design-career-003
+    title: Phối hợp thiết kế với lập trình, hình ảnh và âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-design-career-004
+    title: Biến nhận xét cảm tính thành vấn đề thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-design-career-005
+    title: Giải thích quyết định bằng mục tiêu và bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-design-career-006
+    title: Phản biện một thiết kế mà vẫn giữ mục tiêu chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-design-career-007
+    title: Xây thói quen ghi chép và thử nghiệm của nhà thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: player-motivation
+  title: Người chơi và động lực
+  childs:
+  - slug: player-motivation-001
+    title: Xác định người chơi mục tiêu và bối cảnh chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-motivation-002
+    title: Nhận diện nhu cầu tự chủ, thành thạo và gắn kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-motivation-003
+    title: Phân biệt động lực nội tại với động lực từ phần thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-motivation-004
+    title: Thiết kế cho tò mò, khám phá và cảm giác tiến bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-motivation-005
+    title: Cân nhắc tải nhận thức và giới hạn chú ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-motivation-006
+    title: Đọc kỳ vọng của người chơi từ thể loại và cách giới thiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-motivation-007
+    title: Xử lý khác biệt về kỹ năng và kinh nghiệm chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-motivation-008
+    title: Chọn mục tiêu trải nghiệm cho một nhóm người chơi cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experience-analysis
+  title: Phân tích trải nghiệm
+  childs:
+  - slug: experience-analysis-001
+    title: Phân tích cơ chế, hành vi và trải nghiệm bằng MDA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-analysis-002
+    title: Quan sát game qua hành động và quyết định của người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-analysis-003
+    title: Phân biệt ý đồ thiết kế với trải nghiệm thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-analysis-004
+    title: Lập bản đồ cảm xúc trong một phiên chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-analysis-005
+    title: So sánh hai thiết kế cùng mục tiêu trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-analysis-006
+    title: Rút nguyên lý từ game tham chiếu để tạo thiết kế riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-analysis-007
+    title: Phân rã trải nghiệm khám phá của Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-concepts-and-direction
+  title: Ý tưởng và định hướng
+  childs:
+  - slug: game-concepts-and-direction-001
+    title: Tạo ý tưởng từ hành động, tình huống và ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-concepts-and-direction-002
+    title: Xác định lời hứa trải nghiệm của một ý tưởng game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-concepts-and-direction-003
+    title: Xây trụ cột thiết kế làm tiêu chí lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-concepts-and-direction-004
+    title: Đặt giới hạn về nền tảng, thời lượng và quy mô trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-concepts-and-direction-005
+    title: Tạo biến thể ý tưởng bằng cách thay đổi một ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-concepts-and-direction-006
+    title: Nhận diện giả định và rủi ro thiết kế cần kiểm tra sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-concepts-and-direction-007
+    title: Chọn ý tưởng bằng ma trận mục tiêu và nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rules-and-states
+  title: Luật và trạng thái
+  childs:
+  - slug: rules-and-states-001
+    title: Xác định mục tiêu và điều kiện kết thúc trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rules-and-states-002
+    title: Phân biệt luật thao tác với luật hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rules-and-states-003
+    title: Mô tả đối tượng, thuộc tính và trạng thái trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rules-and-states-004
+    title: Thiết kế sự kiện và điều kiện chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rules-and-states-005
+    title: Quy định thứ tự xử lý khi nhiều luật cùng có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rules-and-states-006
+    title: Xử lý ngoại lệ và trường hợp biên trong bộ luật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rules-and-states-007
+    title: Kiểm tra bộ luật bằng cách mô phỏng từng lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rules-and-states-008
+    title: Viết bộ luật đầu tiên cho Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gameplay-loops
+  title: Vòng lặp chơi
+  childs:
+  - slug: gameplay-loops-001
+    title: Chọn động từ và tương tác cốt lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-loops-002
+    title: Xây vòng lặp hành động, quyết định và phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-loops-003
+    title: Liên kết vòng lặp ngắn với mục tiêu dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-loops-004
+    title: Thiết kế nhịp chuẩn bị, hành động và hồi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-loops-005
+    title: Kiểm soát thời gian chờ và thao tác không tạo quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-loops-006
+    title: Tạo biến tấu mà vẫn giữ bản sắc vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-loops-007
+    title: Tạo lý do chơi lại bằng biến thể và hướng tiếp cận mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-loops-008
+    title: So sánh hai vòng lặp khám phá bằng lượt chơi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: choices-and-information
+  title: Lựa chọn và thông tin
+  childs:
+  - slug: choices-and-information-001
+    title: Thiết kế lựa chọn có ý nghĩa bằng đánh đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-information-002
+    title: Dùng chi phí cơ hội để tạo quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-information-003
+    title: Cân đối rủi ro và lợi ích của từng lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-information-004
+    title: Phân phối thông tin đầy đủ, thông tin ẩn và thông tin bất cân xứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-information-005
+    title: Giúp người chơi dự đoán hệ quả trước khi hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-information-006
+    title: Cân nhắc quyết định có thể sửa với quyết định không thể đảo ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-information-007
+    title: Phân biệt độ sâu chiến thuật với số lượng lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-information-008
+    title: Đọc bảng quyết định để tìm lựa chọn ít giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: randomness-and-probability
+  title: Ngẫu nhiên và xác suất
+  childs:
+  - slug: randomness-and-probability-001
+    title: Xác định vai trò của may rủi trong mục tiêu trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomness-and-probability-002
+    title: Đặt ngẫu nhiên trước hoặc sau quyết định của người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomness-and-probability-003
+    title: Tính xác suất kết hợp cho tình huống chơi đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomness-and-probability-004
+    title: Dùng giá trị kỳ vọng để so sánh phần thưởng và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomness-and-probability-005
+    title: Đọc phân bố kết quả thay vì chỉ nhìn giá trị trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomness-and-probability-006
+    title: Thiết kế giới hạn cho chuỗi kết quả bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomness-and-probability-007
+    title: Truyền đạt tỷ lệ và mức bất định để người chơi lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomness-and-probability-008
+    title: So sánh luật rút vật tư bằng bảng kết quả mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: systems-thinking
+  title: Tư duy hệ thống
+  childs:
+  - slug: systems-thinking-001
+    title: Vẽ quan hệ phụ thuộc giữa các cơ chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-thinking-002
+    title: Phân biệt trạng thái, luồng và giới hạn của hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-thinking-003
+    title: Nhận diện vòng phản hồi khuếch đại và vòng phản hồi ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-thinking-004
+    title: Tạo hành vi phát sinh từ những luật đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-thinking-005
+    title: Thiết kế nội dung sinh từ quy tắc và ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-thinking-006
+    title: Thiết kế quan hệ khắc chế giữa các lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-thinking-007
+    title: Dự đoán tác động dây chuyền khi thay một cơ chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-thinking-008
+    title: Tìm điểm nghẽn và tác dụng phụ trong hệ thống liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-thinking-009
+    title: Kiểm tra hệ thống bằng các tình huống cực hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: combat-and-abilities
+  title: Chiến đấu và kỹ năng
+  childs:
+  - slug: combat-and-abilities-001
+    title: Xác định mục tiêu trải nghiệm của hệ thống chiến đấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combat-and-abilities-002
+    title: Thiết kế vai trò và điểm yếu của các loại đối thủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combat-and-abilities-003
+    title: Tạo tín hiệu báo trước và khoảng trống phản công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combat-and-abilities-004
+    title: Cân đối sát thương, tầm tác động và thời gian hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combat-and-abilities-005
+    title: Thiết kế tài nguyên chiến thuật và thời gian hồi kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combat-and-abilities-006
+    title: Xây bộ kỹ năng có vai trò và tổ hợp khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combat-and-abilities-007
+    title: Thiết kế hành vi đối thủ bằng luật người chơi có thể đọc hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combat-and-abilities-008
+    title: Tổ chức cuộc chạm trán để khuyến khích đổi chiến thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combat-and-abilities-009
+    title: So sánh hai bộ kỹ năng qua ma trận tình huống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: items-and-crafting
+  title: Vật phẩm và chế tạo
+  childs:
+  - slug: items-and-crafting-001
+    title: Xác định vai trò của vật phẩm trong quyết định chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: items-and-crafting-002
+    title: Thiết kế thuộc tính và khác biệt giữa các loại trang bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: items-and-crafting-003
+    title: Dùng giới hạn kho đồ để tạo lựa chọn mang theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: items-and-crafting-004
+    title: Thiết kế vật phẩm tiêu hao và thời điểm sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: items-and-crafting-005
+    title: Xây công thức chế tạo có mục đích rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: items-and-crafting-006
+    title: Tổ chức chuỗi nguyên liệu và phụ thuộc chế tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: items-and-crafting-007
+    title: Kiểm tra tổ hợp vật phẩm và cách khai thác luật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: items-and-crafting-008
+    title: Thiết kế bộ vật tư cho chuyến thám hiểm trong Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multiplayer-interactions
+  title: Tương tác nhiều người chơi
+  childs:
+  - slug: multiplayer-interactions-001
+    title: Chọn hợp tác, cạnh tranh hoặc kết hợp hai hình thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-interactions-002
+    title: Thiết kế mục tiêu chung và đóng góp của từng người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-interactions-003
+    title: Tạo vai trò bổ trợ mà không làm người chơi mất quyền chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-interactions-004
+    title: Cân nhắc thông tin, giao tiếp và khả năng phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-interactions-005
+    title: Thiết kế lượt chơi để hạn chế thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-interactions-006
+    title: Thiết kế cơ hội trở lại cho người chơi bị loại sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-interactions-007
+    title: Dùng luật để hạn chế hành vi phá trải nghiệm chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-interactions-008
+    title: Đánh giá công bằng từ các vị trí và vai trò khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: controls-and-game-feel
+  title: Điều khiển và cảm giác chơi
+  childs:
+  - slug: controls-and-game-feel-001
+    title: Ánh xạ ý định người chơi thành thao tác điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-game-feel-002
+    title: Chọn tham số di chuyển theo mục tiêu trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-game-feel-003
+    title: Thiết kế nhảy, né và đổi hướng bằng quỹ đạo cùng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-game-feel-004
+    title: Xác định vai trò của camera trong quan sát và quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-game-feel-005
+    title: Thiết kế ngắm chọn mục tiêu và mức hỗ trợ thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-game-feel-006
+    title: Kết hợp hình ảnh, âm thanh và rung để xác nhận hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-game-feel-007
+    title: Dùng độ trễ và khoảng dừng có chủ đích trong phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-game-feel-008
+    title: So sánh cảm giác điều khiển bằng các bài thử ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-ux
+  title: Game UX
+  childs:
+  - slug: game-ux-001
+    title: Xây mô hình hiểu biết của người chơi về giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ux-002
+    title: Thiết kế tín hiệu gợi hành động và trạng thái tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ux-003
+    title: Phân cấp thông tin theo quyết định cần đưa ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ux-004
+    title: Bố trí HUD theo nhu cầu quan sát trong lúc chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ux-005
+    title: Thiết kế menu, kho đồ và luồng lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ux-006
+    title: Dạy cơ chế qua chuỗi thử thách nhập môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ux-007
+    title: Cung cấp trợ giúp đúng lúc mà không làm đứt nhịp chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ux-008
+    title: Ngăn lỗi thao tác và hỗ trợ phục hồi sau sai lầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ux-009
+    title: Rà soát luồng bắt đầu chơi và quay lại phiên chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility
+  title: Khả năng tiếp cận
+  childs:
+  - slug: accessibility-001
+    title: Nhận diện rào cản vận động, thị giác, thính giác và nhận thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-002
+    title: Truyền đạt tín hiệu bằng nhiều kênh thay cho riêng màu sắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-003
+    title: Thiết kế văn bản, tương phản và bố cục dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-004
+    title: Thiết kế phụ đề và biểu diễn thông tin âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-005
+    title: Hỗ trợ đổi phím, thao tác một tay và giảm thao tác lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-006
+    title: Cho phép điều chỉnh tốc độ, thời gian phản ứng và mức hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-007
+    title: Giảm chuyển động gây khó chịu và tín hiệu thị giác quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-008
+    title: Kiểm tra tính tương thích giữa các tùy chọn tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-009
+    title: Lập phương án tiếp cận cho nguyên mẫu Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prototyping
+  title: Nguyên mẫu
+  childs:
+  - slug: prototyping-001
+    title: Chọn câu hỏi mà một nguyên mẫu cần trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototyping-002
+    title: Chọn nguyên mẫu giấy, bảng tính hoặc tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototyping-003
+    title: Giới hạn mức hoàn thiện theo giả thuyết cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototyping-004
+    title: Dựng nguyên mẫu giấy để kiểm tra luật và quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototyping-005
+    title: Dùng người điều phối mô phỏng phần hệ thống chưa xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototyping-006
+    title: Dựng nguyên mẫu tương tác bằng nội dung tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototyping-007
+    title: Chuẩn bị tình huống thử có thể lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototyping-008
+    title: Tách phần đã kiểm chứng khỏi phần còn giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototyping-009
+    title: Dựng hành trình khám phá đầu tiên của Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-documentation
+  title: Tài liệu thiết kế
+  childs:
+  - slug: design-documentation-001
+    title: Viết bản giới thiệu ý tưởng game trong một trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-documentation-002
+    title: Xây GDD theo câu hỏi người triển khai cần trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-documentation-003
+    title: Đặc tả một cơ chế bằng luật, dữ liệu và ví dụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-documentation-004
+    title: Mô tả hành vi mong muốn kèm tình huống kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-documentation-005
+    title: Tổ chức bảng tham số và quy ước đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-documentation-006
+    title: Ghi quyết định cùng lý do và bằng chứng thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-documentation-007
+    title: Phân biệt quy tắc đã chốt với giả thuyết cần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-documentation-008
+    title: Cập nhật tài liệu khi nguyên mẫu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-documentation-009
+    title: Bàn giao thiết kế bằng ví dụ và phiên giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-tools
+  title: Công cụ thiết kế
+  childs:
+  - slug: design-tools-001
+    title: Chọn công cụ theo câu hỏi và dạng đầu ra thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-002
+    title: Dùng bảng tính để so sánh phương án tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-003
+    title: Vẽ sơ đồ để kiểm tra quan hệ và nhánh trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-004
+    title: Dùng bảng thẻ để tổ chức ý tưởng và biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-005
+    title: Tạo màn hình tương tác để kiểm tra luồng game UX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-006
+    title: Quản lý phiên bản của luật, bảng dữ liệu và nguyên mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-007
+    title: Tổ chức kho tư liệu tham chiếu kèm ghi chú nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-008
+    title: Dựng nhánh cứu hộ với lựa chọn, hệ quả và hai kết thúc bằng Twine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-009
+    title: Tạo nguyên mẫu chọn tuyến bằng Figma để kiểm tra luồng thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-010
+    title: Lập bảng mô phỏng nhiên liệu còn lại sau từng chặng bằng Excel hoặc Google Sheets
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-tools-011
+    title: Vẽ sơ đồ nhánh nhiệm vụ với điều kiện và điểm hội tụ bằng diagrams.net
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: level-layout
+  title: Không gian màn chơi
+  childs:
+  - slug: level-layout-001
+    title: Xác định mục tiêu trải nghiệm và ràng buộc màn chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-layout-002
+    title: Phác đường chính, nhánh phụ và điểm quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-layout-003
+    title: Thiết kế kết nối không gian và khả năng tiếp cận khu vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-layout-004
+    title: Dùng điểm mốc để hỗ trợ định hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-layout-005
+    title: Dẫn sự chú ý bằng bố cục, ánh sáng và chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-layout-006
+    title: Xây bản dựng thô để kiểm tra tỷ lệ và khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-layout-007
+    title: Đặt tài nguyên và vật tương tác theo tuyến di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-layout-008
+    title: Khuyến khích khám phá bằng phần thưởng và thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-layout-009
+    title: Thiết kế bố cục trạm tiếp nhiên liệu trong Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: challenges-and-pacing
+  title: Thử thách và nhịp độ
+  childs:
+  - slug: challenges-and-pacing-001
+    title: Phân loại thử thách theo kỹ năng người chơi cần vận dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenges-and-pacing-002
+    title: Sắp thứ tự giới thiệu, luyện tập và biến tấu cơ chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenges-and-pacing-003
+    title: Thiết kế cuộc chạm trán theo mục tiêu và địa hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenges-and-pacing-004
+    title: Tạo nhịp căng thẳng, giải lao và khám phá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenges-and-pacing-005
+    title: Điều tiết mật độ sự kiện trong một đoạn chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenges-and-pacing-006
+    title: Thiết kế checkpoint và chi phí thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenges-and-pacing-007
+    title: Tạo đường phụ và cách vượt thử thách khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenges-and-pacing-008
+    title: Dùng thời gian hoàn thành và điểm dừng để rà nhịp màn chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenges-and-pacing-009
+    title: Lập biểu đồ nhịp trải nghiệm cho một chuyến thám hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: puzzle-design
+  title: Câu đố
+  childs:
+  - slug: puzzle-design-001
+    title: Xác định quy tắc, mục tiêu và điều kiện lời giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-002
+    title: Tạo câu đố từ khả năng kết hợp của một cơ chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-003
+    title: Xây chuỗi suy luận và quan hệ phụ thuộc giữa manh mối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-004
+    title: Thiết kế thứ tự khám phá thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-005
+    title: Tạo khoảnh khắc nhận ra quy luật thay cho thử mò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-006
+    title: Phân biệt độ khó suy luận với khó khăn thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-007
+    title: Thiết kế gợi ý theo mức độ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-008
+    title: Kiểm tra lời giải ngoài dự kiến và trạng thái bế tắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-009
+    title: Sắp xếp chuỗi câu đố theo kiến thức người chơi đã học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-010
+    title: Thiết kế câu đố khôi phục năng lượng trong Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: puzzle-design-011
+    title: Xác định đích 101 hay 111 giải được trong Hành Trình Sao từ đèn 000 khi nút A đảo đèn 1–2 và nút B đảo đèn 2–3
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: world-and-characters
+  title: Thế giới và nhân vật
+  childs:
+  - slug: world-and-characters-001
+    title: Liên kết tiền đề truyện với hành động cốt lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-and-characters-002
+    title: Xây quy tắc thế giới phục vụ trải nghiệm chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-and-characters-003
+    title: Thiết kế nhân vật qua mục tiêu, xung đột và hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-and-characters-004
+    title: Dùng cơ chế để thể hiện chủ đề của game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-and-characters-005
+    title: Kể chuyện qua không gian, đồ vật và thay đổi môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-and-characters-006
+    title: Giữ nhất quán giữa điều truyện kể và điều luật chơi cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-and-characters-007
+    title: Xây bối cảnh chuyến thám hiểm cho Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interactive-storytelling
+  title: Kể chuyện tương tác
+  childs:
+  - slug: interactive-storytelling-001
+    title: Cân bằng quyền chủ động của người chơi với ý đồ kể chuyện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-storytelling-002
+    title: Thiết kế lựa chọn có hệ quả nhận biết được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-storytelling-003
+    title: Phân biệt nhánh cốt truyện với thay đổi trạng thái thế giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-storytelling-004
+    title: Tổ chức truyện phân nhánh và điểm hội tụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-storytelling-005
+    title: Kể chuyện bằng các mẩu nội dung có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-storytelling-006
+    title: Phân phối thông tin theo nhịp chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-storytelling-007
+    title: Thiết kế thất bại vẫn đưa câu chuyện tiến tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-storytelling-008
+    title: Kiểm soát phạm vi nội dung khi số lựa chọn tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-storytelling-009
+    title: Kiểm tra tính nhất quán bằng bảng lựa chọn và hệ quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quest-design
+  title: Nhiệm vụ
+  childs:
+  - slug: quest-design-001
+    title: Xác định mục đích trải nghiệm của một nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quest-design-002
+    title: Chuyển ý định thành mục tiêu người chơi có thể hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quest-design-003
+    title: Thiết kế điều kiện bắt đầu, tiến triển và hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quest-design-004
+    title: Tạo nhiều cách giải quyết cùng một mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quest-design-005
+    title: Tổ chức chuỗi nhiệm vụ và điều kiện mở khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quest-design-006
+    title: Thiết kế nhiệm vụ phụ có giá trị lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quest-design-007
+    title: Xử lý bỏ dở, thất bại và quay lại nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quest-design-008
+    title: Thiết kế nhiệm vụ cứu hộ với nguồn lực hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dialogue-design
+  title: Hội thoại
+  childs:
+  - slug: dialogue-design-001
+    title: Xác định vai trò của hội thoại trong quyết định chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogue-design-002
+    title: Viết lựa chọn thể hiện rõ ý định của người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogue-design-003
+    title: Thiết kế phản hồi theo trạng thái và quan hệ nhân vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogue-design-004
+    title: Xây nhánh hội thoại với điều kiện và điểm kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogue-design-005
+    title: Điều tiết lượng thông tin trong mỗi lượt trao đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogue-design-006
+    title: Cho phép bỏ qua và xem lại thông tin cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogue-design-007
+    title: Kiểm tra nhánh chưa tới được và thông tin lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogue-design-008
+    title: Viết cuộc thương lượng vật tư cho Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: progression
+  title: Tiến trình
+  childs:
+  - slug: progression-001
+    title: Phân biệt tiến bộ kỹ năng với tăng sức mạnh nhân vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-002
+    title: Xây đường cong học hỏi và thử thách dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-003
+    title: Thiết kế mở khóa cơ chế theo năng lực đã hình thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-004
+    title: Xây cây kỹ năng bằng lựa chọn và đánh đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-005
+    title: Đặt mốc tiến trình trong một phiên và toàn hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-006
+    title: Cân đối tăng sức mạnh với yêu cầu nội dung tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-007
+    title: Phát hiện đoạn tiến trình buộc lặp lại quá mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-008
+    title: Lập đường tiến trình khám phá cho Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rewards
+  title: Phần thưởng
+  childs:
+  - slug: rewards-001
+    title: Chọn hành vi mà phần thưởng cần khuyến khích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-002
+    title: Phân biệt phần thưởng sức mạnh, thông tin và biểu đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-003
+    title: Gắn phần thưởng với nỗ lực và mức rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-004
+    title: Kết hợp phần thưởng dự đoán được với bất ngờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-005
+    title: Thiết kế thời điểm trao thưởng và cách truyền đạt giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-006
+    title: Tránh phần thưởng làm mất động lực của hoạt động chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-007
+    title: Đánh giá phần thưởng qua lựa chọn thực tế của người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-008
+    title: So sánh hai lịch nhận vật tư cho một chuyến thám hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-economy
+  title: Kinh tế tài nguyên
+  childs:
+  - slug: resource-economy-001
+    title: Phân loại tài nguyên theo vai trò trong trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-002
+    title: Vẽ nguồn sinh, nơi tiêu hao và vòng lưu chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-003
+    title: Thiết kế giá và tỷ lệ chuyển đổi tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-004
+    title: Ước lượng thu nhập, chi phí và thời gian đạt mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-005
+    title: Dùng khan hiếm để tạo lựa chọn có ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-006
+    title: Thiết kế trao đổi giữa người chơi và hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-007
+    title: Kiểm soát tích trữ và lượng tài nguyên tăng ngoài dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-008
+    title: Phát hiện vòng sinh lợi vô hạn và cách khai thác luật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-009
+    title: Mô phỏng kinh tế theo các kiểu hành vi người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-010
+    title: Cân đối nhiên liệu, vật tư và nâng cấp trong Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-economy-011
+    title: Chọn tuyến đi khả thi trong Hành Trình Sao với 12 đơn vị nhiên liệu khi A tốn 4 + 5 và B tốn 3 + 4 + 6, không tiếp
+      thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playtest-planning
+  title: Tổ chức chơi thử
+  childs:
+  - slug: playtest-planning-001
+    title: Tách câu hỏi thiết kế khỏi lỗi triển khai nguyên mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-planning-002
+    title: Viết giả thuyết và tiêu chí đánh giá cho buổi chơi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-planning-003
+    title: Chọn tự chơi, đồng nghiệp chơi hoặc người chơi mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-planning-004
+    title: Chọn người tham gia phù hợp với câu hỏi cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-planning-005
+    title: Chuẩn bị kịch bản, vật liệu và phiếu ghi chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-planning-006
+    title: Giới thiệu nguyên mẫu mà không chỉ cách giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-planning-007
+    title: Tổ chức chơi thử không có người thiết kế hướng dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-planning-008
+    title: Lập kế hoạch chơi thử trạm tiếp nhiên liệu của Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observation-and-feedback
+  title: Quan sát và phản hồi
+  childs:
+  - slug: observation-and-feedback-001
+    title: Ghi hành vi quan sát được thay cho suy đoán ý định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-and-feedback-002
+    title: Ghi thời gian, số lần thử và tuyến di chuyển theo câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-and-feedback-003
+    title: Nhận diện lúc người chơi bối rối, dừng lại hoặc đổi chiến thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-and-feedback-004
+    title: Đặt câu hỏi sau khi chơi mà không dẫn dắt câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-and-feedback-005
+    title: Đối chiếu lời nhận xét với hành vi đã quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-and-feedback-006
+    title: Phân biệt triệu chứng với nguyên nhân từ luật và cách truyền đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-and-feedback-007
+    title: Phân nhóm vấn đề theo tần suất và ảnh hưởng trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-and-feedback-008
+    title: Nhận diện thiên lệch và giới hạn của nhóm chơi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-and-feedback-009
+    title: Rút phát hiện thiết kế từ một bộ ghi chép chơi thử mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-and-feedback-010
+    title: So sánh 2/5 và 4/5 người tìm đúng lối trong hai vòng chơi thử giả lập Hành Trình Sao với hai nhóm độc lập và nêu
+      giới hạn kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-balancing
+  title: Cân bằng hệ thống
+  childs:
+  - slug: system-balancing-001
+    title: Xác định cân bằng theo mục tiêu trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-balancing-002
+    title: Chọn tham số điều chỉnh và khoảng giá trị hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-balancing-003
+    title: So sánh lựa chọn bằng hiệu quả trên chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-balancing-004
+    title: Cân bằng quan hệ đối xứng và bất đối xứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-balancing-005
+    title: Phát hiện chiến lược trội và tổ hợp phá cân bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-balancing-006
+    title: Kiểm tra độ nhạy khi thay đổi một tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-balancing-007
+    title: Đối chiếu mô hình tính với kết quả chơi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-balancing-008
+    title: Ước lượng tác động dây chuyền trước khi sửa hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-balancing-009
+    title: Hiệu chỉnh bộ kỹ năng bằng ma trận tình huống chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: challenge-balancing
+  title: Cân bằng thử thách
+  childs:
+  - slug: challenge-balancing-001
+    title: Phân biệt độ khó khách quan với cảm nhận của người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenge-balancing-002
+    title: Điều chỉnh độ khó bằng tốc độ, thông tin và áp lực tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenge-balancing-003
+    title: Hiệu chỉnh cửa sổ phản ứng và mức sai số cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenge-balancing-004
+    title: Cân đối hình phạt thất bại với cơ hội học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenge-balancing-005
+    title: Thiết kế các mức khó theo nhu cầu trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenge-balancing-006
+    title: Hiệu chỉnh chế độ hỗ trợ mà vẫn giữ mục tiêu thử thách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenge-balancing-007
+    title: So sánh phương án cân bằng bằng các lượt thử tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: challenge-balancing-008
+    title: Đọc chênh lệch kết quả giữa người mới và người đã thành thạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playtest-driven-iteration
+  title: Cải tiến qua chơi thử
+  childs:
+  - slug: playtest-driven-iteration-001
+    title: Chuyển phát hiện chơi thử thành giả thuyết nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-driven-iteration-002
+    title: Chọn vấn đề ưu tiên theo ảnh hưởng và chi phí thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-driven-iteration-003
+    title: Tạo nhiều phương án sửa cho cùng một vấn đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-driven-iteration-004
+    title: Thiết kế phép thử để phân biệt hai phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-driven-iteration-005
+    title: Giữ, sửa hoặc loại cơ chế dựa trên bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-driven-iteration-006
+    title: Ghi kết luận cùng mức chắc chắn và điểm còn chưa biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-driven-iteration-007
+    title: Xác định khi nào cần thử lại hoặc dừng mở rộng thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtest-driven-iteration-008
+    title: Viết bản giải thích thay đổi thiết kế từ dữ kiện trước và sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: star-journey-project
+  title: Dự án Hành Trình Sao
+  childs:
+  - slug: star-journey-project-001
+    title: Chốt người chơi, lời hứa trải nghiệm và giới hạn dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-project-002
+    title: Lập tiêu chí hoàn thành cho nguyên mẫu khám phá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-project-003
+    title: Kết nối vòng lặp di chuyển, thu thập và nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-project-004
+    title: Hoàn thiện một màn chơi với câu đố và lựa chọn đường đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-project-005
+    title: Gắn nhiệm vụ cứu hộ với hệ quả và nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-project-006
+    title: Tích hợp đường tiến trình cùng kinh tế nhiên liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-project-007
+    title: Rà soát game UX và khả năng tiếp cận của bản chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-project-008
+    title: Thực hiện các vòng chơi thử với câu hỏi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-project-009
+    title: Điều chỉnh thiết kế bằng phát hiện đã được đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-project-010
+    title: Bàn giao nguyên mẫu cùng GDD và hồ sơ quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-portfolio
+  title: Portfolio thiết kế
+  childs:
+  - slug: design-portfolio-001
+    title: Chọn dự án và bằng chứng phù hợp hướng chuyên môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-portfolio-002
+    title: Trình bày dự án từ vấn đề thiết kế đến kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-portfolio-003
+    title: Chọn hình ảnh và sơ đồ giải thích quyết định quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-portfolio-004
+    title: Thể hiện thay đổi trước và sau một vòng chơi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-portfolio-005
+    title: Nêu đóng góp cá nhân và cách phối hợp trong nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-portfolio-006
+    title: Tạo bản trình diễn ngắn tập trung vào trải nghiệm chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-portfolio-007
+    title: Chuẩn bị nguyên mẫu để người xem tự chơi và phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-portfolio-008
+    title: Ghi nguồn tham chiếu và quyền sử dụng tư liệu trong hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-portfolio-009
+    title: Tự đánh giá giới hạn dự án và hướng cải tiến tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

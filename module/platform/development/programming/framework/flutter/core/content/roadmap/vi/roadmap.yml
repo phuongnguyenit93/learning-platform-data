@@ -1,0 +1,60 @@
+roadmap:
+  - id: dart-cho-flutter
+    title: "Dart cho Flutter"
+    purpose: "Vận dụng các đặc điểm Dart cần thiết để mô tả giao diện và xử lý tương tác."
+    objectives:
+      - "Sử dụng kiểu dữ liệu, null safety, collection và tham số có tên."
+      - "Khai báo lớp, constructor và callback phù hợp với API widget."
+      - "Phân biệt final, const và dữ liệu bất biến khi xây dựng giao diện."
+  - id: cay-widget-va-vong-doi
+    title: "Cây widget và vòng đời"
+    purpose: "Hiểu cách Flutter ghép các mô tả giao diện thành cây có thể cập nhật."
+    objectives:
+      - "Kết hợp widget nhỏ và chọn StatelessWidget hoặc StatefulWidget phù hợp."
+      - "Sử dụng BuildContext và tra cứu dữ liệu theo vị trí trong cây."
+      - "Giải thích vai trò của key và các mốc vòng đời của State."
+  - id: rang-buoc-bo-cuc
+    title: "Ràng buộc bố cục"
+    purpose: "Suy luận kích thước và vị trí widget từ ràng buộc của phần tử cha."
+    objectives:
+      - "Theo dõi ràng buộc truyền xuống, kích thước trả lên và vị trí do cha quyết định."
+      - "Kết hợp Row, Column, Stack, các widget co giãn và vùng cuộn."
+      - "Chẩn đoán tràn bố cục, ràng buộc vô hạn và thích ứng với kích thước khả dụng."
+  - id: chu-de-va-hien-thi
+    title: "Chủ đề và hiển thị"
+    purpose: "Giữ cách trình bày nhất quán và phù hợp với nhu cầu truy cập của người dùng."
+    objectives:
+      - "Tổ chức màu sắc, kiểu chữ và chủ đề sáng tối."
+      - "Dùng dữ liệu theme được kế thừa và tùy chỉnh tại phạm vi phù hợp."
+      - "Kiểm tra chữ lớn, độ tương phản và ý nghĩa truy cập của thành phần giao diện."
+  - id: trang-thai-va-cu-chi
+    title: "Trạng thái và cử chỉ"
+    purpose: "Biến thao tác người dùng thành thay đổi trạng thái cục bộ rõ ràng."
+    objectives:
+      - "Chọn widget sở hữu trạng thái và nâng trạng thái lên cha khi cần chia sẻ."
+      - "Truyền dữ liệu, callback và cập nhật giao diện bằng setState."
+      - "Xử lý chạm, kéo, hit testing và cạnh tranh nhận dạng cử chỉ."
+      - "Giữ hàm build tránh tác dụng phụ và dọn listener hoặc controller khi hết vòng đời."
+  - id: hoat-anh
+    title: "Hoạt ảnh"
+    purpose: "Tạo chuyển động thể hiện sự thay đổi trạng thái và phản hồi tương tác."
+    objectives:
+      - "Chọn hoạt ảnh ngầm định hoặc điều khiển tường minh theo yêu cầu."
+      - "Phối hợp AnimationController, Tween, đường cong và thời lượng."
+      - "Quản lý ticker, trạng thái hoàn tất và giải phóng controller."
+  - id: khung-hinh-va-hieu-nang
+    title: "Khung hình và hiệu năng"
+    purpose: "Liên hệ cấu trúc giao diện với công việc dựng và hiển thị từng khung hình."
+    objectives:
+      - "Phân biệt cây widget, element và render object."
+      - "Theo dõi các giai đoạn build, layout, paint và raster."
+      - "Dùng công cụ phân tích ở chế độ phù hợp để tìm khung hình chậm."
+      - "Đo tác động của rebuild, bố cục hoặc hiệu ứng vẽ trước và sau tối ưu."
+  - id: kiem-thu-widget
+    title: "Kiểm thử widget"
+    purpose: "Xác minh hành vi giao diện và tương tác trong môi trường kiểm thử có kiểm soát."
+    objectives:
+      - "Dựng widget bằng flutter_test và tìm thành phần theo dấu hiệu ổn định."
+      - "Kiểm tra nội dung hiển thị, phản hồi cử chỉ và thay đổi trạng thái."
+      - "Điều khiển thời gian bằng pump để kiểm tra hoạt ảnh theo từng giai đoạn."
+      - "Kiểm tra ca biên về dữ liệu, kích thước, theme và cỡ chữ."

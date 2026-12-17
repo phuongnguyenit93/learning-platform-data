@@ -1,0 +1,2849 @@
+menu:
+- slug: nuxt-fundamentals
+  title: Nền tảng Nuxt
+  childs:
+  - slug: nuxt-fundamentals-001
+    title: Vai trò của Nuxt trong phát triển ứng dụng Vue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-fundamentals-002
+    title: Kiến trúc ứng dụng, máy chủ Nitro và quá trình xử lý yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-fundamentals-003
+    title: Phân biệt mã chạy trên máy chủ, trình duyệt và cả hai môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-fundamentals-004
+    title: Vòng đời từ yêu cầu HTTP đến kết xuất và hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-fundamentals-005
+    title: Phân biệt SSR, CSR, prerender và kết xuất kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-fundamentals-006
+    title: Xác định loại ứng dụng và tiêu chí lựa chọn chế độ kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-fundamentals-007
+    title: Hiểu quy ước thư mục, tự động import và sinh mã của Nuxt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-fundamentals-008
+    title: Xác định phiên bản, khả năng hỗ trợ và tài liệu tương ứng của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-setup
+  title: Khởi tạo dự án
+  childs:
+  - slug: project-setup-001
+    title: Thiết lập Node.js, trình quản lý package và môi trường phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-002
+    title: Khởi tạo ứng dụng và kiểm tra cấu trúc theo phiên bản Nuxt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-003
+    title: Thiết lập TypeScript và các cấu hình do Nuxt sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-004
+    title: Quản lý phụ thuộc, tệp khóa và lệnh phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-005
+    title: Cấu hình kiểm tra mã, định dạng và quy ước làm việc nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-006
+    title: Sử dụng công cụ phát triển để kiểm tra route, module và dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-007
+    title: Thiết lập biến môi trường và cấu hình phát triển cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-008
+    title: Chuẩn bị lệnh kiểm thử, kiểm tra kiểu và build có thể tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-architecture
+  title: Kiến trúc ứng dụng
+  childs:
+  - slug: application-architecture-001
+    title: Tổ chức tính năng và miền nghiệp vụ trong cấu trúc Nuxt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-002
+    title: Phân tách trang, thành phần giao diện, composable và truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-003
+    title: Xác định ranh giới mã dùng chung và mã chỉ chạy trên máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-004
+    title: Thiết kế mô hình dữ liệu, DTO và hợp đồng giữa ứng dụng với API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-005
+    title: Đóng gói logic nghiệp vụ độc lập với vòng đời giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-006
+    title: Thiết kế facade hoặc lớp dịch vụ cho các tính năng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-007
+    title: Kiểm soát phụ thuộc, alias và khả năng tái sử dụng mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-008
+    title: Ghi nhận quyết định kiến trúc và hướng dẫn mở rộng dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vue-components
+  title: Vue và component
+  childs:
+  - slug: vue-components-001
+    title: Tạo component trong app/components với script setup và các API Vue do Nuxt tự import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-components-002
+    title: Truyền dữ liệu trang qua props và xử lý sự kiện của component sau hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-components-003
+    title: Dùng slot để thay nội dung trang trong khung giao diện Nuxt dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-components-004
+    title: Dùng ref, computed và watch để đồng bộ bộ lọc với query của trang Nuxt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-components-005
+    title: Giữ key và điều kiện hiển thị danh sách nhất quán giữa HTML máy chủ và lần render đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-components-006
+    title: Quản lý vòng đời component khi kết xuất máy chủ và trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-components-007
+    title: Tách widget phụ thuộc trình duyệt vào tệp .client.vue và kiểm tra cách Nuxt nạp component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-components-008
+    title: Dùng ClientOnly với nội dung dự phòng và kiểm tra HTML, CSS trước khi mount
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-components-009
+    title: Tự động đăng ký component theo đường dẫn và kiểm soát tên giữa các layer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vue-components-010
+    title: Tổ chức style, theme và thành phần giao diện dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-based-routing
+  title: Định tuyến theo tệp
+  childs:
+  - slug: file-based-routing-001
+    title: Xây dựng route từ cấu trúc thư mục trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-based-routing-002
+    title: Thiết kế route tĩnh, động, lồng nhau và bắt nhiều đoạn đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-based-routing-003
+    title: Đọc, kiểm tra và chuẩn hóa route parameter cùng query parameter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-based-routing-004
+    title: Điều hướng bằng NuxtLink và cơ chế điều hướng lập trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-based-routing-005
+    title: Cấu hình metadata, tên route và hành vi riêng của trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-based-routing-006
+    title: Quản lý trạng thái bộ lọc và phân trang trên URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-based-routing-007
+    title: Xử lý chuyển hướng, route không tồn tại và mã trạng thái phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-based-routing-008
+    title: Thiết kế chuyển trang, vị trí cuộn và hành vi nút quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-based-routing-009
+    title: Tùy chỉnh route khi quy ước theo tệp chưa đáp ứng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: layouts
+  title: Layout
+  childs:
+  - slug: layouts-001
+    title: Thiết kế khung ứng dụng và trách nhiệm của layout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-002
+    title: Xây dựng layout mặc định và các layout theo nhóm trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-003
+    title: Lựa chọn layout bằng metadata hoặc theo trạng thái ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-004
+    title: Tổ chức header, sidebar, footer và vùng nội dung dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-005
+    title: Phân biệt layout với component bố cục và route lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-006
+    title: Quản lý dữ liệu dùng chung mà không lặp yêu cầu ở nhiều trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-007
+    title: Thiết kế chuyển cảnh layout và duy trì trạng thái cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-008
+    title: Kiểm tra layout khi tải trực tiếp, chuyển trang và xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: route-middleware
+  title: Route middleware
+  childs:
+  - slug: route-middleware-001
+    title: Phân biệt route middleware với middleware HTTP của Nitro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-middleware-002
+    title: Lựa chọn middleware toàn cục, có tên hoặc khai báo tại trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-middleware-003
+    title: Xác định thứ tự chạy và phạm vi áp dụng middleware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-middleware-004
+    title: Kiểm tra điều kiện truy cập và chuyển hướng theo trạng thái người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-middleware-005
+    title: Xử lý middleware khi chạy trên máy chủ và khi điều hướng phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-middleware-006
+    title: Tránh vòng lặp chuyển hướng và yêu cầu mạng lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-middleware-007
+    title: Bảo toàn URL đích và xử lý người dùng chưa hoàn tất khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-middleware-008
+    title: Kiểm thử lỗi, điều hướng bị chặn và các nhánh chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: composables
+  title: Composable
+  childs:
+  - slug: composables-001
+    title: Thiết kế composable theo trạng thái và hành vi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-002
+    title: Tổ chức tự động import và tránh tên trùng hoặc phụ thuộc ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-003
+    title: 'Dùng #imports và kiểm tra ảnh hưởng của imports.scan đến việc ghi đè composable giữa các layer'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-004
+    title: Sử dụng composable trong ngữ cảnh Nuxt hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-005
+    title: Quản lý ngữ cảnh khi thực hiện tác vụ bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-006
+    title: Phân biệt trạng thái theo lần gọi với trạng thái dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-007
+    title: Đóng gói truy cập API, quyền và thao tác nghiệp vụ có thể kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-008
+    title: Dọn tài nguyên, listener và tác dụng phụ theo vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: composables-009
+    title: Tránh lưu dữ liệu người dùng trong biến dùng chung cấp module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: plugins
+  title: Plugin
+  childs:
+  - slug: plugins-001
+    title: Thiết kế plugin để khởi tạo và tích hợp dịch vụ ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugins-002
+    title: Lựa chọn plugin dùng chung, chỉ máy chủ hoặc chỉ trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugins-003
+    title: Cung cấp đối tượng dùng chung và bổ sung kiểu cho phần được inject
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugins-004
+    title: Quản lý thứ tự, phụ thuộc và khởi tạo bất đồng bộ giữa plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugins-005
+    title: Tích hợp thư viện phụ thuộc DOM mà không gây lỗi SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugins-006
+    title: Sử dụng hook của ứng dụng và giới hạn tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugins-007
+    title: Phân biệt vòng đời plugin ứng dụng với vòng đời tiến trình máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugins-008
+    title: Kiểm thử plugin và thay thế tích hợp bên ngoài bằng phụ thuộc giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: modules-and-layers
+  title: Module và layer
+  childs:
+  - slug: modules-and-layers-001
+    title: Đánh giá module theo nhu cầu, tương thích và phạm vi can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-layers-002
+    title: Cấu hình module và kiểm soát tác động đến build hoặc runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-layers-003
+    title: Tái sử dụng cấu hình và giao diện bằng Nuxt layer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-layers-004
+    title: Quản lý thứ tự ưu tiên và xung đột giữa các layer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-layers-005
+    title: Thiết kế module nội bộ cho năng lực dùng chung của nhiều ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-layers-006
+    title: Sử dụng hook mở rộng và tài nguyên sinh mã khi phát triển module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-layers-007
+    title: Bổ sung cấu hình có kiểu và giá trị mặc định cho module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-layers-008
+    title: Kiểm thử khả năng tích hợp và nâng cấp module trong dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration
+  title: Cấu hình
+  childs:
+  - slug: configuration-001
+    title: Tổ chức nuxt.config và phân biệt cấu hình build với runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-002
+    title: Sử dụng runtimeConfig cho cấu hình riêng và cấu hình công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-003
+    title: Ánh xạ biến môi trường và kiểm tra giá trị khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-004
+    title: Sử dụng app config cho các giá trị ứng dụng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-005
+    title: Ngăn đưa khóa bí mật vào payload, mã trình duyệt và tài nguyên tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-006
+    title: Quản lý URL API, đường dẫn gốc và cấu hình nhiều môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-007
+    title: Thiết lập cấu hình riêng theo nền tảng triển khai Nitro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-008
+    title: Kiểm tra cấu hình thực tế sau build và khi khởi động ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: use-async-data
+  title: useAsyncData
+  childs:
+  - slug: use-async-data-001
+    title: Lựa chọn useAsyncData cho dữ liệu tham gia kết xuất trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-002
+    title: Thiết kế khóa dữ liệu theo route, tham số và ngữ cảnh người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-003
+    title: Dùng chung key và giữ nhất quán handler, deep cùng các tùy chọn biến đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-004
+    title: Quản lý dữ liệu theo từng yêu cầu máy chủ và tránh rò rỉ giữa người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-005
+    title: Truyền dữ liệu qua payload và tránh gọi lặp khi hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-006
+    title: Thiết kế hàm lấy dữ liệu rõ ràng và tách tác dụng phụ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-007
+    title: Sử dụng trạng thái dữ liệu, lỗi và trạng thái chờ trong giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-008
+    title: Lựa chọn tải ngay, tải lười hoặc chỉ phía trình duyệt theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-009
+    title: Theo dõi tham số phản ứng và chủ động làm mới dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-010
+    title: Quản lý yêu cầu trùng, hủy yêu cầu và kết quả phản hồi lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-011
+    title: Biến đổi kết quả, chọn trường và giảm kích thước payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-012
+    title: 'Thay toàn bộ giá trị của shallowRef khi dùng deep: false mặc định trong Nuxt 4 và thử cập nhật lồng với deep:
+      true'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-async-data-013
+    title: Xóa dữ liệu, làm mới theo khóa và kiểm soát dữ liệu được chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-requests
+  title: Gọi API
+  childs:
+  - slug: api-requests-001
+    title: Phân biệt useFetch, useAsyncData và $fetch theo thời điểm sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-requests-002
+    title: Thiết kế lớp gọi API với base URL, header và kiểu phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-requests-003
+    title: Gửi query parameter, body và dữ liệu biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-requests-004
+    title: Chuyển tiếp cookie hoặc header theo phạm vi tin cậy khi SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-requests-005
+    title: Xử lý lỗi mạng, mã HTTP và lỗi nghiệp vụ có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-requests-006
+    title: Áp dụng timeout và retry phù hợp với tính lặp an toàn của thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-requests-007
+    title: Hủy yêu cầu tìm kiếm cũ và kiểm soát thứ tự phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-requests-008
+    title: Tích hợp API bên ngoài qua lớp máy chủ khi cần bảo vệ thông tin truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-requests-009
+    title: Cập nhật dữ liệu sau thao tác và hủy hiệu lực bộ nhớ đệm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-management
+  title: Trạng thái ứng dụng
+  childs:
+  - slug: state-management-001
+    title: Phân biệt dữ liệu từ máy chủ, trạng thái giao diện và trạng thái phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-002
+    title: Sử dụng useState cho trạng thái tương thích SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-003
+    title: Đặt khóa và giá trị khởi tạo nhất quán giữa máy chủ với trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-004
+    title: Chỉ lưu dữ liệu có thể tuần tự hóa vào trạng thái truyền qua payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-005
+    title: Chọn giữa useState và Pinia cho giỏ hàng dùng chung qua nhiều trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-006
+    title: Tích hợp @pinia/nuxt và truy cập đúng instance store trong plugin hoặc middleware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-007
+    title: Đảm bảo kho trạng thái và dữ liệu người dùng được cô lập theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-008
+    title: Đối chiếu state Pinia trước và sau hydration khi hai người dùng tải cùng một trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-009
+    title: Lưu tùy chọn bằng cookie hoặc lưu trữ trình duyệt đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-010
+    title: Làm sạch trạng thái khi đăng xuất, đổi tài khoản hoặc đổi phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-011
+    title: Kiểm thử đồng thời nhiều phiên và tránh biến toàn cục chứa dữ liệu riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rendering-modes
+  title: Chế độ kết xuất
+  childs:
+  - slug: rendering-modes-001
+    title: Lựa chọn SSR, CSR và prerender theo từng nhóm route
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-modes-002
+    title: Cấu hình kết xuất kết hợp bằng route rules
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-modes-003
+    title: Xác định dữ liệu và nội dung cần có trong HTML ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-modes-004
+    title: Lập danh sách route prerender và xử lý tham số động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-modes-005
+    title: Đánh giá khả năng cập nhật của nội dung tạo tại thời điểm build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-modes-006
+    title: Kết hợp chế độ kết xuất với cache và khả năng của nền tảng triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-modes-007
+    title: Xử lý trang cá nhân hóa và nội dung yêu cầu xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-modes-008
+    title: Kiểm tra mã trạng thái, chuyển hướng và hành vi khi truy cập trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-modes-009
+    title: Đánh giá đánh đổi giữa độ mới dữ liệu, tốc độ và chi phí vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hydration
+  title: Hydration
+  childs:
+  - slug: hydration-001
+    title: Hiểu quá trình gắn hành vi Vue vào HTML đã kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-002
+    title: Phát hiện sai khác HTML giữa máy chủ và trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-003
+    title: Xử lý thời gian, số ngẫu nhiên và dữ liệu phụ thuộc môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-004
+    title: Truy cập window, document và lưu trữ trình duyệt đúng vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-005
+    title: Giữ dữ liệu khởi tạo và trạng thái tương tác nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-006
+    title: Cô lập thành phần chỉ chạy phía trình duyệt khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-007
+    title: Đánh giá trì hoãn hydration cho vùng nội dung ít cần tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-008
+    title: Kiểm thử tải trực tiếp, mạng chậm và các cảnh báo hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nitro-server
+  title: Nitro
+  childs:
+  - slug: nitro-server-001
+    title: Vai trò của Nitro trong máy chủ ứng dụng và đầu ra triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nitro-server-002
+    title: Tổ chức server route, API route, middleware và plugin máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nitro-server-003
+    title: Hiểu sự kiện yêu cầu và các tiện ích xử lý HTTP của H3
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nitro-server-004
+    title: Quản lý vòng đời yêu cầu và tài nguyên dùng chung an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nitro-server-005
+    title: Sử dụng storage abstraction theo loại dữ liệu và môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nitro-server-006
+    title: Tích hợp tác vụ máy chủ với giới hạn của môi trường chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nitro-server-007
+    title: Lựa chọn preset và đánh giá khác biệt Node.js, serverless hoặc edge
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nitro-server-008
+    title: Theo dõi hook, lỗi và hành vi máy chủ khi phát triển hoặc vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: server-api-routes
+  title: API máy chủ
+  childs:
+  - slug: server-api-routes-001
+    title: Thiết kế endpoint theo tài nguyên và hành động nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-002
+    title: Đọc route parameter, query, body và header từ yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-003
+    title: Kiểm tra, chuẩn hóa đầu vào và trả lỗi có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-004
+    title: Đặt schema trong shared và kiểm tra body bằng readValidatedBody trước khi gọi dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-005
+    title: Đặt mã trạng thái, header và định dạng phản hồi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-006
+    title: Xử lý cookie, phiên và ngữ cảnh người dùng theo từng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-007
+    title: Phân tách handler, dịch vụ nghiệp vụ và lớp truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-008
+    title: Tiếp nhận tệp, truyền phản hồi lớn và kiểm soát giới hạn dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-009
+    title: Tích hợp dịch vụ bên ngoài với timeout và xử lý lỗi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-010
+    title: Thiết kế thao tác có tính lặp an toàn và chống gửi trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-api-routes-011
+    title: Kiểm tra hợp đồng giữa API Nitro và giao diện Nuxt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: server-data-access
+  title: Dữ liệu máy chủ
+  childs:
+  - slug: server-data-access-001
+    title: Lựa chọn cơ sở dữ liệu và thư viện truy cập theo môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-data-access-002
+    title: Quản lý kết nối, pool và giới hạn kết nối khi mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-data-access-003
+    title: Tổ chức truy vấn, giao dịch và ràng buộc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-data-access-004
+    title: Thiết kế phân trang, lọc và chỉ trả dữ liệu cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-data-access-005
+    title: Quản lý schema, migration và dữ liệu khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-data-access-006
+    title: Tách thông tin kết nối khỏi mã nguồn và cấu hình công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-data-access-007
+    title: Kiểm soát truy vấn theo người dùng hoặc đơn vị để tránh lộ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-data-access-008
+    title: Đánh giá lưu trữ tệp và dữ liệu bền vững trên môi trường tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-and-authorization
+  title: Xác thực và quyền
+  childs:
+  - slug: authentication-and-authorization-001
+    title: Thiết kế phiên đăng nhập phù hợp SSR và điều hướng trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-002
+    title: Tích hợp nhà cung cấp danh tính và luồng đăng nhập theo kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-003
+    title: Khởi tạo người dùng từ cookie hoặc phiên trong từng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-004
+    title: Bảo vệ trang bằng route middleware và bảo vệ API tại máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-005
+    title: Mô hình hóa vai trò, quyền thao tác và phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-006
+    title: Xử lý hết hạn phiên, đăng xuất và làm sạch dữ liệu đã tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-007
+    title: Bảo toàn URL đích và ngăn chuyển hướng ra địa chỉ không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-008
+    title: Kiểm thử quyền với truy cập trực tiếp, SSR và điều hướng phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-009
+    title: Ngăn cache nội dung cá nhân hóa bị chia sẻ giữa các phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms
+  title: Biểu mẫu
+  childs:
+  - slug: forms-001
+    title: Khởi tạo biểu mẫu chỉnh sửa từ dữ liệu SSR và giữ giá trị người dùng nhập khi tải lại dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-002
+    title: Phân chia kiểm tra từng trường, liên trường và truy vấn bất đồng bộ tới Nitro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-003
+    title: Dùng chung schema trong shared/ cho biểu mẫu và API Nitro, tách riêng quy tắc cần quyền máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-004
+    title: Phân biệt kiểu dữ liệu nhập và kết quả sau khi schema chuyển đổi giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-005
+    title: Gửi biểu mẫu có phiên bằng $fetch trong trình xử lý sự kiện và hiển thị trạng thái chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-006
+    title: Ánh xạ lỗi từ API Nitro về từng trường và thông báo chung của biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-007
+    title: Ngăn gửi trùng và xử lý xung đột dữ liệu chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-008
+    title: Lưu nháp theo route, đặt lại biểu mẫu và cảnh báo khi rời trang còn thay đổi chưa lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-009
+    title: Thiết kế biểu mẫu có nhãn, focus và thông báo lỗi dễ tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nuxt-content
+  title: Nuxt Content
+  childs:
+  - slug: nuxt-content-001
+    title: Cài Nuxt Content và phân biệt nội dung Markdown với dữ liệu nghiệp vụ Nitro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-content-002
+    title: Định nghĩa collection và schema trong content.config.ts
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-content-003
+    title: Tổ chức Markdown, front matter và đường dẫn bài viết theo collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-content-004
+    title: Truy vấn bài viết bằng queryCollection với lọc, sắp xếp và phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-content-005
+    title: Kết xuất trang bằng ContentRenderer và xử lý bài viết không tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-content-006
+    title: Tạo mục lục và điều hướng tài liệu từ cấu trúc nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-content-007
+    title: Ánh xạ metadata nội dung sang useSeoMeta và canonical của trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-content-008
+    title: Kết xuất Markdown với component tùy chỉnh và giới hạn nội dung được chèn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-content-009
+    title: Prerender route nội dung và kiểm tra cập nhật collection trên nền tảng triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuxt-content-010
+    title: Kiểm thử schema nội dung, liên kết và HTML kết xuất trước phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seo
+  title: SEO
+  childs:
+  - slug: seo-001
+    title: Thiết lập title, meta description và dữ liệu head theo trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-002
+    title: Sử dụng useHead và useSeoMeta với dữ liệu động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-003
+    title: Thiết lập canonical, robots và quy tắc lập chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-004
+    title: Chuẩn bị Open Graph và nội dung chia sẻ mạng xã hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-005
+    title: Bổ sung dữ liệu có cấu trúc theo loại nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-006
+    title: Xây dựng sitemap và quản lý URL đa ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-007
+    title: Trả mã trạng thái chính xác cho trang mất, lỗi và chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-008
+    title: Đảm bảo nội dung chính có thể truy cập trong HTML khi cần SEO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-009
+    title: Kiểm tra metadata, nội dung kết xuất và đường dẫn sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: frontend-assets
+  title: Tài nguyên giao diện
+  childs:
+  - slug: frontend-assets-001
+    title: Phân biệt tài nguyên qua bộ build và tệp công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-002
+    title: Tổ chức CSS, theme, phông chữ và kiểu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-003
+    title: Tối ưu ảnh theo kích thước hiển thị và điều kiện thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-004
+    title: Quản lý tải lười, kích thước ảnh và tránh dịch chuyển bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-005
+    title: Chia nhỏ component và tài nguyên theo mức độ cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-006
+    title: Tích hợp thư viện giao diện và kiểm tra tương thích SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-007
+    title: Thiết kế bố cục đáp ứng và điều hướng bằng bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-008
+    title: Kiểm tra đường dẫn tài nguyên khi ứng dụng nằm dưới tiền tố URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: internationalization
+  title: Đa ngôn ngữ
+  childs:
+  - slug: internationalization-001
+    title: Lựa chọn cơ chế bản địa hóa và tổ chức tài nguyên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-002
+    title: Thiết kế route, tiền tố ngôn ngữ và URL tương ứng giữa các bản dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-003
+    title: Xác định locale theo yêu cầu và giữ nhất quán khi hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-004
+    title: Định dạng ngày, số và tiền tệ theo locale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-005
+    title: Bản địa hóa nội dung, biểu mẫu và thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-006
+    title: Thiết lập hreflang, canonical và metadata theo ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-007
+    title: Lưu lựa chọn ngôn ngữ và quản lý ngôn ngữ dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-008
+    title: Kiểm tra cache theo locale, nội dung từ phải sang trái và bản dịch thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: caching
+  title: Bộ nhớ đệm
+  childs:
+  - slug: caching-001
+    title: Phân biệt cache dữ liệu, payload, phản hồi máy chủ và CDN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-002
+    title: Thiết kế khóa cache theo route, tham số, locale và phạm vi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-003
+    title: Sử dụng khả năng cache của Nitro và route rules khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-004
+    title: Lựa chọn thời hạn lưu, tái xác thực và phục vụ dữ liệu cũ có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-005
+    title: Cấu hình HTTP cache header và hành vi của lớp phân phối nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-006
+    title: Hủy hiệu lực cache sau cập nhật nội dung hoặc thay đổi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-007
+    title: Ngăn cache dữ liệu riêng, phản hồi có phiên và thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-008
+    title: Xử lý nhiều yêu cầu cùng làm mới và giảm tải đột biến về nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-009
+    title: Đo tỷ lệ trúng cache, độ mới dữ liệu và hành vi qua nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-security
+  title: Bảo mật
+  childs:
+  - slug: application-security-001
+    title: Kiểm tra đầu vào và phân biệt dữ liệu tin cậy với dữ liệu bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-002
+    title: Phòng chống XSS khi hiển thị nội dung HTML hoặc dữ liệu động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-003
+    title: Bảo vệ cookie, phiên và thao tác thay đổi dữ liệu trước CSRF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-004
+    title: Kiểm soát CORS, header chuyển tiếp và nguồn yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-005
+    title: Ngăn SSRF khi máy chủ gọi URL hoặc dịch vụ do người dùng tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-006
+    title: Áp dụng giới hạn tốc độ, kích thước yêu cầu và tài nguyên sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-007
+    title: Thiết lập chính sách nội dung và các header bảo vệ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-008
+    title: Loại bỏ bí mật, dữ liệu cá nhân và chi tiết lỗi khỏi phản hồi công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-009
+    title: Rà soát phụ thuộc, module và cấu hình triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling
+  title: Xử lý lỗi
+  childs:
+  - slug: error-handling-001
+    title: Phân loại lỗi trang, lỗi API, lỗi kết nối và lỗi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-002
+    title: Tạo lỗi có mã trạng thái và thông điệp an toàn cho người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-003
+    title: Thiết kế trang lỗi, vùng lỗi cục bộ và hành động khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-004
+    title: Xử lý lỗi trong useAsyncData và các thao tác tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-005
+    title: Phân biệt lỗi khi SSR, hydration và điều hướng sau khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-006
+    title: Ghi nhận nguyên nhân, mã truy vết và ngữ cảnh cần chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-007
+    title: Khôi phục trạng thái sau thử lại hoặc chuyển sang trang an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-008
+    title: Kiểm thử trang không tồn tại, máy chủ lỗi và phản hồi không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing
+  title: Kiểm thử
+  childs:
+  - slug: testing-001
+    title: Xây dựng chiến lược kiểm thử theo lớp và hành trình quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-002
+    title: Kiểm thử logic nghiệp vụ và hàm biến đổi độc lập với Nuxt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-003
+    title: Thiết lập @nuxt/test-utils và tách môi trường unit, Nuxt runtime và end-to-end
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-004
+    title: Kiểm thử composable và component trong ngữ cảnh Nuxt phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-005
+    title: Dùng mountSuspended, mockNuxtImport và registerEndpoint để kiểm thử ngữ cảnh Nuxt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-006
+    title: Giả lập useAsyncData, API và các phụ thuộc bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-007
+    title: Kiểm thử handler Nitro, kiểm tra đầu vào và phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-008
+    title: Kiểm thử SSR, payload và khả năng cô lập dữ liệu giữa yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-009
+    title: Kiểm thử điều hướng, middleware và hành trình nghiệp vụ đầu cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-010
+    title: Kiểm tra SEO, cache, đa ngôn ngữ và tình huống hydration sai khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-011
+    title: Quản lý dữ liệu kiểm thử và chạy kiểm tra trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance
+  title: Hiệu năng
+  childs:
+  - slug: performance-001
+    title: Đo thời gian phản hồi máy chủ và các chỉ số trải nghiệm trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-002
+    title: Phân tích bundle và loại bỏ phụ thuộc không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-003
+    title: Giảm chuỗi yêu cầu nối tiếp và tổ chức tải dữ liệu song song hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-004
+    title: Giảm kích thước payload và dữ liệu được tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-005
+    title: Tối ưu tải component, ảnh, phông chữ và tài nguyên quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-006
+    title: Kiểm soát chi phí hydration và mã JavaScript phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-007
+    title: Tối ưu truy vấn API, cơ sở dữ liệu và khả năng tận dụng cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-008
+    title: Đánh giá cold start, tải đồng thời và giới hạn môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-009
+    title: Kiểm tra hiệu năng bằng dữ liệu, thiết bị và mạng gần thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: build-and-release
+  title: Build và phát hành
+  childs:
+  - slug: build-and-release-001
+    title: Phân biệt máy chủ phát triển, build ứng dụng và tạo nội dung tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-release-002
+    title: Cấu hình đầu ra Nuxt và preset Nitro theo môi trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-release-003
+    title: Kiểm tra kiểu, lint và kiểm thử trước khi tạo artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-release-004
+    title: Quản lý biến môi trường trong build và khi ứng dụng khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-release-005
+    title: Kiểm tra prerender, route động và dữ liệu cần cho quá trình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-release-006
+    title: Quản lý source map, phiên bản và thông tin truy vết bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-release-007
+    title: Đóng gói artifact và xác minh bằng chế độ chạy tương đương thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-release-008
+    title: Thiết lập pipeline cùng quy trình xử lý build hoặc kiểm thử thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment
+  title: Triển khai
+  childs:
+  - slug: deployment-001
+    title: Triển khai trên Node.js, container hoặc hạ tầng máy chủ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-002
+    title: Triển khai serverless hoặc edge theo khả năng của preset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-003
+    title: Phân phối ứng dụng prerender trên hosting tĩnh và CDN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-004
+    title: Cấu hình reverse proxy, HTTPS và các header chuyển tiếp tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-005
+    title: Quản lý secret, runtime config và kết nối dịch vụ trong môi trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-006
+    title: Thiết lập cache dùng chung và lưu trữ bền vững khi có nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-007
+    title: Kiểm tra route trực tiếp, API, cookie và tài nguyên sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-008
+    title: Tổ chức phát hành theo giai đoạn và chuẩn bị quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-009
+    title: Bàn giao cấu hình, phụ thuộc hạ tầng và hướng dẫn vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-and-upgrades
+  title: Vận hành và nâng cấp
+  childs:
+  - slug: operations-and-upgrades-001
+    title: Thu thập log, lỗi trình duyệt và lỗi máy chủ theo bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-upgrades-002
+    title: Liên kết yêu cầu, truy vấn và lỗi bằng mã truy vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-upgrades-003
+    title: Theo dõi độ trễ, tỷ lệ lỗi, cache và tài nguyên máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-upgrades-004
+    title: Chẩn đoán lỗi chỉ xảy ra khi SSR hoặc trên nền tảng triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-upgrades-005
+    title: Quản lý sự cố và kiểm tra khôi phục sau khi sửa hoặc quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-upgrades-006
+    title: Theo dõi phụ thuộc và lập kế hoạch nâng cấp Nuxt, Vue cùng Nitro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-upgrades-007
+    title: Đánh giá thay đổi quy ước thư mục, API và hành vi theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-upgrades-008
+    title: Duy trì tài liệu, loại bỏ cấu hình cũ và cải tiến theo phản hồi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: full-stack-projects
+  title: Dự án tích hợp
+  childs:
+  - slug: full-stack-projects-001
+    title: Xây cổng tài liệu từ collection Markdown với mục lục, tìm kiếm và route theo chương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-002
+    title: Prerender trang tài liệu mới và kiểm tra phản hồi khi truy cập đường dẫn không tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-003
+    title: Đối chiếu mục lục trước và sau hydration và tự động phát hiện liên kết tài liệu bị hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-004
+    title: Tạo blog đa ngôn ngữ từ collection với đường dẫn bản dịch và lịch xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-005
+    title: Kết hợp prerender với SSR cho blog và kiểm tra canonical, hreflang theo locale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-006
+    title: Xuất bản một bản dịch mới và kiểm tra sitemap, metadata và thời điểm làm mới nội dung blog
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-007
+    title: Xây cửa hàng có danh mục SSR, giỏ hàng Pinia và API đặt hàng Nitro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-008
+    title: Kiểm tra cookie chuyển tiếp, giá do máy chủ tính và loại trừ cache phiên mua hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-009
+    title: Mô phỏng hai phiên mua hàng đồng thời và kiểm tra kết quả khi gửi lại cùng một đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-010
+    title: Xây dashboard có đăng nhập, bộ lọc URL và API Nitro phân quyền theo tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-011
+    title: Kết hợp useAsyncData với Pinia trong dashboard và xóa dữ liệu khi đổi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: full-stack-projects-012
+    title: Kiểm thử dashboard theo ma trận quyền khi mở URL trực tiếp, chuyển trang và đọc lại dữ liệu từ cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

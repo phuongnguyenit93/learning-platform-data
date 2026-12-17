@@ -1,0 +1,3580 @@
+menu:
+- slug: passenger-transport-models
+  title: Mô hình dịch vụ
+  childs:
+  - slug: passenger-transport-models-001
+    title: Vận tải theo tuyến cố định và dịch vụ theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-transport-models-002
+    title: Bán vé theo ghế, theo lượt và thuê trọn xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-transport-models-003
+    title: Nhà vận tải, nền tảng đặt chuyến và đơn vị điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-transport-models-004
+    title: Dịch vụ trực tiếp và dịch vụ qua đối tác vận tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-transport-models-005
+    title: Xe buýt, xe khách và xe đón trung chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-transport-models-006
+    title: Điểm đón cố định và đón tận nơi trong vùng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-transport-models-007
+    title: Cam kết giờ xuất phát và cam kết khoảng giờ đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-transport-models-008
+    title: Phục vụ từng khách và phục vụ theo hợp đồng tập thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-transport-models-009
+    title: Giới hạn chuyên chở hành khách và hành lý đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-transport-models-010
+    title: Quan hệ giữa năng lực vận chuyển và chất lượng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bookings-passengers-and-trips
+  title: Đối tượng vận tải
+  childs:
+  - slug: bookings-passengers-and-trips-001
+    title: Yêu cầu đặt chuyến, đặt chỗ và chuyến xe cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bookings-passengers-and-trips-002
+    title: Hành trình hành khách gồm nhiều chặng và nhiều chuyến xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bookings-passengers-and-trips-003
+    title: Người đặt, người thanh toán và người thực sự lên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bookings-passengers-and-trips-004
+    title: Tài xế, phương tiện và phân công thực hiện chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bookings-passengers-and-trips-005
+    title: Ghế vật lý, vị trí phục vụ và quyền sử dụng theo chặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bookings-passengers-and-trips-006
+    title: Mã tuyến, mã lịch chạy và mã chuyến theo ngày phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bookings-passengers-and-trips-007
+    title: Trạng thái đặt chỗ độc lập với trạng thái chuyến xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bookings-passengers-and-trips-008
+    title: Trạng thái thanh toán độc lập với quyền lên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bookings-passengers-and-trips-009
+    title: Thời gian dự kiến, thời gian cam kết và thời gian thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bookings-passengers-and-trips-010
+    title: Lịch sử thay đổi đối tượng khi chuyển khách sang chuyến khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: routes-and-stops
+  title: Mạng tuyến và điểm dừng
+  childs:
+  - slug: routes-and-stops-001
+    title: Tuyến, chiều chạy, biến thể tuyến và hành trình xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routes-and-stops-002
+    title: Điểm dừng, bến xe, khu vực đón và cửa lên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routes-and-stops-003
+    title: Thứ tự điểm dừng và điểm lặp trên tuyến vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routes-and-stops-004
+    title: Chặng bán vé và chặng chỉ phục vụ vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routes-and-stops-005
+    title: Điểm được đón, điểm được trả và giới hạn lên xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routes-and-stops-006
+    title: Quãng đường công bố và quãng đường xe thực chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routes-and-stops-007
+    title: Phạm vi đón trả và khả năng tiếp cận điểm dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routes-and-stops-008
+    title: Đóng điểm dừng tạm thời và bố trí điểm thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routes-and-stops-009
+    title: Hiệu lực phiên bản tuyến đối với vé đã bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routes-and-stops-010
+    title: Nối tuyến tại bến trung chuyển và khoảng cách đi bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-timetables
+  title: Lịch phục vụ
+  childs:
+  - slug: service-timetables-001
+    title: Lịch tuần, ngày phục vụ và ngoại lệ ngày lễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-timetables-002
+    title: Giờ đến, giờ rời điểm dừng và thời gian chờ tại bến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-timetables-003
+    title: Chuyến qua nửa đêm và ngày phục vụ của vé
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-timetables-004
+    title: Giãn cách chuyến và dịch vụ chạy theo tần suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-timetables-005
+    title: Thời gian quay đầu, nghỉ cuối tuyến và chạy xe rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-timetables-006
+    title: Chuyến tăng cường và lịch chạy mùa cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-timetables-007
+    title: Mở bán theo lịch và thời điểm ngừng nhận khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-timetables-008
+    title: Điều chỉnh giờ chạy sau khi đã có khách đặt chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-timetables-009
+    title: Phân biệt chuyến ngừng khai thác và chuyến chưa mở bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-timetables-010
+    title: Nghiệm thu lịch chạy khi một xe thực hiện nhiều chuyến liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transport-capacity-planning
+  title: Hoạch định năng lực
+  childs:
+  - slug: transport-capacity-planning-001
+    title: Nhu cầu đi lại theo cặp điểm đi đến và khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-capacity-planning-002
+    title: Năng lực ghế trên toàn tuyến và trên từng chặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-capacity-planning-003
+    title: Sức chứa ngồi, sức chứa đứng và sức chứa khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-capacity-planning-004
+    title: Chỗ dành cho xe lăn và ảnh hưởng đến số chỗ còn bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-capacity-planning-005
+    title: Phần năng lực dự phòng cho sự cố và nhu cầu tăng đột biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-capacity-planning-006
+    title: Phân bổ số chuyến theo thời gian và mức phục vụ mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-capacity-planning-007
+    title: Điều kiện mở chuyến tăng cường và gộp chuyến ít khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-capacity-planning-008
+    title: Đánh giá năng lực trung chuyển khi chuyến chính đầy khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-capacity-planning-009
+    title: Giới hạn số khách nhận thêm khi không biết chính xác số khách trên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-capacity-planning-010
+    title: Kiểm chứng sức chứa khi khách lên xuống tại nhiều điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vehicles-and-seats
+  title: Phương tiện và ghế
+  childs:
+  - slug: vehicles-and-seats-001
+    title: Loại xe, hạng dịch vụ và đặc tính phục vụ hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicles-and-seats-002
+    title: Biển số, mã xe nội bộ và nhận diện xe cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicles-and-seats-003
+    title: Sơ đồ ghế theo phiên bản cấu hình phương tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicles-and-seats-004
+    title: Ghế đôi, giường nằm và vị trí có điều kiện sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicles-and-seats-005
+    title: Ghế hỏng, ghế dành riêng và chỗ tạm ngừng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicles-and-seats-006
+    title: Trạng thái sẵn sàng, đang phục vụ và ngừng khai thác của xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicles-and-seats-007
+    title: Lịch bảo dưỡng và giới hạn đưa xe vào phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicles-and-seats-008
+    title: Tiện ích trên xe và điều kiện thay bằng xe tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicles-and-seats-009
+    title: Kiểm tra đủ điều kiện xe trước khi xuất bến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicles-and-seats-010
+    title: Thay sơ đồ ghế mà vẫn giữ lịch sử phân bổ chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: drivers-and-shifts
+  title: Tài xế và ca làm
+  childs:
+  - slug: drivers-and-shifts-001
+    title: Hồ sơ tài xế và phạm vi phương tiện được phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drivers-and-shifts-002
+    title: Ca làm, khoảng sẵn sàng và khu vực hoạt động của tài xế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drivers-and-shifts-003
+    title: Giờ làm và nghỉ theo chính sách áp dụng tại địa bàn khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drivers-and-shifts-004
+    title: Thời gian di chuyển giữa hai nhiệm vụ liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drivers-and-shifts-005
+    title: Tài xế chính, tài xế thay và tổ lái nhiều người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drivers-and-shifts-006
+    title: Bàn giao ca trong khi xe vẫn đang phục vụ khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drivers-and-shifts-007
+    title: Tạm ngừng nhận chuyến và kết thúc ca tài xế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drivers-and-shifts-008
+    title: Tài xế vắng ca và nguồn nhân lực dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drivers-and-shifts-009
+    title: Hạn hiệu lực hồ sơ ảnh hưởng đến lịch phân công tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drivers-and-shifts-010
+    title: Nghiệm thu một tài xế bị phân công hai chuyến chồng giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vehicle-and-driver-assignment
+  title: Phân công nguồn lực
+  childs:
+  - slug: vehicle-and-driver-assignment-001
+    title: Phân công xe cho chuyến theo tuyến và ngày phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-and-driver-assignment-002
+    title: Ghép tài xế với xe và nhiệm vụ vận hành cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-and-driver-assignment-003
+    title: Chuỗi chuyến cùng xe và thời gian chuyển tiếp khả thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-and-driver-assignment-004
+    title: Kiểm tra sức chứa và hạng xe trước khi xác nhận phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-and-driver-assignment-005
+    title: Xe dự phòng, tài xế dự phòng và điều kiện huy động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-and-driver-assignment-006
+    title: Xác nhận tài xế đã nhận lịch và sẵn sàng thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-and-driver-assignment-007
+    title: Thay đổi phân công trước giờ xuất phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-and-driver-assignment-008
+    title: Giải quyết điều hành viên cùng sửa một phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-and-driver-assignment-009
+    title: Giới hạn sửa phân công khi xe đã đón khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-and-driver-assignment-010
+    title: Nghiệm thu hủy phân công nhưng không hủy quyền đi của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: journey-search
+  title: Tìm hành trình
+  childs:
+  - slug: journey-search-001
+    title: Tìm chuyến theo điểm đi, điểm đến và ngày khởi hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journey-search-002
+    title: Phân biệt giờ xuất phát tại bến và giờ đón tại điểm khách chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journey-search-003
+    title: Hành trình trực tiếp và hành trình có chuyển xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journey-search-004
+    title: Thời gian chuyển tiếp tối thiểu và khả năng kịp chuyến nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journey-search-005
+    title: Lọc chuyến theo ghế trống, hành lý và nhu cầu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journey-search-006
+    title: Hiển thị giá từ mức thấp nhất và giá cho toàn bộ nhóm khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journey-search-007
+    title: Phân biệt kết quả còn bán với kết quả chỉ để tham khảo lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journey-search-008
+    title: Tìm hành trình khi điểm đón tạm ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journey-search-009
+    title: Kết quả tìm kiếm hết hiệu lực trước khi khách xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: journey-search-010
+    title: Nghiệm thu tìm chuyến đêm theo ngày đến và ngày đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ticket-products
+  title: Sản phẩm vé
+  childs:
+  - slug: ticket-products-001
+    title: Vé một lượt, vé khứ hồi và quyền đi từng chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-products-002
+    title: Vé gắn chuyến, vé mở và điều kiện chọn ngày đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-products-003
+    title: Vé lượt, vé ngày và vé theo kỳ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-products-004
+    title: Vé theo vùng, theo chặng và theo khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-products-005
+    title: Loại hành khách và điều kiện hưởng giá ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-products-006
+    title: Ghế chỉ định và quyền lên xe không chỉ định ghế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-products-007
+    title: Vé liên tuyến và quyền chuyển phương tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-products-008
+    title: Thời hạn mua, thời hạn kích hoạt và thời hạn sử dụng vé
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-products-009
+    title: Điều kiện đổi, hoàn và chuyển quyền sử dụng của sản phẩm vé
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-products-010
+    title: Ngừng bán sản phẩm nhưng tiếp tục chấp nhận vé còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduled-trip-booking
+  title: Đặt chỗ theo tuyến
+  childs:
+  - slug: scheduled-trip-booking-001
+    title: Chọn chuyến, chặng đi và số hành khách cần phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-trip-booking-002
+    title: Chọn ghế theo sơ đồ và các vị trí bị hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-trip-booking-003
+    title: Giữ chỗ tạm thời trước khi xác nhận đặt vé
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-trip-booking-004
+    title: Thông tin tối thiểu cần có để xác nhận quyền đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-trip-booking-005
+    title: Đặt nhiều chặng trong một yêu cầu và kết quả từng chặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-trip-booking-006
+    title: Đặt khứ hồi khi hai chiều có điều kiện bán khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-trip-booking-007
+    title: Đặt vé sát giờ và thời điểm chốt danh sách khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-trip-booking-008
+    title: Danh sách chờ khi chuyến hết chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-trip-booking-009
+    title: Chuyển từ danh sách chờ sang chỗ được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-trip-booking-010
+    title: Ngăn yêu cầu gửi lại tạo nhiều đặt chỗ cho cùng hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrent-seat-reservations
+  title: Giữ ghế đồng thời
+  childs:
+  - slug: concurrent-seat-reservations-001
+    title: Phạm vi giữ ghế theo chuyến, ngày phục vụ và chặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-seat-reservations-002
+    title: Hạn giữ ghế và thời điểm trả chỗ về kho bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-seat-reservations-003
+    title: Hai khách cùng chọn một ghế và điều kiện xác định người giữ thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-seat-reservations-004
+    title: Thanh toán thành công đúng lúc hết hạn giữ ghế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-seat-reservations-005
+    title: Một ghế phục vụ hai khách trên các chặng không giao nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-seat-reservations-006
+    title: Chặn bán một ghế cho các chặng có đoạn dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-seat-reservations-007
+    title: Giữ nhiều ghế cùng lúc và quy tắc thành công toàn bộ nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-seat-reservations-008
+    title: Đồng bộ ghế giữ tại quầy, đại lý và ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-seat-reservations-009
+    title: Giải phóng giữ chỗ khi khách đóng màn hình hoặc mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-seat-reservations-010
+    title: Nghiệm thu không phát hành hai vé còn hiệu lực cho cùng ghế và chặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: passengers-and-groups
+  title: Hành khách và nhóm
+  childs:
+  - slug: passengers-and-groups-001
+    title: Hồ sơ liên hệ của người đặt và danh sách người đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passengers-and-groups-002
+    title: Trẻ em đi cùng người lớn và nhu cầu sử dụng chỗ riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passengers-and-groups-003
+    title: Đặt nhóm có nhiều điểm lên và điểm xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passengers-and-groups-004
+    title: Yêu cầu ngồi gần nhau và xử lý khi không đủ ghế liền kề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passengers-and-groups-005
+    title: Sửa tên hoặc thông tin liên hệ sau khi phát hành vé
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passengers-and-groups-006
+    title: Tách một khách khỏi đặt chỗ tập thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passengers-and-groups-007
+    title: Thêm người đi khi giá và số chỗ đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passengers-and-groups-008
+    title: Người đặt hộ và ủy quyền nhận thông tin chuyến đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passengers-and-groups-009
+    title: Khai báo nhu cầu hỗ trợ và xác nhận khả năng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passengers-and-groups-010
+    title: Một người có nhiều vé và cách phân biệt quyền đi hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ticket-sales-channels-and-agents
+  title: Kênh bán và đại lý
+  childs:
+  - slug: ticket-sales-channels-and-agents-001
+    title: Kho chỗ dùng chung và hạn mức chỗ giao cho đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-sales-channels-and-agents-002
+    title: Mở bán theo kênh và thời điểm thu hồi chỗ chưa bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-sales-channels-and-agents-003
+    title: Nhân viên quầy giữ chỗ trong khi khách đang thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-sales-channels-and-agents-004
+    title: Đại lý bán vượt hạn mức và quy tắc từ chối xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-sales-channels-and-agents-005
+    title: Mã đặt chỗ nội bộ và mã giao dịch của đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-sales-channels-and-agents-006
+    title: Chênh lệch giá niêm yết, giá bán và hoa hồng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-sales-channels-and-agents-007
+    title: Đổi hủy vé qua kênh bán ban đầu hoặc kênh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-sales-channels-and-agents-008
+    title: Ngừng hợp tác đại lý khi còn vé chưa thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-sales-channels-and-agents-009
+    title: Bán vé khi kênh mất kết nối và giới hạn quyền xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-sales-channels-and-agents-010
+    title: Đối chiếu số chỗ đã cấp với số vé đại lý thực sự bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payment-and-ticket-issuance
+  title: Thu tiền và phát hành
+  childs:
+  - slug: payment-and-ticket-issuance-001
+    title: Số tiền phải thu theo từng đặt chỗ và hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-and-ticket-issuance-002
+    title: Thanh toán ngay, giữ chỗ trả sau và thời hạn thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-and-ticket-issuance-003
+    title: Thanh toán một phần và điều kiện phát hành vé
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-and-ticket-issuance-004
+    title: Tiền mặt tại quầy, chuyển khoản và thanh toán trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-and-ticket-issuance-005
+    title: Phân biệt lệnh thanh toán, xác nhận tiền vào và vé đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-and-ticket-issuance-006
+    title: Thông báo thanh toán đến muộn hoặc đến nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-and-ticket-issuance-007
+    title: Thu tiền thành công nhưng phát hành vé thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-and-ticket-issuance-008
+    title: Cấp lại vé điện tử và giữ nguyên quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-and-ticket-issuance-009
+    title: Chứng từ thu tiền và thông tin xuất hóa đơn cho người mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-and-ticket-issuance-010
+    title: Nghiệm thu tiền đã thu nhưng chỗ giữ không còn khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ticket-changes-cancellations-and-refunds
+  title: Đổi hủy và hoàn tiền
+  childs:
+  - slug: ticket-changes-cancellations-and-refunds-001
+    title: Đổi ngày đi, đổi chuyến và đổi chặng trên vé đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-changes-cancellations-and-refunds-002
+    title: Đổi ghế trên cùng chuyến và xử lý chênh lệch hạng chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-changes-cancellations-and-refunds-003
+    title: Đổi vé có chênh lệch giá và phí thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-changes-cancellations-and-refunds-004
+    title: Hủy một hành khách trong đặt chỗ nhiều người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-changes-cancellations-and-refunds-005
+    title: Điều kiện hủy theo thời gian còn lại trước giờ khởi hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-changes-cancellations-and-refunds-006
+    title: Nhà vận tải hủy chuyến và lựa chọn chuyển chuyến hoặc hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-changes-cancellations-and-refunds-007
+    title: Khách đồng thời gửi yêu cầu đổi vé và hủy vé
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-changes-cancellations-and-refunds-008
+    title: Hoàn tiền một phần cho chặng chưa được phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-changes-cancellations-and-refunds-009
+    title: Hoàn tiền thất bại và trạng thái quyền đi sau khi hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ticket-changes-cancellations-and-refunds-010
+    title: Đổi vé nhiều lần và truy vết vé thay thế còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ride-requests
+  title: Yêu cầu đặt chuyến
+  childs:
+  - slug: ride-requests-001
+    title: Điểm đón, điểm trả và nhu cầu đi ngay của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-requests-002
+    title: Đặt hộ chuyến theo yêu cầu cho người khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-requests-003
+    title: Chọn loại xe theo số người và nhu cầu hành lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-requests-004
+    title: Kiểm tra điểm đón nằm trong vùng được phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-requests-005
+    title: Điểm ghim trên bản đồ khác địa chỉ khách nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-requests-006
+    title: Sửa điểm đón trước và sau khi đã tìm được tài xế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-requests-007
+    title: Thêm điểm dừng và thay đổi hành trình trước khi xe đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-requests-008
+    title: Hết thời gian tìm xe và yêu cầu đặt chuyến chưa được đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-requests-009
+    title: Khách đặt lại sau lỗi mạng và nhận diện yêu cầu trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-requests-010
+    title: Tách vòng đời yêu cầu của khách khỏi chuyến xe được tạo để phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fare-quotes-and-pickup-times
+  title: Báo giá và giờ đón
+  childs:
+  - slug: fare-quotes-and-pickup-times-001
+    title: Giá ước tính, giá cố định và phạm vi cam kết của báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-quotes-and-pickup-times-002
+    title: Thời hạn hiệu lực của giá trước khi khách xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-quotes-and-pickup-times-003
+    title: Quãng đường dự kiến và giả định thời gian di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-quotes-and-pickup-times-004
+    title: Khoảng giờ đón và thời gian xe đến dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-quotes-and-pickup-times-005
+    title: Phụ phí được biết trước và khoản phát sinh cần xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-quotes-and-pickup-times-006
+    title: Nhu cầu tăng cao và điều kiện thay đổi hệ số giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-quotes-and-pickup-times-007
+    title: Báo giá thay đổi khi khách sửa điểm trả hoặc loại xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-quotes-and-pickup-times-008
+    title: Chấp thuận lại khi báo giá cũ hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-quotes-and-pickup-times-009
+    title: Xe khó tiếp cận điểm đón và ảnh hưởng đến cam kết thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-quotes-and-pickup-times-010
+    title: Nghiệm thu báo giá còn hiệu lực nhưng không còn xe phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: driver-matching-and-ride-acceptance
+  title: Ghép xe và nhận chuyến
+  childs:
+  - slug: driver-matching-and-ride-acceptance-001
+    title: Lọc xe theo vùng, sức chứa và điều kiện phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-matching-and-ride-acceptance-002
+    title: Ưu tiên khoảng cách đón, thời gian đến và tính phù hợp của xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-matching-and-ride-acceptance-003
+    title: Mời từng tài xế hoặc mời nhiều tài xế cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-matching-and-ride-acceptance-004
+    title: Thời hạn lời mời và trạng thái tài xế chưa phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-matching-and-ride-acceptance-005
+    title: Hai tài xế cùng nhận và xác định duy nhất người được giao chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-matching-and-ride-acceptance-006
+    title: Nhận chuyến sau khi lời mời đã hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-matching-and-ride-acceptance-007
+    title: Tài xế nhận chuyến đúng lúc khách hủy yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-matching-and-ride-acceptance-008
+    title: Tài xế từ chối, mất kết nối và vòng tìm xe tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-matching-and-ride-acceptance-009
+    title: Thu hồi lời mời còn lại sau khi đã giao chuyến thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-matching-and-ride-acceptance-010
+    title: Nghiệm thu nhận lại thông báo không tạo thêm phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduled-rides
+  title: Chuyến đặt trước
+  childs:
+  - slug: scheduled-rides-001
+    title: Đặt trước theo giờ mong muốn và theo khoảng giờ được phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-rides-002
+    title: Xác nhận yêu cầu trước khi xác định tài xế thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-rides-003
+    title: Giữ năng lực dự kiến và cam kết bố trí xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-rides-004
+    title: Thời điểm bắt đầu tìm xe cho chuyến đã đặt trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-rides-005
+    title: Kiểm tra xung đột với chuyến tài xế đang thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-rides-006
+    title: Khách sửa giờ đón sau khi đã có tài xế nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-rides-007
+    title: Tài xế không sẵn sàng khi đến thời điểm xuất phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-rides-008
+    title: Nhắc khách và tài xế xác nhận trước giờ hẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-rides-009
+    title: Không tìm được xe trong hạn cam kết và phương án phục vụ thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-rides-010
+    title: Nghiệm thu đặt trước nhiều ngày khi lịch xe chưa được chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ride-pooling
+  title: Chuyến ghép khách
+  childs:
+  - slug: ride-pooling-001
+    title: Yêu cầu đi chung và điều kiện khách chấp nhận ghép chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-pooling-002
+    title: Số chỗ còn lại trên từng đoạn của hành trình xe ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-pooling-003
+    title: Chèn điểm đón mới vào hành trình đang phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-pooling-004
+    title: Giới hạn đi vòng và thời gian tăng thêm cho khách trên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-pooling-005
+    title: Thứ tự đón trả bảo đảm mỗi khách được đón trước khi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-pooling-006
+    title: Ghép nhóm khách có nhu cầu xe lăn hoặc hành lý đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-pooling-007
+    title: Một khách hủy và ảnh hưởng đến hành trình của các khách khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-pooling-008
+    title: Khách mới chưa lên xe khi xe đã đến hạn rời điểm đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-pooling-009
+    title: Giá từng khách và điều kiện điều chỉnh khi ghép không thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-pooling-010
+    title: Nghiệm thu chuyến ghép không vượt sức chứa ở bất kỳ đoạn nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: route-dispatch
+  title: Điều hành tuyến
+  childs:
+  - slug: route-dispatch-001
+    title: Mở chuyến trong ngày và kiểm tra điều kiện xuất bến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-dispatch-002
+    title: Danh sách khách dự kiến theo từng điểm đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-dispatch-003
+    title: Lệnh xuất phát và ghi nhận thời điểm xe thực sự rời bến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-dispatch-004
+    title: Xe chậm đầu tuyến và ảnh hưởng đến các điểm đón sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-dispatch-005
+    title: Điều chỉnh giãn cách khi nhiều xe dồn tại một điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-dispatch-006
+    title: Chạy rút ngắn tuyến và phục vụ khách có điểm đến bị bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-dispatch-007
+    title: Tăng chuyến đột xuất khi khách chờ vượt năng lực hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-dispatch-008
+    title: Quản lý xe trung chuyển trước và sau chuyến chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-dispatch-009
+    title: Chuyến chạy thực tế khác lịch công bố và ghi nhận nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: route-dispatch-010
+    title: Đóng chuyến khi còn hành khách chưa được xác nhận trả xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: boarding-and-ticket-validation
+  title: Đón khách và soát vé
+  childs:
+  - slug: boarding-and-ticket-validation-001
+    title: Xác nhận đúng xe, đúng chuyến và đúng điểm lên của hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boarding-and-ticket-validation-002
+    title: Quét mã vé và kiểm tra quyền đi tại thời điểm lên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boarding-and-ticket-validation-003
+    title: Một vé bị quét tại hai cửa lên xe cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boarding-and-ticket-validation-004
+    title: Vé hợp lệ nhưng khách đến nhầm chiều hoặc nhầm ngày phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boarding-and-ticket-validation-005
+    title: Đón khách bằng mã xác nhận trong chuyến theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boarding-and-ticket-validation-006
+    title: Ghi nhận từng người lên xe trong nhóm đặt chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boarding-and-ticket-validation-007
+    title: Khách chưa thanh toán đủ và quyền quyết định cho lên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boarding-and-ticket-validation-008
+    title: Soát vé khi thiết bị mất mạng và đồng bộ kết quả sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boarding-and-ticket-validation-009
+    title: Khách lên sai xe và chuyển về chuyến có quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boarding-and-ticket-validation-010
+    title: Nghiệm thu số khách đã lên khác số vé đã bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: drop-offs-and-connections
+  title: Trả khách và nối chuyến
+  childs:
+  - slug: drop-offs-and-connections-001
+    title: Xác nhận điểm trả đã thỏa thuận và điểm xe thực tế dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drop-offs-and-connections-002
+    title: Ghi nhận xuống xe theo hành khách và theo nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drop-offs-and-connections-003
+    title: Khách xin xuống sớm và phạm vi điều chỉnh quyền đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drop-offs-and-connections-004
+    title: Khách yêu cầu kéo dài hành trình sau khi đã lên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drop-offs-and-connections-005
+    title: Điểm trả không thể tiếp cận và thỏa thuận điểm thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drop-offs-and-connections-006
+    title: Nối chuyến có bảo đảm và nối chuyến khách tự chịu thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drop-offs-and-connections-007
+    title: Chuyến trước đến muộn làm khách lỡ chuyến tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drop-offs-and-connections-008
+    title: Chuyển khách giữa hai xe và kiểm đếm người được bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drop-offs-and-connections-009
+    title: Hoàn thành chặng của khách khi xe còn tiếp tục phục vụ người khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drop-offs-and-connections-010
+    title: Nghiệm thu kết thúc chuyến không tự xác nhận mọi khách đã xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vehicle-location-and-arrival-estimates
+  title: Định vị và dự báo
+  childs:
+  - slug: vehicle-location-and-arrival-estimates-001
+    title: Vị trí phương tiện, thời điểm đo và thời điểm hệ thống nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-location-and-arrival-estimates-002
+    title: Độ chính xác định vị và vị trí không phù hợp với đường xe chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-location-and-arrival-estimates-003
+    title: Thời gian đến dự kiến tại từng điểm đón trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-location-and-arrival-estimates-004
+    title: Vị trí cuối cùng đã biết và trạng thái mất tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-location-and-arrival-estimates-005
+    title: Ngưỡng dữ liệu cũ và thông báo độ tin cậy cho hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-location-and-arrival-estimates-006
+    title: Tín hiệu đến sai thứ tự sau khi xe khôi phục kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-location-and-arrival-estimates-007
+    title: Không suy diễn đã đón khách chỉ từ việc xe đi qua điểm đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-location-and-arrival-estimates-008
+    title: Thay xe hoặc thay thiết bị trong khi đang theo dõi chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-location-and-arrival-estimates-009
+    title: Sai lệch lộ trình và yêu cầu xác minh từ điều hành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-location-and-arrival-estimates-010
+    title: Nghiệm thu mất định vị không tự hủy chuyến hoặc tính thêm cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vehicle-replacement-and-rebooking
+  title: Thay xe và phục vụ lại
+  childs:
+  - slug: vehicle-replacement-and-rebooking-001
+    title: Thay xe trước khi mở cửa đón khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-replacement-and-rebooking-002
+    title: Đổi xe sau khi một phần hành khách đã lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-replacement-and-rebooking-003
+    title: Ánh xạ ghế cũ sang sơ đồ ghế mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-replacement-and-rebooking-004
+    title: Xe thay thế ít ghế hơn số chỗ đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-replacement-and-rebooking-005
+    title: Bố trí lại nhóm khách và nhu cầu hỗ trợ đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-replacement-and-rebooking-006
+    title: Giữ nguyên quyền đi khi mã xe và tài xế thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-replacement-and-rebooking-007
+    title: Bàn giao khách đã đón và khách còn chờ trên tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-replacement-and-rebooking-008
+    title: Khách không chấp nhận hạng xe thay thế và lựa chọn xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-replacement-and-rebooking-009
+    title: Thông báo biển số mới và thu hồi thông tin xe cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vehicle-replacement-and-rebooking-010
+    title: Nghiệm thu thay xe không tạo khoản thu hoặc quyền đi trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transport-disruptions-and-safety
+  title: Gián đoạn và an toàn
+  childs:
+  - slug: transport-disruptions-and-safety-001
+    title: Xe hỏng giữa hành trình và xác định khách đang chịu ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-disruptions-and-safety-002
+    title: Đường bị phong tỏa và thay đổi lộ trình phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-disruptions-and-safety-003
+    title: Thời tiết bất lợi và quyết định tạm ngừng khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-disruptions-and-safety-004
+    title: Tài xế không thể tiếp tục và bố trí người thay đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-disruptions-and-safety-005
+    title: Sự cố an toàn và chuyển yêu cầu đến bộ phận chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-disruptions-and-safety-006
+    title: Khách cần hỗ trợ khẩn cấp và thông tin tối thiểu để tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-disruptions-and-safety-007
+    title: Tạm dừng đón mới nhưng tiếp tục xử lý khách đang trên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-disruptions-and-safety-008
+    title: Duy trì liên lạc khi ứng dụng hành khách hoặc tài xế ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-disruptions-and-safety-009
+    title: Khôi phục hoạt động vận chuyển và xác nhận hoàn tất từng phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-disruptions-and-safety-010
+    title: Lưu bằng chứng sự cố để giải quyết trách nhiệm phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: passenger-no-shows
+  title: Khách vắng mặt
+  childs:
+  - slug: passenger-no-shows-001
+    title: Phân biệt khách chưa đến, đến muộn và được xác nhận vắng mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-no-shows-002
+    title: Thời điểm bắt đầu chờ và căn cứ xe đã đến đúng điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-no-shows-003
+    title: Tài xế đến sớm hơn khoảng giờ hẹn và cách tính thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-no-shows-004
+    title: Khách không liên lạc được và bằng chứng đã thử liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-no-shows-005
+    title: Một phần nhóm vắng mặt khi những người còn lại đã lên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-no-shows-006
+    title: Ghế của khách vắng mặt và thời điểm được phép bán lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-no-shows-007
+    title: Khách xuất hiện sau khi xe đã rời điểm đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-no-shows-008
+    title: Phí vắng mặt, phí chờ và điều kiện không thu phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-no-shows-009
+    title: Khiếu nại vắng mặt khi tài xế đến sai điểm hoặc mất định vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-no-shows-010
+    title: Nghiệm thu đánh dấu vắng mặt đồng thời với xác nhận khách lên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fare-structure
+  title: Cấu trúc giá cước
+  childs:
+  - slug: fare-structure-001
+    title: Giá cố định theo tuyến, chặng và hạng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-structure-002
+    title: Giá theo vùng và quy tắc qua ranh giới vùng cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-structure-003
+    title: Giá theo quãng đường, thời gian và mức cước tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-structure-004
+    title: Giá theo ngày đi, giờ đi và thời điểm mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-structure-005
+    title: Giá người lớn, trẻ em và nhóm được ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-structure-006
+    title: Phí đặt chỗ, phí chờ, phí đường bộ và phụ phí đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-structure-007
+    title: Mã giảm giá, hạn mức sử dụng và phân bổ giảm giá theo khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-structure-008
+    title: Giá nối chuyến và khoảng thời gian được hưởng ưu đãi chuyển tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-structure-009
+    title: Làm tròn tiền, đơn vị tiền tệ và thể hiện tổng giá phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fare-structure-010
+    title: Hiệu lực bảng giá mới đối với vé và báo giá đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: final-fares-and-adjustments
+  title: Chốt cước và điều chỉnh
+  childs:
+  - slug: final-fares-and-adjustments-001
+    title: Căn cứ chốt giá khi hoàn thành chuyến theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-fares-and-adjustments-002
+    title: Quãng đường thực chạy khác quãng đường đã báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-fares-and-adjustments-003
+    title: Thay đổi điểm trả được khách chấp nhận trong chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-fares-and-adjustments-004
+    title: Thời gian dừng chờ nào được tính vào giá cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-fares-and-adjustments-005
+    title: Sai số định vị và khoản cước cần điều hành xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-fares-and-adjustments-006
+    title: Khách xuống sớm và cách áp dụng điều kiện giá đã mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-fares-and-adjustments-007
+    title: Phụ phí phát sinh và bằng chứng khách đã được thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-fares-and-adjustments-008
+    title: Điều chỉnh cước sau khi đã thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-fares-and-adjustments-009
+    title: Miễn giảm do chất lượng phục vụ và phạm vi người phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-fares-and-adjustments-010
+    title: Nghiệm thu chốt cước lặp lại vẫn chỉ tạo một nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trip-reconciliation
+  title: Đối soát chuyến
+  childs:
+  - slug: trip-reconciliation-001
+    title: Đối chiếu chuyến thực hiện, vé còn hiệu lực và khách đã phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-reconciliation-002
+    title: Tiền phải thu, tiền đã thu và tiền còn phải thu của chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-reconciliation-003
+    title: Tài xế thu tiền mặt và bàn giao cuối ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-reconciliation-004
+    title: Đối chiếu tiền trực tuyến với giao dịch thanh toán thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-reconciliation-005
+    title: Hoa hồng nền tảng và khoản phải trả cho đối tác vận tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-reconciliation-006
+    title: Phân bổ doanh thu khi khách chuyển chuyến hoặc đổi nhà vận tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-reconciliation-007
+    title: Khoản hoàn, khoản bù dịch vụ và chênh lệch cần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-reconciliation-008
+    title: Chốt kỳ đối soát khi còn chuyến hoặc giao dịch chưa xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-reconciliation-009
+    title: Sửa kết quả sau chốt và truy vết người chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-reconciliation-010
+    title: Nghiệm thu vé chưa dùng không bị ghi nhận thành khách đã vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: passenger-service-and-complaints
+  title: Phục vụ và khiếu nại
+  childs:
+  - slug: passenger-service-and-complaints-001
+    title: Thông báo xác nhận đặt chỗ và hướng dẫn tìm đúng điểm đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-service-and-complaints-002
+    title: Thông báo chậm chuyến theo mức ảnh hưởng đến từng khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-service-and-complaints-003
+    title: Trạng thái gửi thông báo và bằng chứng khách đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-service-and-complaints-004
+    title: Che thông tin liên hệ khi khách trao đổi với tài xế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-service-and-complaints-005
+    title: Khiếu nại không đón khách và đối chiếu dữ liệu hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-service-and-complaints-006
+    title: Khiếu nại sai ghế, sai hạng xe và tiện ích không đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-service-and-complaints-007
+    title: Hành lý đi kèm, đồ thất lạc và quy trình bàn giao lại cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-service-and-complaints-008
+    title: Khách phản ánh thu thêm tiền ngoài giá đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-service-and-complaints-009
+    title: Đánh giá chuyến đi và liên kết với người thực sự sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-service-and-complaints-010
+    title: Đóng khiếu nại khi hoàn tiền hoặc phục vụ bù chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: passenger-accessibility
+  title: Khả năng tiếp cận
+  childs:
+  - slug: passenger-accessibility-001
+    title: Khai báo nhu cầu hỗ trợ khi tìm và đặt dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-accessibility-002
+    title: Khả năng tiếp cận của điểm dừng và đường vào xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-accessibility-003
+    title: Phương tiện phù hợp với xe lăn và phương tiện chỉ hỗ trợ lên xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-accessibility-004
+    title: Giữ vị trí hỗ trợ và sức chứa còn lại của chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-accessibility-005
+    title: Người đi kèm và điều kiện đặt quyền đi liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-accessibility-006
+    title: Hướng dẫn đón trả cho khách gặp khó khăn khi nhìn hoặc nghe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-accessibility-007
+    title: Xác nhận nhân sự hỗ trợ tại bến và điểm trung chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-accessibility-008
+    title: Thay xe làm mất khả năng đáp ứng nhu cầu đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-accessibility-009
+    title: Từ chối phục vụ vì không đủ điều kiện và phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-accessibility-010
+    title: Nghiệm thu cam kết hỗ trợ được bàn giao tới tài xế và nhân viên đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contract-passenger-transport
+  title: Vận tải theo hợp đồng
+  childs:
+  - slug: contract-passenger-transport-001
+    title: Hợp đồng xe đưa đón nhân viên và danh sách người được phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-passenger-transport-002
+    title: Lịch đón lặp theo ngày làm việc và ngoại lệ nghỉ phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-passenger-transport-003
+    title: Tuyến đưa đón học sinh và người có quyền bàn giao trẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-passenger-transport-004
+    title: Xác nhận học sinh lên xe, xuống xe và bàn giao đúng người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-passenger-transport-005
+    title: Chuyến đưa đón sân bay theo giờ hạ cánh dự kiến và thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-passenger-transport-006
+    title: Thuê trọn xe theo hành trình và phạm vi sử dụng đã thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-passenger-transport-007
+    title: Đăng ký bổ sung người đi sát giờ và giới hạn năng lực hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-passenger-transport-008
+    title: Đổi điểm đón tập thể và cập nhật danh sách hành khách bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-passenger-transport-009
+    title: Đo khối lượng phục vụ theo lượt, ngày và chuyến đã thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-passenger-transport-010
+    title: Đối chiếu chuyến phát sinh ngoài kế hoạch hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transport-data-interoperability
+  title: Dữ liệu và liên thông
+  childs:
+  - slug: transport-data-interoperability-001
+    title: Bộ dữ liệu tuyến, điểm dừng, lịch chạy và ngày phục vụ trong GTFS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-data-interoperability-002
+    title: Phân biệt lịch dự kiến và thông tin thời gian thực của chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-data-interoperability-003
+    title: Dữ liệu vị trí xe, cập nhật chuyến và cảnh báo dịch vụ trong GTFS Realtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-data-interoperability-004
+    title: Biểu diễn vùng đón trả và điều kiện đặt trước của dịch vụ linh hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-data-interoperability-005
+    title: Ánh xạ mã chuyến giữa hệ thống bán vé và hệ thống điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-data-interoperability-006
+    title: Thông điệp xác nhận, thay đổi và hủy chuyến với đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-data-interoperability-007
+    title: Sự kiện đến muộn hoặc trùng khi đồng bộ kết quả phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-data-interoperability-008
+    title: Đối tác cập nhật lịch tuyến trong khi vé cũ vẫn còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-data-interoperability-009
+    title: Kiểm tra dữ liệu thiếu điểm dừng, sai thứ tự hoặc sai ngày phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-data-interoperability-010
+    title: Nghiệm thu liên thông không công bố xe đã ngừng phục vụ như xe đang đón khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transport-access-and-audit-trails
+  title: Quyền và dấu vết
+  childs:
+  - slug: transport-access-and-audit-trails-001
+    title: Quyền xem hành trình theo hành khách, người đặt và người được ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-access-and-audit-trails-002
+    title: Giới hạn tài xế xem thông tin khách ngoài chuyến được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-access-and-audit-trails-003
+    title: Thời điểm bắt đầu và kết thúc chia sẻ vị trí chuyến đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-access-and-audit-trails-004
+    title: Quyền sửa phân công, đổi ghế và điều chỉnh giá của điều hành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-access-and-audit-trails-005
+    title: Ghi nhận người thực hiện và lý do sửa trạng thái vận tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-access-and-audit-trails-006
+    title: Phân quyền đại lý đối với danh sách hành khách đã bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-access-and-audit-trails-007
+    title: Thời hạn lưu vị trí và hồ sơ hành khách theo mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-access-and-audit-trails-008
+    title: Yêu cầu xóa thông tin khi hồ sơ chuyến còn đang tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-access-and-audit-trails-009
+    title: Xác định quy định áp dụng theo địa bàn và thời điểm khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-access-and-audit-trails-010
+    title: Nghiệm thu đường dẫn theo dõi hết quyền truy cập sau khi kết thúc chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transport-performance
+  title: Hiệu quả vận hành
+  childs:
+  - slug: transport-performance-001
+    title: Tỷ lệ lấp đầy theo ghế, chuyến và chặng có khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-performance-002
+    title: Hành khách luân chuyển và năng lực ghế trên quãng đường khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-performance-003
+    title: Tỷ lệ xuất phát đúng giờ và đến đúng giờ theo điểm dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-performance-004
+    title: Thời gian chờ đón và độ chính xác của giờ đến dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-performance-005
+    title: Tỷ lệ nhận chuyến, tìm xe thành công và yêu cầu chưa đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-performance-006
+    title: Tỷ lệ hủy do khách, do tài xế và do đơn vị vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-performance-007
+    title: Quãng đường xe rỗng và thời gian xe có khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-performance-008
+    title: Doanh thu trên chuyến, ghế bán và giờ xe khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-performance-009
+    title: Chất lượng phục vụ theo nhóm khách và vùng được phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-performance-010
+    title: Đọc chỉ số khi dữ liệu định vị hoặc ghi nhận lên xuống còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: passenger-journey-case-study
+  title: Thực hành xuyên suốt
+  childs:
+  - slug: passenger-journey-case-study-001
+    title: Bài toán giả định tuyến A–B–C và xe trung chuyển theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-002
+    title: Dữ liệu chuyến T0700, xe X16, 16 ghế và danh sách 18 yêu cầu đi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-003
+    title: Phân biệt người đặt N01, hành khách K01–K18, tài xế D01–D03 và hai xe X16, X12
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-004
+    title: Bảng giá giả định A–C 200.000 đồng, A–B 120.000 đồng và B–C 100.000 đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-005
+    title: Bán ghế A03 cho chặng A–B rồi tái sử dụng trên chặng B–C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-006
+    title: Nghiệm thu K01 và K02 cùng thanh toán ghế A03 trên chặng A–B
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-007
+    title: Nghiệm thu tiền về sau khi giữ ghế A03 đã hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-008
+    title: Điều phối yêu cầu đón R09 và xử lý D01, D02 cùng nhận chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-009
+    title: Kiểm tra khách K09 vắng mặt sau khoảng chờ giả định 5 phút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-010
+    title: Thay xe X16 bằng xe X12 có 12 ghế khi đã xác nhận 15 khách đi toàn tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-011
+    title: Bố trí khách chưa có chỗ, cập nhật sơ đồ và xác nhận phương án từng người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-012
+    title: Mất định vị 7 phút, nhận lại tín hiệu cũ và duy trì thông tin đón khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-013
+    title: Chuyến T0700 đến B muộn và xử lý khách lỡ chuyến nối T0830
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-014
+    title: Đối soát vé, khách đã phục vụ, tiền mặt, tiền trực tuyến và khoản hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-journey-case-study-015
+    title: Hoàn thiện bộ nghiệm thu với trạng thái, thời điểm và số tiền kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

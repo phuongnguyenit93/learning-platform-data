@@ -1,0 +1,44 @@
+references:
+  - title: "cppreference — C++ Reference"
+    url: "https://en.cppreference.com/"
+    description: "Tài liệu tham chiếu đầy đủ về ngôn ngữ C++, thư viện chuẩn, đồng thời và quản lý bộ nhớ."
+
+  - title: "C++ Core Guidelines"
+    url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines"
+    description: "Bộ nguyên tắc thực hành C++ hiện đại của Bjarne Stroustrup và Herb Sutter về RAII và an toàn tài nguyên."
+
+  - title: "POSIX.1-2024 (IEEE Std 1003.1)"
+    url: "https://pubs.opengroup.org/onlinepubs/9799919799/"
+    description: "Đặc tả chuẩn POSIX chính thức cho API hệ điều hành, tệp, tiến trình, tín hiệu, luồng và IPC."
+
+  - title: "Linux man-pages"
+    url: "https://man7.org/linux/man-pages/index.html"
+    description: "Kho tài liệu chính thức về system call Linux, socket, bộ nhớ ảo và giao diện C/hệ thống."
+
+  - title: "Windows Win32 API Index"
+    url: "https://learn.microsoft.com/en-us/windows/win32/apiindex/windows-api-list"
+    description: "Danh mục API Win32 chính thức của Microsoft cho thao tác tệp, tiến trình, đồng bộ và mạng trên Windows."
+
+  - title: "CMake Documentation"
+    url: "https://cmake.org/cmake/help/latest/"
+    description: "Tài liệu chính thức của CMake về tổ chức target, biên dịch, liên kết thư viện và cấu hình đa nền tảng."
+
+  - title: "GCC Online Documentation"
+    url: "https://gcc.gnu.org/onlinedocs/"
+    description: "Hướng dẫn sử dụng trình biên dịch GCC, các mức tối ưu hóa, liên kết và cờ cảnh báo."
+
+  - title: "Clang Compiler User's Manual"
+    url: "https://clang.llvm.org/docs/UsersManual.html"
+    description: "Tài liệu Clang về biên dịch C++, biên dịch chéo và các công cụ phân tích như AddressSanitizer, ThreadSanitizer."
+
+  - title: "GDB: The GNU Project Debugger"
+    url: "https://sourceware.org/gdb/current/onlinedocs/gdb.html/"
+    description: "Sổ tay chính thức của GDB để gỡ lỗi tiến trình, đa luồng, bộ nhớ và phân tích core dump."
+
+  - title: "Valgrind Documentation"
+    url: "https://valgrind.org/docs/manual/manual.html"
+    description: "Hướng dẫn dùng Valgrind kiểm tra rò rỉ bộ nhớ, lỗi truy cập vùng nhớ và phân tích hiệu năng."
+
+  - title: "GoogleTest User's Guide"
+    url: "https://google.github.io/googletest/"
+    description: "Tài liệu chính thức của GoogleTest cho việc xây dựng kiểm thử đơn vị và kiểm thử tích hợp bằng C++."

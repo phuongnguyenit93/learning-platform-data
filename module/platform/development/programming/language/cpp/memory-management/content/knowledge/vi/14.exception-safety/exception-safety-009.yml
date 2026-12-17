@@ -1,0 +1,3 @@
+menuLevel1: An toàn ngoại lệ
+menuLevel2: Xử lý lỗi close, flush và commit trước khi destructor chạy
+status: ""

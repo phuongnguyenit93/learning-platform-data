@@ -1,0 +1,3 @@
+menuLevel1: Weak reference và finalizer
+menuLevel2: Chu trình có __del__ và cách CPython xử lý theo phiên bản
+status: ""

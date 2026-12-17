@@ -1,0 +1,7 @@
+# Linux nhúng trên bo mạch
+
+Module này dành cho người đã quen Linux cơ bản và muốn đưa một hệ thống Linux tùy chỉnh lên bo mạch. Bạn sẽ tìm hiểu phần cứng đích, chuỗi khởi động, BSP, kernel và device tree, sau đó tạo ảnh hệ thống, tích hợp driver và triển khai ứng dụng không gian người dùng. Mục tiêu là hiểu các thành phần phối hợp như thế nào từ lúc thiết bị được cấp nguồn đến khi dịch vụ ứng dụng hoạt động.
+
+Tư duy nền tảng là phân biệt mô tả phần cứng, mã điều khiển thiết bị và phần mềm ứng dụng. Device tree cung cấp dữ liệu phần cứng cho hệ thống theo [mô hình sử dụng của Linux](https://docs.kernel.org/devicetree/usage-model.html). Driver thực hiện công việc điều khiển thiết bị. BSP chứa phần hỗ trợ cho bo mạch, còn hệ thống xây dựng tập hợp cấu hình, bản vá và gói phần mềm thành bộ ảnh. Người học cần theo dõi đúng phiên bản và cấu hình giữa bootloader, kernel, module, root filesystem cùng SDK của ứng dụng.
+
+Qua quy trình thực hành, bạn có thể lựa chọn cách tạo ảnh bằng Buildroot hoặc Yocto/OpenEmbedded, biên dịch chéo bằng toolchain và sysroot phù hợp, đưa ứng dụng vào quá trình khởi động, rồi kiểm chứng chức năng trên thiết bị. Log console và thông tin hệ thống giúp khoanh vùng lỗi theo từng giai đoạn thay vì thay đổi nhiều thành phần cùng lúc. Chi tiết boot, sơ đồ phân vùng và cách nạp ảnh phải được đối chiếu với tài liệu của bo mạch. Chẳng hạn, [các tầng nạp của U-Boot](https://docs.u-boot.org/en/latest/usage/spl_boot.html) có thể khác nhau giữa các nền tảng.

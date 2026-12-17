@@ -1,0 +1,3523 @@
+menu:
+- slug: utility-services
+  title: Bức tranh dịch vụ
+  childs:
+  - slug: utility-services-001
+    title: Chuỗi nghiệp vụ từ đăng ký đến quyết toán dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-services-002
+    title: Ranh giới giữa kinh doanh dịch vụ và vận hành lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-services-003
+    title: Vai trò đơn vị bán, phân phối và quản lý đo đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-services-004
+    title: Khác biệt nghiệp vụ bán điện và cấp nước sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-services-005
+    title: Địa bàn phục vụ và phạm vi trách nhiệm cấp dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-services-006
+    title: Nhóm khách hàng sinh hoạt, kinh doanh và sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-services-007
+    title: Dịch vụ đo đếm và dịch vụ thu theo định mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-services-008
+    title: Điện năng kWh, công suất kW và thể tích nước m³
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-services-009
+    title: Những sự kiện làm thay đổi sản lượng và số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-services-010
+    title: Vòng đời dữ liệu từ số đo đến công nợ khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customers-contracts-and-meters
+  title: Đối tượng nghiệp vụ
+  childs:
+  - slug: customers-contracts-and-meters-001
+    title: Khách hàng, người sử dụng và người trả tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-contracts-and-meters-002
+    title: Hợp đồng dịch vụ và tài khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-contracts-and-meters-003
+    title: Điểm sử dụng, điểm cấp dịch vụ và điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-contracts-and-meters-004
+    title: Công tơ điện, đồng hồ nước và bộ ghi chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-contracts-and-meters-005
+    title: Quan hệ giữa một khách hàng và nhiều hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-contracts-and-meters-006
+    title: Một hợp đồng gắn nhiều điểm sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-contracts-and-meters-007
+    title: Thiết bị thay đổi nhưng điểm đo được giữ nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-contracts-and-meters-008
+    title: Kỳ ghi chỉ số, kỳ sử dụng và kỳ hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-contracts-and-meters-009
+    title: Mã định danh và lịch sử liên kết các đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-contracts-and-meters-010
+    title: Thời gian có hiệu lực và thời điểm ghi nhận sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-applications
+  title: Đăng ký cấp dịch vụ
+  childs:
+  - slug: service-applications-001
+    title: Hồ sơ cấp điện mới theo mục đích sử dụng và công suất đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-applications-002
+    title: Hồ sơ cấp nước mới theo địa chỉ sử dụng và nhu cầu nước dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-applications-003
+    title: Xác định đúng chủ thể đứng tên đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-applications-004
+    title: Kiểm tra địa chỉ và điểm cấp dịch vụ đã tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-applications-005
+    title: Xác định mục đích sử dụng và nhu cầu công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-applications-006
+    title: Phân biệt cấp mới, cấp lại và tiếp quản điểm có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-applications-007
+    title: Tiếp nhận hồ sơ thiếu và yêu cầu bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-applications-008
+    title: Xử lý nhiều yêu cầu cho cùng một địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-applications-009
+    title: Hủy yêu cầu khi khảo sát hoặc thi công đã bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-applications-010
+    title: Chuyển yêu cầu đủ điều kiện sang bước cấp dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: site-surveys-and-connections
+  title: Khảo sát và đấu nối
+  childs:
+  - slug: site-surveys-and-connections-001
+    title: Đối chiếu công suất đề nghị với khả năng cấp điện tại điểm đấu nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: site-surveys-and-connections-002
+    title: Kết quả khảo sát mạng cấp nước và khả năng đáp ứng lưu lượng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: site-surveys-and-connections-003
+    title: Ranh giới tài sản và trách nhiệm sau điểm đấu nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: site-surveys-and-connections-004
+    title: Vị trí đặt thiết bị và điều kiện tiếp cận ghi chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: site-surveys-and-connections-005
+    title: Thay đổi phương án đấu nối sau khi khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: site-surveys-and-connections-006
+    title: Báo giá đấu nối và các khoản thu ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: site-surveys-and-connections-007
+    title: Tiến độ thi công và điều kiện nghiệm thu đấu nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: site-surveys-and-connections-008
+    title: Đấu nối hoàn thành nhưng chưa đủ điều kiện cấp dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: site-surveys-and-connections-009
+    title: Ghi nhận ngày thực tế bắt đầu cấp điện hoặc cấp nước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: site-surveys-and-connections-010
+    title: Đối chiếu hồ sơ đấu nối với điểm đo được tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-service-contracts
+  title: Hợp đồng dịch vụ
+  childs:
+  - slug: utility-service-contracts-001
+    title: Phạm vi cấp dịch vụ và các điểm thuộc hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-contracts-002
+    title: Ngày ký, ngày hiệu lực và ngày thực tế cấp dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-contracts-003
+    title: Điều kiện khởi tạo hợp đồng đang chờ cấp dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-contracts-004
+    title: Đăng ký mục đích sử dụng làm căn cứ áp giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-contracts-005
+    title: Thông tin công suất đăng ký và giới hạn cấp điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-contracts-006
+    title: Người nhận hóa đơn và người có nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-contracts-007
+    title: Thay đổi thông tin liên hệ trong thời gian hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-contracts-008
+    title: Phụ lục thay đổi nội dung có ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-contracts-009
+    title: Hợp đồng tạm ngừng và hợp đồng chấm dứt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-contracts-010
+    title: Đóng hợp đồng khi vẫn còn khoản phải thu hoặc phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-holder-and-payer-changes
+  title: Thay đổi chủ thể
+  childs:
+  - slug: account-holder-and-payer-changes-001
+    title: Sang tên hợp đồng tại điểm đo đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-holder-and-payer-changes-002
+    title: Chốt chỉ số bàn giao giữa người cũ và người mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-holder-and-payer-changes-003
+    title: Ngăn chồng lấn trách nhiệm thanh toán tại thời điểm bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-holder-and-payer-changes-004
+    title: Khoảng trống giữa hai người sử dụng liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-holder-and-payer-changes-005
+    title: Chủ nhà trả tiền thay cho người thuê sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-holder-and-payer-changes-006
+    title: Thay người trả tiền mà không thay người dùng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-holder-and-payer-changes-007
+    title: Chuyển địa điểm và xử lý hợp đồng tại địa điểm cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-holder-and-payer-changes-008
+    title: Tách hoặc gộp chủ thể sử dụng tại một khu nhà
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-holder-and-payer-changes-009
+    title: Yêu cầu sang tên có ngày hiệu lực trong quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-holder-and-payer-changes-010
+    title: Phân định công nợ trước và sau khi đổi chủ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-and-metering-points
+  title: Điểm sử dụng và điểm đo
+  childs:
+  - slug: service-and-metering-points-001
+    title: Thuộc tính quản lý địa điểm sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-metering-points-002
+    title: Quan hệ giữa thửa đất, tòa nhà và các điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-metering-points-003
+    title: Tọa độ, địa chỉ và mô tả vị trí thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-metering-points-004
+    title: Điểm đo chính và các điểm đo thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-metering-points-005
+    title: Điểm đo điện nhiều pha và nhiều bộ ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-metering-points-006
+    title: Điểm cấp nước có nhiều nhánh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-metering-points-007
+    title: Trạng thái đấu nối và trạng thái có người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-metering-points-008
+    title: Mở điểm đo mới cho địa điểm đã tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-metering-points-009
+    title: Gộp địa chỉ trùng mà vẫn bảo toàn lịch sử đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-metering-points-010
+    title: Điểm đo ngừng hoạt động còn hóa đơn chưa xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metering-devices
+  title: Thiết bị đo
+  childs:
+  - slug: metering-devices-001
+    title: Mã thiết bị, số chế tạo và thông tin nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-devices-002
+    title: Công tơ điện trực tiếp và công tơ qua biến đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-devices-003
+    title: Đồng hồ nước cơ và đồng hồ có bộ truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-devices-004
+    title: Bộ ghi tổng, bộ ghi theo khung giờ và kênh đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-devices-005
+    title: Đơn vị hiển thị và số chữ số của bộ đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-devices-006
+    title: Hệ số biến dòng, biến điện áp và hệ số nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-devices-007
+    title: Phiên bản cấu hình đo đếm theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-devices-008
+    title: Tình trạng kiểm định và thời hạn sử dụng theo hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-devices-009
+    title: Tem niêm phong và bằng chứng nhận diện tại hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-devices-010
+    title: Thiết bị dự phòng, đang lắp và đã thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: meter-installation-and-replacement
+  title: Lắp, tháo và thay thiết bị
+  childs:
+  - slug: meter-installation-and-replacement-001
+    title: Điều kiện lắp thiết bị vào điểm đo đang trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-installation-and-replacement-002
+    title: Chỉ số ban đầu khi đưa thiết bị vào sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-installation-and-replacement-003
+    title: Tháo thiết bị và ghi nhận chỉ số cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-installation-and-replacement-004
+    title: Thay công tơ giữ nguyên điểm đo và hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-installation-and-replacement-005
+    title: Thay đồng hồ nước có chỉ số lắp khác không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-installation-and-replacement-006
+    title: Tính sản lượng qua nhiều lần thay trong một kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-installation-and-replacement-007
+    title: Thiếu chỉ số tháo hoặc chỉ số lắp khi thay thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-installation-and-replacement-008
+    title: Biên bản thay thiết bị được gửi sau ngày lập hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-installation-and-replacement-009
+    title: Khôi phục lịch sử đo khi gắn nhầm thiết bị vào điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-installation-and-replacement-010
+    title: Hủy biên bản thay khi dữ liệu liên quan đã được tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: field-service-orders
+  title: Công việc hiện trường
+  childs:
+  - slug: field-service-orders-001
+    title: Phân loại lệnh đấu nối, kiểm tra, thay và ngừng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-service-orders-002
+    title: Thông tin điểm đo cần có trên lệnh công tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-service-orders-003
+    title: Lập lịch hẹn theo khả năng tiếp cận thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-service-orders-004
+    title: Thực hiện một phần công việc và hẹn thực hiện tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-service-orders-005
+    title: Không tiếp cận được thiết bị tại địa điểm đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-service-orders-006
+    title: Khách hàng thay đổi yêu cầu khi nhân viên đang thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-service-orders-007
+    title: Ảnh chỉ số, số chế tạo và thời gian hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-service-orders-008
+    title: Phân biệt kết quả thi công với kết quả cập nhật hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-service-orders-009
+    title: Lệnh bị gửi trùng và xác nhận hoàn thành đến nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-service-orders-010
+    title: Lệnh hoàn thành thực tế nhưng được đồng bộ muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: meter-reading-schedules
+  title: Chu kỳ và lịch ghi chỉ số
+  childs:
+  - slug: meter-reading-schedules-001
+    title: Phân nhóm tuyến ghi điện và tuyến ghi nước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-schedules-002
+    title: Ngày ghi dự kiến và ngày ghi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-schedules-003
+    title: Chuyển tuyến ghi khi điều chỉnh địa bàn quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-schedules-004
+    title: Thay ngày chốt số tạo kỳ ngắn hoặc kỳ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-schedules-005
+    title: Lập lịch cho điểm đo mới giữa chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-schedules-006
+    title: Điểm đo không phát sinh sử dụng vẫn cần chốt số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-schedules-007
+    title: Đổi lịch khi ngày ghi chỉ số gặp điều kiện bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-schedules-008
+    title: Phối hợp lịch ghi với lịch thay thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-schedules-009
+    title: Kiểm soát điểm đo bị bỏ sót trong danh sách ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-schedules-010
+    title: Chốt danh sách điểm đo phải hoàn thành trước lập hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: meter-data-collection
+  title: Thu thập số đo
+  childs:
+  - slug: meter-data-collection-001
+    title: Ghi chỉ số trực tiếp tại công tơ điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-data-collection-002
+    title: Ghi chỉ số trực tiếp tại đồng hồ nước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-data-collection-003
+    title: Tiếp nhận chỉ số khách hàng tự cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-data-collection-004
+    title: Ảnh số đo và thông tin xác minh thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-data-collection-005
+    title: Thu thập tự động và thời gian hệ thống nhận dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-data-collection-006
+    title: Số đo tích lũy và số đo theo khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-data-collection-007
+    title: Ghi số nhiều bộ ghi trên cùng một công tơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-data-collection-008
+    title: Lưu nguồn số đo và phương pháp thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-data-collection-009
+    title: Dữ liệu ghi ngoại tuyến được gửi lên sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-data-collection-010
+    title: Phân biệt số đo gốc với số đo đã hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: meter-reading-validation
+  title: Kiểm tra số đo
+  childs:
+  - slug: meter-reading-validation-001
+    title: Đối chiếu chỉ số đầu kỳ và cuối kỳ cùng bộ ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-validation-002
+    title: Chỉ số giảm do nhập sai, quay vòng hoặc thay thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-validation-003
+    title: Phát hiện biến động vượt ngưỡng so với mức tiêu thụ các kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-validation-004
+    title: Sản lượng bằng không tại điểm đo vẫn đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-validation-005
+    title: Chỉ số vượt khả năng công suất hoặc lưu lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-validation-006
+    title: Số đo trùng thời điểm nhưng khác giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-validation-007
+    title: Số đo đến không theo thứ tự thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-validation-008
+    title: Ảnh chỉ số không khớp số thiết bị đã đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-validation-009
+    title: Chấp nhận, giữ chờ và từ chối dữ liệu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-reading-validation-010
+    title: Kiểm tra lại số đo sau khi sửa cấu hình thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: consumption-estimation
+  title: Ước tính sản lượng
+  childs:
+  - slug: consumption-estimation-001
+    title: Những nguyên nhân không có số đo hợp lệ cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumption-estimation-002
+    title: Thứ tự lựa chọn dữ liệu làm căn cứ ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumption-estimation-003
+    title: Ước tính theo bình quân sử dụng các kỳ gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumption-estimation-004
+    title: Ước tính theo cùng mùa hoặc cùng giai đoạn năm trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumption-estimation-005
+    title: Ước tính khi điểm đo mới chưa có lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumption-estimation-006
+    title: Loại trừ kỳ bất thường khỏi mẫu ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumption-estimation-007
+    title: Điều chỉnh ước tính khi thời gian sử dụng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumption-estimation-008
+    title: Ước tính đoạn thiếu dữ liệu giữa hai lần ghi thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumption-estimation-009
+    title: Ghi nhận phương pháp, căn cứ và người duyệt ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consumption-estimation-010
+    title: Giới hạn sử dụng chuỗi nhiều kỳ ước tính liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cumulative-electricity-metering
+  title: Điện năng tích lũy
+  childs:
+  - slug: cumulative-electricity-metering-001
+    title: Tính điện năng từ chênh lệch hai chỉ số tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cumulative-electricity-metering-002
+    title: Áp hệ số nhân theo cấu hình đo có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cumulative-electricity-metering-003
+    title: Quay vòng bộ số trong kỳ ghi điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cumulative-electricity-metering-004
+    title: Đổi hệ số biến đo giữa hai ngày chốt chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cumulative-electricity-metering-005
+    title: Công tơ nhiều bộ ghi và kiểm tra tổng điện năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cumulative-electricity-metering-006
+    title: Điện nhận từ lưới và điện giao lên lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cumulative-electricity-metering-007
+    title: Điện năng phản kháng và điều kiện đưa vào tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cumulative-electricity-metering-008
+    title: Điện đo tại vị trí khác điểm giao nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cumulative-electricity-metering-009
+    title: Hiệu chỉnh điện năng khi cấu hình đo bị khai báo sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cumulative-electricity-metering-010
+    title: Giải thích sản lượng điện theo từng đoạn thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interval-metering
+  title: Đo đếm theo khoảng thời gian
+  childs:
+  - slug: interval-metering-001
+    title: Cấu trúc dữ liệu điện năng theo từng khoảng đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-metering-002
+    title: Phân biệt giá trị khoảng đo với chỉ số lũy kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-metering-003
+    title: Tính đủ số khoảng theo lịch và múi giờ của hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-metering-004
+    title: Gán khoảng đo vào khung giờ tính giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-metering-005
+    title: Khoảng đo nằm qua ranh giới ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-metering-006
+    title: Khoảng đo thiếu, lặp hoặc có thời lượng khác chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-metering-007
+    title: Tổng hợp số đo khoảng về sản lượng kỳ hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-metering-008
+    title: Công suất cực đại và cửa sổ đo theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-metering-009
+    title: Phân biệt mất điện thực tế với mất truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-metering-010
+    title: Đối chiếu dữ liệu khoảng với bộ ghi tổng của công tơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: water-consumption
+  title: Sản lượng nước
+  childs:
+  - slug: water-consumption-001
+    title: Tính lượng nước từ chỉ số đồng hồ đầu kỳ và cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-consumption-002
+    title: Quy đổi đơn vị lít và mét khối trong dữ liệu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-consumption-003
+    title: Phần thập phân khi ghi số và khi tính sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-consumption-004
+    title: Đồng hồ nước quay vòng và thay bộ đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-consumption-005
+    title: Nước chảy ngược và dữ liệu đo có giá trị âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-consumption-006
+    title: Lưu lượng liên tục bất thường và dấu hiệu rò rỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-consumption-007
+    title: Sản lượng trước và sau khi sửa chữa rò rỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-consumption-008
+    title: Nước qua đồng hồ tổng và các đồng hồ nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-consumption-009
+    title: Sản lượng nước sạch làm căn cứ khoản thu nước thải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-consumption-010
+    title: Phân biệt thất thoát mạng cấp nước và sử dụng tại khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-metering
+  title: Đo đếm dùng chung
+  childs:
+  - slug: shared-metering-001
+    title: Một thiết bị phục vụ nhiều đơn vị sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-metering-002
+    title: Quan hệ đồng hồ tổng và đồng hồ phụ theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-metering-003
+    title: Sản lượng dùng chung của tòa nhà hoặc khu dân cư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-metering-004
+    title: Phân bổ chênh lệch giữa đồng hồ tổng và đồng hồ phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-metering-005
+    title: Phân bổ theo diện tích, số người hoặc số đo riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-metering-006
+    title: Điểm đo phụ thiếu số liệu trong kỳ phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-metering-007
+    title: Đơn vị sử dụng vào hoặc ra giữa kỳ dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-metering-008
+    title: Thiết bị tổng được thay khi thiết bị phụ giữ nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-metering-009
+    title: Kiểm tra tổng sản lượng phân bổ và phần còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-metering-010
+    title: Đối chiếu chi phí phân bổ nội bộ với hóa đơn của nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tariff-catalog
+  title: Danh mục biểu giá
+  childs:
+  - slug: tariff-catalog-001
+    title: Mã biểu giá, nhóm sử dụng và phạm vi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tariff-catalog-002
+    title: Phiên bản giá và ngày bắt đầu có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tariff-catalog-003
+    title: Ngày kết thúc và khoảng trống hiệu lực biểu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tariff-catalog-004
+    title: Phát hiện các phiên bản giá chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tariff-catalog-005
+    title: Đơn giá cố định, đơn giá sản lượng và khoản thu kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tariff-catalog-006
+    title: Bậc giá, ngưỡng sản lượng và cách xác định bậc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tariff-catalog-007
+    title: Lịch khung giờ và lịch ngày đặc biệt của biểu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tariff-catalog-008
+    title: Thuế, phí và điều kiện áp dụng theo bối cảnh địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tariff-catalog-009
+    title: Phê duyệt biểu giá trước khi đưa vào tính hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tariff-catalog-010
+    title: Lưu bản giá giả lập phục vụ kiểm chứng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: electricity-charges
+  title: Tính tiền điện
+  childs:
+  - slug: electricity-charges-001
+    title: Tính tiền điện theo đơn giá một mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-charges-002
+    title: Tính tiền điện theo bậc thang lũy tiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-charges-003
+    title: Định mức bậc điện theo số đơn vị sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-charges-004
+    title: Tính tiền theo khung giờ cao điểm, bình thường và thấp điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-charges-005
+    title: Khoản cố định và phí dịch vụ theo hợp đồng điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-charges-006
+    title: Tính khoản công suất theo điều kiện giá đã thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-charges-007
+    title: Điều kiện tính khoản điện năng phản kháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-charges-008
+    title: Giá điện mua vào và khoản ghi nhận điện giao lên lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-charges-009
+    title: Thứ tự áp giảm trừ, thuế và quy tắc làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-charges-010
+    title: Giải thích từng dòng tiền từ điện năng đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: water-charges
+  title: Tính tiền nước
+  childs:
+  - slug: water-charges-001
+    title: Tính tiền nước theo đơn giá một mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-charges-002
+    title: Tính tiền nước theo các bậc sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-charges-003
+    title: Định mức nước theo nhân khẩu hoặc hộ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-charges-004
+    title: Ngày hiệu lực thay đổi số người hưởng định mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-charges-005
+    title: Điểm sử dụng nước có nhiều mục đích khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-charges-006
+    title: Khoản tối thiểu và khoản cố định theo chính sách giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-charges-007
+    title: Tính khoản nước thải theo tỷ lệ hoặc sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-charges-008
+    title: Khoản giảm do nước không xả vào hệ thống thoát nước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-charges-009
+    title: Điều kiện xét giảm tiền nước do rò rỉ đã sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: water-charges-010
+    title: Giải thích bảng tính tiền nước gồm giá, thuế và phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: billing-period-splits-and-proration
+  title: Tách kỳ và phân bổ
+  childs:
+  - slug: billing-period-splits-and-proration-001
+    title: Quy ước thời điểm bắt đầu và kết thúc kỳ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-period-splits-and-proration-002
+    title: Chia kỳ theo ngày hiệu lực biểu giá mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-period-splits-and-proration-003
+    title: Ưu tiên số đo thực tại thời điểm đổi giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-period-splits-and-proration-004
+    title: Phân bổ đều theo ngày khi không có số đo tại ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-period-splits-and-proration-005
+    title: Phân bổ theo dữ liệu khoảng đo thay cho bình quân ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-period-splits-and-proration-006
+    title: Phân bổ định mức bậc giá cho kỳ ngắn hoặc dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-period-splits-and-proration-007
+    title: Chia kỳ đồng thời đổi giá, đổi khách hàng và thay thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-period-splits-and-proration-008
+    title: Chênh lệch làm tròn khi cộng các đoạn tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-period-splits-and-proration-009
+    title: Phân biệt chia sản lượng với chia ngưỡng bậc giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-period-splits-and-proration-010
+    title: Kiểm tra tổng số ngày và sản lượng sau khi chia kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: billing-cycle-operations
+  title: Vận hành kỳ hóa đơn
+  childs:
+  - slug: billing-cycle-operations-001
+    title: Danh sách hợp đồng đến hạn lập hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycle-operations-002
+    title: Điều kiện sẵn sàng của dữ liệu đo và biểu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycle-operations-003
+    title: Ngày khóa số liệu và phạm vi kỳ cần tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycle-operations-004
+    title: Lập hóa đơn đầu tiên cho điểm cấp mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycle-operations-005
+    title: Lập hóa đơn cuối khi chấm dứt sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycle-operations-006
+    title: Hợp đồng có nhiều điểm đo chốt số khác ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycle-operations-007
+    title: Giữ chờ điểm có dữ liệu bất thường trong đợt tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycle-operations-008
+    title: Tính thử để phát hiện biến động số tiền trước phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycle-operations-009
+    title: Tính lại một phần đợt mà không tạo hóa đơn trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycle-operations-010
+    title: Chốt kết quả đợt lập hóa đơn và danh sách ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-bill-issuance
+  title: Phát hành hóa đơn
+  childs:
+  - slug: utility-bill-issuance-001
+    title: Thông tin khách hàng và địa điểm trên hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-bill-issuance-002
+    title: Thể hiện chỉ số đầu, cuối và trạng thái ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-bill-issuance-003
+    title: Chi tiết sản lượng theo thiết bị và đoạn áp giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-bill-issuance-004
+    title: Phân biệt số tiền kỳ này và tổng dư nợ phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-bill-issuance-005
+    title: Ngày lập, ngày phát hành và hạn thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-bill-issuance-006
+    title: Hóa đơn gộp nhiều dịch vụ của một khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-bill-issuance-007
+    title: Kiểm tra tổng chi tiết, thuế và giá trị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-bill-issuance-008
+    title: Đánh số hóa đơn và xử lý lỗi phát hành theo cấu hình địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-bill-issuance-009
+    title: Gửi thông báo hóa đơn và ghi nhận kết quả chuyển phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-bill-issuance-010
+    title: Phân biệt bản xem trước, hóa đơn đã phát hành và chứng từ điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: late-actual-meter-readings
+  title: Nhận số thực sau phát hành
+  childs:
+  - slug: late-actual-meter-readings-001
+    title: Nhận chỉ số thực sau hóa đơn đã dùng số ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-actual-meter-readings-002
+    title: Xác định các kỳ bị ảnh hưởng bởi chỉ số đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-actual-meter-readings-003
+    title: Tái lập sản lượng thực từ điểm chốt được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-actual-meter-readings-004
+    title: Bù trừ sản lượng đã tính trong các kỳ ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-actual-meter-readings-005
+    title: Tính lại theo biểu giá lịch sử từng kỳ bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-actual-meter-readings-006
+    title: Chênh tăng và chênh giảm trên hóa đơn đã thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-actual-meter-readings-007
+    title: Số thực mới thấp hơn chỉ số ước tính đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-actual-meter-readings-008
+    title: Nhận bổ sung biên bản thay thiết bị cùng chỉ số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-actual-meter-readings-009
+    title: Chặn điều chỉnh lặp khi cùng số thực được gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-actual-meter-readings-010
+    title: Giải thích chuỗi hóa đơn trước và sau khi có số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: billing-corrections
+  title: Điều chỉnh sai sót
+  childs:
+  - slug: billing-corrections-001
+    title: Phân loại sửa số đo, sửa giá và sửa thông tin hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-corrections-002
+    title: Chọn giữ hóa đơn, lập khoản điều chỉnh hoặc phát hành lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-corrections-003
+    title: Sai nhóm giá do nhầm mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-corrections-004
+    title: Sai hệ số nhân trong nhiều kỳ đã lập tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-corrections-005
+    title: Sai định mức nhân khẩu sau khi hồ sơ được xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-corrections-006
+    title: Sai thuế hoặc khoản phí trong cấu hình có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-corrections-007
+    title: Thẩm quyền phê duyệt khoản tăng hoặc giảm phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-corrections-008
+    title: Điều chỉnh kỳ đã khóa và bàn giao kỳ kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-corrections-009
+    title: Hoàn tác điều chỉnh khi căn cứ ban đầu bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-corrections-010
+    title: Giữ liên kết chứng từ gốc và toàn bộ lần điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-payment-allocation
+  title: Thu tiền và phân bổ
+  childs:
+  - slug: utility-payment-allocation-001
+    title: Mã tham chiếu thanh toán gắn với hợp đồng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-payment-allocation-002
+    title: Thu tại quầy và thu qua đơn vị trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-payment-allocation-003
+    title: Thanh toán một phần hóa đơn điện hoặc nước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-payment-allocation-004
+    title: Phân bổ một khoản thu cho nhiều hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-payment-allocation-005
+    title: Thanh toán gộp nhiều điểm sử dụng của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-payment-allocation-006
+    title: Tiền đến trước khi có hóa đơn cần thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-payment-allocation-007
+    title: Tiền thu đến sau khi hóa đơn đã được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-payment-allocation-008
+    title: Giao dịch gửi trùng, sai mã hoặc sai số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-payment-allocation-009
+    title: Hủy thu, hoàn tiền và ghi nhận giao dịch đảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-payment-allocation-010
+    title: Xác định dư phải thu hoặc tiền thừa sau phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: arrears-and-security-deposits
+  title: Công nợ và bảo đảm
+  childs:
+  - slug: arrears-and-security-deposits-001
+    title: Phân biệt công nợ kỳ hiện tại và nợ quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrears-and-security-deposits-002
+    title: Tính tuổi nợ theo hạn thanh toán của từng hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrears-and-security-deposits-003
+    title: Khoản nợ đang khiếu nại và khoản được phép thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrears-and-security-deposits-004
+    title: Tiền đặt cọc và điều kiện giải tỏa theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrears-and-security-deposits-005
+    title: Trừ tiền bảo đảm khi quyết toán ngừng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrears-and-security-deposits-006
+    title: Lịch trả dần và khoản thu theo từng cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrears-and-security-deposits-007
+    title: Chính sách hỗ trợ khách hàng theo chương trình cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrears-and-security-deposits-008
+    title: Điều chỉnh số dư khi có khoản giảm tiền sau thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrears-and-security-deposits-009
+    title: Chuyển hồ sơ nợ sang quy trình nhắc và xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrears-and-security-deposits-010
+    title: Đối chiếu dư nợ khi sang tên hoặc chấm dứt hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: disconnection-and-reconnection
+  title: Ngừng và cấp lại dịch vụ
+  childs:
+  - slug: disconnection-and-reconnection-001
+    title: Ngừng theo yêu cầu khách hàng và ngừng do vi phạm điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disconnection-and-reconnection-002
+    title: Kiểm tra điều kiện trước khi lập lệnh tạm ngừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disconnection-and-reconnection-003
+    title: Ràng buộc bảo vệ khách hàng theo chính sách tại địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disconnection-and-reconnection-004
+    title: Thông báo trước ngừng và ghi nhận căn cứ đã thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disconnection-and-reconnection-005
+    title: Phân biệt lệnh ngừng được duyệt với ngừng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disconnection-and-reconnection-006
+    title: Khách hàng thanh toán khi lệnh ngừng đang thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disconnection-and-reconnection-007
+    title: Cấp lại dịch vụ sau khi điều kiện ngừng đã được giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disconnection-and-reconnection-008
+    title: Ngừng nhầm điểm đo và khôi phục đúng trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disconnection-and-reconnection-009
+    title: Chốt chỉ số và khoản thu trong thời gian tạm ngừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disconnection-and-reconnection-010
+    title: Chấm dứt vĩnh viễn và quyết toán khoản còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metering-disputes
+  title: Khiếu nại đo đếm
+  childs:
+  - slug: metering-disputes-001
+    title: Tiếp nhận phản ánh hóa đơn tăng bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-disputes-002
+    title: Đối chiếu số thiết bị trên hóa đơn và tại hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-disputes-003
+    title: Phân biệt tăng tiêu thụ, tăng giá và bù số ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-disputes-004
+    title: Kiểm tra dấu hiệu ghi sai số hoặc sai hệ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-disputes-005
+    title: Kiểm định thiết bị theo quy trình đơn vị cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-disputes-006
+    title: Thiết bị sai số và phạm vi kỳ cần tính lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-disputes-007
+    title: Hồ sơ rò rỉ nước và chứng cứ đã sửa chữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-disputes-008
+    title: Xác định phần giảm tiền theo chính sách rò rỉ giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-disputes-009
+    title: Xử lý tranh chấp chỉ số bàn giao giữa hai người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-disputes-010
+    title: Thông báo kết quả có bảng tính và căn cứ đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-outages
+  title: Sự cố cấp dịch vụ
+  childs:
+  - slug: service-outages-001
+    title: Phân biệt mất điện, mất nước và thiết bị đo mất liên lạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-outages-002
+    title: Tiếp nhận phản ánh theo điểm sử dụng bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-outages-003
+    title: Gắn nhiều phản ánh vào cùng một sự cố khu vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-outages-004
+    title: Sự cố tại tài sản khách hàng và tại mạng cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-outages-005
+    title: Ngừng theo kế hoạch và ngừng do sự cố bất ngờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-outages-006
+    title: Thông báo thời gian dự kiến khôi phục dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-outages-007
+    title: Xác nhận thời điểm thực tế gián đoạn và cấp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-outages-008
+    title: Ảnh hưởng của gián đoạn đến dữ liệu đo trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-outages-009
+    title: Khoản giảm hoặc bồi hoàn theo chính sách có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-outages-010
+    title: Đối chiếu sự cố với khiếu nại và hóa đơn liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-data-exchange
+  title: Trao đổi dữ liệu ngành
+  childs:
+  - slug: utility-data-exchange-001
+    title: Ranh giới hệ thống khách hàng, dữ liệu đo và thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-exchange-002
+    title: Đồng bộ khách hàng, hợp đồng và điểm cấp dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-exchange-003
+    title: Trao đổi cấu hình thiết bị và lịch sử lắp đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-exchange-004
+    title: Trao đổi số đo kèm đơn vị, thời điểm và nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-exchange-005
+    title: Tiếp nhận kết quả lệnh công tác từ hệ thống hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-exchange-006
+    title: Gửi sản lượng đủ điều kiện sang hệ thống tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-exchange-007
+    title: Phản hồi lỗi số đo hoặc cấu hình về nguồn cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-exchange-008
+    title: Sự kiện đến trễ và thứ tự xử lý nghiệp vụ liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-exchange-009
+    title: Kiểm soát gửi lại để không tạo thêm lệnh hoặc chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-exchange-010
+    title: Đối chiếu trạng thái khi hai hệ thống ghi nhận khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-operations-reconciliation
+  title: Đối soát vận hành
+  childs:
+  - slug: utility-operations-reconciliation-001
+    title: Đối soát điểm đo hoạt động với hợp đồng còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-operations-reconciliation-002
+    title: Đối soát thiết bị đang lắp với biên bản hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-operations-reconciliation-003
+    title: Đối soát điểm đến hạn ghi với số đo đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-operations-reconciliation-004
+    title: Đối soát sản lượng chấp nhận với sản lượng đưa vào tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-operations-reconciliation-005
+    title: Đối soát tổng sản lượng các đoạn và toàn kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-operations-reconciliation-006
+    title: Đối soát phiên bản giá với ngày sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-operations-reconciliation-007
+    title: Đối soát hóa đơn đã phát hành với sổ phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-operations-reconciliation-008
+    title: Đối soát giao dịch thu và khoản đã phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-operations-reconciliation-009
+    title: Đối soát điều chỉnh tăng giảm với hóa đơn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-operations-reconciliation-010
+    title: Theo dõi điểm chưa lập hóa đơn và nguyên nhân tồn đọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-access-and-audit-trails
+  title: Truy vết và phân quyền
+  childs:
+  - slug: utility-access-and-audit-trails-001
+    title: Quyền xem dữ liệu theo khách hàng và địa bàn quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-access-and-audit-trails-002
+    title: Quyền sửa chỉ số sau khi đã chốt ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-access-and-audit-trails-003
+    title: Tách người lập và người duyệt giá áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-access-and-audit-trails-004
+    title: Thẩm quyền xác nhận thay thiết bị có hiệu lực lùi ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-access-and-audit-trails-005
+    title: Lưu giá trị trước và sau khi sửa dữ liệu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-access-and-audit-trails-006
+    title: Truy vết hóa đơn về số đo, biểu giá và hệ số nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-access-and-audit-trails-007
+    title: Bảo vệ thông tin định danh và thói quen sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-access-and-audit-trails-008
+    title: Kiểm soát quyền gửi lệnh ngừng hoặc cấp lại dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-access-and-audit-trails-009
+    title: Lịch sử thao tác hoàn tiền và điều chỉnh công nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-access-and-audit-trails-010
+    title: Hồ sơ bằng chứng cho tranh chấp sản lượng và số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-data-migration
+  title: Chuyển đổi dữ liệu
+  childs:
+  - slug: utility-data-migration-001
+    title: Ánh xạ mã khách hàng và hợp đồng từ hệ thống cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-migration-002
+    title: Chuẩn hóa địa chỉ mà vẫn giữ mã điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-migration-003
+    title: Chuyển lịch sử lắp, tháo và thay thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-migration-004
+    title: Chuyển chỉ số gốc và trạng thái thực hoặc ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-migration-005
+    title: Chuyển biểu giá lịch sử cùng khoảng hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-migration-006
+    title: Chuyển hóa đơn gốc và liên kết chứng từ điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-migration-007
+    title: Chuyển dư nợ, tiền thừa và tiền đặt cọc đầu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-migration-008
+    title: Chốt số đo và nghĩa vụ thanh toán tại ngày chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-migration-009
+    title: Xử lý dữ liệu phát sinh muộn từ giai đoạn hệ thống cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-data-migration-010
+    title: Đối chiếu kỳ hóa đơn đầu tiên sau chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-service-acceptance
+  title: Nghiệm thu nghiệp vụ
+  childs:
+  - slug: utility-service-acceptance-001
+    title: Cấp mới giữa kỳ với chỉ số lắp khác không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-acceptance-002
+    title: Sang tên tại ngày chốt số mà không trùng sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-acceptance-003
+    title: Thay thiết bị hai lần và thiếu một chỉ số tháo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-acceptance-004
+    title: Đổi biểu giá giữa kỳ không có số đo tại ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-acceptance-005
+    title: Công tơ quay vòng đồng thời thay đổi hệ số nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-acceptance-006
+    title: Nhận số thực sau ba kỳ hóa đơn ước tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-acceptance-007
+    title: Nhận số thực sau khi hóa đơn đã thu một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-acceptance-008
+    title: Giảm tiền nước do rò rỉ sau khi khách đã thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-acceptance-009
+    title: Lệnh ngừng giao thoa với khoản thanh toán đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-service-acceptance-010
+    title: Tổng hợp bằng chứng sản lượng, tiền và trạng thái dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: meter-to-bill-case-study
+  title: Thực hành liên hoàn
+  childs:
+  - slug: meter-to-bill-case-study-001
+    title: Bối cảnh khu An Bình và quy ước kỳ 01/04–01/05/2026
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-002
+    title: Lập KH001, hợp đồng HDE001 và HDN001 cho hai dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-003
+    title: Gắn điểm đo DDE001, DDN001 với công tơ CT001 và đồng hồ DH001
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-004
+    title: Chốt đầu kỳ CT001 ở 1.000 kWh và DH001 ở 500 m³
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-005
+    title: Khai báo giá điện giả lập 2.000 đồng/kWh và 2.400 đồng/kWh từ 16/04
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-006
+    title: Khai báo giá nước giả lập 8.000 đồng/m³ từ 01/04
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-007
+    title: Xử lý thiếu số cuối kỳ và biên bản thay thiết bị chưa được chuyển về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-008
+    title: Lập hóa đơn ngày 02/05 từ 270 kWh ước tính phân bổ đều theo ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-009
+    title: Kiểm chứng tiền điện ước tính 594.000 đồng chưa có thuế và phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-010
+    title: Kiểm chứng 26 m³ nước ước tính thành 208.000 đồng chưa có thuế và phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-011
+    title: Ghi nhận đã thu đủ hai hóa đơn ước tính ngày 02/05
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-012
+    title: Nhận ngày 03/05 biên bản thay CT001 bằng CT002 lúc 00:00 ngày 16/04
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-013
+    title: Đối chiếu chỉ số tháo CT001 là 1.150 và chỉ số lắp CT002 là 10
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-014
+    title: Nhận chỉ số CT002 là 160 tại 00:00 ngày 01/05 và tính 300 kWh thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-015
+    title: Tách 150 kWh mỗi mức giá và tính tiền điện thực 660.000 đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-016
+    title: Lập chênh tăng 66.000 đồng sau khoản điện đã thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-017
+    title: Nhận DH001 ở 524 m³ tại 00:00 ngày 01/05 và xác định chênh giảm 16.000 đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-018
+    title: Gửi lại số thực và biên bản thay để kiểm tra không điều chỉnh trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: meter-to-bill-case-study-019
+    title: Nghiệm thu số dư cuối kỳ gồm 66.000 đồng tiền điện phải thu và 16.000 đồng tiền nước thu thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

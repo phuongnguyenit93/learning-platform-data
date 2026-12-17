@@ -1,0 +1,97 @@
+menu:
+  - title: "Tổng quan tác tử"
+    slug: agent-overview
+    index: 0
+  - title: "Đặc tả nhiệm vụ"
+    slug: task-specification
+    index: 1
+  - title: "Kiến trúc tác tử"
+    slug: agent-architecture
+    index: 2
+  - title: "Vòng lặp thực thi"
+    slug: execution-loop
+    index: 3
+  - title: "Lập kế hoạch"
+    slug: planning
+    index: 4
+  - title: "Trạng thái tác vụ"
+    slug: task-state
+    index: 5
+  - title: "Thiết kế công cụ"
+    slug: tool-design
+    index: 6
+  - title: "Thực thi công cụ"
+    slug: tool-execution
+    index: 7
+  - title: "Nền tảng MCP"
+    slug: mcp-foundations
+    index: 8
+  - title: "MCP server"
+    slug: mcp-server
+    index: 9
+  - title: "MCP client"
+    slug: mcp-client
+    index: 10
+  - title: "Ngữ cảnh và bộ nhớ"
+    slug: context-and-memory
+    index: 11
+  - title: "Tri thức và truy xuất"
+    slug: knowledge-and-retrieval
+    index: 12
+  - title: "Quyền hạn và xác thực"
+    slug: permissions-and-authentication
+    index: 13
+  - title: "An toàn tác tử"
+    slug: agent-safety
+    index: 14
+  - title: "Điều kiện dừng"
+    slug: stopping-conditions
+    index: 15
+  - title: "Agent Skills"
+    slug: agent-skills
+    index: 16
+  - title: "Quản lý kỹ năng"
+    slug: skill-management
+    index: 17
+  - title: "Tác tử lập trình"
+    slug: coding-agents
+    index: 18
+  - title: "Quy trình sửa mã"
+    slug: code-change-workflow
+    index: 19
+  - title: "Hệ nhiều tác tử"
+    slug: multi-agent-systems
+    index: 20
+  - title: "Điều phối tác tử"
+    slug: agent-orchestration
+    index: 21
+  - title: "Tương tác con người"
+    slug: human-interaction
+    index: 22
+  - title: "Thiết kế đánh giá"
+    slug: evaluation-design
+    index: 23
+  - title: "Đánh giá hành động"
+    slug: action-evaluation
+    index: 24
+  - title: "Kiểm chứng kết quả"
+    slug: outcome-verification
+    index: 25
+  - title: "Quan sát và gỡ lỗi"
+    slug: observability-and-debugging
+    index: 26
+  - title: "Độ tin cậy"
+    slug: reliability
+    index: 27
+  - title: "Hiệu năng và chi phí"
+    slug: performance-and-cost
+    index: 28
+  - title: "Triển khai vận hành"
+    slug: deployment-and-operations
+    index: 29
+  - title: "Thực hành MCP"
+    slug: mcp-labs
+    index: 30
+  - title: "Dự án tác tử"
+    slug: agent-projects
+    index: 31

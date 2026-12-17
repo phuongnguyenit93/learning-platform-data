@@ -1,0 +1,115 @@
+menu:
+  - title: "Mô hình vận hành cửa hàng"
+    slug: store-operations
+    index: 0
+  - title: "Quầy bán và ca làm việc"
+    slug: registers-and-shifts
+    index: 1
+  - title: "Danh mục hàng bán"
+    slug: retail-assortment
+    index: 2
+  - title: "Mã vạch và hàng cân"
+    slug: barcodes-and-weighed-goods
+    index: 3
+  - title: "Giá bán và hiệu lực"
+    slug: retail-price-validity
+    index: 4
+  - title: "Ưu đãi tại điểm bán"
+    slug: pos-promotions
+    index: 5
+  - title: "Tem giá và trưng bày"
+    slug: shelf-labels-and-displays
+    index: 6
+  - title: "Giỏ hàng bán tại quầy"
+    slug: pos-baskets
+    index: 7
+  - title: "Thao tác phục vụ khách"
+    slug: checkout-operations
+    index: 8
+  - title: "Thu tiền mặt"
+    slug: cash-payments
+    index: 9
+  - title: "Thẻ và chuyển khoản"
+    slug: card-and-bank-transfer-payments
+    index: 10
+  - title: "Thanh toán kết hợp"
+    slug: pos-split-payments
+    index: 11
+  - title: "Chứng từ bán hàng"
+    slug: sales-receipts-and-invoices
+    index: 12
+  - title: "Đặt hàng tại cửa hàng"
+    slug: in-store-orders
+    index: 13
+  - title: "Hồ sơ khách tại quầy"
+    slug: in-store-customer-profiles
+    index: 14
+  - title: "Điểm thưởng và hạng thành viên"
+    slug: loyalty-points-and-tiers
+    index: 15
+  - title: "Phiếu quà tặng và tín dụng"
+    slug: gift-vouchers-and-store-credit
+    index: 16
+  - title: "Điều kiện đổi trả"
+    slug: return-and-exchange-eligibility
+    index: 17
+  - title: "Hoàn tiền và đổi hàng"
+    slug: in-store-refunds-and-exchanges
+    index: 18
+  - title: "Đổi trả khác cửa hàng"
+    slug: cross-store-returns
+    index: 19
+  - title: "Tồn hàng có thể bán"
+    slug: sellable-store-stock
+    index: 20
+  - title: "Nhận hàng vào cửa hàng"
+    slug: store-receiving
+    index: 21
+  - title: "Điều chuyển hàng"
+    slug: store-stock-transfers
+    index: 22
+  - title: "Bổ sung hàng lên quầy"
+    slug: shelf-replenishment
+    index: 23
+  - title: "Kiểm kê cửa hàng"
+    slug: store-stocktaking
+    index: 24
+  - title: "Lô, hạn dùng và số sê-ri"
+    slug: lots-expiry-dates-and-serial-numbers
+    index: 25
+  - title: "Hao hụt và thu hồi"
+    slug: shrinkage-and-recalls
+    index: 26
+  - title: "Nhận đơn trực tuyến tại cửa hàng"
+    slug: buy-online-pick-up-in-store
+    index: 27
+  - title: "Giao hàng từ cửa hàng"
+    slug: ship-from-store
+    index: 28
+  - title: "Trả đơn trực tuyến tại cửa hàng"
+    slug: in-store-returns-of-online-orders
+    index: 29
+  - title: "Bán hàng khi mất mạng"
+    slug: offline-pos-sales
+    index: 30
+  - title: "Đồng bộ và phục hồi giao dịch"
+    slug: pos-synchronization-and-recovery
+    index: 31
+  - title: "Tiền két và bàn giao ca"
+    slug: cash-drawers-and-shift-handover
+    index: 32
+  - title: "Đối soát cuối ca"
+    slug: shift-end-reconciliation
+    index: 33
+  - title: "Quyền hạn và kiểm soát"
+    slug: store-permissions-and-controls
+    index: 34
+  - title: "Thiết bị và sự cố tại quầy"
+    slug: pos-devices-and-incidents
+    index: 35
+  - title: "Báo cáo vận hành cửa hàng"
+    slug: store-operations-reporting
+    index: 36
+  - title: "Thực hành chuỗi An Phú"
+    slug: retail-chain-case-study
+    index: 37

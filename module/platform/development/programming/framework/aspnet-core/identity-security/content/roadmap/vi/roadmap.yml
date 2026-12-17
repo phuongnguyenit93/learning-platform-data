@@ -1,0 +1,29 @@
+roadmap:
+- id: identity
+  title: Danh tính và phiên
+  purpose: Xác định danh tính cho từng loại request.
+  objectives:
+  - Phân biệt cookie, bearer và OpenID Connect.
+  - Theo dõi hết hạn và làm mới phiên.
+  - Xác định khi nào trả 401, trả 403 hoặc chuyển đến trang đăng nhập.
+- id: policy
+  title: Quyền theo tài nguyên
+  purpose: Diễn đạt quyền truy cập bằng quy tắc có thể kiểm tra.
+  objectives:
+  - Kết hợp claim, vai trò và requirement.
+  - Xác nhận chủ sở hữu tại máy chủ.
+  - Kiểm tra cả tổ chức và thao tác được phép trên từng đơn hàng.
+- id: accounts
+  title: Quản lý tài khoản
+  purpose: Tổ chức vòng đời tài khoản và dữ liệu xác thực.
+  objectives:
+  - Cấu hình Identity và xác thực nhiều yếu tố.
+  - Kiểm tra thay đổi tài khoản trên các phiên đang dùng.
+  - Xác minh lúc quyền mới có hiệu lực với người đã đăng nhập.
+- id: verification
+  title: Kiểm chứng chính sách
+  purpose: Đối chiếu kết quả với ma trận quyền của đơn hàng.
+  objectives:
+  - Thử truy cập tài nguyên của tổ chức khác với tài khoản hợp lệ.
+  - Xác minh tính nhất quán khi chạy nhiều instance.
+  - Đối chiếu hành vi trên giao diện và kết quả khi gọi trực tiếp API.

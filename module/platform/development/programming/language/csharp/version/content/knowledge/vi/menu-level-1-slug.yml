@@ -1,0 +1,76 @@
+menu:
+  - title: "Nền tảng phiên bản C#"
+    slug: versioning-foundations
+    index: 0
+  - title: "C# 7.0"
+    slug: csharp7-language
+    index: 1
+  - title: "C# 7.1 đến C# 7.3"
+    slug: csharp7-minor-updates
+    index: 2
+  - title: "Kiểu tham chiếu nullable"
+    slug: csharp8-nullable-references
+    index: 3
+  - title: "Các tính năng khác của C# 8"
+    slug: csharp8-other-features
+    index: 4
+  - title: "Record và init của C# 9"
+    slug: csharp9-records-init
+    index: 5
+  - title: "Các thay đổi khác của C# 9"
+    slug: csharp9-other-changes
+    index: 6
+  - title: "C# 10"
+    slug: csharp10-language
+    index: 7
+  - title: "Cú pháp dữ liệu của C# 11"
+    slug: csharp11-data-syntax
+    index: 8
+  - title: "Generic và ref của C# 11"
+    slug: csharp11-generics-ref
+    index: 9
+  - title: "C# 12"
+    slug: csharp12-language
+    index: 10
+  - title: "C# 13"
+    slug: csharp13-language
+    index: 11
+  - title: "C# 14"
+    slug: csharp14-language
+    index: 12
+  - title: "C# 15 và tính năng preview"
+    slug: csharp15-and-preview-features
+    index: 13
+  - title: "Ngữ nghĩa qua các phiên bản"
+    slug: cross-version-semantics
+    index: 14
+  - title: "Nâng hợp đồng null của thư viện"
+    slug: nullable-contract-upgrades
+    index: 15
+  - title: "Tương thích public API"
+    slug: public-api-compatibility
+    index: 16
+  - title: "Thư viện nhiều framework đích"
+    slug: multi-targeting-libraries
+    index: 17
+  - title: "SDK và quy trình build"
+    slug: sdk-build-workflow
+    index: 18
+  - title: "Compiler và công cụ phân tích"
+    slug: compiler-analysis-tools
+    index: 19
+  - title: "Nâng mã bất đồng bộ"
+    slug: async-code-upgrades
+    index: 20
+  - title: "Bộ nhớ và hiệu năng"
+    slug: memory-performance
+    index: 21
+  - title: "Kiểm thử hồi quy phiên bản"
+    slug: version-regression-testing
+    index: 22
+  - title: "Chuyển đổi mã có kiểm chứng"
+    slug: verified-code-transformations
+    index: 23
+  - title: "Dự án nâng thư viện nhiều TFM"
+    slug: multi-target-library-upgrade-project
+    index: 24

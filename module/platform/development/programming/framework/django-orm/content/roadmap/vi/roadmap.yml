@@ -1,0 +1,57 @@
+roadmap:
+  - id: model-va-quan-he
+    title: "Model và quan hệ"
+    purpose: "Mô hình hóa dữ liệu và các bất biến cần được cơ sở dữ liệu bảo vệ."
+    objectives:
+      - "Chọn kiểu trường, khóa và quan hệ phù hợp với nghiệp vụ."
+      - "Phân biệt kiểm tra ở model với ràng buộc trong cơ sở dữ liệu."
+      - "Áp dụng kế thừa model và trường tùy chỉnh có kiểm soát."
+  - id: queryset-va-manager
+    title: "QuerySet và manager"
+    purpose: "Đọc và ghi dữ liệu đúng với cơ chế thực thi của ORM."
+    objectives:
+      - "Dự đoán khi nào QuerySet thực thi truy vấn và dùng bộ nhớ đệm."
+      - "Kết hợp lọc, sắp xếp, phân trang và truy vấn qua quan hệ."
+      - "Tổ chức manager và thao tác ghi đơn lẻ hoặc theo lô."
+  - id: bieu-thuc-va-bao-cao
+    title: "Biểu thức và báo cáo"
+    purpose: "Đưa phép tính và truy vấn phân tích đến gần dữ liệu."
+    objectives:
+      - "Kết hợp biểu thức F, điều kiện, hàm và phép tổng hợp."
+      - "Dùng truy vấn con và cửa sổ để trả lời câu hỏi nghiệp vụ."
+      - "Truy vấn JSON và nhận diện khác biệt giữa các backend."
+  - id: giao-dich-va-dong-thoi
+    title: "Giao dịch và đồng thời"
+    purpose: "Giữ dữ liệu nhất quán khi nhiều tiến trình cùng cập nhật."
+    objectives:
+      - "Đặt ranh giới atomic, savepoint và hành động sau commit."
+      - "Chọn cập nhật có điều kiện hoặc khóa hàng theo tình huống."
+      - "Xử lý tranh chấp, deadlock và thử lại mà không ghi trùng."
+  - id: hieu-nang-va-backend
+    title: "Hiệu năng và backend"
+    purpose: "Đo và cải thiện chi phí truy vấn trong môi trường thực tế."
+    objectives:
+      - "Phát hiện N+1 và lựa chọn tải quan hệ phù hợp."
+      - "Đọc SQL, EXPLAIN và đánh giá hiệu quả chỉ mục."
+      - "Sử dụng nhiều cơ sở dữ liệu và async ORM trong giới hạn hỗ trợ."
+  - id: migration-va-du-lieu-cu
+    title: "Migration và dữ liệu cũ"
+    purpose: "Quản lý lịch sử lược đồ và biến đổi dữ liệu một cách tái lập."
+    objectives:
+      - "Đọc đồ thị phụ thuộc, model lịch sử và thao tác migration."
+      - "Viết data migration, backfill và gộp lịch sử có kiểm chứng."
+      - "Phân biệt trạng thái model với trạng thái thật của cơ sở dữ liệu."
+  - id: thay-doi-tren-he-thong-dang-chay
+    title: "Thay đổi khi vận hành"
+    purpose: "Triển khai thay đổi dữ liệu tương thích với hệ thống đang phục vụ."
+    objectives:
+      - "Chia thay đổi theo quy trình mở rộng rồi thu gọn."
+      - "Dự kiến khóa, thời gian chạy và điểm tiếp tục của backfill."
+      - "Chuẩn bị rollback, sao lưu và phục hồi cho từng đợt thay đổi."
+  - id: kiem-thu-va-du-an
+    title: "Kiểm thử và dự án"
+    purpose: "Chứng minh tính đúng và hiệu năng qua hệ thống kho đơn hàng."
+    objectives:
+      - "Chọn TestCase hoặc TransactionTestCase theo hành vi cần kiểm tra."
+      - "Kiểm thử toàn vẹn, số truy vấn, tranh chấp và đường nâng cấp."
+      - "Hoàn thiện luồng giữ hàng, đặt hàng và phục hồi sau sự cố."

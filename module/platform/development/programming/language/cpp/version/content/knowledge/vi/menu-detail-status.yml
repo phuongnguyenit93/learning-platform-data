@@ -1,0 +1,3088 @@
+menu:
+- slug: standards-evolution
+  title: Các thế hệ chuẩn C++
+  childs:
+  - slug: standards-evolution-001
+    title: Đọc số phiên bản chuẩn qua __cplusplus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-evolution-002
+    title: Phân biệt phiên bản ngôn ngữ và phiên bản thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-evolution-003
+    title: Phân biệt chuẩn đã công bố, dự thảo và phần mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-evolution-004
+    title: Đọc đề xuất WG21 và trạng thái của một tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-evolution-005
+    title: Hiểu defect report và thay đổi được áp dụng ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-evolution-006
+    title: Nhận diện thế hệ C++ qua những mẫu mã đặc trưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-evolution-007
+    title: Phân biệt tính năng mới và thay đổi hành vi của mã cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-evolution-008
+    title: Chọn chuẩn tối thiểu cho thư viện và từng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-evolution-009
+    title: Lập bản đồ tính năng theo compiler, thư viện và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-evolution-010
+    title: Đọc public header nhiều chuẩn và xác định nhánh mã được biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: toolchain-verification
+  title: Kiểm chứng bộ công cụ
+  childs:
+  - slug: toolchain-verification-001
+    title: Chọn chế độ chuẩn với -std của GCC và kiểm soát gnu++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-002
+    title: Chọn chế độ chuẩn và libc++ hoặc libstdc++ trên Clang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-003
+    title: Chọn /std của MSVC và kiểm soát chế độ tuân thủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-004
+    title: Đối chiếu __cplusplus, _MSVC_LANG và /Zc:__cplusplus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-005
+    title: Kiểm tra macro __cpp_* cho tính năng ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-006
+    title: Kiểm tra macro __cpp_lib_* qua header phù hợp và <version>
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-007
+    title: Dùng __has_include mà không suy diễn mức hỗ trợ tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-008
+    title: Đọc bảng hỗ trợ GCC, Clang và MSVC theo phiên bản cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-009
+    title: Viết phép thử biên dịch, liên kết và chạy cho tính năng cần dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-010
+    title: Phân biệt lỗi compiler với thiếu sót của thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-011
+    title: Kiểm tra runtime C++, thư viện động và môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-verification-012
+    title: Lưu hồ sơ cấu hình đã kiểm chứng cùng kết quả tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp98-cpp03-language
+  title: Ngôn ngữ C++98 và C++03
+  childs:
+  - slug: cpp98-cpp03-language-001
+    title: Đọc khác biệt giữa C++98, C++03 và các sửa lỗi nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-language-002
+    title: Theo dõi vòng đời đối tượng và thứ tự khởi tạo thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-language-003
+    title: Hiểu constructor sao chép, phép gán và quy tắc ba hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-language-004
+    title: Phân tích quyền sở hữu với con trỏ thô và RAII
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-language-005
+    title: Đọc chuyển đổi ngầm, explicit và bốn phép cast của C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-language-006
+    title: Phân biệt dynamic dispatch, slicing và destructor ảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-language-007
+    title: Đọc template với typename, template và tên phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-language-008
+    title: Hiểu ngoại lệ, stack unwinding và bảo đảm an toàn ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-language-009
+    title: Nhận diện sequence point và hành vi không xác định trong mã cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-language-010
+    title: Phân tích giới hạn của dynamic exception specification và export
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp98-cpp03-library
+  title: Thư viện C++98 và C++03
+  childs:
+  - slug: cpp98-cpp03-library-001
+    title: Chọn container cổ điển theo độ phức tạp và tính ổn định iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-library-002
+    title: Đọc thuật toán STL qua iterator và khoảng nửa mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-library-003
+    title: Viết functor và hiểu giới hạn của binder trước lambda
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-library-004
+    title: Quản lý chuỗi với std::string và vòng đời dữ liệu C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-library-005
+    title: Đọc luồng nhập xuất, trạng thái lỗi và locale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-library-006
+    title: Hiểu allocator trong container trước các chuẩn hiện đại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-library-007
+    title: Nhận diện lỗi sở hữu và sao chép của std::auto_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-library-008
+    title: Thiết kế value type dùng được trong container C++03
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-library-009
+    title: Phân biệt TR1, Boost và thành phần thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp98-cpp03-library-010
+    title: Đánh giá giới hạn đa luồng của thư viện và extension trước C++11
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp11-language
+  title: Ngôn ngữ C++11
+  childs:
+  - slug: cpp11-language-001
+    title: Suy luận kiểu với auto và truy vấn kiểu bằng decltype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-002
+    title: Dùng nullptr và enum class để giảm chuyển đổi ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-003
+    title: Phân tích khởi tạo bằng ngoặc nhọn và ưu tiên initializer_list
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-004
+    title: Dùng default, delete và khởi tạo thành viên ngay tại khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-005
+    title: Rút gọn constructor bằng ủy quyền và kế thừa constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-006
+    title: Kiểm tra ghi đè với override và giới hạn kế thừa bằng final
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-007
+    title: Khai báo noexcept và hiểu ảnh hưởng đến lời gọi và tối ưu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-008
+    title: Tính toán constexpr và ràng buộc bằng static_assert trong C++11
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-009
+    title: Dùng explicit cho toán tử chuyển đổi và ngữ cảnh điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-010
+    title: Đọc range-based for và quy tắc vòng đời của biểu thức nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-011
+    title: Dùng raw string, literal Unicode và literal do người dùng định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-language-012
+    title: Kiểm soát căn chỉnh và thuộc tính với alignas, alignof và attributes
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp11-move-ownership
+  title: Move và quyền sở hữu C++11
+  childs:
+  - slug: cpp11-move-ownership-001
+    title: Phân biệt lvalue, xvalue và prvalue khi đọc mã hiện đại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-move-ownership-002
+    title: Hiểu rvalue reference và bản chất ép kiểu của std::move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-move-ownership-003
+    title: Viết move constructor và move assignment cho lớp quản lý tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-move-ownership-004
+    title: Áp dụng quy tắc năm hàm và hướng tới quy tắc không hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-move-ownership-005
+    title: Phân tích trạng thái hợp lệ của đối tượng sau khi move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-move-ownership-006
+    title: Dùng unique_ptr và deleter cho tài nguyên ngoài bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-move-ownership-007
+    title: Hiểu shared_ptr, control block và chi phí sở hữu chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-move-ownership-008
+    title: Dùng weak_ptr để quản lý quan sát và phá vòng tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-move-ownership-009
+    title: Đối chiếu noexcept, move_if_noexcept và tái cấp phát container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-move-ownership-010
+    title: Nhận diện move dư, tự di chuyển và trường hợp std::move trên biến const dẫn tới sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp11-generics-lambdas
+  title: Generic và lambda C++11
+  childs:
+  - slug: cpp11-generics-lambdas-001
+    title: Đọc quy tắc suy luận kiểu của template và auto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-002
+    title: Phân biệt forwarding reference và rvalue reference thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-003
+    title: Áp dụng reference collapsing và std::forward
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-004
+    title: Viết variadic template và khai triển parameter pack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-005
+    title: Thiết kế hàm chuyển tiếp tham số mà không chiếm overload khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-006
+    title: Dùng alias template thay cho typedef phụ thuộc kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-007
+    title: Kết hợp type_traits để kiểm tra và biến đổi kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-008
+    title: Giới hạn overload bằng SFINAE, enable_if và decltype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-009
+    title: Hiểu kiểu closure và cơ chế capture của lambda C++11
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-010
+    title: Tránh tham chiếu treo khi trả về hoặc lưu lambda
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-generics-lambdas-011
+    title: So sánh function pointer, functor và std::function tại biên API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp11-library
+  title: Thư viện C++11
+  childs:
+  - slug: cpp11-library-001
+    title: Dùng unordered container và thiết kế hash cùng phép so sánh bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-002
+    title: Khai thác array và forward_list với ràng buộc riêng của từng container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-003
+    title: Chọn emplace hay insert theo cách dựng phần tử và bảo đảm ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-004
+    title: Ghép dữ liệu với tuple, tie và piecewise_construct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-005
+    title: Dùng chrono duration, time_point và clock đúng đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-006
+    title: Tạo số ngẫu nhiên với engine, distribution và seed có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-007
+    title: Đọc và kiểm tra biểu thức chính quy bằng std::regex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-008
+    title: Quản lý lỗi liên nền tảng với error_code và system_error
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-009
+    title: Tạo exception_ptr và chuyển ngoại lệ qua ranh giới xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-010
+    title: Chuyển chuỗi thành số và định dạng số bằng tiện ích C++11
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-library-011
+    title: Hiểu allocator_traits và thuộc tính truyền allocator của container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp11-concurrency-model
+  title: Mô hình đồng thời C++11
+  childs:
+  - slug: cpp11-concurrency-model-001
+    title: Hiểu data race, happens-before và yêu cầu về vòng đời dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-002
+    title: Quản lý std::thread với join, detach và RAII
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-003
+    title: Bảo vệ bất biến bằng mutex, lock_guard và unique_lock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-004
+    title: Khóa nhiều mutex bằng std::lock và tránh deadlock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-005
+    title: Dùng condition_variable với predicate và xử lý đánh thức giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-006
+    title: Chuyển kết quả và ngoại lệ bằng promise cùng future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-007
+    title: Hiểu packaged_task và chính sách chạy của std::async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-008
+    title: Chọn atomic cho bộ đếm, cờ trạng thái và con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-009
+    title: Phân tích acquire, release và thứ tự bộ nhớ sequentially consistent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-010
+    title: Nhận diện giới hạn của relaxed ordering và compare_exchange
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp11-concurrency-model-011
+    title: Phân biệt lock-free, tiến triển thuật toán và hiệu năng thực đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp14-improvements
+  title: Hoàn thiện với C++14
+  childs:
+  - slug: cpp14-improvements-001
+    title: Viết generic lambda với tham số auto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-002
+    title: Dùng init-capture để chuyển quyền sở hữu vào lambda
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-003
+    title: Phân biệt suy luận kiểu trả về auto và decltype(auto)
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-004
+    title: Đơn giản hóa biểu thức hằng với constexpr mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-005
+    title: Dùng variable template để biểu diễn hằng phụ thuộc kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-006
+    title: Đọc aggregate có bộ khởi tạo thành viên mặc định trong C++14
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-007
+    title: Dùng literal nhị phân và dấu phân tách chữ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-008
+    title: Tạo unique_ptr bằng make_unique và đổi trạng thái bằng exchange
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-009
+    title: Khai triển tuple với integer_sequence và get theo kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-010
+    title: Tra cứu khác kiểu trong associative container bằng comparator trong suốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-improvements-011
+    title: Dùng literal thư viện cho chrono, string và complex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp17-language
+  title: Ngôn ngữ C++17
+  childs:
+  - slug: cpp17-language-001
+    title: Phân rã đối tượng bằng structured binding và hiểu kiểu liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-002
+    title: Giới hạn phạm vi biến với initializer trong if và switch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-003
+    title: Chọn nhánh template bằng if constexpr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-004
+    title: Rút gọn parameter pack bằng fold expression
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-005
+    title: Suy luận tham số template của lớp và viết deduction guide
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-006
+    title: Khai báo non-type template parameter với auto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-007
+    title: Hiểu prvalue và bảo đảm copy elision của C++17
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-008
+    title: Dùng inline variable và tránh vi phạm quy tắc một định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-009
+    title: Đọc thay đổi thứ tự đánh giá và giới hạn còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-010
+    title: Hiểu noexcept trở thành một phần của kiểu hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-011
+    title: Dùng nodiscard, maybe_unused và fallthrough đúng mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-language-012
+    title: Viết constexpr lambda và capture *this trong C++17
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp17-library
+  title: Thư viện C++17
+  childs:
+  - slug: cpp17-library-001
+    title: Dùng string_view và kiểm soát vòng đời vùng ký tự được tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-002
+    title: Biểu diễn kết quả có thể vắng mặt bằng optional
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-003
+    title: Thiết kế tập kiểu đóng bằng variant và visit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-004
+    title: Dùng any khi cần lưu kiểu động và chấp nhận kiểm tra lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-005
+    title: Xử lý đường dẫn và lỗi hệ thống tệp bằng filesystem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-006
+    title: Chuyển đổi số với from_chars, to_chars và mức hỗ trợ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-007
+    title: Chọn memory_resource và container pmr theo vòng đời cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-008
+    title: Dùng execution policy và hiểu ràng buộc của thuật toán song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-009
+    title: Di chuyển phần tử giữa associative container bằng node handle và merge
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-010
+    title: Chọn try_emplace và insert_or_assign theo ngữ nghĩa cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-011
+    title: Gọi hàm tổng quát với invoke, apply và make_from_tuple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp17-library-012
+    title: Dùng byte, clamp, gcd và lcm với kiểu dữ liệu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp20-language
+  title: Ngôn ngữ C++20
+  childs:
+  - slug: cpp20-language-001
+    title: Thiết kế phép so sánh bằng spaceship và các loại thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-002
+    title: Sinh phép so sánh mặc định và hiểu quy tắc viết lại toán tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-003
+    title: Dùng designated initializer theo đúng giới hạn của aggregate C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-004
+    title: Đọc thay đổi aggregate và khởi tạo bằng dấu ngoặc tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-005
+    title: Viết constexpr với cấp phát động và các giới hạn vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-006
+    title: Phân biệt constexpr, consteval, constinit và is_constant_evaluated
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-007
+    title: Dùng lambda có tham số template tường minh và capture hiện đại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-008
+    title: Truyền giá trị kiểu cấu trúc làm tham số template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-009
+    title: Xử lý char8_t và sự thay đổi kiểu của literal UTF-8
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-010
+    title: Giảm phần đệm với no_unique_address và kiểm tra layout thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-011
+    title: Dùng using enum và hiểu phạm vi tên enumerator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-language-012
+    title: Hiểu likely, unlikely và tác động giới hạn của gợi ý nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp20-concepts
+  title: Concepts C++20
+  childs:
+  - slug: cpp20-concepts-001
+    title: Định nghĩa concept từ biểu thức điều kiện kiểm tra kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-002
+    title: Viết requires-expression với yêu cầu đơn, kiểu, phức hợp và lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-003
+    title: Ràng buộc hàm bằng requires-clause và constrained template parameter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-004
+    title: Dùng abbreviated function template và phân biệt với hàm thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-005
+    title: Hiểu chuẩn hóa constraint, atomic constraint và subsumption
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-006
+    title: Thiết kế tập overload có thứ tự ưu tiên bằng concept
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-007
+    title: Dùng same_as, convertible_to và các concept kiểu cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-008
+    title: Phân biệt equality_comparable, regular và các yêu cầu ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-009
+    title: Ràng buộc callable bằng invocable, predicate và relation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-010
+    title: Chuyển enable_if sang concept mà không đổi tập lời gọi hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-concepts-011
+    title: Đọc chẩn đoán constraint và kiểm thử trường hợp bị từ chối biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp20-ranges
+  title: Ranges C++20
+  childs:
+  - slug: cpp20-ranges-001
+    title: Đọc mô hình iterator và sentinel của range
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-002
+    title: Phân loại input_range, forward_range, random_access_range và contiguous_range
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-003
+    title: Hiểu view, viewable_range và quyền sở hữu dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-004
+    title: Phân tích borrowed_range, dangling và kiểu kết quả thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-005
+    title: Ghép pipeline bằng filter, transform, take và drop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-006
+    title: Dùng reverse, common và counted khi thích nghi iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-007
+    title: Chọn join, split và lazy_split theo cấu trúc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-008
+    title: Dùng projection và comparator với thuật toán ranges
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-009
+    title: Hiểu đánh giá lười, cache và số lần gọi predicate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-010
+    title: Kiểm soát vòng đời lambda, view và dữ liệu khi trả pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-ranges-011
+    title: Đối chiếu STL cổ điển và ranges về tính đúng đắn cùng chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp20-modules
+  title: Modules C++20
+  childs:
+  - slug: cpp20-modules-001
+    title: Phân biệt named module, header unit và include truyền thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-002
+    title: Tạo module interface và khai báo API bằng export
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-003
+    title: Tách module implementation unit và quản lý định nghĩa nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-004
+    title: Chia module partition mà không tạo vòng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-005
+    title: Dùng global module fragment để tích hợp header cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-006
+    title: Hiểu module linkage, reachability và quy tắc một định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-007
+    title: Kiểm soát macro khi kết hợp include, import và header unit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-008
+    title: Đối chiếu BMI, PCM và IFC trên các bộ công cụ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-009
+    title: Xác định thứ tự build và phát hiện phụ thuộc import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-010
+    title: Phân biệt named module C++20 và import std từ C++23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-modules-011
+    title: Thiết kế phương án phát hành module cùng giao diện header tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp20-coroutines
+  title: Coroutines C++20
+  childs:
+  - slug: cpp20-coroutines-001
+    title: Nhận diện coroutine qua co_await, co_yield và co_return
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-002
+    title: Theo dõi coroutine frame và thời điểm cấp phát, hủy tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-003
+    title: Xây promise_type và kiểu kết quả của coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-004
+    title: Hiểu initial_suspend, final_suspend và đường đi hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-005
+    title: Viết awaiter với await_ready, await_suspend và await_resume
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-006
+    title: Quản lý coroutine_handle và quyền sở hữu thao tác resume
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-007
+    title: Truyền giá trị và ngoại lệ qua promise của coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-008
+    title: Tránh tham chiếu treo từ tham số và lambda coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-009
+    title: Xây generator tối thiểu và kiểm chứng vòng đời khi dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-010
+    title: Tích hợp coroutine với event loop và chính sách hủy của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-coroutines-011
+    title: Phân biệt primitive C++20 và tiện ích bất đồng bộ do thư viện cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp20-library
+  title: Thư viện C++20
+  childs:
+  - slug: cpp20-library-001
+    title: Truyền vùng nhớ liên tục bằng span và kiểm soát vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-002
+    title: Định dạng với format, formatter và mức hỗ trợ thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-003
+    title: Dùng lịch, múi giờ và cơ sở dữ liệu thời gian của chrono
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-004
+    title: Xử lý bit bằng bit_cast, endian và các phép đếm bit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-005
+    title: Dùng numbers, midpoint và lerp trong tính toán số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-006
+    title: Kiểm tra đầu và cuối chuỗi bằng string::starts_with và string::ends_with từ C++20
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-007
+    title: Tra cứu bằng map::contains và xóa có điều kiện bằng std::erase_if từ C++20
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-008
+    title: Ghi vị trí lời gọi bằng source_location
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-009
+    title: Lấy địa chỉ và cung cấp giả định căn chỉnh bằng to_address cùng assume_aligned
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-010
+    title: Quản lý vòng đời trong tính hằng bằng construct_at và destroy_at
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-011
+    title: Dùng vector và string trong constexpr với giới hạn lưu trữ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-012
+    title: Phân biệt khởi tạo mặc định và khởi tạo giá trị với các hàm for_overwrite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp20-library-013
+    title: Gắn đối số đầu bằng bind_front và giữ đúng ngữ nghĩa chuyển tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp14-to-cpp20-concurrency
+  title: Đồng thời từ C++14 đến C++20
+  childs:
+  - slug: cpp14-to-cpp20-concurrency-001
+    title: Dùng shared_timed_mutex và shared_lock từ C++14 cho dữ liệu đọc nhiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-to-cpp20-concurrency-002
+    title: Kết hợp shared_mutex và scoped_lock của C++17 trong thiết kế khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-to-cpp20-concurrency-003
+    title: Truy cập dữ liệu có sẵn bằng atomic_ref và bảo đảm căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-to-cpp20-concurrency-004
+    title: Chờ thay đổi atomic bằng wait, notify_one và notify_all
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-to-cpp20-concurrency-005
+    title: Chia sẻ quyền sở hữu bằng chuyên biệt atomic cho shared_ptr và weak_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-to-cpp20-concurrency-006
+    title: Đồng bộ các giai đoạn xử lý bằng latch và barrier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-to-cpp20-concurrency-007
+    title: Giới hạn tài nguyên đang dùng bằng counting_semaphore và binary_semaphore
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-to-cpp20-concurrency-008
+    title: Quản lý luồng bằng jthread, stop_token và cơ chế dừng hợp tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-to-cpp20-concurrency-009
+    title: Tích hợp stop_callback với thao tác chờ và vòng đời callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp14-to-cpp20-concurrency-010
+    title: Ghi log đồng thời bằng osyncstream và hiểu thời điểm phát dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp23-language
+  title: Ngôn ngữ C++23
+  childs:
+  - slug: cpp23-language-001
+    title: Dùng explicit object parameter để chia sẻ triển khai giữa các overload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-002
+    title: Khai báo operator() và operator[] tĩnh trong C++23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-003
+    title: Thiết kế truy cập nhiều chiều bằng operator[] nhiều tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-004
+    title: Phân nhánh theo ngữ cảnh tính hằng bằng if consteval
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-005
+    title: Mở rộng hàm constexpr và kiểm tra giới hạn compiler thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-006
+    title: Hiểu implicit move đơn giản hóa trong return, co_return và throw
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-007
+    title: Dùng auto(x) và auto{x} để tạo bản sao với kiểu suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-008
+    title: Đọc cú pháp lambda mới và phạm vi capture trong trailing return type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-009
+    title: Phân biệt hậu tố z cho kiểu có dấu tương ứng size_t và uz cho size_t
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-010
+    title: Hiểu vòng đời temporary trong range-based for của C++23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-011
+    title: Dùng elifdef, elifndef và warning trong tiền xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-language-012
+    title: Áp dụng assume khi đã chứng minh điều kiện luôn đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp23-library
+  title: Thư viện C++23
+  childs:
+  - slug: cpp23-library-001
+    title: Thiết kế kết quả thành công hoặc lỗi bằng expected
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-002
+    title: Ghép xử lý optional và expected bằng các phép toán monadic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-003
+    title: Biểu diễn dữ liệu nhiều chiều bằng mdspan, mapping và accessor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-004
+    title: Ghi đầu ra với print, println và kiểm tra yêu cầu triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-005
+    title: Định dạng range và tuple với phần mở rộng format của C++23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-006
+    title: Thu thập stacktrace và kiểm tra khả năng liên kết trên nền tảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-007
+    title: Chọn flat_map và flat_set theo chi phí truy cập cùng cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-008
+    title: Dùng spanstream cho nhập xuất trên vùng đệm cấp sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-009
+    title: Lưu callable chỉ move được bằng move_only_function
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-010
+    title: Cập nhật chuỗi bằng resize_and_overwrite và tìm chuỗi bằng string::contains từ C++23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-011
+    title: Kết nối smart pointer với C API bằng out_ptr và inout_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-library-012
+    title: Dùng byteswap, to_underlying và unreachable với tiền điều kiện rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp23-ranges-generators
+  title: Ranges và generator C++23
+  childs:
+  - slug: cpp23-ranges-generators-001
+    title: Thu kết quả pipeline vào container bằng ranges::to
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-002
+    title: Ghép các nguồn bằng zip và zip_transform
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-003
+    title: Gắn chỉ số vào phần tử bằng views::enumerate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-004
+    title: Chia nhóm bằng chunk và chunk_by
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-005
+    title: Duyệt cửa sổ trượt và bước nhảy bằng slide cùng stride
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-006
+    title: Duyệt phần tử liền kề bằng adjacent và adjacent_transform
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-007
+    title: Chèn phần ngăn cách khi nối range bằng join_with
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-008
+    title: Tạo tích Descartes và dãy lặp bằng cartesian_product cùng repeat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-009
+    title: Thay đổi quyền truy cập phần tử bằng as_const và as_rvalue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-010
+    title: Tích lũy bằng fold_left, fold_right và các biến thể có giá trị tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-011
+    title: Tìm dãy con và kiểm tra biên bằng thuật toán ranges C++23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp23-ranges-generators-012
+    title: Dùng std::generator và đối chiếu với generator tự viết ở C++20
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp26-experiments
+  title: Thử nghiệm C++26
+  childs:
+  - slug: cpp26-experiments-001
+    title: Chốt bản dự thảo và danh sách tính năng C++26 cần khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-002
+    title: Đối chiếu -std=c++2c và /std:c++latest với bộ công cụ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-003
+    title: Xác nhận macro, header và phép thử trước khi bật từng tính năng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-004
+    title: Thử pack indexing khi compiler đã triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-005
+    title: Khảo sát phần mở rộng structured binding trên bộ công cụ hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-006
+    title: Thử reflection trong phạm vi implementation cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-007
+    title: Khảo sát contracts và cơ chế xử lý vi phạm của implementation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-008
+    title: Đo giới hạn constexpr mới bằng những chương trình thử độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-009
+    title: Thử inplace_vector và hive khi thư viện đã cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-010
+    title: Khảo sát thư viện SIMD và mức hỗ trợ trên kiến trúc đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-011
+    title: Thử sender và receiver khi có implementation tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp26-experiments-012
+    title: Cô lập mã thử nghiệm C++26 và duy trì đường chạy chuẩn ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: standards-migration
+  title: Di trú qua các chuẩn
+  childs:
+  - slug: standards-migration-001
+    title: Kiểm kê extension, phụ thuộc và hành vi chưa xác định trước khi nâng chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-002
+    title: Chọn thứ tự nâng C++03, C++11, C++14, C++17, C++20 và C++23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-003
+    title: Thay auto_ptr và hàm tiện ích bị loại bỏ mà vẫn giữ ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-004
+    title: Loại bỏ dynamic exception specification và cập nhật hợp đồng ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-005
+    title: Sửa overload thay đổi do nullptr, initializer_list và suy luận kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-006
+    title: Đánh giá thay đổi implicit move, copy elision và khởi tạo aggregate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-007
+    title: Sửa mã phụ thuộc thứ tự đánh giá và quy tắc vòng đời cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-008
+    title: Xử lý thay đổi char8_t và giao tiếp với dữ liệu UTF-8 hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-009
+    title: Chuyển SFINAE, thuật toán và vòng lặp sang tiện ích mới có kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-010
+    title: Dùng công cụ refactor với phạm vi sửa tự động có thể rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-migration-011
+    title: Tổ chức mỗi mốc nâng chuẩn thành thay đổi có thể phát hành và quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-abi-compatibility
+  title: Tương thích API và ABI
+  childs:
+  - slug: api-abi-compatibility-001
+    title: Phân biệt tương thích mã nguồn, nhị phân và hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-002
+    title: Đánh giá việc đổi chuẩn tối thiểu như một thay đổi hợp đồng thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-003
+    title: Kiểm tra lời gọi bị ảnh hưởng khi thêm overload và default argument
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-004
+    title: Kiểm soát public header khi có template, inline và kiểu thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-005
+    title: Phân tích name mangling, calling convention và layout đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-006
+    title: Giữ ổn định biên nhị phân bằng PImpl, opaque handle hoặc C API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-007
+    title: Truyền quyền sở hữu, allocator và ngoại lệ qua ranh giới thư viện động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-008
+    title: Đối chiếu dual ABI của libstdc++, ABI libc++ và runtime MSVC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-009
+    title: Đánh giá khả năng trộn translation unit biên dịch ở các chế độ chuẩn khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-010
+    title: Kiểm soát cấu hình macro để tránh ODR violation giữa các bên dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-abi-compatibility-011
+    title: Lập chính sách phiên bản và thời hạn hỗ trợ API đã lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-standard-library-builds
+  title: Build thư viện nhiều chuẩn
+  childs:
+  - slug: multi-standard-library-builds-001
+    title: Khai báo yêu cầu chuẩn theo target bằng CMake compile features
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-library-builds-002
+    title: Phân biệt chuẩn của implementation và yêu cầu truyền cho bên dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-library-builds-003
+    title: Kiểm soát CXX_STANDARD_REQUIRED, CXX_EXTENSIONS và cờ tuân thủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-library-builds-004
+    title: Tạo cấu hình tính năng từ phép thử thay vì chỉ kiểm tra phiên bản compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-library-builds-005
+    title: Thiết kế lớp tương thích và fallback cho chuẩn thấp hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-library-builds-006
+    title: Tách tùy chọn header-only, thư viện tĩnh và thư viện động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-library-builds-007
+    title: Thiết lập build modules theo khả năng của CMake và compiler đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-library-builds-008
+    title: Phát hành package CMake có thể dùng từ cây cài đặt sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-library-builds-009
+    title: Quản lý phụ thuộc có yêu cầu chuẩn cao hơn thư viện chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-library-builds-010
+    title: Tái tạo môi trường build với preset, toolchain file và phiên bản cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-standard-testing-and-ci
+  title: Kiểm thử và CI nhiều chuẩn
+  childs:
+  - slug: multi-standard-testing-and-ci-001
+    title: Thiết kế ma trận GCC, Clang, MSVC và các thư viện chuẩn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-testing-and-ci-002
+    title: Chọn các mốc chuẩn cần kiểm thử cho thư viện và từng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-testing-and-ci-003
+    title: Kiểm tra public header tự đứng độc lập và thứ tự include khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-testing-and-ci-004
+    title: Viết compile test cho API hợp lệ và lời gọi phải bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-testing-and-ci-005
+    title: Chạy kiểm thử hành vi chung trên implementation mới và fallback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-testing-and-ci-006
+    title: Phát hiện lỗi bộ nhớ, hành vi không xác định và data race bằng sanitizer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-testing-and-ci-007
+    title: Đo hiệu năng trước và sau thay đổi với dữ liệu cùng điều kiện chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-testing-and-ci-008
+    title: Kiểm tra tương thích nhị phân bằng ứng dụng dựng từ bản phát hành cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-testing-and-ci-009
+    title: Tách cấu hình C++26 thử nghiệm khỏi điều kiện phát hành ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-standard-testing-and-ci-010
+    title: Lưu báo cáo mức hỗ trợ, lỗi nền tảng và tiêu chí chấp nhận mỗi bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: library-upgrade-project
+  title: Dự án nâng thư viện
+  childs:
+  - slug: library-upgrade-project-001
+    title: Thiết kế thư viện xử lý bản ghi với API C++98 và bộ dữ liệu chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-002
+    title: Chốt hành vi quan sát được và các phép đo nền của thư viện ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-003
+    title: Nâng thư viện lên C++11 với RAII, move và quyền sở hữu tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-004
+    title: Dùng C++14 để rút gọn adapter và xử lý callback tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-005
+    title: Tạo lớp API C++17 với string_view, optional và variant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-006
+    title: Ràng buộc nguồn bản ghi bằng concepts trong lớp API C++20
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-007
+    title: Xây pipeline lọc và biến đổi bản ghi bằng ranges C++20
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-008
+    title: Cung cấp module facade song song với public header đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-009
+    title: Thử nguồn bản ghi coroutine với vòng đời và cơ chế hủy rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-010
+    title: Bổ sung API C++23 dùng expected và ranges::to khi có hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-011
+    title: Đóng gói các bản thư viện theo mốc và tài liệu nâng cấp cho bên dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-upgrade-project-012
+    title: Đối chiếu API, ABI, hiệu năng và ma trận hỗ trợ trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: command-line-application
+  title: Ứng dụng dòng lệnh
+  childs:
+  - slug: command-line-application-001
+    title: Dùng bản thư viện C++03 để đọc và thống kê tập bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-application-002
+    title: Tách xử lý lỗi của thư viện khỏi thông báo và mã thoát CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-application-003
+    title: Nâng CLI lên C++11 và xử lý tài nguyên tệp bằng RAII
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-application-004
+    title: Duyệt đầu vào bằng filesystem khi bật cấu hình C++17
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-application-005
+    title: Phân tích số bằng charconv và giữ phương án thay thế đã kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-application-006
+    title: Hiển thị kết quả bằng format hoặc print theo tính năng hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-application-007
+    title: Dùng pipeline ranges để lọc, nhóm và tạo báo cáo đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-application-008
+    title: Chuyển lỗi expected thành chẩn đoán có ngữ cảnh trong bản C++23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-application-009
+    title: Kiểm tra cài đặt thư viện và chạy CLI ngoài cây mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-application-010
+    title: So sánh kết quả CLI giữa các phiên bản thư viện và bộ công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: background-processing-application
+  title: Ứng dụng xử lý nền
+  childs:
+  - slug: background-processing-application-001
+    title: Xây dịch vụ nhận bản ghi và dùng chung thư viện với CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-processing-application-002
+    title: Thiết kế hàng đợi giới hạn dung lượng bằng thread và condition_variable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-processing-application-003
+    title: Tách quyền sở hữu bản ghi giữa luồng nhận, xử lý và xuất kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-processing-application-004
+    title: Nâng worker lên jthread và dừng hợp tác bằng stop_token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-processing-application-005
+    title: Đồng bộ số liệu vận hành bằng atomic với thứ tự bộ nhớ có lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-processing-application-006
+    title: Tích hợp nguồn dữ liệu coroutine khi bộ công cụ đáp ứng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-processing-application-007
+    title: Kiểm soát backpressure và vòng đời khi tác vụ tạm ngưng hoặc bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-processing-application-008
+    title: Dùng adapter để dịch vụ chạy với nhiều phiên bản API thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-processing-application-009
+    title: Kiểm thử tải, dừng dịch vụ và lỗi xử lý trên các cấu hình được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-processing-application-010
+    title: Phát hành hai ứng dụng cùng thư viện với bảng tương thích và kế hoạch nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

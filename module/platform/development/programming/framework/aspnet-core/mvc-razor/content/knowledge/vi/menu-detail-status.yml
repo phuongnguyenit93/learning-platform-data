@@ -1,0 +1,2566 @@
+menu:
+- slug: mvc-and-razor-overview
+  title: Tổng quan
+  childs:
+  - slug: mvc-and-razor-overview-001
+    title: Vai trò của kết xuất HTML trên máy chủ trong ứng dụng ASP.NET Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-overview-002
+    title: Luồng xử lý từ HTTP request đến HTML response trong MVC và Razor Pages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-overview-003
+    title: Phân biệt MVC, Razor Pages, Razor View Engine và Razor Class Library
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-overview-004
+    title: So sánh cách tổ chức tính năng bằng controller và bằng page
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-overview-005
+    title: Ranh giới giữa giao diện, nghiệp vụ, truy cập dữ liệu và hạ tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-overview-006
+    title: Lựa chọn MVC hoặc Razor Pages theo quy mô và cách tổ chức nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-overview-007
+    title: Kết hợp MVC và Razor Pages trong cùng một ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-overview-008
+    title: Thuật ngữ nền tảng và bản đồ kiến thức cho ứng dụng biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-environment
+  title: Môi trường
+  childs:
+  - slug: development-environment-001
+    title: Chuẩn bị .NET SDK, trình soạn thảo và công cụ chạy ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-002
+    title: Tạo dự án MVC và Razor Pages từ template phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-003
+    title: Tìm hiểu cấu trúc Controllers, Views, Pages, Models và wwwroot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-004
+    title: Đăng ký dịch vụ MVC, Razor Pages và ánh xạ endpoint trong Program.cs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-005
+    title: Thứ tự middleware ảnh hưởng đến định tuyến, xác thực và xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-006
+    title: Cấu hình môi trường phát triển, HTTPS, secrets và appsettings
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-007
+    title: Chạy, gỡ lỗi, Hot Reload và theo dõi request khi phát triển giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-008
+    title: Quy ước đặt tên, namespace và tổ chức thư mục theo tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: razor-syntax
+  title: Cú pháp Razor
+  childs:
+  - slug: razor-syntax-001
+    title: Kết hợp HTML và biểu thức C# bằng ký hiệu @
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-002
+    title: Khối lệnh, biến cục bộ, điều kiện và vòng lặp trong Razor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-003
+    title: Chỉ thị @model, @using, @inject và @namespace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-004
+    title: Phân biệt chỉ thị @page của Razor Pages với Razor view thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-005
+    title: Quy tắc chuyển đổi giữa ngữ cảnh mã C# và nội dung HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-006
+    title: Comment, escape ký tự @ và tổ chức mã để dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-007
+    title: Mã hóa HTML mặc định, IHtmlContent và rủi ro khi dùng Html.Raw
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-syntax-008
+    title: Giới hạn logic trong .cshtml và đưa xử lý sang lớp thích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: routing
+  title: Định tuyến
+  childs:
+  - slug: routing-001
+    title: Định tuyến theo quy ước cho controller, action và tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-002
+    title: Attribute routing và thiết kế URL cho từng màn hình MVC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-003
+    title: Định tuyến Razor Pages theo thư mục, tên tệp và mẫu @page
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-004
+    title: Tham số bắt buộc, tùy chọn, giá trị mặc định và route constraint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-005
+    title: Phân biệt route value, query string và dữ liệu gửi trong biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-006
+    title: Đặt tên route và sinh URL bằng UrlHelper hoặc LinkGenerator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-007
+    title: Tổ chức Areas cho nhóm chức năng và khu vực quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-008
+    title: Phân tích lỗi không khớp route, route mơ hồ và URL sinh sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: controllers
+  title: Controller
+  childs:
+  - slug: controllers-001
+    title: Trách nhiệm của controller và quy ước chọn action
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-002
+    title: Thiết kế action GET để hiển thị dữ liệu và action POST để thay đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-003
+    title: Sử dụng IActionResult, ViewResult và các kiểu kết quả phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-004
+    title: Trả về View với model và phân biệt ViewBag, ViewData, model mạnh kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-005
+    title: Action bất đồng bộ, CancellationToken và gọi dịch vụ an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-006
+    title: Chuyển hướng bằng RedirectToAction, RedirectToRoute và LocalRedirect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-007
+    title: Trả về NotFound, BadRequest, File và PartialView theo tình huống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-008
+    title: Áp dụng action filter và result filter cho hành vi dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: razor-pages
+  title: Razor Pages
+  childs:
+  - slug: razor-pages-001
+    title: Quan hệ giữa tệp .cshtml, lớp PageModel và chỉ thị @page
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-pages-002
+    title: Thiết kế OnGet, OnPost và phiên bản bất đồng bộ của handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-pages-003
+    title: Named handler và lựa chọn handler bằng liên kết hoặc biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-pages-004
+    title: Thuộc tính BindProperty, BindProperties và giới hạn SupportsGet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-pages-005
+    title: Tải dữ liệu trang, khởi tạo lựa chọn và trả về Page()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-pages-006
+    title: Chuyển trang bằng RedirectToPage cùng route value và query string
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-pages-007
+    title: Tổ chức PageModel gọn bằng dịch vụ ứng dụng và input model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-pages-008
+    title: Page filter, quy ước Razor Pages và xử lý hành vi dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: view-models
+  title: ViewModel
+  childs:
+  - slug: view-models-001
+    title: Phân biệt entity, DTO, input model và view model theo trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-models-002
+    title: Thiết kế model mạnh kiểu cho trang chi tiết, danh sách và biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-models-003
+    title: Tách model tạo mới và cập nhật để giới hạn trường được phép sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-models-004
+    title: Ánh xạ dữ liệu nghiệp vụ sang nội dung hiển thị và ngược lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-models-005
+    title: Biểu diễn dữ liệu tùy chọn, giá trị null và trạng thái trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-models-006
+    title: Tổ chức model chứa danh sách lựa chọn, dữ liệu con và thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-models-007
+    title: Định dạng ngày giờ, số, tiền tệ và giá trị chỉ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-models-008
+    title: Giữ model giao diện độc lập với DbContext và các chi tiết lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-binding
+  title: Model binding
+  childs:
+  - slug: model-binding-001
+    title: Nguồn dữ liệu binding và quy tắc ưu tiên khi nhận request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-002
+    title: Binding tham số đơn giản từ route, query string và form
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-003
+    title: Binding đối tượng phức tạp, đối tượng lồng nhau và tiền tố tên trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-004
+    title: Binding collection, chỉ số phần tử và dòng biểu mẫu động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-005
+    title: Binding checkbox, radio, select, enum và trường nhiều giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-006
+    title: Xử lý giá trị thiếu, chuỗi rỗng, null và lỗi chuyển đổi kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-007
+    title: Ảnh hưởng của culture đến binding ngày giờ và số thập phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-008
+    title: Dùng BindNever, input model và danh sách trường cho phép để hạn chế overposting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-009
+    title: Phân biệt lỗi binding với lỗi validation trong ModelState
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-010
+    title: Tùy biến model binder khi quy tắc mặc định không đáp ứng dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-validation
+  title: Kiểm tra dữ liệu
+  childs:
+  - slug: data-validation-001
+    title: Validation phía máy chủ và vai trò hỗ trợ của validation phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-002
+    title: Dùng Data Annotations cho trường bắt buộc, độ dài, phạm vi và định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-003
+    title: Thiết kế thông báo lỗi dễ hiểu với Display và ErrorMessage
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-004
+    title: Kiểm tra nhiều trường bằng IValidatableObject hoặc validation attribute riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-005
+    title: Kiểm tra quy tắc nghiệp vụ bằng dịch vụ và ModelState.AddModelError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-006
+    title: Hiển thị lỗi tại trường bằng asp-validation-for và lỗi tổng hợp bằng asp-validation-summary
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-007
+    title: Kích hoạt unobtrusive validation và tải đúng thư viện phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-008
+    title: Giữ lại giá trị đã nhập và nạp lại danh sách lựa chọn khi dữ liệu không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-009
+    title: Kiểm tra lại model sau thay đổi và hiểu tác động của ModelState tới giá trị hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-010
+    title: Validation bất đồng bộ, kiểm tra tính duy nhất và lỗi chỉ xuất hiện khi lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms
+  title: Biểu mẫu
+  childs:
+  - slug: forms-001
+    title: Thiết kế form GET cho tìm kiếm và form POST cho thao tác thay đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-002
+    title: Liên kết label, input, textarea và select với thuộc tính model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-003
+    title: Khởi tạo giá trị mặc định và phân biệt tạo mới với chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-004
+    title: Tổ chức biểu mẫu nhiều nhóm, trường lồng nhau và danh sách chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-005
+    title: Nhiều nút submit, nhiều action và named handler trong cùng giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-006
+    title: Trường hidden, readonly, disabled và dữ liệu thực sự được gửi về máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-007
+    title: Áp dụng Post/Redirect/Get sau khi lưu thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-008
+    title: Giảm gửi biểu mẫu lặp bằng trạng thái nút và kiểm soát phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-009
+    title: Thiết kế biểu mẫu nhiều bước với bước xác nhận và xử lý dữ liệu hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: views
+  title: Views
+  childs:
+  - slug: views-001
+    title: Quy tắc tìm view theo controller, action, Areas và thư mục Shared
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-002
+    title: Tạo view mạnh kiểu với @model và truyền dữ liệu từ action
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-003
+    title: Sử dụng ViewData và ViewBag cho dữ liệu hiển thị phụ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-004
+    title: Thiết kế trang danh sách, chi tiết, tạo mới và chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-005
+    title: Dùng display template và editor template để thống nhất cách trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-006
+    title: Quản lý mã HTML theo trạng thái có dữ liệu, trống và không có quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-007
+    title: Tùy biến quy ước tìm view khi cấu trúc dự án có yêu cầu riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-008
+    title: Chẩn đoán lỗi không tìm thấy view và lỗi model không khớp kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: layouts
+  title: Layout
+  childs:
+  - slug: layouts-001
+    title: Xây dựng _Layout.cshtml với vùng nội dung RenderBody
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-002
+    title: Khai báo section bắt buộc và tùy chọn bằng RenderSection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-003
+    title: Thiết lập layout và mã khởi tạo dùng chung trong _ViewStart.cshtml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-004
+    title: Dùng _ViewImports.cshtml để chia sẻ namespace và đăng ký Tag Helpers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-005
+    title: Thiết kế nhiều layout cho trang công khai, tài khoản và quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-006
+    title: Tổ chức header, footer, thanh điều hướng và thông báo toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-007
+    title: Truyền tiêu đề trang, metadata và tài nguyên riêng cho từng màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layouts-008
+    title: Chẩn đoán lỗi section chưa render và xung đột layout lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tag-helpers
+  title: Tag Helpers
+  childs:
+  - slug: tag-helpers-001
+    title: Cơ chế Tag Helpers và phân biệt với HTML Helpers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tag-helpers-002
+    title: Sinh liên kết bằng Anchor Tag Helper và route value
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tag-helpers-003
+    title: Sinh biểu mẫu bằng Form Tag Helper cho MVC và Razor Pages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tag-helpers-004
+    title: Kết nối Input, Label, Textarea và Select Tag Helpers với model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tag-helpers-005
+    title: Hiển thị validation bằng các Tag Helpers phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tag-helpers-006
+    title: Quản lý tài nguyên bằng Environment, Script, Link và asp-append-version
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tag-helpers-007
+    title: Viết Tag Helper riêng với thuộc tính đầu vào và xử lý output
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tag-helpers-008
+    title: Kiểm thử HTML tạo ra và tránh xung đột thuộc tính trong Tag Helpers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partial-views
+  title: Partial Views
+  childs:
+  - slug: partial-views-001
+    title: Xác định phần HTML nên tách thành partial view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-views-002
+    title: Truyền model rõ ràng và hạn chế phụ thuộc ngầm vào ViewData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-views-003
+    title: Gọi partial bằng Partial Tag Helper hoặc phương thức bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-views-004
+    title: Chia sẻ partial giữa MVC views và Razor Pages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-views-005
+    title: Tái sử dụng nhóm trường biểu mẫu với tiền tố binding chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-views-006
+    title: Quản lý validation và ID của trường khi lặp lại partial nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-views-007
+    title: Xử lý script, section và layout khi sử dụng partial
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-views-008
+    title: Phân biệt partial chỉ trình bày với thành phần cần truy vấn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: view-components
+  title: View Components
+  childs:
+  - slug: view-components-001
+    title: Chọn View Component cho khối giao diện có logic và dữ liệu riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-components-002
+    title: Tạo lớp component, InvokeAsync và view Default.cshtml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-components-003
+    title: Truyền tham số khi gọi component từ view hoặc layout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-components-004
+    title: Tiêm dịch vụ vào component và truy vấn dữ liệu bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-components-005
+    title: Xây dựng menu, giỏ hàng nhỏ, thống kê và khối đề xuất dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-components-006
+    title: Tổ chức view component trong Shared, Areas và Razor Class Library
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-components-007
+    title: Kiểm soát truy vấn lặp và dữ liệu phụ thuộc người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: view-components-008
+    title: Kiểm thử logic component và HTML được kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-layer
+  title: Lớp ứng dụng
+  childs:
+  - slug: application-layer-001
+    title: Đưa nghiệp vụ ra khỏi controller và PageModel bằng dịch vụ ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-layer-002
+    title: Sử dụng dependency injection với lifetime phù hợp cho dịch vụ giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-layer-003
+    title: Truyền kết quả thành công, lỗi nghiệp vụ và dữ liệu hiển thị giữa các lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-layer-004
+    title: Tích hợp EF Core hoặc repository để tải và lưu dữ liệu cho màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-layer-005
+    title: Truy vấn bất đồng bộ, projection và chỉ tải trường cần hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-layer-006
+    title: Quản lý transaction cho thao tác biểu mẫu thay đổi nhiều dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-layer-007
+    title: Xử lý cập nhật đồng thời bằng concurrency token và giao diện giải quyết xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-layer-008
+    title: Giữ logic tải dữ liệu dùng chung độc lập với MVC và Razor Pages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: crud-workflows
+  title: Luồng CRUD
+  childs:
+  - slug: crud-workflows-001
+    title: Hiển thị danh sách và trang chi tiết theo định danh tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crud-workflows-002
+    title: Tạo mới với input model, validation và thông báo hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crud-workflows-003
+    title: Tải dữ liệu chỉnh sửa và xác minh quyền truy cập bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crud-workflows-004
+    title: Cập nhật đúng trường cho phép và xử lý bản ghi đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crud-workflows-005
+    title: Thiết kế trang xác nhận xóa và thực hiện xóa bằng POST
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crud-workflows-006
+    title: Xử lý tài nguyên không tồn tại hoặc đã bị xóa giữa hai request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crud-workflows-007
+    title: Tải lại dữ liệu liên quan khi lưu thất bại và giữ nguyên giá trị người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crud-workflows-008
+    title: Đối chiếu cách triển khai cùng luồng CRUD bằng MVC và Razor Pages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lists-and-pagination
+  title: Danh sách
+  childs:
+  - slug: lists-and-pagination-001
+    title: Thiết kế tìm kiếm bằng query string và biểu mẫu GET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-pagination-002
+    title: Lọc theo nhiều tiêu chí với giá trị mặc định và thao tác xóa bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-pagination-003
+    title: Sắp xếp theo cột với danh sách trường được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-pagination-004
+    title: Phân trang và giới hạn kích thước trang để kiểm soát dữ liệu tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-pagination-005
+    title: Giữ lại bộ lọc và thứ tự khi chuyển trang hoặc quay lại từ trang chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-pagination-006
+    title: Hiển thị tổng số kết quả, trạng thái trống và kết quả không khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-pagination-007
+    title: Xử lý lựa chọn nhiều bản ghi và thao tác hàng loạt có kiểm tra quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-and-pagination-008
+    title: Kiểm tra tính nhất quán của liên kết phân trang khi dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-images
+  title: Tệp và hình ảnh
+  childs:
+  - slug: files-and-images-001
+    title: Tạo biểu mẫu multipart/form-data và nhận tệp bằng IFormFile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-images-002
+    title: Binding một tệp, nhiều tệp và tệp đi kèm model biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-images-003
+    title: Kiểm tra kích thước, phần mở rộng và nội dung tệp phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-images-004
+    title: Tạo tên lưu trữ an toàn và ngăn thao tác đường dẫn ngoài vùng cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-images-005
+    title: Lưu tệp ngoài web root hoặc vào dịch vụ lưu trữ theo nhu cầu truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-images-006
+    title: Hiển thị ảnh, tệp đính kèm và trạng thái tải lên trong trang chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-images-007
+    title: Tải xuống qua action có kiểm tra quyền và Content-Disposition phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-images-008
+    title: Xử lý thay thế tệp, xóa tệp và dọn tệp khi thao tác dữ liệu thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-management
+  title: Trạng thái
+  childs:
+  - slug: state-management-001
+    title: Phân biệt dữ liệu trong request, qua redirect và qua nhiều phiên làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-002
+    title: Dùng TempData cho thông báo sau chuyển hướng và hiểu cơ chế đọc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-003
+    title: Lựa chọn TempData dựa trên cookie hoặc session và giới hạn kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-004
+    title: Sử dụng session cho dữ liệu tạm với cấu hình lưu trữ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-005
+    title: Dùng cookie cho tùy chọn giao diện với thời hạn và thuộc tính bảo mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-006
+    title: Lưu bộ lọc bằng URL để có thể chia sẻ, đánh dấu và điều hướng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-007
+    title: Xử lý nhiều tab, session hết hạn và dữ liệu biểu mẫu chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-008
+    title: Tránh lưu dữ liệu nhạy cảm hoặc coi hidden field là nguồn dữ liệu tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: navigation-flows
+  title: Luồng điều hướng
+  childs:
+  - slug: navigation-flows-001
+    title: Thiết kế bản đồ màn hình, điểm vào và đích đến của từng thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-flows-002
+    title: Sinh liên kết nội bộ đúng route cho MVC, Razor Pages và Areas
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-flows-003
+    title: Tổ chức menu đang hoạt động, breadcrumb và điều hướng theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-flows-004
+    title: Giữ trạng thái trang nguồn bằng route value, query string và return URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-flows-005
+    title: Kiểm tra return URL là nội bộ trước khi chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-flows-006
+    title: Thiết kế chuyển hướng sau đăng nhập, lưu, hủy và xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-flows-007
+    title: Xử lý nút Back, tải lại trang và gửi lại biểu mẫu sau chuyển trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-flows-008
+    title: Phát hiện vòng lặp chuyển hướng, liên kết gãy và mất tham số điều hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-flows-009
+    title: Xác định status code phù hợp khi chuyển hướng tạm thời hoặc lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-and-authorization
+  title: Xác thực và quyền
+  childs:
+  - slug: authentication-and-authorization-001
+    title: Tích hợp xác thực bằng cookie hoặc ASP.NET Core Identity cho giao diện máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-002
+    title: Thiết kế màn hình đăng nhập, đăng xuất và quay lại trang yêu cầu ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-003
+    title: Áp dụng Authorize, AllowAnonymous và quy ước bảo vệ Razor Pages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-004
+    title: Phân quyền theo role, claim và policy cho màn hình và thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-005
+    title: Kiểm tra quyền trên từng tài nguyên trước khi đọc hoặc ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-006
+    title: Phân biệt ẩn thành phần giao diện với thực thi phân quyền phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-007
+    title: Xử lý hết phiên, bị từ chối truy cập và yêu cầu đăng nhập lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-008
+    title: Tùy biến giao diện tài khoản bằng Identity scaffolding và layout dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: security
+  title: Bảo mật
+  childs:
+  - slug: security-001
+    title: Ngăn CSRF bằng antiforgery token trên các biểu mẫu thay đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-002
+    title: Kiểm tra antiforgery với MVC, Razor Pages và request JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-003
+    title: Phòng XSS bằng mã hóa output đúng ngữ cảnh và kiểm soát HTML được cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-004
+    title: Ngăn overposting bằng input model và ánh xạ trường rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-005
+    title: Ngăn truy cập trái phép khi người dùng thay đổi định danh trên URL hoặc biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-006
+    title: Ngăn open redirect khi nhận return URL từ request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-007
+    title: Bảo vệ tệp tải lên, đường dẫn tệp và tài nguyên tải xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-008
+    title: Cấu hình HTTPS, cookie an toàn và các header bảo vệ trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-009
+    title: Giảm rò rỉ thông tin qua thông báo lỗi, log và dữ liệu nhúng trong HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-010
+    title: Quản lý khóa Data Protection để cookie và antiforgery hoạt động khi chạy nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling
+  title: Xử lý lỗi
+  childs:
+  - slug: error-handling-001
+    title: Phân biệt lỗi đầu vào, lỗi nghiệp vụ, lỗi quyền và lỗi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-002
+    title: Hiển thị lỗi tại trường, lỗi toàn biểu mẫu và thông báo chung đúng ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-003
+    title: Xây dựng trang 404, trang lỗi hệ thống và trang từ chối truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-004
+    title: Cấu hình exception handler và status code pages cho ứng dụng HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-005
+    title: Dùng exception filter đúng phạm vi và hiểu giới hạn so với middleware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-006
+    title: Giữ dữ liệu biểu mẫu khi lỗi có thể khắc phục và hướng dẫn người dùng thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-007
+    title: Gắn correlation ID và ghi log đủ thông tin để truy vết request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-008
+    title: Kiểm tra giao diện lỗi trong môi trường production và tránh lộ stack trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: localization
+  title: Đa ngôn ngữ
+  childs:
+  - slug: localization-001
+    title: Phân biệt culture hiển thị với culture định dạng và binding dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-002
+    title: Cấu hình request localization và chọn culture theo query, cookie hoặc route
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-003
+    title: Dịch nội dung view bằng IViewLocalizer và tài nguyên chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-004
+    title: Dịch nhãn trường, thông báo validation và thông báo nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-005
+    title: Định dạng ngày giờ, số và tiền tệ nhất quán với biểu mẫu nhập liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-006
+    title: Thiết kế chuyển ngôn ngữ và giữ người dùng trên màn hình tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-007
+    title: Xử lý tài nguyên thiếu, culture mặc định và fallback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-008
+    title: Kiểm tra URL, encoding và bố cục khi nội dung dịch có độ dài khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility
+  title: Khả năng tiếp cận
+  childs:
+  - slug: accessibility-001
+    title: Sử dụng HTML ngữ nghĩa cho cấu trúc trang và vùng điều hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-002
+    title: Liên kết label với input, mô tả hướng dẫn và thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-003
+    title: Tổ chức heading, landmark và liên kết bỏ qua nội dung lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-004
+    title: Hỗ trợ bàn phím, thứ tự tab và trạng thái focus rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-005
+    title: Đưa focus đến phần lỗi và thông báo thay đổi nội dung cho công nghệ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-006
+    title: Thiết kế bảng, phân trang, breadcrumb và dialog dễ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-007
+    title: Đảm bảo tương phản, ảnh thay thế và trạng thái không chỉ biểu đạt bằng màu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-008
+    title: Kiểm tra biểu mẫu và luồng điều hướng bằng bàn phím và công cụ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ui-assets
+  title: Tài nguyên giao diện
+  childs:
+  - slug: ui-assets-001
+    title: Phục vụ CSS, JavaScript, ảnh và phông chữ từ wwwroot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-assets-002
+    title: Tổ chức tài nguyên dùng chung và tài nguyên riêng cho từng trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-assets-003
+    title: Quản lý thứ tự script và phụ thuộc của validation phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-assets-004
+    title: Tạo URL tài nguyên đúng khi ứng dụng chạy dưới đường dẫn con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-assets-005
+    title: Dùng phiên bản nội dung để làm mới bộ nhớ đệm khi tài nguyên thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-assets-006
+    title: Tối ưu CSS, JavaScript và lựa chọn công cụ build phù hợp dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-assets-007
+    title: Sử dụng CDN, integrity và phương án dự phòng theo yêu cầu triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-assets-008
+    title: Kiểm tra responsive layout, lỗi tải tài nguyên và khác biệt giữa môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partial-page-interactions
+  title: Tương tác từng phần
+  childs:
+  - slug: partial-page-interactions-001
+    title: Bổ sung JavaScript theo hướng tăng cường dần trên nền biểu mẫu hoạt động đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-page-interactions-002
+    title: Gửi form bằng fetch và xử lý kết quả HTML hoặc JSON có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-page-interactions-003
+    title: Cập nhật một vùng giao diện bằng partial HTML và giữ logic binding rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-page-interactions-004
+    title: Gửi antiforgery token và xử lý xác thực hết hạn trong request bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-page-interactions-005
+    title: Khởi tạo lại validation sau khi thêm trường hoặc thay nội dung biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-page-interactions-006
+    title: Quản lý trạng thái đang tải, lỗi mạng và thao tác thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-page-interactions-007
+    title: Đồng bộ URL, lịch sử trình duyệt và focus sau cập nhật từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-page-interactions-008
+    title: Tránh gắn sự kiện lặp, phản hồi cũ ghi đè và gửi thao tác nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ui-packaging
+  title: Đóng gói giao diện
+  childs:
+  - slug: ui-packaging-001
+    title: Xác định ranh giới thư viện giao diện dùng chung giữa nhiều ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-packaging-002
+    title: Tạo Razor Class Library chứa views, pages và thành phần trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-packaging-003
+    title: Đóng gói partial, View Component và Tag Helper với phụ thuộc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-packaging-004
+    title: Cung cấp và tham chiếu tài nguyên tĩnh từ Razor Class Library
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-packaging-005
+    title: Ghi đè view hoặc page từ thư viện tại ứng dụng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-packaging-006
+    title: Thiết kế hợp đồng model và tham số để tránh phụ thuộc vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-packaging-007
+    title: Quản lý phiên bản và thay đổi tương thích của thành phần dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-packaging-008
+    title: Tài liệu hóa cách tích hợp, cấu hình và kiểm tra thư viện giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance
+  title: Hiệu năng
+  childs:
+  - slug: performance-001
+    title: Đo thời gian phản hồi và xác định chi phí truy vấn, kết xuất, truyền tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-002
+    title: Giảm truy vấn lặp trong view, layout và View Components
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-003
+    title: Truy vấn bất đồng bộ, giới hạn dữ liệu và phân trang ở nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-004
+    title: Phân biệt response caching, output caching và Cache Tag Helper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-005
+    title: Thiết kế khóa cache theo route, query, culture và ngữ cảnh được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-006
+    title: Tránh cache nhầm HTML cá nhân hóa hoặc nội dung chứa dữ liệu biểu mẫu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-007
+    title: Cân nhắc biên dịch Razor lúc build, publish và nhu cầu runtime compilation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-008
+    title: Đo kích thước HTML, tài nguyên tĩnh và hiệu quả nén trước khi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing
+  title: Kiểm thử
+  childs:
+  - slug: testing-001
+    title: Lập ma trận kiểm thử màn hình, trạng thái dữ liệu và quyền người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-002
+    title: Unit test controller, PageModel và dịch vụ dùng cho giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-003
+    title: Integration test bằng WebApplicationFactory với cấu hình và dữ liệu kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-004
+    title: Kiểm tra HTML, route sinh ra, status code và đích chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-005
+    title: Gửi biểu mẫu có antiforgery token để kiểm tra luồng thành công và thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-006
+    title: Kiểm thử binding, validation và giữ lại dữ liệu khi nhập sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-007
+    title: Kiểm thử end-to-end bằng Playwright cho tạo mới, chỉnh sửa và xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-008
+    title: Kiểm tra luồng đăng nhập, hết phiên, từ chối quyền và return URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-009
+    title: Kiểm tra menu, phân trang, nút Back, tải lại và vòng lặp chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-010
+    title: Kiểm thử khả năng tiếp cận, culture và hành vi khi JavaScript bị tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment-and-operations
+  title: Vận hành
+  childs:
+  - slug: deployment-and-operations-001
+    title: Build và publish ứng dụng kèm Razor views và tài nguyên cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-002
+    title: Kiểm tra cấu hình production cho lỗi, HTTPS và dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-003
+    title: Cấu hình proxy header, scheme và path base để sinh URL đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-004
+    title: Duy trì session, TempData và khóa Data Protection khi chạy nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-005
+    title: Theo dõi lỗi kết xuất, lỗi validation và chuỗi chuyển hướng từ log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-006
+    title: Kiểm tra tài nguyên tĩnh, đường dẫn có phân biệt chữ hoa và view sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-007
+    title: Smoke test các màn hình và biểu mẫu quan trọng trên môi trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-008
+    title: Chẩn đoán khác biệt giữa máy phát triển và môi trường production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-practice
+  title: Thực hành tổng hợp
+  childs:
+  - slug: integrated-practice-001
+    title: Xây dựng ứng dụng quản lý nội dung với danh sách, bộ lọc và trang chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-002
+    title: Triển khai biểu mẫu tạo sửa có danh mục lựa chọn và lỗi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-003
+    title: Xây dựng phiên bản MVC và Razor Pages để đối chiếu luồng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-004
+    title: Tách layout, partial, View Component và Tag Helper từ phần giao diện lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-005
+    title: Bổ sung đăng nhập, quyền theo tài nguyên và tải tệp an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-006
+    title: Hoàn thiện PRG, thông báo sau thao tác và đường quay lại danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-007
+    title: Viết kịch bản kiểm thử chuyển trang, dữ liệu không hợp lệ và thao tác thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-008
+    title: Rà soát HTML, khả năng tiếp cận, hiệu năng và cấu hình publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

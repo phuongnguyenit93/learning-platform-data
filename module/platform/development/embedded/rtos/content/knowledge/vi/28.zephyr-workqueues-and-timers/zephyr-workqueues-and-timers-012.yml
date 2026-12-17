@@ -1,0 +1,3 @@
+menuLevel1: Workqueue và timer
+menuLevel2: Chuyển việc từ k_timer sang thread hoặc workqueue và đo độ trễ phát sinh
+status: ""

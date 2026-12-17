@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ hành chính công. Phân biệt thủ tục, phiên bản yêu cầu hồ sơ, người nộp, người được ủy quyền và cơ quan xử lý. Dùng phiếu tiếp nhận, lịch sử luân chuyển và giấy hẹn để kiểm chứng nộp trùng, yêu cầu bổ sung, rút hồ sơ, liên thông và quá hạn. Xác định cách tính thời hạn theo thủ tục, địa bàn và văn bản áp dụng thay vì giả định một quy tắc chung."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_PUBLIC_ADMINISTRATION"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích dịch vụ hành chính công từ công bố thủ tục, nộp và tiếp nhận hồ sơ đến thẩm định, phối hợp liên cơ quan, phê duyệt, thu phí, trả kết quả và tiếp nhận phản ánh."
+  }
+}

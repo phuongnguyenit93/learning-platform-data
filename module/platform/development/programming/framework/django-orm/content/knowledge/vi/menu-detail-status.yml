@@ -1,0 +1,2368 @@
+menu:
+- slug: orm-foundations
+  title: Nền tảng ORM
+  childs:
+  - slug: orm-foundations-001
+    title: Ánh xạ model, bảng và câu lệnh SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orm-foundations-002
+    title: Chuẩn bị môi trường thực hành ORM với Django shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orm-foundations-003
+    title: Cấu hình DATABASES và đăng ký ứng dụng chứa model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orm-foundations-004
+    title: Đọc cấu trúc model, manager và QuerySet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orm-foundations-005
+    title: Tạo bảng đầu tiên bằng makemigrations và migrate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orm-foundations-006
+    title: Theo dõi truy vấn SQL khi đọc và ghi một bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orm-foundations-007
+    title: Phân biệt trạng thái đối tượng Python với dữ liệu đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orm-foundations-008
+    title: Xác định bất biến dữ liệu cho hệ thống kho đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fields-and-values
+  title: Trường và giá trị
+  childs:
+  - slug: fields-and-values-001
+    title: Chọn trường chuỗi, số, boolean và dữ liệu nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fields-and-values-002
+    title: Phân biệt null, blank và chuỗi rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fields-and-values-003
+    title: Dùng DecimalField cho tiền và đại lượng cần độ chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fields-and-values-004
+    title: Lưu ngày giờ và xử lý múi giờ nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fields-and-values-005
+    title: Thiết kế choices với TextChoices và IntegerChoices
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fields-and-values-006
+    title: Chọn khóa tự tăng, UUID hoặc khóa chính ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fields-and-values-007
+    title: Phân biệt default, db_default và GeneratedField
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fields-and-values-008
+    title: Kiểm tra dữ liệu bằng validators, clean và full_clean
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-relationships
+  title: Quan hệ dữ liệu
+  childs:
+  - slug: data-relationships-001
+    title: Thiết kế ForeignKey và chọn phía giữ khóa ngoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-relationships-002
+    title: Dùng OneToOneField cho dữ liệu mở rộng một đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-relationships-003
+    title: Thiết kế ManyToManyField và bảng liên kết trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-relationships-004
+    title: Lưu thuộc tính quan hệ bằng through và through_fields
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-relationships-005
+    title: Đặt related_name và related_query_name dễ dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-relationships-006
+    title: Lựa chọn CASCADE, PROTECT, RESTRICT và SET_NULL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-relationships-007
+    title: Khai báo quan hệ tự tham chiếu và quan hệ đối xứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-relationships-008
+    title: Thay đổi liên kết với add, remove, clear và set
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-relationships-009
+    title: Quản lý quan hệ với đối tượng chưa lưu và khóa ngoại trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-relationships-010
+    title: Hiểu giới hạn toàn vẹn của GenericForeignKey
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: record-lifecycle
+  title: Vòng đời bản ghi
+  childs:
+  - slug: record-lifecycle-001
+    title: Tạo đối tượng bằng khởi tạo model và create
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-lifecycle-002
+    title: Hiểu cách save lựa chọn INSERT hoặc UPDATE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-lifecycle-003
+    title: Giới hạn cột ghi bằng update_fields
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-lifecycle-004
+    title: Dùng refresh_from_db sau cập nhật từ cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-lifecycle-005
+    title: Xóa đối tượng, xóa QuerySet và theo dõi tác động dây chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-lifecycle-006
+    title: Ghi đè save và delete mà giữ đúng hợp đồng ORM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-lifecycle-007
+    title: Dùng tín hiệu model có kiểm soát và nhận diện thao tác bỏ qua tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-lifecycle-008
+    title: Phân biệt kiểm tra hợp lệ, lưu dữ liệu và xử lý IntegrityError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-inheritance
+  title: Kế thừa model
+  childs:
+  - slug: model-inheritance-001
+    title: Tái sử dụng trường với abstract base model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-inheritance-002
+    title: Hiểu bảng và phép nối của multi-table inheritance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-inheritance-003
+    title: Thay đổi hành vi Python bằng proxy model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-inheritance-004
+    title: Kế thừa Meta và xử lý tên ràng buộc trong lớp trừu tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-inheritance-005
+    title: Tránh xung đột trường và tên quan hệ khi kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-inheritance-006
+    title: Truy vấn lớp cha, lớp con và giới hạn tự động chuyển kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-inheritance-007
+    title: Chọn kế thừa hay quan hệ thành phần theo chi phí truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: custom-fields
+  title: Trường tùy chỉnh
+  childs:
+  - slug: custom-fields-001
+    title: Xác định khi nào cần tạo một lớp Field riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-fields-002
+    title: Ánh xạ kiểu dữ liệu với db_type và rel_db_type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-fields-003
+    title: Chuyển giá trị đầu vào bằng to_python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-fields-004
+    title: Đọc giá trị từ cơ sở dữ liệu bằng from_db_value
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-fields-005
+    title: Chuẩn bị giá trị ghi với get_prep_value và get_db_prep_value
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-fields-006
+    title: Lưu cấu hình trường cho migration bằng deconstruct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-fields-007
+    title: Giữ tương thích constructor của trường trong lịch sử migration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-fields-008
+    title: Mở rộng phép tra cứu bằng Lookup và Transform
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-fields-009
+    title: Kiểm thử vòng ghi đọc và SQL của trường tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: queryset-basics
+  title: QuerySet căn bản
+  childs:
+  - slug: queryset-basics-001
+    title: Xây dựng chuỗi truy vấn với all, filter và exclude
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryset-basics-002
+    title: Chọn lookup cho chuỗi, khoảng giá trị, ngày giờ và NULL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryset-basics-003
+    title: Kết hợp điều kiện AND, OR và phủ định bằng Q
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryset-basics-004
+    title: Dùng get và xử lý DoesNotExist, MultipleObjectsReturned
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryset-basics-005
+    title: Sắp xếp ổn định với order_by và khóa phân xử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryset-basics-006
+    title: Cắt lát kết quả và hiểu giới hạn truy vấn sau slicing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryset-basics-007
+    title: Nhận diện thao tác làm QuerySet thực thi SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryset-basics-008
+    title: Hiểu bộ nhớ đệm kết quả và tính độc lập của QuerySet mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryset-basics-009
+    title: Chọn exists, count, first hoặc lấy toàn bộ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: relationship-queries
+  title: Truy vấn quan hệ
+  childs:
+  - slug: relationship-queries-001
+    title: Lọc qua khóa ngoại và quan hệ ngược bằng đường dẫn lookup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-queries-002
+    title: Phân biệt điều kiện trên cùng hay khác bản ghi liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-queries-003
+    title: Xử lý exclude trên quan hệ có nhiều giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-queries-004
+    title: Tìm đối tượng không có quan hệ bằng isnull và phủ định tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-queries-005
+    title: Nhận diện dòng trùng do phép nối và sử dụng distinct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-queries-006
+    title: Kết hợp distinct với order_by mà hiểu cột SQL được thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-queries-007
+    title: Chiếu dữ liệu quan hệ bằng values và values_list
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-queries-008
+    title: Kết hợp tập kết quả bằng union, intersection và difference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bulk-writes
+  title: Ghi dữ liệu theo lô
+  childs:
+  - slug: bulk-writes-001
+    title: Cập nhật nhiều hàng bằng QuerySet.update
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bulk-writes-002
+    title: Chèn hàng loạt bằng bulk_create và chọn batch_size
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bulk-writes-003
+    title: Cập nhật hàng loạt bằng bulk_update
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bulk-writes-004
+    title: Xử lý xung đột chèn với ignore_conflicts và update_conflicts
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bulk-writes-005
+    title: Dùng get_or_create cùng ràng buộc duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bulk-writes-006
+    title: Hiểu update_or_create, defaults và create_defaults
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bulk-writes-007
+    title: Theo dõi khóa chính, giá trị trả về và khác biệt backend khi ghi lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bulk-writes-008
+    title: Giữ quy tắc nghiệp vụ khi thao tác lô bỏ qua save và tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: custom-managers-and-querysets
+  title: Manager và QuerySet riêng
+  childs:
+  - slug: custom-managers-and-querysets-001
+    title: Tạo manager với get_queryset và phương thức nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-managers-and-querysets-002
+    title: Đóng gói bộ lọc có thể nối tiếp trong QuerySet riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-managers-and-querysets-003
+    title: Đưa QuerySet lên manager bằng as_manager và from_queryset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-managers-and-querysets-004
+    title: Phân biệt default manager với base manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-managers-and-querysets-005
+    title: Duy trì khả năng truy cập quan hệ khi manager có bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-managers-and-querysets-006
+    title: Thiết kế xóa mềm và đường truy cập dữ liệu đã ẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-managers-and-querysets-007
+    title: Truyền alias cơ sở dữ liệu qua manager tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-managers-and-querysets-008
+    title: Giữ logic truy vấn tách khỏi tác dụng phụ khi ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expressions-and-functions
+  title: Biểu thức và hàm
+  childs:
+  - slug: expressions-and-functions-001
+    title: Tính toán trên cột bằng F và Value
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressions-and-functions-002
+    title: Chỉ định kiểu kết quả với output_field và ExpressionWrapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressions-and-functions-003
+    title: Chuyển kiểu và xử lý NULL bằng Cast, Coalesce và NullIf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressions-and-functions-004
+    title: Biến đổi chuỗi bằng Lower, Concat và Substr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressions-and-functions-005
+    title: Tính toán ngày giờ với Extract, Trunc và múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressions-and-functions-006
+    title: Kết hợp hàm số học trong điều kiện và sắp xếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressions-and-functions-007
+    title: Tái sử dụng biểu thức bằng alias
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressions-and-functions-008
+    title: Viết Func riêng và truyền tham số SQL an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-aggregation
+  title: Tổng hợp dữ liệu
+  childs:
+  - slug: data-aggregation-001
+    title: Phân biệt aggregate toàn tập với annotate từng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-aggregation-002
+    title: Tạo nhóm bằng values trước khi annotate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-aggregation-003
+    title: Đếm quan hệ với Count và distinct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-aggregation-004
+    title: Tính nhiều chỉ số có điều kiện bằng filter của aggregate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-aggregation-005
+    title: Hiểu thứ tự filter, annotate và values
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-aggregation-006
+    title: Tránh nhân bản số liệu khi tổng hợp nhiều quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-aggregation-007
+    title: Xử lý tập rỗng, giá trị NULL và mặc định của phép tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-aggregation-008
+    title: Xây dựng báo cáo doanh thu và tồn kho theo nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conditions-and-subqueries
+  title: Điều kiện và truy vấn con
+  childs:
+  - slug: conditions-and-subqueries-001
+    title: Phân loại dữ liệu bằng Case và When
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditions-and-subqueries-002
+    title: Cập nhật nhiều trạng thái bằng biểu thức điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditions-and-subqueries-003
+    title: Tạo Subquery trả về một cột và một hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditions-and-subqueries-004
+    title: Tham chiếu truy vấn ngoài bằng OuterRef
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditions-and-subqueries-005
+    title: Kiểm tra tồn tại bằng Exists và phủ định Exists
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditions-and-subqueries-006
+    title: Tổng hợp trong truy vấn con có tương quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditions-and-subqueries-007
+    title: Lấy bản ghi mới nhất theo từng đối tượng bằng truy vấn con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditions-and-subqueries-008
+    title: So sánh truy vấn con với phép nối để chọn SQL phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: window-functions
+  title: Truy vấn cửa sổ
+  childs:
+  - slug: window-functions-001
+    title: Phân biệt Window với tổng hợp làm gộp hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: window-functions-002
+    title: Chia partition và đặt thứ tự trong cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: window-functions-003
+    title: Đánh số và xếp hạng bằng RowNumber, Rank và DenseRank
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: window-functions-004
+    title: So sánh hàng liền kề bằng Lag và Lead
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: window-functions-005
+    title: Tính lũy kế và trung bình trượt với khung cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: window-functions-006
+    title: Lọc kết quả cửa sổ và nhận diện giới hạn kết hợp điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: window-functions-007
+    title: Kiểm tra khả năng hỗ trợ cửa sổ trên từng backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: json-and-specialized-types
+  title: JSON và kiểu đặc thù
+  childs:
+  - slug: json-and-specialized-types-001
+    title: Chọn JSONField hay bảng quan hệ cho dữ liệu thay đổi cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-specialized-types-002
+    title: Đặt giá trị mặc định JSON mà không chia sẻ đối tượng mutable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-specialized-types-003
+    title: Phân biệt SQL NULL, JSON null và khóa không tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-specialized-types-004
+    title: Lọc khóa lồng nhau và phần tử mảng trong JSONField
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-specialized-types-005
+    title: Tra cứu containment và hiểu khác biệt giữa các backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-specialized-types-006
+    title: Trích giá trị JSON để chuyển kiểu, sắp xếp và tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-specialized-types-007
+    title: Chọn ArrayField và trường khoảng giá trị của PostgreSQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-specialized-types-008
+    title: Đánh giá chỉ mục JSON và chi phí mất tính di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: constraints-and-indexes
+  title: Ràng buộc và chỉ mục
+  childs:
+  - slug: constraints-and-indexes-001
+    title: Bảo vệ bất biến bằng CheckConstraint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraints-and-indexes-002
+    title: Thiết kế UniqueConstraint trên nhiều trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraints-and-indexes-003
+    title: Khai báo duy nhất theo điều kiện và theo biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraints-and-indexes-004
+    title: Hiểu ràng buộc trì hoãn và giới hạn hỗ trợ backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraints-and-indexes-005
+    title: Kiểm tra ràng buộc ở model và xử lý lỗi tại cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraints-and-indexes-006
+    title: Thiết kế chỉ mục ghép theo bộ lọc và thứ tự sắp xếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraints-and-indexes-007
+    title: Khai báo chỉ mục biểu thức, có điều kiện và cột include
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraints-and-indexes-008
+    title: Đánh giá chi phí ghi, dung lượng và chỉ mục trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraints-and-indexes-009
+    title: Chọn ràng buộc cùng chỉ mục cho mã đơn và số lượng tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transactions-and-savepoints
+  title: Giao dịch và savepoint
+  childs:
+  - slug: transactions-and-savepoints-001
+    title: Hiểu autocommit và ranh giới commit của kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-savepoints-002
+    title: Bao nhóm thao tác bằng transaction.atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-savepoints-003
+    title: Dùng atomic lồng nhau và savepoint để cô lập lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-savepoints-004
+    title: Bắt DatabaseError ở đúng ngoài ranh giới atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-savepoints-005
+    title: Khôi phục trạng thái đối tượng Python sau rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-savepoints-006
+    title: Yêu cầu giao dịch ngoài cùng bằng durable atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-savepoints-007
+    title: Đăng ký tác dụng phụ bằng transaction.on_commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-savepoints-008
+    title: Giữ giao dịch ngắn và hiểu thứ tự callback sau commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrent-updates
+  title: Cập nhật đồng thời
+  childs:
+  - slug: concurrent-updates-001
+    title: Tái hiện lost update khi hai tiến trình cùng ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-updates-002
+    title: Cập nhật số lượng bằng F và tải lại giá trị sau ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-updates-003
+    title: Cập nhật có điều kiện và kiểm tra số hàng bị thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-updates-004
+    title: Dùng cột phiên bản cho khóa lạc quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-updates-005
+    title: Khóa hàng trong giao dịch bằng select_for_update
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-updates-006
+    title: Chọn nowait, skip_locked và phạm vi hàng bị khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-updates-007
+    title: Liên hệ mức cô lập với dữ liệu đọc lại và phantom read
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-updates-008
+    title: Phòng deadlock bằng thứ tự khóa và thử lại có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-updates-009
+    title: Thiết kế thao tác ghi có tính lặp an toàn khi thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: efficient-data-loading
+  title: Tải dữ liệu hiệu quả
+  childs:
+  - slug: efficient-data-loading-001
+    title: Phát hiện N+1 từ cách truy cập thuộc tính quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: efficient-data-loading-002
+    title: Tải quan hệ đơn bằng select_related
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: efficient-data-loading-003
+    title: Tải quan hệ nhiều bằng prefetch_related
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: efficient-data-loading-004
+    title: Điều khiển tải trước với Prefetch và to_attr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: efficient-data-loading-005
+    title: Chọn values, only và defer theo dữ liệu thực sự cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: efficient-data-loading-006
+    title: Duyệt tập lớn bằng iterator và chọn kích thước lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: efficient-data-loading-007
+    title: Phân trang bằng khóa tiếp nối thay cho offset lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: efficient-data-loading-008
+    title: Đo số truy vấn, bộ nhớ và thời gian trước sau tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sql-and-explain
+  title: SQL và EXPLAIN
+  childs:
+  - slug: sql-and-explain-001
+    title: Ghi nhận SQL và thời gian bằng logging hoặc execute_wrapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-explain-002
+    title: Đọc phép nối, điều kiện và cột chọn trong SQL của ORM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-explain-003
+    title: Lấy kế hoạch truy vấn bằng QuerySet.explain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-explain-004
+    title: Nhận diện quét bảng, quét chỉ mục, sắp xếp và phép nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-explain-005
+    title: So sánh ước lượng số hàng với dữ liệu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-explain-006
+    title: Dùng EXPLAIN ANALYZE có kiểm soát vì truy vấn được thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-explain-007
+    title: Đọc model bằng raw khi cần SQL ngoài khả năng QuerySet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-explain-008
+    title: Dùng cursor với tham số ràng buộc và tên định danh được kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: backends-and-connections
+  title: Backend và kết nối
+  childs:
+  - slug: backends-and-connections-001
+    title: Chọn backend theo kiểu dữ liệu, giao dịch và tính năng cần dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backends-and-connections-002
+    title: Cấu hình OPTIONS, múi giờ và mức cô lập của kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backends-and-connections-003
+    title: Quản lý vòng đời kết nối, CONN_MAX_AGE và kiểm tra sức khỏe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backends-and-connections-004
+    title: Hiểu connection pooling và ngân sách kết nối khi tăng worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backends-and-connections-005
+    title: Nhận diện giới hạn khóa và thay đổi lược đồ của SQLite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backends-and-connections-006
+    title: Xem xét collation, kiểu so sánh và giao dịch DDL của MySQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backends-and-connections-007
+    title: Sử dụng tính năng PostgreSQL mà xác định rõ phần phụ thuộc backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backends-and-connections-008
+    title: Kiểm tra database features trước khi dùng tính năng tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backends-and-connections-009
+    title: Ánh xạ cơ sở dữ liệu có sẵn với inspectdb và managed=False
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multiple-databases
+  title: Nhiều cơ sở dữ liệu
+  childs:
+  - slug: multiple-databases-001
+    title: Khai báo nhiều alias trong DATABASES
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiple-databases-002
+    title: Chọn nơi đọc bằng using và nơi ghi bằng save(using)
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiple-databases-003
+    title: Gọi manager trên alias bằng db_manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiple-databases-004
+    title: Định tuyến đọc ghi bằng database router và hints
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiple-databases-005
+    title: Điều phối allow_migrate và migration theo từng alias
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiple-databases-006
+    title: Hiểu giới hạn quan hệ và giao dịch giữa các cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiple-databases-007
+    title: Xử lý replica lag và yêu cầu đọc lại dữ liệu vừa ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiple-databases-008
+    title: Sao chép đối tượng giữa cơ sở dữ liệu và kiểm soát khóa chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-orm
+  title: Async ORM
+  childs:
+  - slug: async-orm-001
+    title: Phân biệt xây dựng QuerySet với thao tác truy vấn có thể chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-orm-002
+    title: Đọc dữ liệu bằng aget, afirst, aexists và acount
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-orm-003
+    title: Duyệt kết quả với async for và aiterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-orm-004
+    title: Ghi dữ liệu bằng acreate, asave, aupdate và adelete
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-orm-005
+    title: Tránh tải quan hệ và trường defer gây truy vấn đồng bộ ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-orm-006
+    title: Gói giao dịch đồng bộ bằng sync_to_async khi cần atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-orm-007
+    title: Hiểu SynchronousOnlyOperation và ranh giới an toàn async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-orm-008
+    title: Quản lý kết nối và số truy vấn đồng thời trong tác vụ async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: migration-basics
+  title: Migration căn bản
+  childs:
+  - slug: migration-basics-001
+    title: Phân biệt model hiện tại, lịch sử migration và lược đồ thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-basics-002
+    title: Hiểu makemigrations so sánh trạng thái model đã ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-basics-003
+    title: Đọc CreateModel, AddField, AlterField và RemoveField
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-basics-004
+    title: Xem SQL bằng sqlmigrate trước khi áp dụng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-basics-005
+    title: Đọc showmigrations và kế hoạch migrate --plan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-basics-006
+    title: Hiểu migration graph và phụ thuộc giữa các ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-basics-007
+    title: Nhận diện đổi tên model hoặc trường thay vì xóa tạo lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-basics-008
+    title: Giải quyết hai nhánh migration và kiểm tra migration hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-basics-009
+    title: Kiểm tra migration thiếu trong quy trình tích hợp liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: migration-history
+  title: Lịch sử migration
+  childs:
+  - slug: migration-history-001
+    title: Lấy model lịch sử bằng apps.get_model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-history-002
+    title: Hiểu phương thức và manager có trong model lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-history-003
+    title: Giữ import của trường, callable và lớp cơ sở còn được tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-history-004
+    title: Khai báo dependencies, run_before và swappable_dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-history-005
+    title: Nhận diện lịch sử không nhất quán và migration đã áp dụng thiếu phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-history-006
+    title: Gộp migration bằng squashmigrations và đọc replaces
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-history-007
+    title: Triển khai migration đã gộp song song với lịch sử cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-history-008
+    title: Xử lý phụ thuộc vòng và giới hạn tối ưu khi squash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-history-009
+    title: Dọn migration cũ và bản ghi lịch sử sau khi các môi trường đã chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-migrations-and-backfills
+  title: Data migration và backfill
+  childs:
+  - slug: data-migrations-and-backfills-001
+    title: Chọn RunPython hay lệnh backfill độc lập theo kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-and-backfills-002
+    title: Viết RunPython bằng model lịch sử và alias từ schema_editor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-and-backfills-003
+    title: Thiết kế reverse_code và xác định biến đổi không thể đảo ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-and-backfills-004
+    title: Dùng RunSQL và khai báo thao tác đảo ngược tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-and-backfills-005
+    title: Đồng bộ trạng thái bằng SeparateDatabaseAndState khi dùng SQL riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-and-backfills-006
+    title: Chia backfill theo khóa ổn định và lưu mốc tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-and-backfills-007
+    title: Thiết kế backfill chạy lại được mà không ghi đè cập nhật mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-and-backfills-008
+    title: Chọn migration không atomic và ranh giới giao dịch từng lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migrations-and-backfills-009
+    title: Đối soát số hàng, giá trị lỗi và bất biến sau chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-schema-changes
+  title: Thay đổi khi vận hành
+  childs:
+  - slug: production-schema-changes-001
+    title: Lập kế hoạch expand và contract cho nhiều phiên bản ứng dụng cùng chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schema-changes-002
+    title: Thêm cột mới cho phép NULL trước khi yêu cầu dữ liệu đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schema-changes-003
+    title: Triển khai ghi song song và kiểm soát nguồn dữ liệu chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schema-changes-004
+    title: Điều tiết backfill theo tải, độ trễ và thời gian giữ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schema-changes-005
+    title: Chuyển luồng đọc sau khi đối soát dữ liệu cũ và mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schema-changes-006
+    title: Bổ sung ràng buộc theo giai đoạn và kiểm tra khả năng xác thực của backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schema-changes-007
+    title: Tạo chỉ mục PostgreSQL đồng thời trong migration không atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schema-changes-008
+    title: Đặt giới hạn chờ khóa và tiêu chí dừng đợt thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schema-changes-009
+    title: Thu gọn cột cũ sau cửa sổ tương thích và quan sát vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rollback-and-recovery
+  title: Rollback và phục hồi
+  childs:
+  - slug: rollback-and-recovery-001
+    title: Phân biệt rollback ứng dụng, đảo migration và khôi phục dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollback-and-recovery-002
+    title: Kiểm tra kế hoạch đảo migration cùng các phụ thuộc bị tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollback-and-recovery-003
+    title: Đánh giá mất dữ liệu khi đảo thao tác xóa cột hoặc biến đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollback-and-recovery-004
+    title: Xử lý migration lỗi theo khả năng giao dịch DDL của backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollback-and-recovery-005
+    title: Dùng --fake và --fake-initial sau khi xác minh lược đồ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollback-and-recovery-006
+    title: Phát hiện sai lệch lược đồ và sửa trạng thái mà giữ lịch sử nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollback-and-recovery-007
+    title: Chuẩn bị bản sao lưu, điểm phục hồi và giới hạn mất dữ liệu chấp nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollback-and-recovery-008
+    title: Diễn tập phục hồi rồi đối soát đơn hàng, tồn kho và dữ liệu phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: database-testing
+  title: Kiểm thử dữ liệu
+  childs:
+  - slug: database-testing-001
+    title: Chọn TestCase hay TransactionTestCase theo hành vi giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-002
+    title: Tạo dữ liệu thử bằng setUpTestData, factory và fixture có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-003
+    title: Kiểm thử ràng buộc, quan hệ và đường xử lý IntegrityError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-004
+    title: Đặt ngân sách truy vấn bằng assertNumQueries và kiểm tra N+1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-005
+    title: Kiểm tra on_commit bằng captureOnCommitCallbacks và commit thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-006
+    title: Tái hiện tranh chấp bằng kết nối riêng và điểm đồng bộ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-007
+    title: Xác minh khóa hàng, deadlock và thử lại trên backend triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-008
+    title: Kiểm thử nhiều alias và tính năng khác biệt giữa các backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-009
+    title: Dùng MigrationExecutor kiểm tra nâng cấp, dữ liệu lịch sử và đường đảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-010
+    title: Kiểm chứng khôi phục bản sao lưu và chạy lại backfill sau gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-and-orders-project
+  title: Dự án kho đơn hàng
+  childs:
+  - slug: inventory-and-orders-project-001
+    title: Thiết kế model sản phẩm, kho, tồn kho, đơn hàng và dòng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-orders-project-002
+    title: Đặt ràng buộc cho mã đơn duy nhất và số lượng hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-orders-project-003
+    title: Xây dựng sổ biến động kho để đối soát số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-orders-project-004
+    title: Giữ hàng và xác nhận đơn trong giao dịch có khóa phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-orders-project-005
+    title: Xử lý yêu cầu lặp, hủy đơn và hoàn trả số lượng an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-orders-project-006
+    title: Gửi tác vụ sau commit và thiết kế outbox cho yêu cầu giao nhận tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-orders-project-007
+    title: Tối ưu danh sách đơn cùng báo cáo tồn kho bằng SQL được đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-orders-project-008
+    title: Triển khai thêm trạng thái giữ hàng bằng expand, backfill và contract
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-orders-project-009
+    title: Kiểm thử đặt hàng đồng thời và nâng cấp từ phiên bản dữ liệu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-orders-project-010
+    title: Hoàn thiện kịch bản sự cố, rollback và phục hồi kho đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

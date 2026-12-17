@@ -1,0 +1,2959 @@
+menu:
+- slug: scraping-overview
+  title: Tổng quan
+  childs:
+  - slug: scraping-overview-001
+    title: Web scraping, web crawling và bài toán thu thập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scraping-overview-002
+    title: Quy trình từ xác định nguồn đến bàn giao tập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scraping-overview-003
+    title: Phân biệt trang tĩnh, trang động và nội dung kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scraping-overview-004
+    title: Vai trò của HTTPX, BeautifulSoup, lxml, Scrapy và Playwright
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scraping-overview-005
+    title: Ưu tiên API, bản xuất và nguồn dữ liệu được cung cấp chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scraping-overview-006
+    title: Đánh giá tính khả thi, chi phí và độ ổn định của nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scraping-overview-007
+    title: Xác định đơn vị bản ghi, khóa định danh và tiêu chí hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scraping-overview-008
+    title: Thiết kế mẫu dữ liệu và tiêu chí nghiệm thu trước khi thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authorized-scope
+  title: Phạm vi được phép
+  childs:
+  - slug: authorized-scope-001
+    title: Xác nhận quyền truy cập và mục đích sử dụng dữ liệu của từng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorized-scope-002
+    title: Đọc điều khoản sử dụng, giấy phép và chính sách thu thập tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorized-scope-003
+    title: Đọc robots.txt, phạm vi áp dụng và giới hạn của tín hiệu cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorized-scope-004
+    title: Phân biệt quyền truy cập kỹ thuật với quyền thu thập và tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorized-scope-005
+    title: Lập danh sách tên miền, đường dẫn, trường dữ liệu và thời gian được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorized-scope-006
+    title: Nhận diện dữ liệu cá nhân và giới hạn thu thập theo mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorized-scope-007
+    title: Khai báo tác nhân thu thập và thông tin liên hệ khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorized-scope-008
+    title: Xử lý yêu cầu dừng, gỡ dữ liệu và thay đổi chính sách của nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorized-scope-009
+    title: Dừng đúng cách khi gặp chặn truy cập, CAPTCHA hoặc yêu cầu xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorized-scope-010
+    title: Lập hồ sơ chấp thuận và rà soát phạm vi trước mỗi chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: environment-setup
+  title: Môi trường
+  childs:
+  - slug: environment-setup-001
+    title: Thiết lập Python, môi trường ảo và quản lý phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-setup-002
+    title: Tổ chức dự án theo nguồn, bộ trích xuất và đầu ra dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-setup-003
+    title: Cài đặt HTTPX, BeautifulSoup, lxml và Scrapy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-setup-004
+    title: Cài đặt Playwright và các trình duyệt cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-setup-005
+    title: Quản lý cấu hình theo môi trường và từng nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-setup-006
+    title: Đọc biến môi trường và bảo vệ thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-setup-007
+    title: Thiết lập mã hóa UTF-8, múi giờ và quy ước đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-setup-008
+    title: Thiết kế lệnh chạy, tham số đầu vào và chế độ chạy thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-setup-009
+    title: Khóa phiên bản phụ thuộc và ghi lại môi trường tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: web-structure
+  title: Cấu trúc web
+  childs:
+  - slug: web-structure-001
+    title: Đọc HTML, cây DOM và quan hệ giữa các phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-structure-002
+    title: Hiểu phương thức HTTP, mã trạng thái, header và phần thân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-structure-003
+    title: Phân tích URL, query string, fragment và mã hóa tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-structure-004
+    title: Phân biệt mã HTML phản hồi với DOM sau khi JavaScript chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-structure-005
+    title: Dùng công cụ trình duyệt để khảo sát mạng và cấu trúc trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-structure-006
+    title: Nhận diện yêu cầu XHR, Fetch và dữ liệu tải sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-structure-007
+    title: Xác định bộ ký tự qua header, thẻ meta và nội dung thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-structure-008
+    title: Hiểu redirect, cookie, cache và nén phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-structure-009
+    title: Đọc sitemap, liên kết điều hướng và URL chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-structure-010
+    title: Lập bản đồ trang danh sách, trang chi tiết và quan hệ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: httpx-basics
+  title: HTTPX căn bản
+  childs:
+  - slug: httpx-basics-001
+    title: Gửi yêu cầu GET và truyền tham số bằng HTTPX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: httpx-basics-002
+    title: Dùng Client để tái sử dụng kết nối và cấu hình chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: httpx-basics-003
+    title: Cấu hình header, User-Agent và định dạng nội dung chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: httpx-basics-004
+    title: Kiểm tra mã trạng thái, kiểu nội dung và kích thước phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: httpx-basics-005
+    title: Đọc văn bản, JSON và dữ liệu nhị phân đúng ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: httpx-basics-006
+    title: Thiết lập timeout cho kết nối, đọc, ghi và chờ pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: httpx-basics-007
+    title: Xử lý redirect và kiểm tra URL đích thuộc phạm vi cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: httpx-basics-008
+    title: Tải tệp theo luồng và giới hạn dung lượng tải xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: httpx-basics-009
+    title: Sử dụng TLS, chứng chỉ và proxy được tổ chức cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: httpx-basics-010
+    title: Đóng client và tài nguyên mạng bằng context manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sessions-and-authentication
+  title: Phiên và xác thực
+  childs:
+  - slug: sessions-and-authentication-001
+    title: Quản lý cookie jar và vòng đời phiên thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-authentication-002
+    title: Gửi biểu mẫu và xử lý trường ẩn trong luồng được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-authentication-003
+    title: Sử dụng token API và cơ chế xác thực được nguồn hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-authentication-004
+    title: Xử lý CSRF token trong phiên truy cập hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-authentication-005
+    title: Phát hiện phiên hết hạn và trang đăng nhập thay cho nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-authentication-006
+    title: Làm mới phiên theo chính sách và giới hạn số lần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-authentication-007
+    title: Tách biệt tài khoản, cookie và dữ liệu giữa các nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-authentication-008
+    title: Phối hợp đăng nhập tương tác với bước thu thập tự động được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-authentication-009
+    title: Lưu trạng thái phiên an toàn và đặt thời hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-authentication-010
+    title: Kiểm tra đầu ra để tránh ghi nhầm thông báo lỗi xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-httpx
+  title: HTTPX bất đồng bộ
+  childs:
+  - slug: async-httpx-001
+    title: Hiểu event loop, coroutine và vòng đời tác vụ asyncio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-httpx-002
+    title: Dùng AsyncClient cho nhiều yêu cầu đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-httpx-003
+    title: Chia sẻ client và cấu hình giới hạn connection pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-httpx-004
+    title: Giới hạn tác vụ đồng thời bằng semaphore và hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-httpx-005
+    title: Tách giới hạn đồng thời với giới hạn số yêu cầu theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-httpx-006
+    title: Áp dụng backpressure giữa tải trang, phân tích và lưu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-httpx-007
+    title: Xử lý lỗi từng tác vụ và thu hồi kết quả hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-httpx-008
+    title: Hủy tác vụ, đặt hạn chót và đóng kết nối khi dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-httpx-009
+    title: Tránh chặn event loop bằng xử lý CPU hoặc ghi tệp đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-httpx-010
+    title: Chọn luồng xử lý đồng bộ hoặc bất đồng bộ theo quy mô nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: beautifulsoup
+  title: BeautifulSoup
+  childs:
+  - slug: beautifulsoup-001
+    title: Khởi tạo BeautifulSoup và lựa chọn parser phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beautifulsoup-002
+    title: Tìm phần tử bằng tên thẻ, thuộc tính và điều kiện lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beautifulsoup-003
+    title: Sử dụng CSS selector để trích xuất danh sách và trường dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beautifulsoup-004
+    title: Duyệt phần tử cha, con và anh em theo ngữ cảnh bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beautifulsoup-005
+    title: Trích xuất văn bản, thuộc tính, liên kết và nội dung HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beautifulsoup-006
+    title: Xử lý khoảng trắng, thẻ lồng nhau và phần nội dung cần loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beautifulsoup-007
+    title: Phân tích bảng, danh sách, thẻ sản phẩm và trang chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beautifulsoup-008
+    title: Xử lý trường thiếu, nhiều giá trị và cấu trúc HTML không hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beautifulsoup-009
+    title: Chọn selector bền vững và kiểm soát mức khớp mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beautifulsoup-010
+    title: Giới hạn vùng phân tích và đánh giá chi phí trên trang lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lxml-and-xpath
+  title: lxml và XPath
+  childs:
+  - slug: lxml-and-xpath-001
+    title: Phân tích HTML bằng lxml và xử lý tài liệu không chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lxml-and-xpath-002
+    title: Dùng XPath để chọn nút, văn bản và thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lxml-and-xpath-003
+    title: Lọc theo nội dung, quan hệ trục và điều kiện vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lxml-and-xpath-004
+    title: Xử lý namespace trong XML, sitemap và nguồn cấp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lxml-and-xpath-005
+    title: Xây dựng XPath tương đối trong từng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lxml-and-xpath-006
+    title: Chuẩn hóa khoảng trắng và ghép nhiều nút văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lxml-and-xpath-007
+    title: Biên dịch biểu thức XPath và tái sử dụng truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lxml-and-xpath-008
+    title: Kết hợp lxml với CSS selector và BeautifulSoup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lxml-and-xpath-009
+    title: Xử lý XML lớn bằng phân tích tăng dần khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lxml-and-xpath-010
+    title: Cấu hình parser an toàn với thực thể ngoài và tài nguyên mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structured-data
+  title: Dữ liệu có cấu trúc
+  childs:
+  - slug: structured-data-001
+    title: Đọc JSON từ endpoint công khai thuộc phạm vi được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-002
+    title: Trích xuất JSON-LD và xử lý nhiều kiểu thực thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-003
+    title: Đọc Microdata và metadata Open Graph trong HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-004
+    title: Phân tích JSON nhúng trong thẻ script bằng parser phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-005
+    title: Đọc trạng thái khởi tạo ứng dụng và đối chiếu với nội dung hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-006
+    title: Khai thác RSS, Atom và sitemap theo chính sách nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-007
+    title: Xử lý phản hồi GraphQL trong luồng truy cập được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-008
+    title: Đối chiếu dữ liệu từ HTML, metadata và phản hồi mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-009
+    title: Chọn nguồn trường ưu tiên và ghi nhận xung đột giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pagination
+  title: Phân trang
+  childs:
+  - slug: pagination-001
+    title: Theo liên kết trang tiếp theo và điều kiện kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pagination-002
+    title: Xử lý phân trang theo số trang, offset và kích thước trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pagination-003
+    title: Thu thập theo cursor và lưu token tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pagination-004
+    title: Xử lý nút tải thêm và cuộn vô hạn có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pagination-005
+    title: Chia tập dữ liệu theo khoảng thời gian hoặc bộ lọc hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pagination-006
+    title: Kết hợp trang danh sách với trang chi tiết và liên kết liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pagination-007
+    title: Giải quyết URL tương đối và chuẩn hóa URL trước khi đưa vào hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pagination-008
+    title: Ngăn vòng lặp liên kết và bẫy lịch, bộ lọc hoặc tham số vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pagination-009
+    title: Xác định điểm dừng bằng số lượng, dấu thời gian và giới hạn phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pagination-010
+    title: Kiểm tra dữ liệu bị thiếu hoặc lặp khi thứ tự trang thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: extraction-architecture
+  title: Kiến trúc trích xuất
+  childs:
+  - slug: extraction-architecture-001
+    title: Tách khám phá URL, tải nội dung, phân tích và lưu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-architecture-002
+    title: Định nghĩa hợp đồng đầu vào và đầu ra của từng bộ trích xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-architecture-003
+    title: Thiết kế schema bản ghi và biểu diễn trường bắt buộc hoặc tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-architecture-004
+    title: Xây dựng adapter theo nguồn và tái sử dụng thành phần chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-architecture-005
+    title: Quản lý selector, ánh xạ trường và phiên bản cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-architecture-006
+    title: Xây dựng chiến lược trích xuất dự phòng có điều kiện kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-architecture-007
+    title: Phân loại bản ghi hợp lệ, thiếu dữ liệu và cần kiểm tra thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-architecture-008
+    title: Tách dữ liệu thô, dữ liệu chuẩn hóa và dữ liệu công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-architecture-009
+    title: Định nghĩa chính sách lỗi và ranh giới trách nhiệm giữa các bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-architecture-010
+    title: Thiết kế luồng thu thập có thể chạy lại và mở rộng theo nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scrapy-basics
+  title: Scrapy căn bản
+  childs:
+  - slug: scrapy-basics-001
+    title: Hiểu luồng xử lý giữa engine, scheduler, downloader và spider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrapy-basics-002
+    title: Tạo dự án Scrapy, spider và cấu hình theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrapy-basics-003
+    title: Sinh request khởi đầu và giới hạn miền thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrapy-basics-004
+    title: Phân tích response bằng CSS selector và XPath
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrapy-basics-005
+    title: Theo liên kết bằng request, callback và tham số ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrapy-basics-006
+    title: Truyền dữ liệu từ trang danh sách sang trang chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrapy-basics-007
+    title: Định nghĩa item và sử dụng item loader khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrapy-basics-008
+    title: Xây dựng item pipeline để làm sạch, kiểm tra và lưu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrapy-basics-009
+    title: Xuất feed và lựa chọn định dạng đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrapy-basics-010
+    title: Chạy spider có tham số và đọc thống kê phiên thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-scrapy
+  title: Scrapy chuyên sâu
+  childs:
+  - slug: advanced-scrapy-001
+    title: Tùy chỉnh downloader middleware và spider middleware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-scrapy-002
+    title: Thiết kế request fingerprint và chính sách lọc request trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-scrapy-003
+    title: Quản lý cookie, phiên và xác thực trong spider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-scrapy-004
+    title: Cấu hình concurrency, download delay và AutoThrottle
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-scrapy-005
+    title: Xử lý retry, redirect, timeout và HTTP cache theo nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-scrapy-006
+    title: Lưu trạng thái công việc và điều kiện tiếp tục bằng JOBDIR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-scrapy-007
+    title: Dùng signal và extension để bổ sung giám sát hoặc điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-scrapy-008
+    title: Thu thập tệp và ảnh bằng pipeline với giới hạn phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-scrapy-009
+    title: Kết hợp Scrapy với Playwright cho các trang cần trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-scrapy-010
+    title: Xử lý giới hạn khi phối hợp reactor, asyncio và tác vụ chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playwright-basics
+  title: Playwright căn bản
+  childs:
+  - slug: playwright-basics-001
+    title: Hiểu browser, context, page và vòng đời tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-basics-002
+    title: Điều hướng trang và chọn điều kiện sẵn sàng cho dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-basics-003
+    title: Dùng locator theo vai trò, thuộc tính và vùng nội dung ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-basics-004
+    title: Chờ phần tử hoặc phản hồi cần thiết thay cho thời gian ngủ cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-basics-005
+    title: Thao tác biểu mẫu, nút tải thêm và bộ lọc trong phạm vi được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-basics-006
+    title: Trích xuất văn bản, thuộc tính và dữ liệu từ DOM động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-basics-007
+    title: Xử lý iframe, cửa sổ bật lên và tab mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-basics-008
+    title: Điều khiển cuộn và nhận diện kết thúc danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-basics-009
+    title: Lưu ảnh chụp và trace để chẩn đoán lỗi thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-basics-010
+    title: Đóng page, context và browser khi hoàn tất hoặc phát sinh lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-playwright
+  title: Playwright nâng cao
+  childs:
+  - slug: advanced-playwright-001
+    title: Quan sát request và response để tìm nguồn dữ liệu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-playwright-002
+    title: Đọc phản hồi JSON của yêu cầu mạng thuộc luồng truy cập được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-playwright-003
+    title: Chặn tài nguyên không cần thiết và kiểm chứng tác động đến nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-playwright-004
+    title: Tái sử dụng browser và cô lập phiên bằng browser context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-playwright-005
+    title: Lưu và khôi phục trạng thái đăng nhập với kiểm soát truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-playwright-006
+    title: Xử lý điều hướng nhiều bước và ứng dụng cập nhật DOM liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-playwright-007
+    title: Giới hạn số page đồng thời và theo dõi bộ nhớ trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-playwright-008
+    title: Kết hợp yêu cầu HTTP và trình duyệt trong cùng một quy trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-playwright-009
+    title: Thiết kế điều kiện chờ dữ liệu hoàn chỉnh khi mạng không ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-playwright-010
+    title: Khôi phục khi page bị treo, context lỗi hoặc trình duyệt thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tool-selection
+  title: Lựa chọn công cụ
+  childs:
+  - slug: tool-selection-001
+    title: Chọn HTTPX và parser cho nội dung có sẵn trong phản hồi HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-002
+    title: Chọn Scrapy cho hàng đợi URL và chiến dịch thu thập nhiều trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-003
+    title: Chọn Playwright khi cần tương tác hoặc thực thi JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-004
+    title: So sánh BeautifulSoup và lxml về khả năng xử lý và hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-005
+    title: So sánh Playwright và Selenium theo môi trường tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-006
+    title: Sử dụng Selenium WebDriver, locator và explicit wait trong luồng cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-007
+    title: Cân nhắc Selenium Grid và hạ tầng trình duyệt đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-008
+    title: Đánh giá chi phí vận hành, khả năng chẩn đoán và độ ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-009
+    title: Xây dựng thử nghiệm nhỏ để lựa chọn và phối hợp công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduling-and-load-control
+  title: Lập lịch và tải
+  childs:
+  - slug: scheduling-and-load-control-001
+    title: Thiết lập ngân sách yêu cầu theo nguồn và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-002
+    title: Giới hạn tốc độ theo host, tài khoản và điểm truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-003
+    title: Phân biệt giới hạn kết nối, tác vụ và số yêu cầu mỗi giây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-004
+    title: Áp dụng khoảng nghỉ có jitter để tránh tải dồn theo chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-005
+    title: Tôn trọng Retry-After và các tín hiệu giảm tải của nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-006
+    title: Điều chỉnh tốc độ theo độ trễ, tỷ lệ lỗi và phản hồi máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-007
+    title: Thiết kế hàng đợi ưu tiên cho dữ liệu mới và dữ liệu cần làm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-008
+    title: Phân phối hạn mức dùng chung khi có nhiều worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-009
+    title: Dùng circuit breaker và ngưỡng tạm dừng chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-010
+    title: Đặt lịch theo mức thay đổi dữ liệu và thời gian được cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-load-control-011
+    title: Ước lượng thời gian hoàn thành và giới hạn tổng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-recovery
+  title: Lỗi và phục hồi
+  childs:
+  - slug: errors-and-recovery-001
+    title: Phân loại lỗi mạng, lỗi HTTP, lỗi parser và lỗi chất lượng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-recovery-002
+    title: Phân biệt phản hồi thành công kỹ thuật với nội dung hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-recovery-003
+    title: Thiết kế retry có giới hạn và backoff theo loại lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-recovery-004
+    title: Quyết định lỗi nào được thử lại và lỗi nào cần dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-recovery-005
+    title: Kiểm soát nguy cơ gửi lặp với yêu cầu có tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-recovery-006
+    title: Phát hiện trang bảo trì, trang chặn và phản hồi rỗng bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-recovery-007
+    title: Đưa tác vụ thất bại vào hàng đợi kiểm tra hoặc chạy lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-recovery-008
+    title: Cô lập lỗi theo nguồn để tránh làm dừng toàn bộ hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-recovery-009
+    title: Dừng mềm khi nhận tín hiệu kết thúc và hoàn tất ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-recovery-010
+    title: Xây dựng hướng dẫn khôi phục theo tình huống vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: progress-checkpointing
+  title: Lưu tiến độ
+  childs:
+  - slug: progress-checkpointing-001
+    title: Mô hình hóa trạng thái URL từ chờ xử lý đến hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-checkpointing-002
+    title: Lưu checkpoint cho trang, cursor và khoảng dữ liệu đã xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-checkpointing-003
+    title: Tách trạng thái tải thành công với trạng thái lưu bản ghi thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-checkpointing-004
+    title: Ghi tiến độ nguyên tử và khôi phục sau khi tiến trình bị dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-checkpointing-005
+    title: Thiết kế xử lý ít nhất một lần và ghi kết quả có tính lũy đẳng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-checkpointing-006
+    title: Quản lý khóa tác vụ, lease và tác vụ đang chạy bị bỏ dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-checkpointing-007
+    title: Lưu hàng đợi URL bền vững và chống mất tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-checkpointing-008
+    title: Đánh dấu phiên chạy, phiên bản bộ trích xuất và checkpoint tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-checkpointing-009
+    title: Tiếp tục chiến dịch khi cấu hình, phiên xác thực hoặc cursor hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-checkpointing-010
+    title: Kiểm tra tính nhất quán giữa checkpoint, kho dữ liệu và nhật ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: change-detection
+  title: Phát hiện thay đổi
+  childs:
+  - slug: change-detection-001
+    title: Phân biệt dữ liệu mới, dữ liệu cập nhật và bản ghi không còn xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-detection-002
+    title: Sử dụng ETag, Last-Modified và conditional request khi nguồn hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-detection-003
+    title: Tạo hash nội dung và loại bỏ thành phần thay đổi không liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-detection-004
+    title: So sánh thay đổi theo trường và lưu lịch sử phiên bản bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-detection-005
+    title: Theo dõi selector mất khớp và biến động cấu trúc HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-detection-006
+    title: Phát hiện thay đổi schema trong JSON hoặc dữ liệu nhúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-detection-007
+    title: Thu thập tăng dần bằng watermark và cửa sổ thời gian chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-detection-008
+    title: Xử lý dữ liệu đến muộn và cập nhật hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-detection-009
+    title: Phân biệt dữ liệu bị xóa với lỗi truy cập tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-detection-010
+    title: Điều chỉnh lịch thu thập theo tần suất và mức độ thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-normalization
+  title: Chuẩn hóa dữ liệu
+  childs:
+  - slug: data-normalization-001
+    title: Chuẩn hóa Unicode, khoảng trắng và ký tự điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-002
+    title: Làm sạch HTML và giữ cấu trúc văn bản cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-003
+    title: Phân biệt giá trị thiếu, chuỗi rỗng, số không và lỗi trích xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-004
+    title: Chuyển kiểu dữ liệu theo schema và lưu giá trị gốc khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-005
+    title: Phân tích ngày giờ theo locale và quy đổi múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-006
+    title: Chuẩn hóa số, tiền tệ, đơn vị đo và dấu phân cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-007
+    title: Chuẩn hóa URL, đường dẫn tài nguyên và tham số theo quy tắc nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-008
+    title: Tách và chuẩn hóa danh sách nhãn, danh mục và thuộc tính nhiều giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-009
+    title: Chuẩn hóa tên thực thể và mã định danh giữa các nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-010
+    title: Áp dụng quy tắc làm sạch có phiên bản và có thể truy vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-normalization-011
+    title: Đánh giá sai lệch do làm sạch quá mức hoặc suy diễn giá trị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deduplication
+  title: Chống trùng
+  childs:
+  - slug: deduplication-001
+    title: Phân biệt URL trùng, nội dung trùng và thực thể trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduplication-002
+    title: Xây dựng khóa tự nhiên, khóa ghép và định danh nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduplication-003
+    title: Chuẩn hóa URL mà vẫn bảo toàn tham số có ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduplication-004
+    title: Dùng fingerprint và content hash để phát hiện bản ghi trùng chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduplication-005
+    title: Đối sánh gần đúng theo văn bản và thuộc tính nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduplication-006
+    title: Thiết kế quy tắc gộp thực thể giữa nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduplication-007
+    title: Chọn bản ghi ưu tiên và xử lý xung đột khi gộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduplication-008
+    title: Chống trùng trong hàng đợi, phiên chạy và toàn bộ lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduplication-009
+    title: Kết hợp unique constraint, upsert và xử lý cạnh tranh khi ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduplication-010
+    title: Đánh giá gộp nhầm, bỏ sót trùng và khả năng hoàn tác quyết định gộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: storage-and-export
+  title: Lưu trữ và xuất
+  childs:
+  - slug: storage-and-export-001
+    title: Chọn JSON Lines, CSV, Parquet hoặc cơ sở dữ liệu theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-002
+    title: Xuất CSV an toàn cho mã hóa, dấu phân cách và dữ liệu công thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-003
+    title: Lưu dữ liệu lồng nhau và bản ghi có schema biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-004
+    title: Dùng SQLite cho tiến độ và tập dữ liệu quy mô nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-005
+    title: Thiết kế bảng, chỉ mục và thao tác upsert trong cơ sở dữ liệu quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-006
+    title: Lưu HTML, JSON và tệp thô trong kho đối tượng theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-007
+    title: Ghi theo batch, giao dịch và cơ chế ghi tệp nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-008
+    title: Phân vùng dữ liệu theo nguồn, ngày thu thập và phiên bản schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-009
+    title: Quản lý dung lượng, nén, sao lưu và thời hạn giữ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-010
+    title: Đồng bộ xuất dữ liệu với checkpoint để tránh thiếu hoặc ghi lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-and-export-011
+    title: Tạo manifest, thống kê và tài liệu mô tả cho tập dữ liệu bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-provenance
+  title: Nguồn gốc dữ liệu
+  childs:
+  - slug: data-provenance-001
+    title: Gắn URL nguồn, URL cuối cùng và thời điểm thu thập cho từng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-provenance-002
+    title: Phân biệt thời điểm xuất bản, cập nhật và quan sát dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-provenance-003
+    title: Ghi nhận nguồn, phiên chạy và phiên bản bộ trích xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-provenance-004
+    title: Lưu vị trí trích xuất hoặc đường dẫn trường để giải thích từng giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-provenance-005
+    title: Liên kết bản ghi chuẩn hóa với nội dung thô được phép lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-provenance-006
+    title: Ghi hash phản hồi và metadata cần thiết để đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-provenance-007
+    title: Theo dõi chuỗi biến đổi từ dữ liệu gốc đến dữ liệu đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-provenance-008
+    title: Ghi nhận quyền sử dụng, giấy phép và yêu cầu ghi nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-provenance-009
+    title: Thiết kế tái xử lý dữ liệu thô theo phiên bản parser
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-provenance-010
+    title: Tái lập kết quả trong giới hạn nguồn thay đổi và chính sách lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-quality-verification
+  title: Kiểm chứng chất lượng
+  childs:
+  - slug: data-quality-verification-001
+    title: Kiểm tra schema, kiểu dữ liệu và trường bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-002
+    title: Đo tỷ lệ đầy đủ theo trường, nguồn và phiên thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-003
+    title: Kiểm tra miền giá trị, định dạng và ràng buộc giữa các trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-004
+    title: Đánh giá tính duy nhất và quan hệ tham chiếu giữa bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-005
+    title: Đối chiếu số lượng thu được với phân trang và tổng số nguồn công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-006
+    title: Lấy mẫu đối chiếu với trang nguồn và gắn bằng chứng kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-007
+    title: Phát hiện biến động phân phối, tỷ lệ rỗng và giá trị bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-008
+    title: Đánh giá độ mới và độ trễ của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-009
+    title: Đặt ngưỡng nghiệm thu và cách ly bản ghi không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-010
+    title: Phân biệt nguồn thiếu dữ liệu với bộ trích xuất làm mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-verification-011
+    title: Lập báo cáo chất lượng và kế hoạch xử lý phần dữ liệu chưa chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing
+  title: Kiểm thử
+  childs:
+  - slug: testing-001
+    title: Tạo fixture HTML, JSON và XML từ mẫu được phép lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-002
+    title: Kiểm thử parser với dữ liệu đại diện và kết quả kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-003
+    title: Kiểm thử trường thiếu, HTML hỏng và thay đổi thứ tự phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-004
+    title: Mock phản hồi HTTP và kiểm tra timeout, redirect hoặc mã lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-005
+    title: Kiểm thử quy tắc retry, giới hạn tải và điều kiện dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-006
+    title: Kiểm thử phân trang, cursor và thay đổi dữ liệu giữa các trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-007
+    title: Kiểm thử checkpoint và khôi phục sau lỗi tại ranh giới ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-008
+    title: Kiểm thử chống trùng, upsert và chạy lại cùng một tập đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-009
+    title: Kiểm thử luồng trình duyệt trên môi trường kiểm soát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-010
+    title: Thiết lập kiểm thử hồi quy và canary trước khi mở rộng chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observability
+  title: Quan sát hệ thống
+  childs:
+  - slug: observability-001
+    title: Ghi log có cấu trúc theo nguồn, URL và mã phiên chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-002
+    title: Ẩn token, cookie và dữ liệu cá nhân khỏi log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-003
+    title: Đo tốc độ tải, độ trễ, mã trạng thái và số lần retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-004
+    title: Theo dõi độ sâu hàng đợi, tác vụ tồn đọng và tuổi checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-005
+    title: Đo số bản ghi hợp lệ, bị loại, bị trùng và được cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-006
+    title: Theo dõi bộ nhớ, CPU, kết nối và tài nguyên trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-007
+    title: Liên kết lỗi trích xuất với phản hồi mẫu hoặc trace được phép giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-008
+    title: Thiết kế cảnh báo theo ngưỡng chất lượng và tín hiệu lỗi kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-009
+    title: Xây dựng bảng theo dõi tiến độ và dự báo thời gian hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-010
+    title: Tổng kết phiên chạy và phân tích nguyên nhân sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance
+  title: Hiệu năng
+  childs:
+  - slug: performance-001
+    title: Đo thời gian tải, phân tích, chuẩn hóa và ghi dữ liệu riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-002
+    title: Xác định nút thắt mạng, CPU, bộ nhớ và kho lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-003
+    title: So sánh chi phí parser và trình duyệt trên cùng mẫu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-004
+    title: Tái sử dụng kết nối và tối ưu kích thước connection pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-005
+    title: Xử lý dữ liệu theo luồng để giới hạn bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-006
+    title: Dùng cache hợp lệ và tránh tải lại tài nguyên không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-007
+    title: Tối ưu selector và giảm số lần duyệt cây DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-008
+    title: Dùng process hoặc worker cho tác vụ CPU khi có bằng chứng cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-009
+    title: Điều chỉnh batch và backpressure theo khả năng lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-010
+    title: Đánh giá thông lượng cùng giới hạn tải đã thống nhất với nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: security
+  title: Bảo mật
+  childs:
+  - slug: security-001
+    title: Giới hạn URL đầu vào để giảm nguy cơ SSRF và truy cập ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-002
+    title: Kiểm tra redirect, địa chỉ đích và quyền truy cập mạng của worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-003
+    title: Giới hạn kích thước phản hồi, tệp tải và nội dung giải nén
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-004
+    title: Xử lý nội dung thu thập như dữ liệu không đáng tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-005
+    title: Làm an toàn tên tệp, đường dẫn lưu và nội dung hiển thị lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-006
+    title: Bảo vệ secret, cookie và trạng thái xác thực khi lưu hoặc truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-007
+    title: Cô lập trình duyệt và cấp quyền tối thiểu cho tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-008
+    title: Giảm thiểu, che hoặc loại bỏ dữ liệu cá nhân theo mục đích được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-009
+    title: Kiểm soát truy cập, thời hạn lưu và quy trình xóa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment
+  title: Triển khai
+  childs:
+  - slug: deployment-001
+    title: Đóng gói bộ thu thập thành lệnh chạy và container tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-002
+    title: Cài phụ thuộc hệ thống và trình duyệt trong môi trường thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-003
+    title: Lập lịch bằng cron, bộ lập lịch hệ thống hoặc nền tảng điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-004
+    title: Tách worker tải HTTP, worker trình duyệt và worker xử lý dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-005
+    title: Phân công tác vụ nhiều worker và phối hợp hạn mức theo nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-006
+    title: Quản lý cấu hình, secret và phân quyền theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-007
+    title: Triển khai canary và kiểm tra chất lượng trước khi tăng quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-008
+    title: Nâng cấp parser, schema và checkpoint có kế hoạch khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-009
+    title: Vận hành lịch làm mới, sao lưu và bàn giao trách nhiệm nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-010
+    title: Ước tính chi phí và đặt ngân sách vận hành cho chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practice-projects
+  title: Dự án thực hành
+  childs:
+  - slug: practice-projects-001
+    title: Thu thập danh mục tĩnh được phép bằng HTTPX và BeautifulSoup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-002
+    title: Trích xuất bảng và XML bằng lxml với quy tắc kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-003
+    title: Xây dựng spider Scrapy cho trang danh sách và trang chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-004
+    title: Thu thập ứng dụng động mẫu bằng Playwright và quan sát phản hồi mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-005
+    title: Đánh giá Selenium trên môi trường có yêu cầu tương thích cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-006
+    title: Thiết kế chiến dịch có giới hạn tải, retry và checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-007
+    title: Xây dựng pipeline tăng dần với phát hiện thay đổi và chống trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-008
+    title: Bổ sung nguồn gốc từng bản ghi và báo cáo chất lượng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-009
+    title: Mô phỏng đổi cấu trúc trang, gián đoạn mạng và phục hồi tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-010
+    title: Bàn giao bộ thu thập, tập dữ liệu và hướng dẫn vận hành tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

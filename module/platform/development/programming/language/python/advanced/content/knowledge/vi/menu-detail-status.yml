@@ -1,0 +1,3388 @@
+menu:
+- slug: object-model
+  title: Mô hình đối tượng
+  childs:
+  - slug: object-model-001
+    title: Tên, binding, tham chiếu và vòng đời đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-002
+    title: Phân biệt identity, equality và tính thay đổi được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-003
+    title: Đối tượng là instance của lớp và lớp cũng là đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-004
+    title: Namespace của module, lớp và instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-005
+    title: Tra cứu tên theo phạm vi và tra cứu thuộc tính theo giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-006
+    title: Chia sẻ tham chiếu, aliasing và tác động phụ ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-007
+    title: Phân biệt hợp đồng của ngôn ngữ với chi tiết triển khai CPython
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-008
+    title: Lựa chọn giao thức có sẵn để thành phần mới tích hợp với Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signatures-and-calls
+  title: Chữ ký và lời gọi
+  childs:
+  - slug: signatures-and-calls-001
+    title: Đối số positional-only, positional-or-keyword và keyword-only
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-calls-002
+    title: '*args, **kwargs và quy tắc đóng gói hoặc giải đóng gói'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-calls-003
+    title: Thời điểm tạo giá trị mặc định và bẫy đối tượng mặc định có thể thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-calls-004
+    title: Sentinel để phân biệt không truyền đối số với truyền None
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-calls-005
+    title: inspect.signature, Parameter và BoundArguments
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-calls-006
+    title: bind, bind_partial và kiểm tra hợp đồng lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-calls-007
+    title: Thiết kế chữ ký ổn định khi mở rộng API dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-calls-008
+    title: Phân biệt giá trị trả về, tác động phụ và giao thức callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: closures-and-callables
+  title: Closure và callable
+  childs:
+  - slug: closures-and-callables-001
+    title: Hàm là đối tượng hạng nhất và có thể mang thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-and-callables-002
+    title: Closure, free variable, cell và vòng đời biến được giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-and-callables-003
+    title: nonlocal và cập nhật trạng thái trong phạm vi bao quanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-and-callables-004
+    title: Late binding trong vòng lặp và cách cố định giá trị mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-and-callables-005
+    title: Callable object với __call__ và trạng thái riêng từng instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-and-callables-006
+    title: functools.partial, partialmethod và cố định một phần đối số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-and-callables-007
+    title: So sánh closure, callable object và lớp có phương thức rõ tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-and-callables-008
+    title: Quyền sở hữu trạng thái, khả năng reset và tính an toàn khi tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-and-callables-009
+    title: Giải phóng tham chiếu không còn cần thiết trong closure sống lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: function-decorators
+  title: Decorator hàm
+  childs:
+  - slug: function-decorators-001
+    title: Cú pháp @decorator và phép biến đổi hàm khi định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-decorators-002
+    title: Thứ tự áp dụng nhiều decorator và thứ tự wrapper được gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-decorators-003
+    title: Decorator không tham số, có tham số và dạng dùng được theo nhiều cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-decorators-004
+    title: functools.wraps, update_wrapper và thuộc tính __wrapped__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-decorators-005
+    title: Giữ nguyên đối số, giá trị trả về và ngoại lệ của hàm gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-decorators-006
+    title: Decorator có trạng thái riêng và trạng thái dùng chung giữa các lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-decorators-007
+    title: Giữ metadata, annotation và chữ ký để công cụ introspection hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-decorators-008
+    title: Phân biệt tác động lúc trang trí với tác động mỗi lần gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-decorators-009
+    title: Tránh wrapper làm thay đổi hợp đồng của hàm một cách khó nhận biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reusable-decorators
+  title: Decorator dùng lại
+  childs:
+  - slug: reusable-decorators-001
+    title: Đo thời gian, tracing và logging bằng wrapper có phạm vi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-decorators-002
+    title: Đăng ký handler hoặc plugin tại thời điểm định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-decorators-003
+    title: Cache với lru_cache, yêu cầu hash và giới hạn vòng đời kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-decorators-004
+    title: Không cache trực tiếp coroutine hoặc iterator chỉ tiêu thụ một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-decorators-005
+    title: Xử lý phương thức để không giữ instance sống ngoài dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-decorators-006
+    title: Phân biệt wrapper cho hàm thường, coroutine và generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-decorators-007
+    title: Giữ tính lười và cleanup khi trang trí generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-decorators-008
+    title: Decorator class, decorator method và thứ tự với classmethod hoặc staticmethod
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-decorators-009
+    title: Kiểm thử nhiều lớp decorator, khả năng unwrap và đường lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: representation-protocols
+  title: Giao thức biểu diễn
+  childs:
+  - slug: representation-protocols-001
+    title: Special method và cách cú pháp Python gọi giao thức trên kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: representation-protocols-002
+    title: __repr__, __str__ và biểu diễn dành cho chẩn đoán hoặc người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: representation-protocols-003
+    title: __format__ và tích hợp với format hoặc f-string
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: representation-protocols-004
+    title: __bytes__ khi đối tượng có biểu diễn byte rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: representation-protocols-005
+    title: __bool__, __len__ và quy tắc xác định truth value
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: representation-protocols-006
+    title: __hash__, __eq__ và hợp đồng dùng đối tượng làm khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: representation-protocols-007
+    title: Phân biệt thuộc tính thường với special method được tra cứu ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: representation-protocols-008
+    title: Thiết kế biểu diễn tránh rò rỉ dữ liệu và vòng lặp tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: representation-protocols-009
+    title: Chỉ triển khai giao thức khi ý nghĩa nghiệp vụ nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: representation-protocols-010
+    title: os.PathLike và __fspath__ để tích hợp đối tượng đường dẫn với API tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: comparisons-and-operators
+  title: So sánh và toán tử
+  childs:
+  - slug: comparisons-and-operators-001
+    title: Rich comparison với __eq__, __lt__ và các phương thức liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-operators-002
+    title: NotImplemented khác với False và NotImplementedError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-operators-003
+    title: Toán tử trực tiếp, phản chiếu và ưu tiên của kiểu con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-operators-004
+    title: Toán tử tại chỗ cùng khác biệt giữa thay đổi đối tượng với tạo đối tượng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-operators-005
+    title: __index__ và phân biệt với chuyển đổi bằng __int__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-operators-006
+    title: Chuyển kiểu số bằng __int__, __float__ hoặc __complex__ khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-operators-007
+    title: functools.total_ordering và chi phí hoặc giới hạn của phương thức sinh tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-operators-008
+    title: Giữ nhất quán giữa equality, hashing và tính thay đổi được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-operators-009
+    title: Kiểm thử toán tử với kiểu khác, subclass và giá trị không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dynamic-attributes
+  title: Thuộc tính động
+  childs:
+  - slug: dynamic-attributes-001
+    title: Namespace __dict__ của lớp và instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-attributes-002
+    title: __getattribute__ cho mọi lần truy cập và __getattr__ khi không tìm thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-attributes-003
+    title: __setattr__, __delattr__ và cách tránh gọi đệ quy vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-attributes-004
+    title: getattr, setattr, delattr và giá trị mặc định khi đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-attributes-005
+    title: hasattr, AttributeError và nguy cơ che lỗi trong property
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-attributes-006
+    title: __slots__, hạn chế thuộc tính động và khả năng có __dict__ ở lớp con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-attributes-007
+    title: __dir__ để cải thiện khả năng khám phá API động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-attributes-008
+    title: inspect.getattr_static để quan sát mà không kích hoạt descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-attributes-009
+    title: Thiết kế proxy hoặc delegation mà vẫn giữ thông báo lỗi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: method-binding
+  title: Ràng buộc phương thức
+  childs:
+  - slug: method-binding-001
+    title: Hàm trong namespace lớp và quá trình tạo bound method
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-binding-002
+    title: self, __self__, __func__ và khác biệt với hàm độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-binding-003
+    title: staticmethod và trường hợp không cần truyền instance hoặc lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-binding-004
+    title: classmethod và constructor thay thế bảo toàn kiểu lớp con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-binding-005
+    title: Phương thức được gán lên instance khác với phương thức trên lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-binding-006
+    title: Thứ tự decorator ảnh hưởng thế nào đến binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-binding-007
+    title: Method descriptor, builtin method và giới hạn khi introspection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-binding-008
+    title: Tránh làm mất binding khi viết wrapper hoặc descriptor tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-construction
+  title: Tạo và khởi tạo đối tượng
+  childs:
+  - slug: object-construction-001
+    title: __new__ để tạo đối tượng và __init__ để khởi tạo trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-construction-002
+    title: Kết quả __new__ quyết định khi nào __init__ được gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-construction-003
+    title: Subclass kiểu bất biến và thiết lập giá trị trong __new__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-construction-004
+    title: Constructor thay thế bằng classmethod
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-construction-005
+    title: Kiểm tra bất biến khi khởi tạo và tránh để lộ đối tượng chưa hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-construction-006
+    title: Phân biệt khởi tạo instance với quá trình tạo đối tượng lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-construction-007
+    title: __del__, garbage collection và giới hạn của cleanup ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-construction-008
+    title: Quản lý tài nguyên bằng giao thức rõ ràng thay vì phụ thuộc thời điểm hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cooperative-inheritance
+  title: Kế thừa hợp tác
+  childs:
+  - slug: cooperative-inheritance-001
+    title: Method resolution order và cách đọc __mro__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-inheritance-002
+    title: super chuyển tiếp theo MRO thay vì gọi cố định lớp cha trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-inheritance-003
+    title: Kế thừa hình kim cương và thuật toán thứ tự tra cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-inheritance-004
+    title: Thiết kế phương thức hợp tác với chữ ký và kwargs thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-inheritance-005
+    title: Mixin có trách nhiệm nhỏ và các giả định cần công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-inheritance-006
+    title: Tránh gọi trùng __init__ khi kết hợp nhiều lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-inheritance-007
+    title: Phân biệt kế thừa để biểu diễn quan hệ với composition để dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-inheritance-008
+    title: Thiết kế lớp mở rộng được mà không buộc subclass biết chi tiết nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-inheritance-009
+    title: Kiểm thử thay đổi thứ tự base class và xung đột tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-dataclasses
+  title: Dataclass nâng cao
+  childs:
+  - slug: advanced-dataclasses-001
+    title: field, default_factory và vòng đời giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dataclasses-002
+    title: InitVar, ClassVar và trường không tham gia dữ liệu instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dataclasses-003
+    title: __post_init__ để hoàn thiện hoặc kiểm tra trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dataclasses-004
+    title: eq, order, frozen và hệ quả đối với __hash__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dataclasses-005
+    title: slots, kw_only và khác biệt hỗ trợ theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dataclasses-006
+    title: Kế thừa dataclass và quy tắc sắp thứ tự trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dataclasses-007
+    title: asdict, astuple, replace và sao chép đối tượng lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dataclasses-008
+    title: Kết hợp dataclass với property hoặc descriptor có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dataclasses-009
+    title: Giới hạn của frozen và lý do type annotation không tự xác thực đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dataclasses-010
+    title: match_args, __match_args__ và dữ liệu được dùng trong class pattern
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: container-protocols
+  title: Giao thức container
+  childs:
+  - slug: container-protocols-001
+    title: __len__, __getitem__, __setitem__ và __delitem__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-protocols-002
+    title: Chỉ số âm, slice và chuẩn hóa giới hạn cắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-protocols-003
+    title: __contains__, __iter__ và các cơ chế dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-protocols-004
+    title: __reversed__ và duyệt theo thứ tự ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-protocols-005
+    title: Sequence, Mapping, MutableMapping và các ABC liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-protocols-006
+    title: Giữ bất biến khi cho phép sửa dữ liệu qua nhiều phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-protocols-007
+    title: View, bản sao và quyền sở hữu dữ liệu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-protocols-008
+    title: Ủy quyền cho container có sẵn bằng composition hoặc UserDict
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-protocols-009
+    title: Thiết kế container tương thích với toán tử, vòng lặp và thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iterators
+  title: Iterator
+  childs:
+  - slug: iterators-001
+    title: Iterable, iterator và giao thức __iter__ hoặc __next__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-002
+    title: StopIteration cùng hành vi sau khi iterator đã cạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-003
+    title: Tách container dùng lại được khỏi iterator mang trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-004
+    title: iter, next và giá trị mặc định khi hết dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-005
+    title: iter với callable và sentinel để tạo vòng đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-006
+    title: Cơ chế lặp dự phòng qua __getitem__ và giới hạn nên dựa vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-007
+    title: Iterator bị tiêu thụ một lần và lỗi khi dùng lại nguồn đã cạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-008
+    title: Nhiều iterator độc lập trên cùng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-009
+    title: Xử lý thay đổi container trong lúc duyệt và công bố quy tắc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lazy-data-pipelines
+  title: Luồng dữ liệu lười
+  childs:
+  - slug: lazy-data-pipelines-001
+    title: Generator expression so với list comprehension
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-data-pipelines-002
+    title: Thời điểm đánh giá nguồn ngoài và phần thân biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-data-pipelines-003
+    title: Phối hợp map, filter, zip và itertools mà không tạo dữ liệu trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-data-pipelines-004
+    title: islice, takewhile và cắt nguồn lớn hoặc vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-data-pipelines-005
+    title: groupby cùng yêu cầu các phần tử cùng khóa nằm liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-data-pipelines-006
+    title: tee và chi phí bộ đệm khi consumer tiến với tốc độ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-data-pipelines-007
+    title: Đọc trước, batching và giới hạn số phần tử được giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-data-pipelines-008
+    title: Phân biệt tính lười với giảm bộ nhớ khi đầu ra vẫn bị thu toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-data-pipelines-009
+    title: Thiết kế pipeline có lỗi phát sinh đúng tại điểm tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generators
+  title: Generator
+  childs:
+  - slug: generators-001
+    title: Hàm chứa yield và đối tượng generator được tạo khi gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-002
+    title: Trạng thái chưa chạy, tạm dừng, đang chạy và đã đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-003
+    title: next và send để tiếp tục generator hoặc truyền dữ liệu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-004
+    title: throw để đưa ngoại lệ vào điểm tạm dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-005
+    title: return và giá trị nằm trong StopIteration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-006
+    title: close, GeneratorExit và dọn tài nguyên bằng finally
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-007
+    title: Vì sao không yield khi đang xử lý yêu cầu đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-008
+    title: StopIteration phát sinh ngoài ý muốn trong thân generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generators-009
+    title: Giới hạn tái nhập và trách nhiệm đóng khi consumer dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generator-delegation
+  title: Ủy quyền generator
+  childs:
+  - slug: generator-delegation-001
+    title: yield from khi chuyển tiếp phần tử từ một iterable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generator-delegation-002
+    title: Nhận giá trị return của generator con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generator-delegation-003
+    title: Chuyển tiếp send, throw và close qua yield from
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generator-delegation-004
+    title: Phân biệt yield từ đối tượng con với tự viết vòng for
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generator-delegation-005
+    title: Chia pipeline lớn thành các generator nhỏ dùng lại được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generator-delegation-006
+    title: Phân tích lỗi và cleanup khi generator con kết thúc bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generator-delegation-007
+    title: Duyệt cấu trúc lồng nhau mà không làm mất ý nghĩa kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generator-delegation-008
+    title: Giới hạn của giao thức generator đồng bộ khi kết hợp nguồn bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: context-managers
+  title: Context manager
+  childs:
+  - slug: context-managers-001
+    title: Giao thức __enter__, __exit__ và trình tự của with
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-managers-002
+    title: Giá trị gán sau as khác với chính context manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-managers-003
+    title: Thông tin ngoại lệ truyền vào __exit__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-managers-004
+    title: Giá trị trả về của __exit__ và việc suppress ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-managers-005
+    title: Dọn dẹp khi phần thân thành công, thất bại hoặc thoát sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-managers-006
+    title: Trách nhiệm cleanup nếu __enter__ thất bại giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-managers-007
+    title: Context manager dùng một lần, dùng lại và tái nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-managers-008
+    title: Quản lý trạng thái tạm thời cùng khôi phục trạng thái ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-managers-009
+    title: Thiết kế API tài nguyên công bố rõ quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contextlib-tools
+  title: Công cụ contextlib
+  childs:
+  - slug: contextlib-tools-001
+    title: contextmanager và hợp đồng generator chỉ yield một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contextlib-tools-002
+    title: Nhận ngoại lệ tại yield và bảo toàn lỗi khi dọn dẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contextlib-tools-003
+    title: closing, nullcontext và suppress trong trường hợp phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contextlib-tools-004
+    title: ExitStack cho số lượng tài nguyên được quyết định lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contextlib-tools-005
+    title: enter_context, callback, push và thứ tự cleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contextlib-tools-006
+    title: pop_all để chuyển quyền sở hữu cleanup sang phạm vi khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contextlib-tools-007
+    title: ContextDecorator và yêu cầu tạo context phù hợp mỗi lần gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contextlib-tools-008
+    title: Tránh suppress lỗi ngoài chủ đích hoặc che mất nguyên nhân ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contextlib-tools-009
+    title: Kiểm thử lỗi ở từng bước cấp tài nguyên để phát hiện rò rỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-protocols
+  title: Giao thức bất đồng bộ
+  childs:
+  - slug: async-protocols-001
+    title: Coroutine, awaitable và vai trò của __await__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-protocols-002
+    title: Async iterable với __aiter__, __anext__ và StopAsyncIteration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-protocols-003
+    title: Async generator với async def và yield
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-protocols-004
+    title: asend, athrow, aclose và cleanup của async generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-protocols-005
+    title: async for cùng giới hạn tiêu thụ tuần tự của giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-protocols-006
+    title: Async context manager với __aenter__ và __aexit__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-protocols-007
+    title: Thiết kế vòng đời tài nguyên bằng asynccontextmanager, aclosing và AsyncExitStack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-protocols-008
+    title: Truyền lỗi hoặc yêu cầu hủy qua điểm await trong cleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-protocols-009
+    title: Chọn giao diện sync hoặc async và tránh che thao tác chặn trong API async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exception-design
+  title: Thiết kế ngoại lệ
+  childs:
+  - slug: exception-design-001
+    title: Xây dựng cây ngoại lệ biểu diễn lỗi của thành phần dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-design-002
+    title: Thuộc tính có cấu trúc và thông báo lỗi có ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-design-003
+    title: Exception chaining với raise from và thuộc tính cause hoặc context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-design-004
+    title: Re-raise để giữ traceback và giới hạn của raise từ đối tượng lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-design-005
+    title: Không bắt BaseException khi chỉ muốn xử lý lỗi ứng dụng thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-design-006
+    title: ExceptionGroup và except* khi có nhiều lỗi độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-design-007
+    title: Thêm ghi chú vào ngoại lệ khi phiên bản hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-design-008
+    title: Giữ lỗi gốc khi finally hoặc cleanup cũng thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exception-design-009
+    title: Phân biệt lỗi hợp đồng lập trình với dữ liệu đầu vào không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-annotations
+  title: Chú thích kiểu
+  childs:
+  - slug: type-annotations-001
+    title: Vai trò của type hint, type checker và kiểm tra lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-annotations-002
+    title: Any, object và mức độ bảo đảm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-annotations-003
+    title: Union, Optional và None trong hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-annotations-004
+    title: Kiểu container, kiểu lồng nhau và kiểu phần tử của iterable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-annotations-005
+    title: Alias kiểu và cú pháp khai báo theo phiên bản Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-annotations-006
+    title: ClassVar, Final và ý nghĩa đối với công cụ kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-annotations-007
+    title: Forward reference cùng thời điểm tên kiểu được phân giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-annotations-008
+    title: Đọc lỗi type checker để cải thiện hợp đồng thay vì thêm Any tùy tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-annotations-009
+    title: Tổ chức annotation để không gây import vòng ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generics-and-variance
+  title: Generic và variance
+  childs:
+  - slug: generics-and-variance-001
+    title: TypeVar để giữ quan hệ giữa đầu vào và đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-and-variance-002
+    title: Bound, constraint và lựa chọn mức tổng quát phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-and-variance-003
+    title: Generic class, generic function và cú pháp tham số kiểu theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-and-variance-004
+    title: Invariance của container thay đổi được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-and-variance-005
+    title: Covariance, contravariance và vị trí đầu vào hoặc đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-and-variance-006
+    title: Self cho phương thức trả về cùng kiểu lớp đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-and-variance-007
+    title: TypeVarTuple, Unpack và cấu trúc độ dài biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-and-variance-008
+    title: Default của tham số kiểu khi môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-and-variance-009
+    title: Tránh generic không biểu diễn quan hệ hữu ích giữa các giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-and-variance-010
+    title: __class_getitem__ và ranh giới giữa tham số hóa lúc chạy với kiểm tra kiểu tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: callable-types
+  title: Kiểu của callable
+  childs:
+  - slug: callable-types-001
+    title: Callable cho hàm, callback và đối tượng gọi được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callable-types-002
+    title: ParamSpec để bảo toàn danh sách tham số qua decorator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callable-types-003
+    title: Concatenate khi wrapper thêm hoặc ràng buộc tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callable-types-004
+    title: TypeVar để giữ đúng kiểu giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callable-types-005
+    title: Overload để mô tả các chữ ký khác nhau của một implementation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callable-types-006
+    title: Protocol có __call__ cho callback có tham số phức tạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callable-types-007
+    title: Chú thích Iterator, Generator và các tham số yield, send, return
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callable-types-008
+    title: Chú thích Awaitable, Coroutine, AsyncIterator và AsyncGenerator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callable-types-009
+    title: Giữ đồng nhất giữa type hint, inspect.signature và hành vi wrapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: protocols-and-abcs
+  title: Protocol và ABC
+  childs:
+  - slug: protocols-and-abcs-001
+    title: Nominal subtyping và structural subtyping
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-and-abcs-002
+    title: Protocol để mô tả năng lực của đối tượng không cần kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-and-abcs-003
+    title: Protocol generic với thuộc tính và phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-and-abcs-004
+    title: runtime_checkable và giới hạn của kiểm tra isinstance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-and-abcs-005
+    title: abc.ABC, abstractmethod và yêu cầu thực hiện phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-and-abcs-006
+    title: Virtual subclass, register và giới hạn của quan hệ đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-and-abcs-007
+    title: Thiết kế hợp đồng nhỏ theo năng lực mà consumer cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-and-abcs-008
+    title: Phân biệt Sequence hoặc Mapping với list hoặc dict cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-and-abcs-009
+    title: Kết hợp duck typing lúc chạy với type checking tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-and-abcs-010
+    title: Kiểm thử thay thế implementation mà không thay mã tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structured-data-types
+  title: Kiểu dữ liệu có cấu trúc
+  childs:
+  - slug: structured-data-types-001
+    title: TypedDict với khóa bắt buộc, tùy chọn và kiểu từng giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-types-002
+    title: Required, NotRequired và các mở rộng phụ thuộc phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-types-003
+    title: ReadOnly cho khóa TypedDict, khả năng sửa giá trị lồng nhau và giới hạn lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-types-004
+    title: Literal để giới hạn tập giá trị hoặc tạo nhánh phân biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-types-005
+    title: NewType để tách ý nghĩa nghiệp vụ của các giá trị cùng kiểu nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-types-006
+    title: Annotated cho metadata đi kèm chú thích kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-types-007
+    title: TypeGuard hoặc TypeIs để thu hẹp kiểu theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-types-008
+    title: cast không chuyển đổi hoặc xác thực giá trị lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-types-009
+    title: Never, NoReturn và kiểm tra nhánh không thể xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-types-010
+    title: Phân biệt schema dữ liệu ngoài với annotation cho dữ liệu đã được kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: runtime-annotations
+  title: Annotation lúc chạy
+  childs:
+  - slug: runtime-annotations-001
+    title: __annotations__ và các khác biệt về cách lưu hoặc đánh giá theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-annotations-002
+    title: typing.get_type_hints để phân giải annotation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-annotations-003
+    title: include_extras khi cần giữ metadata như Annotated
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-annotations-004
+    title: inspect.get_annotations hoặc annotationlib khi môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-annotations-005
+    title: Forward reference, namespace global hoặc local và lỗi phân giải tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-annotations-006
+    title: TYPE_CHECKING để tách phụ thuộc dành cho công cụ tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-annotations-007
+    title: Nhận diện việc đánh giá annotation có thể thực thi biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-annotations-008
+    title: Không coi type hint là cơ chế xác thực tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-annotations-009
+    title: Thiết kế framework đọc annotation với chính sách tương thích rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: static-type-checking
+  title: Kiểm tra kiểu tĩnh
+  childs:
+  - slug: static-type-checking-001
+    title: Chạy mypy và Pyright trên module nhỏ, đọc lỗi và mã chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-type-checking-002
+    title: Cấu hình phiên bản Python mục tiêu, phạm vi tệp và quy tắc kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-type-checking-003
+    title: Áp dụng strict dần theo module và thu hẹp phạm vi mã chưa có kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-type-checking-004
+    title: reveal_type và assert_type để kiểm chứng kiểu suy luận trong ví dụ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-type-checking-005
+    title: assert_never để kiểm tra đủ nhánh của Literal, enum và union phân biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-type-checking-006
+    title: Khoanh vùng Any từ thư viện thiếu kiểu và chuẩn hóa dữ liệu ở ranh giới API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-type-checking-007
+    title: Bỏ qua lỗi theo mã trong mypy và Pyright, ghi lý do và phát hiện chú thích thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-type-checking-008
+    title: Viết stub .pyi cho mã thiếu kiểu và giữ chữ ký khớp với hành vi lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-type-checking-009
+    title: Dùng typing_extensions theo phiên bản Python và mức hỗ trợ của công cụ kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-type-checking-010
+    title: Chạy kiểm tra kiểu trong CI với phiên bản công cụ cố định và ngăn lỗi mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: descriptors
+  title: Descriptor
+  childs:
+  - slug: descriptors-001
+    title: Giao thức __get__, __set__ và __delete__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-002
+    title: Data descriptor so với non-data descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-003
+    title: Thứ tự ưu tiên giữa descriptor, instance dictionary và thuộc tính lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-004
+    title: Hành vi __get__ khi truy cập qua instance hoặc qua lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-005
+    title: __set_name__ và lưu tên thuộc tính khi tạo lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-006
+    title: Property, function, staticmethod và classmethod dưới góc nhìn descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-007
+    title: Ngăn đệ quy khi descriptor truy cập nơi lưu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-008
+    title: Quyền sở hữu descriptor dùng chung giữa nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-009
+    title: Kiểm thử shadowing, truy cập từ lớp và lỗi AttributeError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reusable-descriptors
+  title: Descriptor dùng lại
+  childs:
+  - slug: reusable-descriptors-001
+    title: Descriptor xác thực và chuẩn hóa giá trị trước khi lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-descriptors-002
+    title: Lưu giá trị riêng từng instance thay vì trên chính descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-descriptors-003
+    title: Khóa lưu trữ tránh xung đột tên giữa nhiều thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-descriptors-004
+    title: Descriptor tương thích __slots__ hoặc đối tượng không có __dict__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-descriptors-005
+    title: WeakKeyDictionary, khả năng weak reference và yêu cầu hash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-descriptors-006
+    title: Lazy attribute, cached_property và cơ chế làm mất hiệu lực cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-descriptors-007
+    title: Read-only property, setter và hợp đồng thay đổi trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-descriptors-008
+    title: Kết hợp descriptor với dataclass hoặc kế thừa có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reusable-descriptors-009
+    title: Giới hạn đồng thời và tái nhập khi descriptor có trạng thái nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: class-creation-hooks
+  title: Hook tạo lớp
+  childs:
+  - slug: class-creation-hooks-001
+    title: Thân class chạy để tạo namespace trước khi có đối tượng lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-creation-hooks-002
+    title: __set_name__ và thời điểm khởi tạo descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-creation-hooks-003
+    title: __init_subclass__ để kiểm tra hoặc đăng ký lớp con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-creation-hooks-004
+    title: Chuyển tiếp keyword hợp tác qua các hook của nhiều base class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-creation-hooks-005
+    title: Class decorator khi cần biến đổi lớp sau khi đã tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-creation-hooks-006
+    title: Phân biệt hook lớp con, class decorator và metaclass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-creation-hooks-007
+    title: Đăng ký plugin mà không làm phát sinh tác động phụ khó kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-creation-hooks-008
+    title: Tránh yêu cầu subclass phụ thuộc thứ tự khởi tạo không được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-creation-hooks-009
+    title: Chọn hook nhỏ nhất đáp ứng yêu cầu trước khi tạo metaclass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metaclasses
+  title: Metaclass
+  childs:
+  - slug: metaclasses-001
+    title: type của lớp và quan hệ giữa instance, class với metaclass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclasses-002
+    title: Tạo lớp động bằng type hoặc types.new_class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclasses-003
+    title: __prepare__ để cung cấp namespace cho thân class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclasses-004
+    title: __new__, __init__ của metaclass và thứ tự tạo đối tượng lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclasses-005
+    title: __call__ của metaclass trong quá trình tạo instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclasses-006
+    title: Giữ __classcell__ khi biến đổi namespace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclasses-007
+    title: Kiểm tra hợp đồng lớp và bổ sung thành phần lúc tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclasses-008
+    title: Metaclass được chọn từ các base class như thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclasses-009
+    title: Quan sát vòng đời bằng ví dụ có namespace, descriptor và class decorator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclasses-010
+    title: __mro_entries__ và phân giải base class trước khi tạo lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metaclass-cooperation
+  title: Phối hợp metaclass
+  childs:
+  - slug: metaclass-cooperation-001
+    title: Xung đột metaclass và điều kiện tương thích giữa các lớp cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclass-cooperation-002
+    title: Kết hợp ABCMeta với metaclass tùy chỉnh khi thật sự cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclass-cooperation-003
+    title: Giữ hợp tác qua super trong các hook của metaclass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclass-cooperation-004
+    title: Phân biệt kiểm tra lúc định nghĩa lớp với kiểm tra lúc tạo instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclass-cooperation-005
+    title: Giới hạn khi metaclass can thiệp identity hoặc cache instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclass-cooperation-006
+    title: Ảnh hưởng tới introspection, typing, serialization và công cụ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclass-cooperation-007
+    title: Thay metaclass bằng composition, descriptor hoặc __init_subclass__ khi đơn giản hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclass-cooperation-008
+    title: Kiểm thử kế thừa nhiều tầng và thay đổi thứ tự base class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclass-cooperation-009
+    title: Ghi rõ quy tắc mở rộng để người dùng framework không phải đoán cơ chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metaclass-cooperation-010
+    title: __instancecheck__, __subclasscheck__ và tác động tới isinstance hoặc issubclass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: introspection-and-dynamic-apis
+  title: Introspection và API động
+  childs:
+  - slug: introspection-and-dynamic-apis-001
+    title: inspect để nhận diện function, method, class, generator và coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: introspection-and-dynamic-apis-002
+    title: signature, unwrap và lần theo chuỗi wrapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: introspection-and-dynamic-apis-003
+    title: vars, getattr_static và đọc cấu trúc đối tượng có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: introspection-and-dynamic-apis-004
+    title: types.MethodType và gắn hành vi theo đúng quy tắc binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: introspection-and-dynamic-apis-005
+    title: __module__, __qualname__ và ảnh hưởng đến chẩn đoán hoặc serialize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: introspection-and-dynamic-apis-006
+    title: Module-level __getattr__ cho nạp thuộc tính lười và tương thích API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: introspection-and-dynamic-apis-007
+    title: Import động theo danh sách đăng ký rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: introspection-and-dynamic-apis-008
+    title: Phân biệt khám phá metadata với thực thi mã có tác động phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: introspection-and-dynamic-apis-009
+    title: Giữ API động đủ dễ hiểu cho IDE, type checker và người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-and-copying
+  title: Bộ nhớ và sao chép
+  childs:
+  - slug: memory-and-copying-001
+    title: Tham chiếu mạnh, tham chiếu yếu và vòng tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-copying-002
+    title: weakref.ref, WeakValueDictionary và cache không sở hữu đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-copying-003
+    title: __slots__ với bộ nhớ, weak reference và kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-copying-004
+    title: __copy__, __deepcopy__ và memo khi sao chép cấu trúc có vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-copying-005
+    title: Chọn chia sẻ hay sao chép tài nguyên ngoài như tệp hoặc kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-copying-006
+    title: __getstate__, __setstate__ và hợp đồng serialize trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-copying-007
+    title: Giới hạn pickle với closure, lớp cục bộ và định danh import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-copying-008
+    title: Không phụ thuộc thời điểm garbage collection để giữ đúng hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-copying-009
+    title: Đo bộ nhớ giữ lại bởi cache, wrapper, generator và registry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-copying-010
+    title: __reduce_ex__, __getnewargs_ex__ và khôi phục đối tượng có quy trình tạo riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: protocol-testing
+  title: Kiểm thử giao thức
+  childs:
+  - slug: protocol-testing-001
+    title: Kiểm thử qua cú pháp tiêu thụ thay vì chỉ gọi trực tiếp special method
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocol-testing-002
+    title: Kiểm tra equality, hashing và toán tử với nhiều kiểu đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocol-testing-003
+    title: Kiểm thử iterator cạn, dùng lại nguồn và nhiều consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocol-testing-004
+    title: Kiểm tra generator khi send, throw, close hoặc dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocol-testing-005
+    title: Kiểm tra cleanup khi enter, phần thân hoặc exit phát sinh lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocol-testing-006
+    title: Kiểm thử descriptor qua lớp, instance và lớp con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocol-testing-007
+    title: Kiểm thử decorator bảo toàn chữ ký, kết quả và ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocol-testing-008
+    title: Chạy type checker trên ví dụ hợp lệ và ví dụ phải bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocol-testing-009
+    title: Kiểm thử metaclass hoặc hook qua kế thừa nhiều tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocol-testing-010
+    title: Kiểm tra không còn tài nguyên hoặc tham chiếu bị giữ sau mỗi ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-and-performance
+  title: Thiết kế và hiệu năng
+  childs:
+  - slug: design-and-performance-001
+    title: Thiết kế thành phần theo hợp đồng và năng lực cần cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-and-performance-002
+    title: Ưu tiên composition khi kế thừa không tạo quan hệ thay thế rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-and-performance-003
+    title: Đánh giá chi phí wrapper, lookup thuộc tính và descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-and-performance-004
+    title: Đo pipeline lười so với xử lý trực tiếp trên dữ liệu thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-and-performance-005
+    title: Kiểm soát số lượng lớp trừu tượng và tác động phụ lúc import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-and-performance-006
+    title: Cache có giới hạn, cơ chế invalidation và quyền sở hữu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-and-performance-007
+    title: Giữ magic method nhất quán với kỳ vọng của người dùng Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-and-performance-008
+    title: Đánh giá khả năng gỡ lỗi, kiểu tĩnh và tương thích khi dùng kỹ thuật động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-and-performance-009
+    title: Xây dựng lộ trình mở rộng API mà không phá hành vi đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-exercises
+  title: Bài tập mở rộng
+  childs:
+  - slug: advanced-exercises-001
+    title: Viết decorator có tham số bảo toàn chữ ký bằng ParamSpec
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-exercises-002
+    title: Xây dựng container nhỏ hỗ trợ slicing, iteration và equality nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-exercises-003
+    title: Viết descriptor xác thực có lưu trữ riêng từng instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-exercises-004
+    title: Thiết kế registry plugin bằng __init_subclass__ rồi so sánh với metaclass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-exercises-005
+    title: Đọc Annotated để xây dựng bộ chuyển đổi đầu vào có kiểm tra hợp lệ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-exercises-006
+    title: Tích hợp async generator với async context manager và kiểm thử hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-exercises-007
+    title: Rà soát thành phần dùng lại về lỗi, cleanup, typing, bộ nhớ và khả năng mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: domain-model-library-project
+  title: Dự án thư viện nghiệp vụ
+  childs:
+  - slug: domain-model-library-project-001
+    title: Chốt hợp đồng thư viện mô hình đơn hàng và dữ liệu trao đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-model-library-project-002
+    title: Tạo đối tượng giá trị bất biến cho mã hàng và số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-model-library-project-003
+    title: Dùng dataclass và Enum để mô hình hóa đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-model-library-project-004
+    title: Thiết kế API generic qua Protocol để thay thế cách lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-model-library-project-005
+    title: Giữ bất biến và quy tắc chuyển trạng thái đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-model-library-project-006
+    title: Định nghĩa hợp đồng tuần tự hóa và khôi phục mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-model-library-project-007
+    title: Kiểm thử hành vi, bất biến và dữ liệu tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-model-library-project-008
+    title: Viết ca được chấp nhận và bị từ chối cho trình kiểm tra kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-model-library-project-009
+    title: Kiểm tra API và kiểu sau khi cài wheel có sẵn vào môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: log-stream-processing-project
+  title: Dự án xử lý nhật ký
+  childs:
+  - slug: log-stream-processing-project-001
+    title: Thiết kế nguồn nhật ký lười và hợp đồng tiêu thụ một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-stream-processing-project-002
+    title: Ghép các phép biến đổi có kiểu thành pipeline generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-stream-processing-project-003
+    title: Chia lô và giới hạn dữ liệu giữ lại khi đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-stream-processing-project-004
+    title: Tổng hợp theo nhóm với giả định thứ tự và giới hạn trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-stream-processing-project-005
+    title: Tạo bản ghi lỗi có ngữ cảnh và chính sách tiếp tục xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-stream-processing-project-006
+    title: Quản lý nhiều nguồn bằng ExitStack và chuyển quyền đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-stream-processing-project-007
+    title: Đóng nguồn khi dừng sớm hoặc lỗi lan qua generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-stream-processing-project-008
+    title: Kiểm thử thuộc tính về thứ tự, chia lô và bảo toàn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-stream-processing-project-009
+    title: Đặt ngưỡng bộ nhớ và nghiệm thu pipeline với nguồn dữ liệu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

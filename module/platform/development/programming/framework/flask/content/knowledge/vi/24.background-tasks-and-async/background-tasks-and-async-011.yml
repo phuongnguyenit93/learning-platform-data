@@ -1,0 +1,3 @@
+menuLevel1: Tác vụ nền và async
+menuLevel2: Vòng lặp sự kiện theo từng request WSGI và lý do async view vẫn chiếm một worker
+status: ""

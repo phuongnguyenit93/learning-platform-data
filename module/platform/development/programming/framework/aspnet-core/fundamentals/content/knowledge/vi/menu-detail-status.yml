@@ -1,0 +1,2560 @@
+menu:
+- slug: aspnet-core-overview
+  title: Tổng quan
+  childs:
+  - slug: aspnet-core-overview-001
+    title: ASP.NET Core trong hệ sinh thái .NET và các loại ứng dụng web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aspnet-core-overview-002
+    title: Đặc điểm đa nền tảng, mã nguồn mở và kiến trúc module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aspnet-core-overview-003
+    title: Phân biệt .NET, ASP.NET Core, ASP.NET Framework và Entity Framework Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aspnet-core-overview-004
+    title: Chọn Minimal APIs, Web API với controllers, MVC hoặc Razor Pages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aspnet-core-overview-005
+    title: Vai trò của SDK, runtime, shared framework và phiên bản mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aspnet-core-overview-006
+    title: Các thành phần từ máy khách, reverse proxy đến ứng dụng và cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-environment
+  title: Môi trường phát triển
+  childs:
+  - slug: development-environment-001
+    title: Cài đặt và kiểm tra .NET SDK trên Windows, Linux và macOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-002
+    title: Sử dụng Visual Studio, Visual Studio Code và .NET CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-003
+    title: Tạo dự án từ template và chọn target framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-004
+    title: Khôi phục package, build, chạy và theo dõi thay đổi với dotnet watch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-005
+    title: Thiết lập chứng chỉ HTTPS cho môi trường phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-006
+    title: Debug bằng breakpoint, biến môi trường và launch profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-007
+    title: Quản lý SDK bằng global.json và tham chiếu package NuGet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-structure
+  title: Cấu trúc dự án
+  childs:
+  - slug: project-structure-001
+    title: Vai trò của tệp csproj, Program.cs và thư mục Properties
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-002
+    title: Tổ chức appsettings.json, launchSettings.json và tài nguyên web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-003
+    title: Phân biệt content root, web root và thư mục làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-004
+    title: Namespace, implicit usings, nullable reference types và top-level statements
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-005
+    title: Tổ chức endpoint, controller, model, view và dịch vụ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-006
+    title: Tách project theo trách nhiệm và quản lý project reference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-007
+    title: Quy ước mã nguồn, cấu hình dùng chung và dữ liệu không đưa vào Git
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-startup
+  title: Khởi động ứng dụng
+  childs:
+  - slug: application-startup-001
+    title: Mô hình Generic Host và vai trò của WebApplicationBuilder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-startup-002
+    title: Đọc cấu hình, đăng ký dịch vụ, build ứng dụng và ánh xạ endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-startup-003
+    title: Phân biệt thời điểm đăng ký dịch vụ và thực thi request pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-startup-004
+    title: Các nguồn cấu hình mặc định khi khởi tạo ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-startup-005
+    title: Vòng đời host, ApplicationStarted, ApplicationStopping và ApplicationStopped
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-startup-006
+    title: Khởi tạo tài nguyên, xác minh cấu hình và xử lý lỗi khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-startup-007
+    title: Dừng ứng dụng an toàn, thời gian chờ và truyền tín hiệu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-startup-008
+    title: Đọc dự án dùng Startup và đối chiếu với mô hình hosting hiện đại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-lifecycle
+  title: Vòng đời HTTP
+  childs:
+  - slug: http-lifecycle-001
+    title: Theo dõi request từ kết nối mạng đến endpoint và response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-lifecycle-002
+    title: Phương thức, URL, path, query string, header và body của request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-lifecycle-003
+    title: HttpContext, HttpRequest, HttpResponse, Items và Features
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-lifecycle-004
+    title: RequestServices, User, TraceIdentifier và RequestAborted
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-lifecycle-005
+    title: Đọc body bất đồng bộ, buffering và giới hạn kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-lifecycle-006
+    title: Ghi response, thời điểm bắt đầu response và quản lý header
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-lifecycle-007
+    title: OnStarting, OnCompleted và tài nguyên gắn với request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-lifecycle-008
+    title: Truyền CancellationToken khi máy khách ngắt kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-lifecycle-009
+    title: Quy tắc truy cập HttpContext và tránh sử dụng ngoài vòng đời request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: kestrel-and-hosting
+  title: Kestrel và hosting
+  childs:
+  - slug: kestrel-and-hosting-001
+    title: Vai trò của Kestrel và ranh giới giữa web server với ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kestrel-and-hosting-002
+    title: Thiết lập địa chỉ lắng nghe, cổng, endpoint HTTP và HTTPS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kestrel-and-hosting-003
+    title: Cấu hình chứng chỉ TLS và triển khai chấm dứt TLS tại reverse proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kestrel-and-hosting-004
+    title: HTTP/1.1, HTTP/2, HTTP/3 và điều kiện hỗ trợ giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kestrel-and-hosting-005
+    title: Giới hạn kết nối, kích thước request, timeout và tốc độ truyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kestrel-and-hosting-006
+    title: Keep-alive, kết nối đồng thời và ảnh hưởng của tác vụ chặn luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kestrel-and-hosting-007
+    title: Kestrel trực tiếp và mô hình chạy sau IIS, Nginx hoặc Apache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kestrel-and-hosting-008
+    title: Forwarded Headers, scheme, địa chỉ IP và proxy được tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-configuration
+  title: Cấu hình ứng dụng
+  childs:
+  - slug: application-configuration-001
+    title: IConfiguration, cấu trúc khóa phân cấp và truy cập giá trị cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-002
+    title: Thứ tự ưu tiên giữa JSON, biến môi trường và tham số dòng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-003
+    title: Tệp appsettings theo môi trường và ghi đè cấu hình theo tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-004
+    title: Quy tắc dấu hai chấm và dấu gạch dưới kép trong khóa cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-005
+    title: Binding section vào lớp cấu hình và đăng ký Options Pattern
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-006
+    title: So sánh IOptions, IOptionsSnapshot và IOptionsMonitor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-007
+    title: Xác thực options bằng annotation, validator và ValidateOnStart
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-008
+    title: Named options, post-configuration và tổ chức nhóm cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-009
+    title: Reload cấu hình, giới hạn của từng provider và xử lý thay đổi an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: environments-and-secrets
+  title: Môi trường và bí mật
+  childs:
+  - slug: environments-and-secrets-001
+    title: Development, Staging, Production và IWebHostEnvironment
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-secrets-002
+    title: ASPNETCORE_ENVIRONMENT, DOTNET_ENVIRONMENT và cách xác định môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-secrets-003
+    title: launchSettings.json và phạm vi ảnh hưởng khi chạy cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-secrets-004
+    title: Quản lý bí mật phát triển với User Secrets
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-secrets-005
+    title: Cấp bí mật khi triển khai bằng biến môi trường hoặc kho bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-secrets-006
+    title: Tách cấu hình công khai, thông tin nhạy cảm và dữ liệu kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-secrets-007
+    title: Tránh rò rỉ bí mật qua mã nguồn, log và trang lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-injection
+  title: Dependency Injection
+  childs:
+  - slug: dependency-injection-001
+    title: IoC, dependency injection và container dịch vụ tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-002
+    title: Đăng ký implementation, interface, instance và factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-003
+    title: Constructor injection, parameter injection và lựa chọn dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-004
+    title: Đăng ký nhiều implementation và phân giải IEnumerable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-005
+    title: Dịch vụ generic, TryAdd và extension method gom nhóm đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-006
+    title: Dịch vụ có khóa và lựa chọn implementation theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-007
+    title: Đọc dependency graph và xử lý lỗi không thể phân giải dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-008
+    title: Tránh service locator, phụ thuộc vòng và tự tạo service provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-lifetimes
+  title: Vòng đời dịch vụ
+  childs:
+  - slug: service-lifetimes-001
+    title: Transient, scoped, singleton và cách lựa chọn lifetime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-lifetimes-002
+    title: Request scope và chia sẻ dịch vụ trong cùng một HTTP request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-lifetimes-003
+    title: Captive dependency và rủi ro inject scoped service vào singleton
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-lifetimes-004
+    title: Thread safety và trạng thái dùng chung trong singleton
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-lifetimes-005
+    title: IServiceScopeFactory và scope ngoài HTTP request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-lifetimes-006
+    title: IDisposable, IAsyncDisposable và trách nhiệm giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-lifetimes-007
+    title: Scope validation và phát hiện lỗi lifetime khi phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-lifetimes-008
+    title: IHttpContextAccessor và giới hạn của dependency gắn với request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: request-middleware
+  title: Middleware
+  childs:
+  - slug: request-middleware-001
+    title: RequestDelegate và luồng đi vào, đi ra của middleware pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-middleware-002
+    title: Use, Run, Map và sự khác nhau giữa nối tiếp với kết thúc pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-middleware-003
+    title: Thứ tự middleware và ảnh hưởng đến response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-middleware-004
+    title: Short-circuit, nhánh MapWhen, UseWhen và điều kiện thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-middleware-005
+    title: Viết middleware bằng delegate, lớp thông thường và IMiddleware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-middleware-006
+    title: Inject scoped service vào InvokeAsync và middleware theo factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-middleware-007
+    title: Trình tự xử lý lỗi, HTTPS, routing, CORS, authentication và authorization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-middleware-008
+    title: Thêm header, đo thời gian request và xử lý response đã bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-middleware-009
+    title: Kiểm thử hành vi middleware và kiểm tra tác động của vị trí đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: endpoint-routing
+  title: Routing
+  childs:
+  - slug: endpoint-routing-001
+    title: Endpoint routing, lựa chọn endpoint và thực thi endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-002
+    title: Route template, route parameter, giá trị mặc định và tham số tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-003
+    title: Route constraint, catch-all và xử lý URL không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-004
+    title: Attribute routing và conventional routing trong MVC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-005
+    title: MapGet, MapPost, MapMethods và route group trong Minimal APIs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-006
+    title: Endpoint metadata và gắn chính sách chung cho nhóm route
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-007
+    title: Thứ tự ưu tiên route, xung đột endpoint và lỗi ambiguous match
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-008
+    title: Sinh URL bằng LinkGenerator, endpoint name và route name
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-009
+    title: PathBase, trailing slash và routing khi ứng dụng chạy dưới đường dẫn con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-contracts
+  title: Hợp đồng HTTP
+  childs:
+  - slug: http-contracts-001
+    title: Thiết kế URL, tài nguyên và ngữ nghĩa của các HTTP method
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-002
+    title: Mã trạng thái thành công, chuyển hướng, lỗi máy khách và lỗi máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-003
+    title: Header Content-Type, Accept, Location và tương tác với máy khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-004
+    title: JSON serialization bằng System.Text.Json và quy tắc đặt tên thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-005
+    title: DTO, dữ liệu trả về và kiểm soát trường nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-006
+    title: Content negotiation, formatter và trả về JSON, văn bản hoặc tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-007
+    title: IResult, TypedResults, IActionResult và ActionResult trong từng mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-008
+    title: OpenAPI, mô tả request, response và công bố tài liệu API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: minimal-apis
+  title: Minimal APIs
+  childs:
+  - slug: minimal-apis-001
+    title: Tạo endpoint và tổ chức route handler trong ứng dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-002
+    title: Binding tham số từ route, query, header, body và dịch vụ DI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-003
+    title: Kiểu trả về, TypedResults và biểu diễn nhiều kết quả HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-004
+    title: Route group, endpoint filter và xử lý logic dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-005
+    title: Kiểm tra dữ liệu đầu vào và phản hồi lỗi xác thực dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-006
+    title: Gắn metadata OpenAPI, tên endpoint và thông tin mô tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-007
+    title: Áp dụng authorization, CORS và rate limiting theo endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-008
+    title: Tách route registration khỏi Program.cs và kiểm thử route handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mvc-and-controllers
+  title: MVC và controllers
+  childs:
+  - slug: mvc-and-controllers-001
+    title: Mô hình MVC, ControllerBase, Controller và trách nhiệm từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-controllers-002
+    title: Đăng ký controllers, map endpoint và khai báo action
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-controllers-003
+    title: ApiController, attribute routing và các hành vi API mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-controllers-004
+    title: Action parameter, model binding và lựa chọn action phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-controllers-005
+    title: Action result, tạo response và khai báo kiểu dữ liệu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-controllers-006
+    title: Authorization filter, resource filter, action filter và result filter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-controllers-007
+    title: Phân biệt filter với middleware và endpoint filter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-controllers-008
+    title: Tổ chức controller mỏng, DTO và dịch vụ nghiệp vụ có thể kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: razor-and-ui
+  title: Razor và giao diện
+  childs:
+  - slug: razor-and-ui-001
+    title: Chọn MVC views hoặc Razor Pages cho giao diện kết xuất phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-and-ui-002
+    title: Cú pháp Razor, model, layout, section và partial view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-and-ui-003
+    title: PageModel, handler và vòng đời xử lý của Razor Pages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-and-ui-004
+    title: Tag Helpers, form, liên kết và hiển thị lỗi nhập liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-and-ui-005
+    title: View model, ViewData, ViewBag và TempData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-and-ui-006
+    title: Razor encoding, antiforgery token và xử lý biểu mẫu an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: razor-and-ui-007
+    title: Bản địa hóa tài nguyên, văn hóa request và định dạng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-binding-and-validation
+  title: Binding và validation
+  childs:
+  - slug: model-binding-and-validation-001
+    title: Nguồn dữ liệu binding và thứ tự lấy giá trị từ HTTP request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-and-validation-002
+    title: FromRoute, FromQuery, FromHeader, FromBody và FromForm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-and-validation-003
+    title: Binding kiểu đơn giản, collection, object và kiểu dữ liệu tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-and-validation-004
+    title: Phân biệt lỗi chuyển đổi dữ liệu với lỗi quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-and-validation-005
+    title: Data Annotations, validation tùy chỉnh và dịch vụ kiểm tra dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-and-validation-006
+    title: ModelState và phản hồi lỗi validation nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-and-validation-007
+    title: Nullable, trường bắt buộc và phân biệt giá trị thiếu với giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-binding-and-validation-008
+    title: Ngăn overposting bằng DTO và giới hạn các trường được cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling
+  title: Xử lý lỗi
+  childs:
+  - slug: error-handling-001
+    title: Phân biệt lỗi ứng dụng, lỗi HTTP và ngoại lệ chưa được xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-002
+    title: Developer Exception Page và thông tin lỗi theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-003
+    title: Exception Handler Middleware và tập trung hóa ánh xạ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-004
+    title: Problem Details và định dạng phản hồi lỗi có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-005
+    title: Status Code Pages, lỗi 404 và xử lý request không khớp endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-006
+    title: Phân biệt xử lý lỗi trong middleware, filter và endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-007
+    title: Gắn mã truy vết vào lỗi mà không tiết lộ chi tiết nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-008
+    title: Xử lý ngoại lệ sau khi response bắt đầu và khi request bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication
+  title: Xác thực
+  childs:
+  - slug: authentication-001
+    title: Identity, principal, claims và authentication scheme
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-002
+    title: Đăng ký authentication handler và lựa chọn scheme mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-003
+    title: Cookie authentication cho ứng dụng web có phiên đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-004
+    title: Bearer token và xác minh JWT cho API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-005
+    title: Đăng nhập qua OpenID Connect và vai trò của OAuth 2.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-006
+    title: Challenge, forbid, sign-in, sign-out và luồng xử lý đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-007
+    title: Tổng quan ASP.NET Core Identity và quản lý tài khoản người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-008
+    title: Thời hạn đăng nhập, refresh token và tránh tự xây dựng cơ chế mật mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authorization
+  title: Phân quyền
+  childs:
+  - slug: authorization-001
+    title: Authentication và authorization trong request pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-002
+    title: Authorize, AllowAnonymous và bảo vệ endpoint mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-003
+    title: Role-based, claim-based và policy-based authorization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-004
+    title: Authorization requirement, handler và đánh giá chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-005
+    title: Resource-based authorization và quyền truy cập từng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-006
+    title: Default policy, fallback policy và nhiều authentication scheme
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-007
+    title: Kết quả 401, 403 và kiểm thử các trường hợp thiếu quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-security
+  title: Bảo mật ứng dụng
+  childs:
+  - slug: application-security-001
+    title: HTTPS redirection, HSTS và cấu hình TLS sau reverse proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-002
+    title: Same-origin policy và cấu hình CORS theo origin, method, header
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-003
+    title: CSRF, antiforgery và cookie SameSite trong ứng dụng có đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-004
+    title: XSS, HTML encoding và xử lý nội dung do người dùng cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-005
+    title: Ngăn SQL injection và kiểm soát dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-006
+    title: Data Protection, key ring và chia sẻ khóa giữa các instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-007
+    title: Cookie Secure, HttpOnly và cấu hình bảo vệ thông tin phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-008
+    title: Rate limiting, giới hạn request và phản hồi khi vượt hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-009
+    title: Kiểm soát redirect, host header và dữ liệu chuyển tiếp từ proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-state
+  title: Tệp và trạng thái
+  childs:
+  - slug: files-and-state-001
+    title: Phục vụ static files, web root và giới hạn truy cập tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-state-002
+    title: Content type, cache header và phiên bản tài nguyên tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-state-003
+    title: Upload bằng multipart form, IFormFile và đọc theo stream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-state-004
+    title: Giới hạn dung lượng, xác minh tệp và đặt tên lưu trữ an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-state-005
+    title: Download tệp, Content-Disposition và kiểm tra quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-state-006
+    title: Cookie, session và lựa chọn nơi lưu trạng thái người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-state-007
+    title: Phân biệt HttpContext.Items, TempData, session và bộ nhớ dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-state-008
+    title: Session phân tán và ảnh hưởng khi chạy nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-access
+  title: Truy cập dữ liệu
+  childs:
+  - slug: data-access-001
+    title: Tách tầng truy cập dữ liệu và inject dependency vào dịch vụ ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-002
+    title: Kết nối cơ sở dữ liệu bằng EF Core, Dapper hoặc ADO.NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-003
+    title: DbContext theo request và tránh sử dụng đồng thời cùng instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-004
+    title: Truy vấn bất đồng bộ, projection, tracking và phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-005
+    title: Migration, thay đổi schema và trách nhiệm khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-006
+    title: Transaction, optimistic concurrency và ánh xạ lỗi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-007
+    title: Connection pooling, timeout và truyền CancellationToken
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-008
+    title: Quản lý connection string và kiểm thử dữ liệu với môi trường phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: outbound-http
+  title: Gọi dịch vụ ngoài
+  childs:
+  - slug: outbound-http-001
+    title: Vòng đời HttpClient và vấn đề khi tạo client không đúng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-http-002
+    title: IHttpClientFactory, named client và typed client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-http-003
+    title: Cấu hình base address, header, timeout và HTTP message handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-http-004
+    title: Gửi nhận JSON, xử lý mã trạng thái và giải phóng response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-http-005
+    title: Truyền CancellationToken và phân biệt timeout với request bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-http-006
+    title: Retry có giới hạn, backoff và điều kiện an toàn khi gọi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-http-007
+    title: Circuit breaker, kiểm soát tải và quan sát lỗi phụ thuộc bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-http-008
+    title: Truyền correlation ID và tránh chuyển tiếp thông tin nhạy cảm tùy tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: background-tasks
+  title: Tác vụ nền
+  childs:
+  - slug: background-tasks-001
+    title: IHostedService, BackgroundService và vòng đời tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-002
+    title: ExecuteAsync, StartAsync, StopAsync và tín hiệu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-003
+    title: Tạo DI scope cho công việc sử dụng scoped service
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-004
+    title: Hàng đợi công việc, Channel và kiểm soát lượng công việc chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-005
+    title: Tác vụ định kỳ, tránh chạy chồng và xử lý ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-006
+    title: Vì sao không giữ HttpContext hoặc dùng fire-and-forget từ endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-007
+    title: Dừng an toàn, công việc chưa hoàn thành và giới hạn của bộ nhớ tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-008
+    title: Khi nào cần worker riêng, scheduler hoặc hàng đợi bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-caching
+  title: Hiệu năng và cache
+  childs:
+  - slug: performance-and-caching-001
+    title: Async và await, thread pool và tránh chặn luồng xử lý request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-caching-002
+    title: IMemoryCache, thời hạn lưu và loại bỏ dữ liệu khỏi cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-caching-003
+    title: IDistributedCache và sử dụng cache khi có nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-caching-004
+    title: HTTP caching, response caching và output caching
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-caching-005
+    title: Cache key, invalidation và tránh lưu nhầm dữ liệu theo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-caching-006
+    title: Response compression, streaming và giảm kích thước payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-caching-007
+    title: Phân trang, giới hạn tài nguyên và kiểm soát request tốn chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-caching-008
+    title: Đo latency, throughput, allocation và xác định điểm nghẽn trước khi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-logging
+  title: Logging
+  childs:
+  - slug: application-logging-001
+    title: ILogger, ILoggerFactory và logging provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-logging-002
+    title: Log level, category và cấu hình lọc theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-logging-003
+    title: Structured logging bằng message template và thuộc tính có tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-logging-004
+    title: Logging scope, correlation ID và liên kết log theo request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-logging-005
+    title: Log ngoại lệ đúng cách và tránh ghi trùng nhiều tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-logging-006
+    title: HTTP logging, che dữ liệu nhạy cảm và giới hạn ghi request body
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-logging-007
+    title: Console logging, định dạng JSON và thu thập log khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-logging-008
+    title: Log khởi động, lỗi binding cổng và chẩn đoán lỗi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-observability
+  title: Quan sát ứng dụng
+  childs:
+  - slug: application-observability-001
+    title: Phân biệt log, metric, trace và mục đích của từng loại tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-002
+    title: Activity, trace context và distributed tracing qua nhiều dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-003
+    title: Tích hợp OpenTelemetry và xuất telemetry tới hệ thống thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-004
+    title: Theo dõi độ trễ, lưu lượng, tỷ lệ lỗi và mức sử dụng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-005
+    title: Health checks, liveness, readiness và kiểm tra phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-006
+    title: Bảo vệ endpoint chẩn đoán và tránh công khai chi tiết hạ tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-007
+    title: Thu thập counter, trace và dump khi ứng dụng chậm hoặc lỗi bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-008
+    title: Thiết lập cảnh báo và đối chiếu telemetry với tình huống lỗi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-testing
+  title: Kiểm thử
+  childs:
+  - slug: application-testing-001
+    title: Phân chia unit test, integration test và kiểm thử từ phía máy khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-002
+    title: Kiểm thử dịch vụ nghiệp vụ, controller và route handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-003
+    title: WebApplicationFactory, TestServer và HttpClient trong integration test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-004
+    title: Thay thế DI registration và cấu hình riêng cho môi trường kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-005
+    title: Kiểm thử middleware order, routing và hợp đồng response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-006
+    title: Kiểm thử model binding, validation và Problem Details
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-007
+    title: Mô phỏng authentication và kiểm tra authorization theo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-008
+    title: Cô lập cơ sở dữ liệu và hiểu giới hạn của database provider trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-009
+    title: Kiểm thử timeout, cancellation, lỗi phụ thuộc và shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-010
+    title: Kiểm thử tải, smoke test và các hành vi cần server hoặc proxy thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: build-and-publish
+  title: Build và publish
+  childs:
+  - slug: build-and-publish-001
+    title: Phân biệt build, publish và cấu hình Debug, Release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-publish-002
+    title: Framework-dependent, self-contained và runtime identifier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-publish-003
+    title: Chọn hệ điều hành, kiến trúc CPU và runtime phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-publish-004
+    title: Nội dung thư mục publish, static assets và cấu hình lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-publish-005
+    title: Single-file, trimming, Native AOT và kiểm tra tính tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-publish-006
+    title: Quy trình CI chạy restore, build, test và tạo artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-publish-007
+    title: Cấp cấu hình, bí mật, chứng chỉ và quyền truy cập khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-publish-008
+    title: Smoke test sau triển khai, kiểm tra health và kế hoạch rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iis-deployment
+  title: Triển khai IIS
+  childs:
+  - slug: iis-deployment-001
+    title: Hosting Bundle, ASP.NET Core Module và điều kiện trên Windows Server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iis-deployment-002
+    title: In-process, out-of-process và quan hệ giữa IIS với Kestrel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iis-deployment-003
+    title: Tạo website, binding, application pool và quyền thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iis-deployment-004
+    title: Vai trò của web.config và cấu hình khởi chạy ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iis-deployment-005
+    title: HTTPS, chứng chỉ và chạy ứng dụng dưới đường dẫn con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iis-deployment-006
+    title: Biến môi trường, danh tính tiến trình và truy cập tài nguyên bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iis-deployment-007
+    title: Dừng cập nhật bằng app_offline.htm và xử lý tệp đang bị khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iis-deployment-008
+    title: Chẩn đoán lỗi khởi động bằng Event Viewer, stdout log và log ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: linux-deployment
+  title: Triển khai Linux
+  childs:
+  - slug: linux-deployment-001
+    title: Chuẩn bị runtime, người dùng dịch vụ và quyền trên thư mục publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-deployment-002
+    title: Chạy ứng dụng bằng dotnet hoặc executable tự chứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-deployment-003
+    title: Tạo systemd service, tự khởi động và thiết lập working directory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-deployment-004
+    title: Cấp biến môi trường, bí mật và giới hạn tài nguyên cho tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-deployment-005
+    title: Cấu hình Nginx hoặc Apache làm reverse proxy cho Kestrel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-deployment-006
+    title: HTTPS, Forwarded Headers, host và địa chỉ proxy tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-deployment-007
+    title: Đọc journal, log proxy và chẩn đoán lỗi gateway
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-deployment-008
+    title: Cập nhật phiên bản, graceful shutdown và kiểm tra sau khi restart
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: container-deployment
+  title: Triển khai container
+  childs:
+  - slug: container-deployment-001
+    title: Image SDK, runtime, ASP.NET runtime và lựa chọn base image
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-deployment-002
+    title: Dockerfile nhiều giai đoạn cho restore, build và publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-deployment-003
+    title: Build context, dockerignore và tận dụng cache lớp image
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-deployment-004
+    title: Thiết lập cổng lắng nghe, ánh xạ cổng và môi trường trong container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-deployment-005
+    title: Chạy bằng người dùng không đặc quyền và quản lý quyền ghi tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-deployment-006
+    title: Cấp secret, volume và lưu Data Protection keys ngoài container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-deployment-007
+    title: Log ra stdout, health check và xử lý tín hiệu dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-deployment-008
+    title: Kết nối ứng dụng với cơ sở dữ liệu bằng Docker Compose
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-deployment-009
+    title: Ứng dụng không giữ trạng thái và các điều kiện khi mở rộng nhiều replica
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-practice
+  title: Thực hành tổng hợp
+  childs:
+  - slug: integrated-practice-001
+    title: Xây dựng ứng dụng CRUD với DI, cấu hình và truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-002
+    title: Thêm validation, Problem Details và tài liệu OpenAPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-003
+    title: Áp dụng đăng nhập, phân quyền và kiểm soát truy cập từng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-004
+    title: Bổ sung cache, tác vụ nền và gọi dịch vụ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-005
+    title: Viết integration test cho luồng thành công, lỗi dữ liệu và thiếu quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-006
+    title: Theo dõi request bằng structured log, metric, trace và health check
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-007
+    title: Publish và triển khai cùng ứng dụng trên IIS, Linux hoặc container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-008
+    title: Thực hành chẩn đoán lỗi cấu hình, proxy, DI lifetime và thứ tự middleware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

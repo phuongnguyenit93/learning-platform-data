@@ -1,0 +1,57 @@
+roadmap:
+  - id: http-va-dinh-tuyen
+    title: "HTTP và định tuyến"
+    purpose: "Tạo ứng dụng Flask và hiểu cách yêu cầu được chuyển đến hàm xử lý."
+    objectives:
+      - "Khởi tạo môi trường Python, ứng dụng và máy chủ phát triển cục bộ."
+      - "Ánh xạ URL, phương thức HTTP và tham số vào view function."
+      - "Đọc query, biểu mẫu hoặc JSON và trả phản hồi có mã trạng thái phù hợp."
+      - "Tạo URL, chuyển hướng và xử lý trường hợp không tìm thấy tài nguyên."
+  - id: factory-va-blueprint
+    title: "Factory và blueprint"
+    purpose: "Tổ chức ứng dụng thành các phần có thể cấu hình và kiểm thử độc lập."
+    objectives:
+      - "Dùng application factory để tạo ứng dụng theo bộ cấu hình."
+      - "Nhóm tuyến và tài nguyên theo blueprint, đăng ký với tiền tố URL phù hợp."
+      - "Phân biệt tên endpoint, tên blueprint và đường dẫn hiển thị."
+      - "Tách bước thiết lập ứng dụng khỏi mã chạy trong mỗi yêu cầu."
+  - id: giao-dien-jinja
+    title: "Giao diện Jinja"
+    purpose: "Kết xuất HTML từ dữ liệu và các mẫu giao diện có thể tái sử dụng."
+    objectives:
+      - "Truyền dữ liệu vào template và dùng biểu thức, điều kiện, vòng lặp."
+      - "Tái sử dụng layout, khối nội dung và thành phần mẫu phù hợp."
+      - "Kết hợp tài nguyên tĩnh, liên kết và dữ liệu biểu mẫu trong trang."
+      - "Hiểu autoescape và kiểm soát việc đánh dấu nội dung HTML là an toàn."
+  - id: ngu-canh-va-vong-doi
+    title: "Ngữ cảnh và vòng đời"
+    purpose: "Sử dụng đúng dữ liệu gắn với ứng dụng và yêu cầu đang được xử lý."
+    objectives:
+      - "Phân biệt application context với request context và thời điểm tồn tại."
+      - "Dùng current_app, g, request và session trong phạm vi thích hợp."
+      - "Quản lý tài nguyên theo ngữ cảnh và dọn dẹp qua teardown."
+      - "Chẩn đoán lỗi truy cập ngoài context và chọn cách truyền dữ liệu khi tách tác vụ."
+  - id: tich-hop-tien-ich
+    title: "Tích hợp tiện ích"
+    purpose: "Bổ sung chức năng qua extension mà vẫn giữ cấu trúc ứng dụng rõ ràng."
+    objectives:
+      - "Chọn extension theo nhu cầu, tài liệu và khả năng tương thích."
+      - "Khởi tạo đối tượng extension riêng và liên kết ứng dụng trong factory qua init_app."
+      - "Cấu hình chức năng bổ sung và kiểm tra yêu cầu về context, tài nguyên."
+      - "Tách thiết lập phát triển, kiểm thử và triển khai, quản lý khóa bí mật phù hợp."
+  - id: kiem-thu-ung-dung
+    title: "Kiểm thử ứng dụng"
+    purpose: "Xác minh hành vi HTTP và các thành phần ứng dụng trong môi trường có kiểm soát."
+    objectives:
+      - "Tạo fixture ứng dụng từ factory với cấu hình và dữ liệu kiểm thử riêng."
+      - "Dùng test client gửi yêu cầu và kiểm tra body, header, mã trạng thái."
+      - "Kiểm tra biểu mẫu, JSON, chuyển hướng, cookie và trạng thái phiên."
+      - "Phân biệt mô phỏng context với chạy đầy đủ luồng xử lý yêu cầu."
+  - id: trien-khai-wsgi
+    title: "Triển khai WSGI"
+    purpose: "Đưa ứng dụng Flask vào môi trường phục vụ thực tế và theo dõi hoạt động."
+    objectives:
+      - "Hiểu vai trò của ứng dụng Flask, máy chủ WSGI và reverse proxy."
+      - "Chọn máy chủ tương thích hệ điều hành và cấu hình điểm khởi chạy factory."
+      - "Quản lý worker, cấu hình môi trường, thông tin proxy và HTTPS theo hạ tầng."
+      - "Kiểm tra nhật ký, lỗi khởi động, tài nguyên và khả năng xử lý yêu cầu sau triển khai."

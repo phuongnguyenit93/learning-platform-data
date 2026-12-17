@@ -1,0 +1,91 @@
+menu:
+  - title: "Quyết định hai phía"
+    slug: two-sided-decisions
+    index: 0
+  - title: "Ranh giới thị trường"
+    slug: market-boundaries
+    index: 1
+  - title: "Danh tính và năng lực"
+    slug: identity-and-capacity
+    index: 2
+  - title: "Lịch sử yêu cầu"
+    slug: request-history
+    index: 3
+  - title: "Nguồn cung đủ điều kiện"
+    slug: eligible-supply
+    index: 4
+  - title: "Cung giao nhau giữa vùng"
+    slug: cross-region-supply-overlap
+    index: 5
+  - title: "Nhu cầu và lựa chọn"
+    slug: demand-and-choice
+    index: 6
+  - title: "Phễu ghép cung cầu"
+    slug: matching-funnel
+    index: 7
+  - title: "Chờ đợi và hủy yêu cầu"
+    slug: waiting-and-cancellations
+    index: 8
+  - title: "Nhu cầu cạnh tranh đồng thời"
+    slug: concurrent-demand-competition
+    index: 9
+  - title: "Phản hồi nhà cung cấp"
+    slug: provider-responses
+    index: 10
+  - title: "Chất lượng ghép"
+    slug: match-quality
+    index: 11
+  - title: "Bản đồ thanh khoản"
+    slug: liquidity-mapping
+    index: 12
+  - title: "Tập trung nguồn cung"
+    slug: supply-concentration
+    index: 13
+  - title: "Kinh tế giao dịch hai phía"
+    slug: two-sided-unit-economics
+    index: 14
+  - title: "Giá và phí thị trường"
+    slug: market-prices-and-fees
+    index: 15
+  - title: "Khuyến khích nguồn cung"
+    slug: supply-incentives
+    index: 16
+  - title: "Trợ giá nhu cầu"
+    slug: demand-subsidies
+    index: 17
+  - title: "Dịch chuyển giữa vùng"
+    slug: cross-region-displacement
+    index: 18
+  - title: "Ảnh hưởng lẫn nhau"
+    slug: market-interference
+    index: 19
+  - title: "Thử nghiệm luân phiên"
+    slug: switchback-experiments
+    index: 20
+  - title: "Đọc kết quả thử nghiệm"
+    slug: experiment-results
+    index: 21
+  - title: "Duy trì hai phía"
+    slug: two-sided-retention
+    index: 22
+  - title: "Mở thị trường mới"
+    slug: new-market-launches
+    index: 23
+  - title: "Phục hồi sau gián đoạn"
+    slug: disruption-recovery
+    index: 24
+  - title: "Dự báo cân đối thị trường"
+    slug: market-balance-forecasting
+    index: 25
+  - title: "Điều hành mạng thị trường"
+    slug: market-network-operations
+    index: 26
+  - title: "Dự án nguồn cung đa vùng"
+    slug: multi-region-supply-project
+    index: 27
+  - title: "Dự án trợ giá luân phiên"
+    slug: switchback-subsidy-project
+    index: 28
+  - title: "Dự án phụ thuộc nguồn cung"
+    slug: supply-dependence-project
+    index: 29

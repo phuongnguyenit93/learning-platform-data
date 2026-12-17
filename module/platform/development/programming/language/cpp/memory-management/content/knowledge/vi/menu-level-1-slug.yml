@@ -1,0 +1,79 @@
+menu:
+  - title: "Nền tảng bộ nhớ"
+    slug: memory-foundations
+    index: 0
+  - title: "Vòng đời đối tượng"
+    slug: object-lifetime
+    index: 1
+  - title: "Con trỏ và tham chiếu"
+    slug: pointers-and-references
+    index: 2
+  - title: "Quyền sở hữu"
+    slug: ownership
+    index: 3
+  - title: "Cấp phát và giải phóng"
+    slug: allocation-and-deallocation
+    index: 4
+  - title: "RAII"
+    slug: raii
+    index: 5
+  - title: "Sao chép và hủy"
+    slug: copying-and-destruction
+    index: 6
+  - title: "Ngữ nghĩa di chuyển"
+    slug: move-semantics
+    index: 7
+  - title: "unique_ptr"
+    slug: unique-ptr
+    index: 8
+  - title: "shared_ptr"
+    slug: shared-ptr
+    index: 9
+  - title: "weak_ptr"
+    slug: weak-ptr
+    index: 10
+  - title: "Container và view"
+    slug: containers-and-views
+    index: 11
+  - title: "Thiết kế giao diện"
+    slug: interface-design
+    index: 12
+  - title: "An toàn ngoại lệ"
+    slug: exception-safety
+    index: 13
+  - title: "Vòng đời nâng cao"
+    slug: advanced-object-lifetime
+    index: 14
+  - title: "Bộ cấp phát tùy biến"
+    slug: custom-allocators
+    index: 15
+  - title: "Allocator chuẩn"
+    slug: standard-allocators
+    index: 16
+  - title: "Tài nguyên PMR"
+    slug: pmr-memory-resources
+    index: 17
+  - title: "Hiệu năng bộ nhớ"
+    slug: memory-performance
+    index: 18
+  - title: "Rò rỉ tài nguyên"
+    slug: resource-leaks
+    index: 19
+  - title: "Tham chiếu hết hiệu lực"
+    slug: dangling-references
+    index: 20
+  - title: "Sai phạm bộ nhớ"
+    slug: memory-violations
+    index: 21
+  - title: "Công cụ chẩn đoán"
+    slug: diagnostic-tools
+    index: 22
+  - title: "Bộ nhớ đa luồng"
+    slug: multithreaded-memory
+    index: 23
+  - title: "Tích hợp tài nguyên"
+    slug: resource-integration
+    index: 24
+  - title: "Kiểm thử và thực hành"
+    slug: testing-and-practice
+    index: 25

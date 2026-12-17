@@ -1,0 +1,109 @@
+menu:
+  - title: "Quyết định tiến độ"
+    slug: progression-decision-framework
+    index: 0
+  - title: "Người chơi và danh tính"
+    slug: player-identity
+    index: 1
+  - title: "Lượt thử và kết quả"
+    slug: attempts-and-outcomes
+    index: 2
+  - title: "Phiên bản và cấu hình"
+    slug: game-version-and-configuration
+    index: 3
+  - title: "Chất lượng sự kiện"
+    slug: game-event-quality
+    index: 4
+  - title: "Cơ hội tiếp cận màn"
+    slug: level-access-opportunities
+    index: 5
+  - title: "Độ khó theo lượt"
+    slug: attempt-level-difficulty
+    index: 6
+  - title: "Vượt màn theo người"
+    slug: player-level-completion
+    index: 7
+  - title: "Thời gian và số lần thử"
+    slug: completion-time-and-attempts
+    index: 8
+  - title: "Lộ trình mở khóa"
+    slug: content-unlock-paths
+    index: 9
+  - title: "Điểm gián đoạn tiến độ"
+    slug: progression-bottlenecks
+    index: 10
+  - title: "Nhóm cùng tiến độ"
+    slug: progress-matched-cohorts
+    index: 11
+  - title: "Điều kiện lượt thử"
+    slug: attempt-starting-conditions
+    index: 12
+  - title: "Sổ tài nguyên"
+    slug: resource-transaction-ledger
+    index: 13
+  - title: "Cân đối vật phẩm"
+    slug: item-balance-reconciliation
+    index: 14
+  - title: "Nguồn tạo và tiêu hao"
+    slug: resource-sources-and-sinks
+    index: 15
+  - title: "Chuyển đổi và giao dịch"
+    slug: resource-exchanges-and-transfers
+    index: 16
+  - title: "Tồn kho và khả dụng"
+    slug: inventory-and-availability
+    index: 17
+  - title: "Nhịp tích lũy"
+    slug: resource-accumulation-rates
+    index: 18
+  - title: "Kinh tế theo tiến độ"
+    slug: progression-economy
+    index: 19
+  - title: "Phần thưởng và nhận thưởng"
+    slug: reward-entitlements-and-claims
+    index: 20
+  - title: "Phạm vi mùa sự kiện"
+    slug: event-season-scope
+    index: 21
+  - title: "Tiến độ sự kiện"
+    slug: event-progression
+    index: 22
+  - title: "Tác động sau mùa"
+    slug: post-season-effects
+    index: 23
+  - title: "Bất thường tài nguyên"
+    slug: resource-anomalies
+    index: 24
+  - title: "Đánh giá điều chỉnh"
+    slug: game-adjustment-evaluation
+    index: 25
+  - title: "Kiểm chứng và bất định"
+    slug: validation-and-uncertainty
+    index: 26
+  - title: "Điều hành dữ liệu"
+    slug: game-operations-reporting
+    index: 27
+  - title: "Bộ dữ liệu lượt chơi"
+    slug: gameplay-practice-dataset
+    index: 28
+  - title: "SQL phân tích màn chơi"
+    slug: sql-level-analysis
+    index: 29
+  - title: "SQL đối soát tài nguyên"
+    slug: sql-resource-reconciliation
+    index: 30
+  - title: "Báo cáo game với Power BI"
+    slug: power-bi-game-reporting
+    index: 31
+  - title: "Tình huống phân tích"
+    slug: game-analysis-cases
+    index: 32
+  - title: "Dự án màn gián đoạn"
+    slug: progression-bottleneck-project
+    index: 33
+  - title: "Dự án cân đối mùa"
+    slug: season-balance-project
+    index: 34
+  - title: "Dự án điều chỉnh"
+    slug: game-adjustment-project
+    index: 35

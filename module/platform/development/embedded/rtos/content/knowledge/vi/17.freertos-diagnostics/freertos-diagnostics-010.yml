@@ -1,0 +1,3 @@
+menuLevel1: Chẩn đoán FreeRTOS
+menuLevel2: Giám sát tiến độ từng tác vụ bằng watchdog và tránh nuôi watchdog khi hệ thống đã kẹt
+status: ""

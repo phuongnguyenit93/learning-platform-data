@@ -1,0 +1,3 @@
+menuLevel1: CMake thực hành
+menuLevel2: Tách thư mục nguồn với thư mục build và thực hiện configure, generate cùng build bằng CMake
+status: ""

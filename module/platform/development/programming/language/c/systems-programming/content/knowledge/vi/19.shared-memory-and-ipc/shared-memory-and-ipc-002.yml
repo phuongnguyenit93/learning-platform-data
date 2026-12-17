@@ -1,0 +1,3 @@
+menuLevel1: Bộ nhớ dùng chung và IPC
+menuLevel2: Tạo vùng dùng chung bằng shm_open, ftruncate và mmap
+status: ""

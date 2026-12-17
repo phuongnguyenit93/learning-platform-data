@@ -1,0 +1,3 @@
+menuLevel1: Cache và Redis
+menuLevel2: Ngăn cache stampede bằng singleflight, jitter và khóa có giới hạn
+status: ""

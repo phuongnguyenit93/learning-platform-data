@@ -1,0 +1,29 @@
+roadmap:
+- id: routes
+  title: Từ URL đến View
+  purpose: Theo dõi yêu cầu tới action và giao diện trả về.
+  objectives:
+  - Chọn route và ViewResult.
+  - Truyền dữ liệu qua view model.
+  - Dự đoán trang hoặc action sẽ xử lý một URL cụ thể.
+- id: razor
+  title: Trang và thành phần
+  purpose: Tổ chức HTML dùng chung giữa hai mô hình.
+  objectives:
+  - Tạo handler của Razor Pages.
+  - Dùng layout, partial và View Component đúng phạm vi.
+  - Dùng chung thành phần chọn khung giờ giữa View và Razor Page.
+- id: forms
+  title: Biểu mẫu hợp lệ
+  purpose: Bảo toàn dữ liệu người dùng khi gửi form.
+  objectives:
+  - Đọc ModelState và hiển thị lỗi theo trường.
+  - Kiểm tra antiforgery và điều hướng sau khi lưu.
+  - Giữ nguyên các ô hợp lệ khi giờ đã chọn vừa được đặt.
+- id: booking
+  title: Kiểm thử đặt lịch
+  purpose: Xác minh kết quả từ giao diện đến bản ghi đã lưu.
+  objectives:
+  - Tái hiện hai người chọn cùng khung giờ.
+  - Tải lại trang sau khi lưu và kiểm tra chuỗi chuyển hướng.
+  - Kiểm tra mỗi lần đặt thành công chỉ tạo một lịch hẹn.

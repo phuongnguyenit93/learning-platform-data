@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Quy đổi điện năng trong từng khoảng đo thành công suất trung bình đúng đơn vị. Đối soát số đọc thiếu hoặc hiệu chỉnh, phân biệt đỉnh từng điểm với đỉnh toàn vùng. Xây đường cơ sở có xét nhiệt độ và ngày nghỉ, kiểm tra phần tiêu thụ tăng bù sau giờ đỉnh. BUSINESS_DOMAIN_ENERGY_UTILITIES phụ trách chỉ số công tơ và hóa đơn. Đánh giá dự báo dùng chung thuộc FORECASTING_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "ELECTRICITY_DEMAND_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích dạng phụ tải điện, đỉnh công suất đồng thời và dịch chuyển nhu cầu theo thời tiết, lịch sử dụng và nhóm khách hàng."
+  }
+}

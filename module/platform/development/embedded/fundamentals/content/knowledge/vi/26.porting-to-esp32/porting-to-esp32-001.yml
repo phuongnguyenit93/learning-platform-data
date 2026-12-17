@@ -1,0 +1,3 @@
+menuLevel1: Chuyển sang ESP32
+menuLevel2: Chọn đúng chip ESP32 và kiểm tra số lõi, bộ nhớ, ngoại vi có trên target
+status: ""

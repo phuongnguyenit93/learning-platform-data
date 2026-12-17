@@ -1,0 +1,3 @@
+menuLevel1: Hàng đợi cập nhật
+menuLevel2: Tránh giả định biến state thay đổi ngay sau khi gọi setter
+status: ""

@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": ""
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "PYTHON_WEB_SCRAPING"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Thu thập dữ liệu từ nguồn web được phép bằng Python với HTTPX, BeautifulSoup, lxml, Scrapy và Playwright. Thiết kế bộ trích xuất cho trang tĩnh và động, so sánh Selenium khi cần tương thích, kiểm soát tải, lưu tiến độ, phát hiện thay đổi, chống trùng và kiểm chứng chất lượng cùng nguồn gốc dữ liệu."
+  }
+}

@@ -1,0 +1,3 @@
+menuLevel1: Dependency injection
+menuLevel2: Tránh captive dependency khi singleton giữ dịch vụ scoped
+status: ""

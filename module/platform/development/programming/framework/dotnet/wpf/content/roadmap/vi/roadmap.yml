@@ -1,0 +1,29 @@
+roadmap:
+- id: xaml
+  title: Cấu trúc giao diện
+  purpose: Tạo màn hình bằng hệ thống thuộc tính và sự kiện WPF.
+  objectives:
+  - Bố trí control và tài nguyên trong XAML.
+  - Theo dõi vòng đời cửa sổ.
+  - Lần theo một sự kiện từ control tới cửa sổ chứa nó.
+- id: mvvm
+  title: Binding và MVVM
+  purpose: Liên kết trạng thái ứng dụng với thao tác người dùng.
+  objectives:
+  - Cập nhật collection và thuộc tính quan sát được.
+  - Điều khiển command và validation.
+  - Xác nhận nút tìm kiếm thay đổi trạng thái theo dữ liệu nhập.
+- id: dispatcher
+  title: Phản hồi và trợ năng
+  purpose: Duy trì trải nghiệm khi đang tải dữ liệu.
+  objectives:
+  - Hủy thao tác cũ và điều phối cập nhật.
+  - Kiểm tra bàn phím, focus và DPI.
+  - Bỏ qua kết quả cũ khi hai lần tìm kiếm hoàn tất sai thứ tự.
+- id: windows
+  title: Phát hành Windows
+  purpose: Kiểm chứng ứng dụng sau khi đóng gói.
+  objectives:
+  - Dùng UI Automation để tìm control và kiểm tra kết quả hiển thị.
+  - Thử nâng cấp và giữ thiết lập người dùng.
+  - Xác minh có thể hoàn tất tìm kiếm chỉ bằng bàn phím.

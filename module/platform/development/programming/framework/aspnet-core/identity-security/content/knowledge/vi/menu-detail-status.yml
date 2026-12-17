@@ -1,0 +1,2404 @@
+menu:
+- slug: security-fundamentals
+  title: Nền tảng bảo mật
+  childs:
+  - slug: security-fundamentals-001
+    title: Phân biệt xác thực, phân quyền và quản lý danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-fundamentals-002
+    title: Xác định ranh giới tin cậy trong ứng dụng ASP.NET Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-fundamentals-003
+    title: Chọn mô hình danh tính cục bộ hoặc nhà cung cấp bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-fundamentals-004
+    title: Phân biệt Identity với máy chủ OAuth và nhà cung cấp OpenID Connect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-fundamentals-005
+    title: Đối chiếu cookie, bearer token, OAuth 2.0 và OpenID Connect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-fundamentals-006
+    title: Theo dõi danh tính từ yêu cầu HTTP đến endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-fundamentals-007
+    title: Lập ma trận quyền theo người dùng, tài nguyên và thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-fundamentals-008
+    title: Áp dụng đặc quyền tối thiểu và từ chối mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-fundamentals-009
+    title: Phân loại dữ liệu nhạy cảm cần bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-fundamentals-010
+    title: Tổ chức cấu hình bảo mật theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-schemes
+  title: Lược đồ xác thực
+  childs:
+  - slug: authentication-schemes-001
+    title: Chọn lược đồ xác thực mặc định cho từng loại ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-schemes-002
+    title: Đăng ký Identity và các authentication handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-schemes-003
+    title: Sắp xếp middleware xác thực và phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-schemes-004
+    title: Phân biệt Authenticate, Challenge, SignIn, SignOut và Forbid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-schemes-005
+    title: Chỉ định lược đồ trên endpoint và authorization policy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-schemes-006
+    title: Điều phối nhiều handler bằng policy scheme
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-schemes-007
+    title: Giới hạn lược đồ được phép tạo danh tính cho yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-schemes-008
+    title: Tách cấu hình handler bằng named options
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-schemes-009
+    title: Chẩn đoán lỗi chọn lược đồ và thiếu authentication handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: identity-data
+  title: Dữ liệu Identity
+  childs:
+  - slug: identity-data-001
+    title: Thiết kế ApplicationUser và ApplicationRole
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-data-002
+    title: Chọn kiểu khóa và quan hệ cho dữ liệu tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-data-003
+    title: Ánh xạ bảng Identity bằng Entity Framework Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-data-004
+    title: Quản lý migration cho cơ sở dữ liệu Identity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-data-005
+    title: Mở rộng kho tài khoản qua IUserStore
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-data-006
+    title: Thao tác tài khoản qua UserManager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-data-007
+    title: Quản lý dữ liệu vai trò qua RoleManager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-data-008
+    title: Xử lý IdentityResult và bản địa hóa thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-data-009
+    title: Kiểm soát cập nhật đồng thời bằng concurrency stamp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: registration-and-verification
+  title: Đăng ký và xác minh
+  childs:
+  - slug: registration-and-verification-001
+    title: Thiết kế luồng đăng ký tài khoản an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-and-verification-002
+    title: Chuẩn hóa tên đăng nhập và địa chỉ email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-and-verification-003
+    title: Thiết lập tính duy nhất cho email và tên tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-and-verification-004
+    title: Kiểm tra dữ liệu hồ sơ khi tạo tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-and-verification-005
+    title: Phát hành và kiểm tra token xác nhận email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-and-verification-006
+    title: Tổ chức dịch vụ gửi thư xác minh tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-and-verification-007
+    title: Hạn chế gửi lại thư xác nhận và xử lý liên kết hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-and-verification-008
+    title: Xác minh số điện thoại và thay đổi thông tin liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-and-verification-009
+    title: Tiếp nhận người dùng bằng lời mời có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sign-in-and-passwords
+  title: Đăng nhập và mật khẩu
+  childs:
+  - slug: sign-in-and-passwords-001
+    title: Tổ chức luồng đăng nhập bằng SignInManager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-passwords-002
+    title: Yêu cầu tài khoản được xác nhận trước khi đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-passwords-003
+    title: Thiết lập chính sách mật khẩu và bộ kiểm tra tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-passwords-004
+    title: Quản lý băm mật khẩu và nâng cấp định dạng lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-passwords-005
+    title: Áp dụng khóa tài khoản sau các lần đăng nhập thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-passwords-006
+    title: Thiết kế phản hồi đăng nhập hạn chế lộ thông tin tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-passwords-007
+    title: Triển khai quên mật khẩu và đặt lại mật khẩu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-passwords-008
+    title: Đổi mật khẩu khi người dùng đang đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-passwords-009
+    title: Khôi phục tài khoản khi mất phương thức xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-passwords-010
+    title: Yêu cầu xác thực lại trước thao tác nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mfa-and-passkeys
+  title: MFA và passkey
+  childs:
+  - slug: mfa-and-passkeys-001
+    title: Chọn phương thức xác thực đa yếu tố cho tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mfa-and-passkeys-002
+    title: Đăng ký ứng dụng xác thực bằng khóa TOTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mfa-and-passkeys-003
+    title: Xác nhận mã TOTP và kiểm soát sai lệch thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mfa-and-passkeys-004
+    title: Hoàn thiện đăng nhập với bước xác minh MFA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mfa-and-passkeys-005
+    title: Phát hành và sử dụng mã khôi phục một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mfa-and-passkeys-006
+    title: Quản lý tùy chọn ghi nhớ thiết bị đã xác minh MFA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mfa-and-passkeys-007
+    title: Đặt lại MFA khi thay thiết bị xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mfa-and-passkeys-008
+    title: Áp dụng xác thực tăng cường theo mức độ nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mfa-and-passkeys-009
+    title: Tích hợp passkey theo WebAuthn vào luồng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mfa-and-passkeys-010
+    title: Quản lý đăng ký và thu hồi khóa xác thực phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cookie-authentication
+  title: Cookie xác thực
+  childs:
+  - slug: cookie-authentication-001
+    title: Cấu hình cookie đăng nhập của ASP.NET Core Identity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookie-authentication-002
+    title: Thiết lập Secure, HttpOnly và SameSite cho cookie
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookie-authentication-003
+    title: Phân biệt thời hạn authentication ticket và thời hạn cookie
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookie-authentication-004
+    title: Kết hợp thời hạn tuyệt đối với sliding expiration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookie-authentication-005
+    title: Kiểm soát đăng nhập lâu dài bằng tùy chọn ghi nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookie-authentication-006
+    title: Tinh chỉnh sự kiện kiểm tra danh tính của cookie handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookie-authentication-007
+    title: Xử lý chuyển hướng đăng nhập và từ chối truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookie-authentication-008
+    title: Kiểm tra return URL trước khi chuyển hướng người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookie-authentication-009
+    title: Giới hạn kích thước ticket và lựa chọn kho ticket phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookie-authentication-010
+    title: Thiết kế phạm vi cookie theo host, domain và path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: session-management
+  title: Quản lý phiên
+  childs:
+  - slug: session-management-001
+    title: Phân biệt phiên đăng nhập với Session middleware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: session-management-002
+    title: Ghi nhận phiên đăng nhập theo người dùng và thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: session-management-003
+    title: Giới hạn số phiên hoạt động đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: session-management-004
+    title: Cập nhật security stamp khi trạng thái tài khoản thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: session-management-005
+    title: Điều chỉnh chu kỳ kiểm tra security stamp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: session-management-006
+    title: Thu hồi một phiên hoặc toàn bộ phiên của tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: session-management-007
+    title: Đồng bộ trạng thái đăng xuất giữa các nút ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: session-management-008
+    title: Xử lý phiên khi tài khoản bị vô hiệu hóa hoặc xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: session-management-009
+    title: Theo dõi và thông báo hoạt động đăng nhập bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: external-provider-sign-in
+  title: Đăng nhập qua nhà cung cấp ngoài
+  childs:
+  - slug: external-provider-sign-in-001
+    title: Phân biệt ủy quyền OAuth 2.0 với xác minh danh tính bằng OpenID Connect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-provider-sign-in-002
+    title: Đăng ký ứng dụng và quản lý thông tin client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-provider-sign-in-003
+    title: Tổ chức luồng authorization code với nhà cung cấp ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-provider-sign-in-004
+    title: Thiết lập callback và correlation cookie cho đăng nhập ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-provider-sign-in-005
+    title: Sử dụng PKCE khi tích hợp OAuth client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-provider-sign-in-006
+    title: Ánh xạ hồ sơ từ nhà cung cấp vào tài khoản Identity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-provider-sign-in-007
+    title: Liên kết nhiều phương thức đăng nhập với cùng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-provider-sign-in-008
+    title: Xử lý xung đột email khi liên kết tài khoản ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-provider-sign-in-009
+    title: Gỡ liên kết nhà cung cấp và bảo đảm khả năng đăng nhập còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: openid-connect
+  title: OpenID Connect
+  childs:
+  - slug: openid-connect-001
+    title: Phân biệt ID token, access token và thông tin UserInfo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openid-connect-002
+    title: Cấu hình OpenID Connect handler cho ứng dụng web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openid-connect-003
+    title: Chọn authority, metadata và endpoint tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openid-connect-004
+    title: Kiểm tra issuer, audience và nonce của ID token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openid-connect-005
+    title: Chọn scope và yêu cầu thông tin danh tính cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openid-connect-006
+    title: Ánh xạ claim từ ID token và UserInfo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openid-connect-007
+    title: Xử lý lỗi và hủy bỏ đăng nhập tại nhà cung cấp danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openid-connect-008
+    title: Điều khiển prompt, login_hint và yêu cầu đăng nhập lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openid-connect-009
+    title: Tích hợp đăng xuất do nhà cung cấp danh tính hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openid-connect-010
+    title: Quản lý khác biệt giao thức giữa các nhà cung cấp OIDC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: jwt-authentication
+  title: Xác thực JWT
+  childs:
+  - slug: jwt-authentication-001
+    title: Đọc cấu trúc JWT và phân biệt ký với mã hóa token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jwt-authentication-002
+    title: Cấu hình JwtBearer handler cho API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jwt-authentication-003
+    title: Kiểm tra chữ ký và giới hạn thuật toán được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jwt-authentication-004
+    title: Ràng buộc issuer và audience của access token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jwt-authentication-005
+    title: Kiểm soát thời hạn token và độ lệch đồng hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jwt-authentication-006
+    title: Lấy khóa xác minh từ metadata và bộ khóa JWKS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jwt-authentication-007
+    title: Xử lý thay đổi khóa ký tại nhà cung cấp token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jwt-authentication-008
+    title: Ánh xạ name claim và role claim trong bearer identity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jwt-authentication-009
+    title: Tùy chỉnh sự kiện xác thực bearer và thông báo lỗi an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jwt-authentication-010
+    title: Hỗ trợ nhiều issuer bằng cấu hình xác thực tách biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: token-lifecycle
+  title: Vòng đời token
+  childs:
+  - slug: token-lifecycle-001
+    title: Chọn giữa JWT và token tham chiếu theo yêu cầu thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: token-lifecycle-002
+    title: Thiết kế thời hạn access token và refresh token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: token-lifecycle-003
+    title: Lưu refresh token bằng giá trị băm phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: token-lifecycle-004
+    title: Xoay refresh token sau mỗi lần cấp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: token-lifecycle-005
+    title: Phát hiện sử dụng lại refresh token và thu hồi chuỗi token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: token-lifecycle-006
+    title: Ràng buộc token với client, phiên và phạm vi được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: token-lifecycle-007
+    title: Hủy token khi đăng xuất hoặc thay đổi trạng thái tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: token-lifecycle-008
+    title: Chọn nơi lưu token phù hợp cho ứng dụng web và ứng dụng di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: token-lifecycle-009
+    title: Kiểm tra token tham chiếu bằng introspection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: claims-and-policies
+  title: Claims và policy
+  childs:
+  - slug: claims-and-policies-001
+    title: Tổ chức ClaimsPrincipal và nhiều ClaimsIdentity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claims-and-policies-002
+    title: Tạo principal cho tài khoản bằng UserClaimsPrincipalFactory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claims-and-policies-003
+    title: Bổ sung claim có kiểm soát bằng IClaimsTransformation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claims-and-policies-004
+    title: Định nghĩa authorization policy từ các yêu cầu nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claims-and-policies-005
+    title: Xây dựng authorization requirement và handler tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claims-and-policies-006
+    title: Biểu diễn điều kiện kết hợp AND và OR trong policy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claims-and-policies-007
+    title: Cấu hình default policy và fallback policy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claims-and-policies-008
+    title: Đánh giá quyền bằng IAuthorizationService
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claims-and-policies-009
+    title: Cập nhật claim khi thông tin quyền thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: roles-and-permissions
+  title: Vai trò và quyền hạn
+  childs:
+  - slug: roles-and-permissions-001
+    title: Phân biệt vai trò tổ chức với quyền thực hiện thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: roles-and-permissions-002
+    title: Thiết kế danh mục quyền ổn định cho ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: roles-and-permissions-003
+    title: Gán quyền cho vai trò bằng role claim
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: roles-and-permissions-004
+    title: Cấp và thu hồi vai trò của tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: roles-and-permissions-005
+    title: Xây dựng policy động qua IAuthorizationPolicyProvider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: roles-and-permissions-006
+    title: Đánh giá quyền từ kho dữ liệu thay vì nhúng toàn bộ vào token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: roles-and-permissions-007
+    title: Thiết kế bộ nhớ đệm quyền và cơ chế vô hiệu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: roles-and-permissions-008
+    title: Quản trị quyền theo nguyên tắc không tự nâng quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: roles-and-permissions-009
+    title: Khởi tạo vai trò và tài khoản quản trị ban đầu an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-based-authorization
+  title: Phân quyền tài nguyên
+  childs:
+  - slug: resource-based-authorization-001
+    title: Mô hình hóa tài nguyên và thao tác cần kiểm tra quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-based-authorization-002
+    title: Truyền tài nguyên vào authorization handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-based-authorization-003
+    title: Dùng OperationAuthorizationRequirement cho các thao tác nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-based-authorization-004
+    title: Kiểm tra quyền sở hữu trước khi xem hoặc sửa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-based-authorization-005
+    title: Kết hợp quyền thao tác với trạng thái của tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-based-authorization-006
+    title: Áp dụng quy tắc tách người tạo và người phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-based-authorization-007
+    title: Giới hạn truy vấn danh sách theo phạm vi được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-based-authorization-008
+    title: Kiểm tra quyền trên từng phần tử trong thao tác hàng loạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-based-authorization-009
+    title: Ngăn thay đổi quyền giữa lúc kiểm tra và lúc ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-based-authorization-010
+    title: Chọn phản hồi 403 hoặc 404 khi tài nguyên ngoài phạm vi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tenant-isolation
+  title: Cách ly tổ chức
+  childs:
+  - slug: tenant-isolation-001
+    title: Chọn mô hình tài khoản và thành viên cho nhiều tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenant-isolation-002
+    title: Xác định tổ chức hiện tại từ nguồn thông tin tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenant-isolation-003
+    title: Kiểm tra tư cách thành viên trước khi chọn tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenant-isolation-004
+    title: Giới hạn vai trò và quyền trong từng tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenant-isolation-005
+    title: Ràng buộc truy vấn dữ liệu bằng khóa tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenant-isolation-006
+    title: Thiết kế global query filter và phạm vi sử dụng an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenant-isolation-007
+    title: Ràng buộc khóa duy nhất và quan hệ dữ liệu theo tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenant-isolation-008
+    title: Xử lý chuyển tổ chức trong phiên đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenant-isolation-009
+    title: Thu hồi quyền khi thành viên rời tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenant-isolation-010
+    title: Kiểm soát truy cập hỗ trợ giữa các tổ chức bằng quyền có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: web-api-security
+  title: Bảo vệ Web API
+  childs:
+  - slug: web-api-security-001
+    title: Chọn cookie hoặc bearer cho từng nhóm API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-api-security-002
+    title: Bảo vệ controller bằng Authorize và policy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-api-security-003
+    title: Áp dụng RequireAuthorization cho Minimal API và route group
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-api-security-004
+    title: Quản lý endpoint công khai bằng AllowAnonymous
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-api-security-005
+    title: Cookie từ .NET 10 mặc định trả 401 khi chưa xác thực và 403 khi thiếu quyền ở endpoint được nhận diện là API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-api-security-006
+    title: Phân biệt token của Identity API với JWT từ máy chủ OAuth
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-api-security-007
+    title: Kiểm soát dữ liệu đầu vào và trường được phép cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-api-security-008
+    title: Bảo vệ endpoint đăng nhập và cấp token bằng rate limiting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-api-security-009
+    title: Tích hợp xác thực trong giao diện tài liệu OpenAPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-api-security-010
+    title: Xác thực yêu cầu webhook bằng chữ ký và chống xử lý lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mvc-and-razor-pages
+  title: MVC và Razor Pages
+  childs:
+  - slug: mvc-and-razor-pages-001
+    title: Áp dụng phân quyền cho controller và action
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-pages-002
+    title: Cấu hình quy ước phân quyền theo thư mục Razor Pages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-pages-003
+    title: Tổ chức trang đăng nhập, đăng xuất và từ chối truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-pages-004
+    title: Tùy chỉnh giao diện Identity bằng scaffolding có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-pages-005
+    title: Tách trang quản trị tài khoản khỏi trang nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-pages-006
+    title: Hiển thị thành phần giao diện theo kết quả authorization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-pages-007
+    title: Kiểm tra quyền tài nguyên khi xử lý biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-pages-008
+    title: Giới hạn model binding để bảo vệ trường quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-pages-009
+    title: Thực hiện đăng xuất bằng yêu cầu thay đổi trạng thái có bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvc-and-razor-pages-010
+    title: Giữ thông báo xác thực phù hợp khi chuyển hướng giữa các trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: blazor-security
+  title: Bảo vệ Blazor
+  childs:
+  - slug: blazor-security-001
+    title: Chọn mô hình xác thực theo chế độ render của Blazor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-security-002
+    title: Cấp trạng thái đăng nhập qua AuthenticationStateProvider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-security-003
+    title: Bảo vệ điều hướng bằng AuthorizeRouteView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-security-004
+    title: Hiển thị nội dung có điều kiện bằng AuthorizeView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-security-005
+    title: Đồng bộ tài khoản Identity với phiên tương tác phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-security-006
+    title: Kiểm tra lại trạng thái tài khoản trong circuit kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-security-007
+    title: Tích hợp đăng nhập OIDC cho Blazor WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-security-008
+    title: Gắn access token khi gọi API từ thành phần Blazor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-security-009
+    title: Áp dụng phân quyền tại API cho dữ liệu Blazor truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blazor-security-010
+    title: Xử lý đăng xuất, hết phiên và kết nối lại giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: browser-security
+  title: Bảo vệ trình duyệt
+  childs:
+  - slug: browser-security-001
+    title: Phân tích điều kiện phát sinh CSRF trong ứng dụng dùng cookie
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-security-002
+    title: Phát hành và kiểm tra antiforgery token cho biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-security-003
+    title: Gửi antiforgery token khi JavaScript gọi endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-security-004
+    title: Thiết kế CORS policy theo origin và loại credential
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-security-005
+    title: Phối hợp SameSite với đăng nhập ngoài và yêu cầu liên miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-security-006
+    title: Giới hạn nguồn thực thi bằng Content Security Policy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-security-007
+    title: Mã hóa đầu ra và làm sạch nội dung do người dùng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-security-008
+    title: Ngăn nhúng trang ngoài ý muốn bằng frame-ancestors
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-security-009
+    title: Thiết lập HTTPS, HSTS và header bảo mật cho trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-protection
+  title: Data Protection
+  childs:
+  - slug: data-protection-001
+    title: Phân biệt Data Protection với băm mật khẩu và mã hóa cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-protection-002
+    title: Tạo protector và tách mục đích bảo vệ bằng purpose
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-protection-003
+    title: Bảo vệ dữ liệu có thời hạn bằng time-limited protector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-protection-004
+    title: Lưu key ring bền vững ngoài vòng đời tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-protection-005
+    title: Mã hóa khóa Data Protection khi lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-protection-006
+    title: Chia sẻ key ring có kiểm soát giữa các ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-protection-007
+    title: Thiết lập application discriminator để cách ly dữ liệu bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-protection-008
+    title: Quản lý vòng đời, thu hồi và sao lưu khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-protection-009
+    title: Duy trì khả năng giải mã cookie và token Identity sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-data-protection
+  title: Dữ liệu người dùng
+  childs:
+  - slug: user-data-protection-001
+    title: Giảm dữ liệu cá nhân trong claim, cookie và token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-data-protection-002
+    title: Mã hóa trường dữ liệu nhạy cảm và quản lý khóa riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-data-protection-003
+    title: Quản lý secret của client và dịch vụ gửi thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-data-protection-004
+    title: Che dữ liệu cá nhân trong log và thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-data-protection-005
+    title: Kiểm soát tệp tải lên gắn với hồ sơ tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-data-protection-006
+    title: Bảo vệ liên kết tải tệp bằng quyền truy cập có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-data-protection-007
+    title: Xuất dữ liệu cá nhân theo phạm vi quyền đã xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-data-protection-008
+    title: Xóa hoặc ẩn danh tài khoản theo chính sách lưu giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-data-protection-009
+    title: Đồng bộ việc xóa dữ liệu cá nhân với hệ thống liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: identity-integration
+  title: Tích hợp danh tính
+  childs:
+  - slug: identity-integration-001
+    title: Thiết kế đăng nhập tập trung cho hệ thống nhiều ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-integration-002
+    title: Tổ chức Backend for Frontend cho giao diện web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-integration-003
+    title: Gọi API hạ nguồn với quyền được người dùng ủy nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-integration-004
+    title: Áp dụng luồng on-behalf-of khi nhà cung cấp hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-integration-005
+    title: Xác thực giao tiếp máy với máy bằng client credentials
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-integration-006
+    title: Dùng danh tính workload thay cho secret lưu trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-integration-007
+    title: Tách quyền của dịch vụ khỏi quyền của người dùng cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-integration-008
+    title: Truyền ngữ cảnh danh tính qua hàng đợi và tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-integration-009
+    title: Đồng bộ vòng đời tài khoản từ nguồn danh tính bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: security-operations
+  title: Vận hành bảo mật
+  childs:
+  - slug: security-operations-001
+    title: Cấu hình proxy tin cậy và forwarded headers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-operations-002
+    title: Triển khai nhiều bản sao với kho phiên và khóa dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-operations-003
+    title: Xoay secret và chứng chỉ mà không làm gián đoạn đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-operations-004
+    title: Ghi audit cho thay đổi tài khoản, vai trò và quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-operations-005
+    title: Theo dõi chỉ số đăng nhập, MFA và từ chối truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-operations-006
+    title: Thiết lập cảnh báo cho thay đổi bảo mật nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-operations-007
+    title: Xử lý sự cố khi khóa hoặc token bị lộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-operations-008
+    title: Khôi phục dịch vụ khi nhà cung cấp danh tính gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-operations-009
+    title: Kiểm tra cấu hình bảo mật trong quy trình triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-operations-010
+    title: Lập kế hoạch nâng cấp thư viện và thay đổi giao thức xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-testing
+  title: Kiểm thử xác thực
+  childs:
+  - slug: authentication-testing-001
+    title: Tạo môi trường kiểm thử bằng WebApplicationFactory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-testing-002
+    title: Thay thế authentication handler bằng danh tính kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-testing-003
+    title: Kiểm thử đăng ký và xác nhận thông tin liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-testing-004
+    title: Kiểm thử khóa tài khoản và đặt lại mật khẩu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-testing-005
+    title: Kiểm thử MFA, mã khôi phục và thiết bị được ghi nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-testing-006
+    title: Kiểm thử cookie hết hạn và thay đổi security stamp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-testing-007
+    title: Kiểm thử cookie trả 401/403 cho API và chuyển hướng trang HTML khi tắt tự theo chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-testing-008
+    title: Kiểm thử JWT sai chữ ký, issuer, audience hoặc thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-testing-009
+    title: Mô phỏng nhà cung cấp OAuth và OIDC trong kiểm thử tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-testing-010
+    title: Kiểm thử thu hồi phiên và chuỗi refresh token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authorization-testing
+  title: Kiểm thử phân quyền
+  childs:
+  - slug: authorization-testing-001
+    title: Chuyển ma trận quyền thành các tình huống kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-testing-002
+    title: Kiểm thử requirement và authorization handler độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-testing-003
+    title: Xác minh fallback policy và endpoint được phép ẩn danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-testing-004
+    title: Kiểm thử quyền sở hữu và quy tắc phê duyệt tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-testing-005
+    title: Kiểm thử cách ly dữ liệu giữa các tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-testing-006
+    title: Kiểm thử phân quyền trên truy vấn danh sách và thao tác hàng loạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-testing-007
+    title: Xác minh thay đổi vai trò được phản ánh sau khi thu hồi quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-testing-008
+    title: Kiểm thử kiểm soát truy cập xuyên suốt API và giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-testing-009
+    title: Đưa kiểm tra phân quyền hồi quy vào quy trình CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-management-project
+  title: Dự án quản lý đơn hàng
+  childs:
+  - slug: order-management-project-001
+    title: Xác định yêu cầu xem, sửa và duyệt đơn hàng theo tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-002
+    title: Thiết kế tài khoản, thành viên và mô hình đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-003
+    title: Thiết lập đăng nhập, xác minh tài khoản và MFA cho người duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-004
+    title: Xây dựng danh mục quyền và vai trò nghiệp vụ đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-005
+    title: Giới hạn danh sách và chi tiết đơn hàng trong tổ chức hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-006
+    title: Kiểm tra quyền sửa theo chủ sở hữu và trạng thái đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-007
+    title: Áp dụng quy tắc người tạo không được tự duyệt đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-008
+    title: Bảo vệ luồng phê duyệt trước cập nhật đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-009
+    title: Tích hợp giao diện và API với cùng quy tắc phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-010
+    title: Ghi audit cho thay đổi đơn hàng và quyết định phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-011
+    title: Nghiệm thu ma trận quyền và các tình huống thu hồi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

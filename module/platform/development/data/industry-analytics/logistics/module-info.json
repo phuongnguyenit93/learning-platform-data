@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Nối lịch chuyến với lần quét kiện tại điểm trung chuyển và từng lần giao. Tách trễ phát sinh tại điểm hiện tại khỏi trễ truyền từ chặng trước. So sánh chi phí phục vụ sau khi chuẩn hóa mật độ điểm giao, cự ly và tải, thử thay đổi giờ chốt nhận hàng. BUSINESS_DOMAIN_LOGISTICS phụ trách quy trình giao vận. Chính sách tồn kho thuộc SUPPLY_CHAIN_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "LOGISTICS_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích hành trình đơn hàng qua nhiều kiện và chặng để xác định nguồn trễ, chi phí giao lại và hiệu quả giao hàng chặng cuối."
+  }
+}

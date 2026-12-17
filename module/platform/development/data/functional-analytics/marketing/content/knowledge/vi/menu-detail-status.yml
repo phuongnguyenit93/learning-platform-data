@@ -1,0 +1,3004 @@
+menu:
+- slug: decision-framework
+  title: Khung quyết định
+  childs:
+  - slug: decision-framework-001
+    title: Chuyển mục tiêu tăng trưởng thành câu hỏi về doanh thu tăng thêm từ tiếp thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-002
+    title: Chọn doanh thu thuần và lợi nhuận đóng góp làm kết quả cần tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-003
+    title: Phân biệt ROAS nền tảng, hiệu quả tổng hợp và hiệu quả doanh thu tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-004
+    title: Đặt đơn vị quyết định theo kênh, vùng và tuần để gắn phân tích với khoản chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-005
+    title: Nối chi tiêu, độ phủ, khách mới và đơn hàng trong cùng một khung đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-006
+    title: Tách mục tiêu thu hút khách mới, kích thích mua lại và xây dựng nhu cầu dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-007
+    title: Chọn giữa thử nghiệm và mô hình phối thức theo câu hỏi và độ biến thiên dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-008
+    title: Ấn định kỳ đánh giá và mức lợi nhuận cần đạt trước khi so sánh phương án tiếp thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: actual-marketing-spend
+  title: Chi tiêu thực trả
+  childs:
+  - slug: actual-marketing-spend-001
+    title: Phân biệt ngân sách cam kết, chi tiêu đã phân phối và tiền thực thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-marketing-spend-002
+    title: Đối chiếu chi phí truyền thông với phí đại lý, sản xuất nội dung và vận hành chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-marketing-spend-003
+    title: Xử lý thuế, chiết khấu, tín dụng quảng cáo và hoàn tiền khi tính chi phí thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-marketing-spend-004
+    title: Quy đổi chi tiêu đa tiền tệ để tách biến động tỷ giá khỏi thay đổi hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-marketing-spend-005
+    title: Phân bổ chi phí chiến dịch toàn quốc xuống vùng khi chứng từ chỉ có tổng ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-marketing-spend-006
+    title: Gắn chi tiêu trả trước và hóa đơn đến muộn với tuần quảng cáo thực sự chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-marketing-spend-007
+    title: Theo dõi hoa hồng đối tác, hàng mẫu và ưu đãi tài trợ như những thành phần chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-marketing-spend-008
+    title: Đối soát điều chỉnh do lượt nhấp không hợp lệ với chi tiêu đã dùng trong phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actual-marketing-spend-009
+    title: Chọn tập chi phí phù hợp khi đánh giá một khoản chi thêm và toàn bộ chương trình tiếp thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exposure-data
+  title: Dấu vết tiếp xúc
+  childs:
+  - slug: exposure-data-001
+    title: Chọn số lượt hiển thị, số người tiếp cận và số lần tiếp xúc theo cơ chế mua quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-data-002
+    title: Vì sao độ phủ duy nhất theo ngày không thể cộng thẳng thành độ phủ theo tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-data-003
+    title: Đọc lượt xem thực, khả năng được nhìn thấy và thời lượng xem trước khi so sánh kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-data-004
+    title: Phân biệt lượt tiếp xúc thiếu do quyền riêng tư với một tuần thực sự không phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-data-005
+    title: Nhận diện thay đổi định nghĩa lượt xem và cửa sổ báo cáo giữa các nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-data-006
+    title: Đặt GRP, lượt hiển thị và độ phủ trong cùng bảng mà không quy đổi tùy tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-data-007
+    title: Chọn vùng theo nơi tiếp xúc, nơi cư trú hay nơi mua để phù hợp với quyết định ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-data-008
+    title: Tổng hợp dấu vết tiếp xúc khi múi giờ, thiết bị và ngưỡng bảo mật làm lệch số đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: revenue-and-contribution
+  title: Doanh thu và đóng góp
+  childs:
+  - slug: revenue-and-contribution-001
+    title: Lập doanh thu thuần từ đơn hàng sau hủy đơn, hoàn hàng và giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-contribution-002
+    title: Chọn ngày đặt hàng, giao hàng hoặc ghi nhận doanh thu theo mục tiêu đánh giá tiếp thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-contribution-003
+    title: Gắn biên lợi nhuận theo sản phẩm và vùng để tránh ưu tiên doanh thu ít đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-contribution-004
+    title: Tính tác động của trợ giá vận chuyển, phí thanh toán và khuyến mại lên lợi nhuận tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-contribution-005
+    title: Tách khách mua lần đầu, khách quay lại và khách chưa xác định được lịch sử mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-contribution-006
+    title: Kết hợp doanh thu trực tuyến và tại cửa hàng mà không đếm trùng đơn chuyển kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-contribution-007
+    title: Dùng tổng đơn hàng của doanh nghiệp làm mốc khi chỉ một phần giao dịch có dấu vết quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-contribution-008
+    title: Nhận diện đơn tồn đọng và thiếu hàng khiến doanh thu lệch khỏi thời điểm phát sinh nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-contribution-009
+    title: Hiệu chỉnh các tuần gần nhất khi hoàn hàng và điều chỉnh doanh thu chưa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: channel-region-week-panel
+  title: Bảng kênh vùng tuần
+  childs:
+  - slug: channel-region-week-panel-001
+    title: Thiết kế hạt dữ liệu kênh, vùng và tuần với khóa duy nhất cho từng dòng phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-region-week-panel-002
+    title: Chuẩn hóa tên kênh và chiến dịch khi tài khoản quảng cáo thay đổi qua thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-region-week-panel-003
+    title: Ghép chi tiêu, độ phủ và đơn hàng khi từng nguồn dùng một hệ phân vùng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-region-week-panel-004
+    title: Giữ dấu vết giả định khi chia ngân sách toàn quốc vào bảng kết quả theo vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-region-week-panel-005
+    title: Xử lý tuần giao năm, năm có 53 tuần và lịch bán lẻ trong chuỗi thời gian tiếp thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-region-week-panel-006
+    title: Phân biệt số không, dữ liệu thiếu và ô bị ẩn bởi ngưỡng bảo mật trong bảng tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-region-week-panel-007
+    title: Dùng phép ghép đầy đủ để tìm vùng có doanh thu thiếu chi tiêu hoặc chi tiêu thiếu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-region-week-panel-008
+    title: Đối chiếu tổng sau ghép theo kênh, vùng và tuần với báo cáo nguồn bằng SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-region-week-panel-009
+    title: Lưu phiên bản bảng tại ngày chốt để tái lập quyết định khi nguồn tiếp tục cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: measurement-reconciliation
+  title: Đối soát nguồn đo
+  childs:
+  - slug: measurement-reconciliation-001
+    title: Giải thích vì sao tổng chuyển đổi các nền tảng vượt tổng đơn hàng của doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-reconciliation-002
+    title: Đối chiếu báo cáo theo ngày tiếp xúc với báo cáo theo ngày mua và ngày ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-reconciliation-003
+    title: Tách chuyển đổi sau nhấp và sau xem khi kiểm tra chênh lệch giữa các nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-reconciliation-004
+    title: Lần theo một tuần sai lệch từ nền tảng quảng cáo qua hệ thống bán hàng tới sổ doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-reconciliation-005
+    title: Nhận diện thay đổi gắn thẻ, chính sách đồng ý và mã định danh làm đứt chuỗi đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-reconciliation-006
+    title: So sánh các lần chụp báo cáo để đo phần chuyển đổi được bổ sung sau ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-reconciliation-007
+    title: Xử lý lịch sử bị sửa khi nhà cung cấp đổi phương pháp khử trùng lặp hoặc ước tính chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-reconciliation-008
+    title: Lập bảng chênh lệch có nguyên nhân và mức ảnh hưởng trước khi dùng số liệu phân bổ ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-channel-reach
+  title: Độ phủ liên kênh
+  childs:
+  - slug: cross-channel-reach-001
+    title: Đếm số khách tiếp cận thực khi hai kênh cùng ghi nhận một nhóm người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-002
+    title: Tính phần giao của ba kênh để tránh khử trùng lặp thiếu hoặc khử hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-003
+    title: Xác định điều kiện nối danh tính khi một người dùng nhiều thiết bị và nhiều tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-004
+    title: Ước lượng độ phủ khử trùng lặp từ mẫu khi không có dữ liệu định danh toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-005
+    title: Đọc số giao đối tượng trong phòng dữ liệu sạch khi kết quả bị làm tròn hoặc ẩn ô nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-006
+    title: Đánh giá sai lệch của bảng người dùng mẫu khi suy rộng độ phủ ra từng vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-007
+    title: Tính số người tiếp cận mới mà một kênh bổ sung vào hỗn hợp truyền thông hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-008
+    title: Theo dõi chồng lấn qua nhiều tuần khi người dùng dịch chuyển giữa các tập đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-009
+    title: Phân biệt độ phủ tăng thêm với doanh thu tăng thêm khi đề xuất mở rộng sang kênh mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exposure-frequency
+  title: Tần suất tiếp xúc
+  childs:
+  - slug: exposure-frequency-001
+    title: Đọc phân phối tần suất để phát hiện nhóm bị tiếp xúc quá nhiều sau một giá trị bình quân thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-frequency-002
+    title: Đo tần suất hợp nhất khi từng nền tảng áp dụng giới hạn tiếp xúc riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-frequency-003
+    title: So sánh mở rộng độ phủ với tăng lặp lại khi giữ nguyên tổng ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-frequency-004
+    title: Gắn lịch sử tiếp xúc với cửa sổ mua hàng mà không dùng thông tin xuất hiện sau giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-frequency-005
+    title: Nhận diện thiên lệch khi người có ý định mua cao cũng thường bị tiếp thị lại nhiều hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-frequency-006
+    title: Tách mệt mỏi do quảng cáo khỏi mức tăng CPM và thay đổi chất lượng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-frequency-007
+    title: Kiểm tra kênh mới đang mang lại người xem mới hay lặp lại cùng một nhóm khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-frequency-008
+    title: Thiết kế thử nghiệm giới hạn tần suất và đọc tác động lên doanh thu cùng lợi nhuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incremental-customer-acquisition
+  title: Thu hút khách mới
+  childs:
+  - slug: incremental-customer-acquisition-001
+    title: Phân biệt chi phí khách mới ghi nhận và chi phí để tạo ra một khách mới tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-customer-acquisition-002
+    title: Định nghĩa khách mới với thương hiệu khi dữ liệu chỉ cho biết lần xuất hiện đầu trong hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-customer-acquisition-003
+    title: Đo mức đếm sai khách mới do đổi số điện thoại, thiết bị hoặc tài khoản mua hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-customer-acquisition-004
+    title: Tách khách mới do quảng cáo tạo ra khỏi khách vốn sẽ đến qua tìm kiếm tự nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-customer-acquisition-005
+    title: So sánh chi phí thu hút khách mới theo vùng sau điều chỉnh quy mô và mức thâm nhập thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-customer-acquisition-006
+    title: Tính hiệu quả ưu đãi chào mừng sau khi trừ phần giảm giá cho khách vẫn mua không cần ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-customer-acquisition-007
+    title: Theo dõi từ lượt đăng ký tới khách chốt đơn khi chu kỳ bán dài hơn kỳ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-customer-acquisition-008
+    title: Kiểm tra mục tiêu số khách mới có đang kéo ngân sách vào nhóm đơn nhỏ hoặc hoàn trả cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-customer-acquisition-009
+    title: Đặt trần chi phí khách mới tăng thêm theo lợi nhuận đóng góp và thời gian hoàn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-acquisition-value
+  title: Giá trị sau thu hút
+  childs:
+  - slug: post-acquisition-value-001
+    title: Lập đoàn hệ khách mới theo tuần thu hút để so sánh giá trị khi thời gian quan sát khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-acquisition-value-002
+    title: Tách lợi nhuận mua lại đã quan sát khỏi giá trị tương lai còn phụ thuộc dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-acquisition-value-003
+    title: Nhận diện khác biệt chất lượng khách giữa các kênh khi sản phẩm và ưu đãi đầu vào khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-acquisition-value-004
+    title: Tránh tính trùng giá trị mua lại cho cả kênh thu hút ban đầu và chiến dịch giữ chân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-acquisition-value-005
+    title: Điều chỉnh giá trị khách theo hoàn hàng muộn, chi phí phục vụ và thời gian đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-acquisition-value-006
+    title: Chuyển ước lượng khách mới tăng thêm thành giá trị đóng góp tăng thêm trong cùng kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-acquisition-value-007
+    title: Đánh giá thời gian hoàn vốn dưới nhiều kịch bản mua lại và hạn chế dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-acquisition-value-008
+    title: Chọn giữa kênh thu hút rẻ và kênh mang lại khách tốt hơn khi khoảng bất định chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conversion-lags
+  title: Độ trễ chuyển đổi
+  childs:
+  - slug: conversion-lags-001
+    title: Phân biệt ngày tiếp xúc, ngày mua và ngày hệ thống ghi nhận trong dữ liệu chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-lags-002
+    title: Đo phân phối thời gian từ tiếp xúc tới mua theo kênh, vùng và loại khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-lags-003
+    title: Đọc tam giác cập nhật chuyển đổi để thấy một tuần báo cáo trưởng thành qua thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-lags-004
+    title: Ước tính doanh thu chưa ghi nhận cho những tuần gần nhất mà không nhìn trước kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-lags-005
+    title: Xử lý kiểm duyệt phải khi đoàn hệ tiếp xúc mới chưa đủ thời gian phát sinh giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-lags-006
+    title: So sánh kênh có chu kỳ cân nhắc dài và ngắn sau khi thống nhất độ trưởng thành dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-lags-007
+    title: Phân biệt thay đổi cửa sổ quy gán với thay đổi thực sự trong tốc độ mua hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-lags-008
+    title: Ấn định thời điểm chốt báo cáo và cách sửa số khi chuyển đổi đến muộn vượt dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-lags-009
+    title: Tự kiểm tra chiến dịch đã ngừng chi nhưng doanh thu báo cáo vẫn tăng do ghi nhận muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advertising-carryover
+  title: Tác động kéo dài
+  childs:
+  - slug: advertising-carryover-001
+    title: Tách độ trễ ghi nhận chuyển đổi khỏi ảnh hưởng quảng cáo còn tồn tại sau tuần chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-carryover-002
+    title: Dùng các tuần ngừng chi để kiểm tra đường phản ứng kéo dài của doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-carryover-003
+    title: Chọn dạng suy giảm tác động phù hợp với tiếp thị phản hồi trực tiếp và xây dựng thương hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-carryover-004
+    title: Ước lượng thời gian đạt đỉnh khi khách cần nhiều tuần cân nhắc trước khi mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-carryover-005
+    title: Nhận diện mùa vụ và xu hướng bị nhầm thành hiệu ứng tích lũy quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-carryover-006
+    title: Chọn khoảng rửa trôi giữa các đợt thử nghiệm để tránh tác động còn sót từ giai đoạn trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-carryover-007
+    title: Tính phần doanh thu sau kỳ kế hoạch mà không cộng lặp tác động vào hai kỳ ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-carryover-008
+    title: Đánh giá mức bất định khi quảng cáo thương hiệu có thể tạo hiệu quả vượt quá chiều dài dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advertising-carryover-009
+    title: Đọc kết quả cắt giảm chi tiêu khi doanh thu chưa giảm ngay nhưng nhu cầu nền đang thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: baseline-demand
+  title: Nhu cầu nền
+  childs:
+  - slug: baseline-demand-001
+    title: Xác định doanh thu phản thực nếu không có khoản chi tiếp thị cần đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-demand-002
+    title: Tách nhu cầu tự nhiên, tăng trưởng phân phối và đóng góp quảng cáo trong cùng một thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-demand-003
+    title: Vì sao tìm kiếm thương hiệu có thể vừa phản ánh nhu cầu vừa là kết quả của truyền thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-demand-004
+    title: Chọn biến giá và khuyến mại khi chúng thường thay đổi cùng ngân sách quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-demand-005
+    title: Đưa độ sẵn hàng và số điểm bán vào phân tích để không quy công tăng phân phối cho tiếp thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-demand-006
+    title: Nhận diện biến trung gian như truy cập website khiến mô hình loại mất tác động cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-demand-007
+    title: Đánh giá vai trò thời tiết, sức mua và hoạt động đối thủ trong doanh thu nền theo vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-demand-008
+    title: Chỉ rõ phần tác động không thể nhận diện khi doanh nghiệp luôn chi cùng mức ở mọi thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seasonality-and-shocks
+  title: Mùa vụ và cú sốc
+  childs:
+  - slug: seasonality-and-shocks-001
+    title: Căn chỉnh Tết và ngày lễ dịch chuyển khi so sánh chi tiêu cùng doanh thu giữa các năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-shocks-002
+    title: Tách hiệu ứng khuyến mại lớn khỏi quảng cáo khi hai hoạt động luôn diễn ra cùng tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-shocks-003
+    title: Đánh giá chiến dịch ra mắt sản phẩm khi nhu cầu ban đầu và độ phủ điểm bán cùng tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-shocks-004
+    title: Xử lý sự kiện thể thao, thời tiết cực đoan và đóng cửa cửa hàng chỉ xảy ra ở một số vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-shocks-005
+    title: Phân biệt cú sốc thị trường với lỗi đo lường qua dấu hiệu trên nhiều nguồn độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-shocks-006
+    title: Nhận diện quan hệ ngược khi đội tiếp thị tăng chi vì đã dự báo tuần bán tốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-shocks-007
+    title: Quyết định giữ, mô hình hóa hay loại một giai đoạn bất thường mà không chọn theo kết quả mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-shocks-008
+    title: Kiểm tra đường phản ứng có còn dùng được sau cú sốc giá, đối thủ hoặc hành vi tiêu dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: paid-search
+  title: Tìm kiếm trả phí
+  childs:
+  - slug: paid-search-001
+    title: Tách truy vấn thương hiệu và ngoài thương hiệu khi đánh giá nhu cầu được tạo ra hay được thu nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paid-search-002
+    title: Giữ lịch sử phân loại truy vấn khi tên thương hiệu, sản phẩm và kiểu đối sánh thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paid-search-003
+    title: Đo phần đơn hàng trả phí thay thế đơn hàng tìm kiếm tự nhiên bằng thử nghiệm phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paid-search-004
+    title: Đọc giới hạn ngân sách và thứ hạng quảng cáo như tín hiệu phân phối thay vì bằng chứng tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paid-search-005
+    title: Tách tác động tăng giá nhấp do đấu giá khỏi giảm chất lượng nhu cầu tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paid-search-006
+    title: Kiểm tra quảng cáo mua sắm khi tồn kho, giá bán và chất lượng dữ liệu sản phẩm biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paid-search-007
+    title: Đánh giá chiến dịch tự động khi nền tảng chuyển ngân sách giữa truy vấn và vị trí khó quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paid-search-008
+    title: Ước lượng khoản chi tiếp theo khi lượng tìm kiếm đủ điều kiện đã gần giới hạn thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: social-media-and-video
+  title: Mạng xã hội và video
+  childs:
+  - slug: social-media-and-video-001
+    title: Tách mở rộng khách tiềm năng và tiếp thị lại trước khi so hiệu quả các nhóm chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-and-video-002
+    title: Nhận diện thiên lệch của chuyển đổi sau xem khi quảng cáo ưu tiên người vốn sắp mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-and-video-003
+    title: Theo dõi độ phủ, tần suất và chi phí khi thuật toán tự thay đổi tập đối tượng phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-and-video-004
+    title: Kiểm tra lượt xem và tương tác có dẫn tới doanh thu tăng thêm trong cửa sổ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-and-video-005
+    title: So sánh nội dung sáng tạo khi hệ thống phân phối dành phần lớn ngân sách cho một mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-and-video-006
+    title: Đọc thay đổi hỗn hợp vị trí và mục tiêu khi nền tảng tự phân bổ ngân sách chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-and-video-007
+    title: Đo tác động video lên tìm kiếm và doanh số sau chiến dịch mà không cộng trùng đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: social-media-and-video-008
+    title: Đối chiếu nghiên cứu nâng mức chuyển đổi của nền tảng với tổng doanh thu doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-media
+  title: Truyền thông ngoại tuyến
+  childs:
+  - slug: offline-media-001
+    title: Ghép lịch phát truyền hình và GRP với doanh thu vùng khi người xem không có định danh trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-media-002
+    title: Đo phạm vi ảnh hưởng của quảng cáo ngoài trời theo vùng thu hút khách của cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-media-003
+    title: Đánh giá radio và báo in khi lịch phát chỉ tạo một số đợt chi tiêu ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-media-004
+    title: Tách tài trợ sự kiện khỏi thay đổi doanh thu do chính sự kiện thu hút khách đến địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-media-005
+    title: Kiểm tra truyền thông toàn quốc làm nhiễm vùng đối chứng của chiến dịch địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-media-006
+    title: Nối tác động lên bán tại cửa hàng và bán trực tuyến khi khách chuyển nơi hoàn tất giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-media-007
+    title: Giới hạn kết luận khi lịch phát toàn quốc trùng hoàn toàn với mùa bán hàng cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-media-008
+    title: Kết hợp bảng người xem mẫu với độ phủ kỹ thuật số và công bố sai số khử trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partner-and-retail-marketing
+  title: Đối tác và điểm bán
+  childs:
+  - slug: partner-and-retail-marketing-001
+    title: Đo phần bán thêm của tiếp thị liên kết khi mã giảm giá xuất hiện ngay trước lúc thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-and-retail-marketing-002
+    title: Tính hiệu quả chương trình hoàn tiền sau hoa hồng và phần khách vốn đã định mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-and-retail-marketing-003
+    title: Đánh giá người ảnh hưởng khi doanh thu qua mã giới thiệu chỉ phản ánh một phần tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-and-retail-marketing-004
+    title: Đối chiếu quảng cáo bán lẻ với tổng doanh thu thương hiệu khi nhà bán lẻ giới hạn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-and-retail-marketing-005
+    title: Tách đơn tăng thêm khỏi dịch chuyển giữa vị trí tài trợ và vị trí tự nhiên trên sàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-and-retail-marketing-006
+    title: Phân chia chi phí đồng tài trợ để đánh giá lợi nhuận đúng góc nhìn bên mua quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-and-retail-marketing-007
+    title: Phân biệt hiệu quả trưng bày và truyền thông tại điểm bán với tăng độ sẵn có của hàng hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-and-retail-marketing-008
+    title: So sánh mức hoa hồng đối tác theo lợi nhuận tăng thêm thay vì tổng giá trị giao dịch ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: owned-channels
+  title: Kênh sở hữu
+  childs:
+  - slug: owned-channels-001
+    title: Dùng nhóm không nhận email, SMS hoặc thông báo ứng dụng để đo doanh thu tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: owned-channels-002
+    title: Tách xác suất mua lại tự nhiên khỏi kết quả chiến dịch gửi cho khách đã từng mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: owned-channels-003
+    title: Đánh giá ưu đãi giữ chân sau khi trừ giảm giá và đơn mua bị kéo sớm từ tuần sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: owned-channels-004
+    title: Ghép lượt gửi, lượt nhận và nhóm đủ điều kiện để tránh so doanh thu trên các mẫu số khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: owned-channels-005
+    title: Kiểm tra chồng lấn thông điệp sở hữu với quảng cáo tiếp thị lại trên cùng khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: owned-channels-006
+    title: Đo tác động chương trình giới thiệu khi người được giới thiệu có thể đã biết thương hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: owned-channels-007
+    title: Đánh giá mức gửi thêm khi tần suất cao làm tăng hủy đăng ký và giảm khả năng tiếp cận về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: owned-channels-008
+    title: So sánh chi thêm cho kênh trả phí và kênh sở hữu khi quy mô tập khách đủ điều kiện khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: campaigns-and-creative
+  title: Chiến dịch và nội dung
+  childs:
+  - slug: campaigns-and-creative-001
+    title: Gắn mục tiêu chiến dịch với chỉ tiêu tăng thêm trước khi tổng hợp hiệu quả nhiều nhóm quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaigns-and-creative-002
+    title: So sánh mẫu sáng tạo bằng phân phối ngẫu nhiên khi thuật toán lựa chọn người xem khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaigns-and-creative-003
+    title: Tách nội dung bị mệt mỏi khỏi tập khách bị bão hòa khi hiệu quả chiến dịch đi xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaigns-and-creative-004
+    title: Đánh giá phối hợp xây dựng thương hiệu và kích hoạt bán hàng trên cùng kỳ quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaigns-and-creative-005
+    title: Tách tác động thông điệp quảng cáo và ưu đãi giá trong chiến dịch có cả hai thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaigns-and-creative-006
+    title: Đo doanh thu ra mắt sản phẩm sau khi trừ phần thay thế sản phẩm sẵn có của thương hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaigns-and-creative-007
+    title: Kiểm tra tăng trưởng một nhãn hàng có lấy doanh thu từ nhãn khác trong cùng danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: campaigns-and-creative-008
+    title: Chọn mở rộng, làm mới hoặc dừng chiến dịch theo bằng chứng tăng thêm và chi phí thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experiment-design
+  title: Thiết kế thử nghiệm
+  childs:
+  - slug: experiment-design-001
+    title: Xác định tác động cần đo khi thay đổi chi tiêu khác với tác động của việc bật tắt toàn bộ kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-design-002
+    title: Chọn đơn vị khách hàng, vùng hoặc thời gian theo cách quảng cáo được phân phối thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-design-003
+    title: Tính cỡ thử nghiệm từ mức doanh thu tăng thêm nhỏ nhất đủ làm thay đổi quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-design-004
+    title: Đánh giá lực kiểm định khi doanh thu biến động mạnh và các quan sát trong vùng có tương quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-design-005
+    title: Kiểm tra phân bổ ngẫu nhiên và cân bằng trước thử nghiệm bằng doanh thu cùng mức tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-design-006
+    title: Ngăn khách di chuyển và tiếp xúc chéo làm giảm khác biệt giữa nhóm thử và nhóm đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-design-007
+    title: Chốt chỉ tiêu chính, chỉ tiêu bảo vệ và quy tắc loại dữ liệu trước khi mở kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-design-008
+    title: Chọn thời gian chạy và thời gian theo dõi sau thử nghiệm theo độ trễ cùng tác động kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-design-009
+    title: Lập quy tắc thay đổi ngân sách trong thử nghiệm để đội vận hành không phá vỡ thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: geo-experiments
+  title: Thử nghiệm theo vùng
+  childs:
+  - slug: geo-experiments-001
+    title: Chọn ranh giới vùng theo hành vi mua thay vì chỉ dựa vào địa giới hành chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiments-002
+    title: Đo độ ổn định của quan hệ doanh thu giữa các vùng trong giai đoạn trước thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiments-003
+    title: Ghép cặp vùng theo mức bán, xu hướng, mùa vụ và hỗn hợp kênh trước khi ngẫu nhiên hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiments-004
+    title: Xây dựng vùng đối chứng tổng hợp khi không có một vùng riêng lẻ đủ giống vùng thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiments-005
+    title: Chọn mức tăng hoặc giảm chi để tạo độ tương phản đủ lớn mà vẫn khả thi về kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiments-006
+    title: Ước lượng lực kiểm định với số vùng ít và tương quan không gian giữa các thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiments-007
+    title: Xử lý quảng cáo toàn quốc không thể chặn riêng ở vùng đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiments-008
+    title: Đo nhiễm chéo do đi lại, giao hàng khác vùng và người dùng chuyển nơi tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiments-009
+    title: Cân đối chi phí cơ hội của giữ ngân sách với giá trị học được từ thử nghiệm vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiments-010
+    title: Chọn thiết kế thay thế khi quá ít vùng độc lập hoặc không có tiền kỳ đủ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experiment-results
+  title: Kết quả thử nghiệm
+  childs:
+  - slug: experiment-results-001
+    title: Ước lượng tác động theo phân nhóm ban đầu khi chi tiêu thực hiện lệch kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-002
+    title: Đối chiếu chênh lệch trong chênh lệch với thay đổi doanh thu tuyệt đối giữa các vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-003
+    title: Dùng vùng giả và thời điểm giả để kiểm tra độ tin cậy của đối chứng tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-004
+    title: Chuyển khoảng ước lượng doanh thu tăng thêm thành khoảng lợi nhuận và quyết định chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-005
+    title: Điều chỉnh kết quả theo hoàn hàng muộn và thời gian ghi nhận mà không phá đối xứng hai nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-006
+    title: Nhận diện vi phạm xu hướng song song và cú sốc chỉ xuất hiện trong một nhóm vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-007
+    title: Kiểm soát việc xem kết quả nhiều lần và chọn lọc phân nhóm có mức tăng cao nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-008
+    title: Giải thích thử nghiệm không đủ bằng chứng khi khoảng tác động vẫn bao gồm cả lời và lỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-009
+    title: Đánh giá khả năng áp dụng kết quả sang vùng, mùa vụ và mức chi khác với thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: marketing-mix-modeling
+  title: Mô hình phối thức
+  childs:
+  - slug: marketing-mix-modeling-001
+    title: Chọn doanh thu mục tiêu và độ phân giải tuần theo vùng cho mô hình phối thức tiếp thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-mix-modeling-002
+    title: Kiểm tra biến thiên chi tiêu có đủ để nhận diện đóng góp riêng của từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-mix-modeling-003
+    title: Chọn chi tiêu hay mức tiếp xúc làm đầu vào khi giá quảng cáo biến động theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-mix-modeling-004
+    title: Mô hình hóa xu hướng, mùa vụ, giá và phân phối mà không loại mất tác động tiếp thị cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-mix-modeling-005
+    title: Sắp xếp biến đổi tác động kéo dài và bão hòa theo cơ chế phản ứng cần giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-mix-modeling-006
+    title: Xử lý các kênh luôn tăng giảm đồng thời khi dữ liệu không đủ tách riêng đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-mix-modeling-007
+    title: Chia sẻ thông tin giữa các vùng trong mô hình phân cấp mà vẫn giữ khác biệt thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-mix-modeling-008
+    title: Đặt giả định ban đầu từ hiểu biết kinh doanh và thử nghiệm với mức bất định phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-mix-modeling-009
+    title: Đối chiếu doanh thu nền và đóng góp kênh để phát hiện cách phân rã đẹp nhưng phi lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-mix-modeling-010
+    title: Phân biệt dự báo doanh thu tốt với bằng chứng đủ mạnh để dự báo tác động thay đổi ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spend-response-curves
+  title: Đường đáp ứng chi tiêu
+  childs:
+  - slug: spend-response-curves-001
+    title: Chọn dạng đường bão hòa theo mức độ phủ và cơ chế mua thay vì chỉ theo độ khớp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-response-curves-002
+    title: Đọc điểm uốn, mức trần và độ dốc của đường đáp ứng trong phạm vi chi từng quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-response-curves-003
+    title: Đánh dấu vùng ngoại suy khi phương án ngân sách vượt xa lịch sử của kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-response-curves-004
+    title: Chuẩn hóa mức chi theo quy mô thị trường để so sánh đường đáp ứng giữa các vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-response-curves-005
+    title: Tách bão hòa đối tượng khỏi giảm số lượt tiếp xúc mua được do giá đấu giá tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-response-curves-006
+    title: Đánh giá cùng một khoản chi khi chiến dịch mở rộng người mới hoặc tăng lặp lại người cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-response-curves-007
+    title: Ước lượng khác biệt đường đáp ứng theo nhóm kênh khi từng nhóm có ít quan sát riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-response-curves-008
+    title: Kiểm tra tương tác giữa hai kênh khi đường đáp ứng riêng lẻ không phản ánh hiệu quả phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-response-curves-009
+    title: Phân biệt nhu cầu thị trường đã bão hòa với giới hạn phân phối do thiết lập chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-calibration
+  title: Hiệu chỉnh mô hình
+  childs:
+  - slug: model-calibration-001
+    title: Ghép tác động thử nghiệm với đầu ra mô hình theo cùng vùng, kỳ hạn và định nghĩa doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-calibration-002
+    title: Dùng mức tăng chi thực tế của thử nghiệm để ràng buộc đúng đoạn trên đường đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-calibration-003
+    title: Vì sao ROAS tăng thêm của một thử nghiệm không thể áp thẳng cho mọi mức chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-calibration-004
+    title: Hiệu chỉnh tác động kéo dài khi thử nghiệm chỉ quan sát một phần doanh thu sau chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-calibration-005
+    title: Điều chỉnh khả năng suy rộng khi vùng thử có mức thâm nhập và hỗn hợp khách khác thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-calibration-006
+    title: Kết hợp nhiều thử nghiệm có kết quả khác nhau theo độ chính xác và điều kiện triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-calibration-007
+    title: Truyền khoảng bất định của thử nghiệm vào tham số thay vì ép mô hình khớp một con số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-calibration-008
+    title: Tách dữ liệu hiệu chỉnh và dữ liệu đánh giá để tránh kiểm chứng bằng chính bằng chứng đã dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-calibration-009
+    title: Đối chiếu phân bổ đóng góp và khuyến nghị ngân sách trước cùng sau hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: model-reliability
+  title: Độ tin cậy mô hình
+  childs:
+  - slug: model-reliability-001
+    title: Kiểm tra trường hợp tổng doanh thu dự báo đúng nhưng đóng góp từng kênh bị hoán đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-002
+    title: Đánh giá dự báo cuốn chiếu theo thời gian và theo vùng chưa dùng khi ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-003
+    title: Đọc phần dư theo mùa bán, vùng và mức chi để tìm cấu trúc mô hình bỏ sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-004
+    title: Kiểm tra kết luận đóng góp có do ràng buộc tham số tạo ra nhiều hơn do dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-005
+    title: Đo độ nhạy của hiệu quả kênh khi thay đổi tập biến kiểm soát và chiều dài lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-006
+    title: Giữ tương quan giữa các ước lượng kênh khi tính bất định của cả phương án ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-007
+    title: Phát hiện rò rỉ tương lai trong hoàn thiện chuyển đổi, chuẩn hóa dữ liệu và chọn biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-008
+    title: So sánh các mô hình hợp lý theo độ ổn định quyết định thay vì chỉ một điểm số dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: model-reliability-009
+    title: Xác định trường hợp phải báo chưa đủ bằng chứng để khuyến nghị phân bổ chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: marginal-returns
+  title: Hiệu quả biên
+  childs:
+  - slug: marginal-returns-001
+    title: Phân biệt hiệu quả bình quân của ngân sách hiện tại với hiệu quả của khoản chi tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marginal-returns-002
+    title: Tính doanh thu tăng thêm khi chi thêm một mức tiền hữu hạn thay vì chỉ đọc độ dốc tại một điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marginal-returns-003
+    title: Chuyển doanh thu biên thành lợi nhuận biên sau biên đóng góp và chi phí thực trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marginal-returns-004
+    title: So sánh hiệu quả biên khi các kênh có phí vận hành và tỷ lệ hoàn hàng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marginal-returns-005
+    title: Tính tác động của một tuần chi thêm khi doanh thu xuất hiện trong nhiều tuần về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marginal-returns-006
+    title: Đánh giá phần chi rút bớt và phần chi thêm khi hai vị trí nằm trên các đoạn đáp ứng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marginal-returns-007
+    title: Giữ tác động tương tác khi chuyển đồng thời ngân sách giữa nhiều kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marginal-returns-008
+    title: Tự kiểm tra lựa chọn kênh khi hiệu quả bình quân cao hơn nhưng khoản chi thêm mang lại ít doanh thu hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marginal-returns-009
+    title: Đặt hiệu quả biên cùng kỳ hạn với chi phí vốn và yêu cầu hoàn vốn của doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: budget-allocation
+  title: Phân bổ ngân sách
+  childs:
+  - slug: budget-allocation-001
+    title: Lập phương án giữ nguyên, chuyển chi tiêu và tăng tổng ngân sách trên cùng bộ giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-allocation-002
+    title: Tối ưu lợi nhuận đóng góp khi ngân sách là mức trần và doanh nghiệp có thể không chi hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-allocation-003
+    title: Đưa mức mua tối thiểu, hợp đồng cố định và giới hạn vận hành vào bài toán phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-allocation-004
+    title: Ràng buộc mức chi tối đa theo quy mô đối tượng, khả năng phân phối và phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-allocation-005
+    title: Phân bổ theo vùng khi biên lợi nhuận, giá quảng cáo và dư địa thị trường khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-allocation-006
+    title: So sánh phương án theo nhiều kịch bản đáp ứng thay vì chỉ tối ưu trên giá trị trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-allocation-007
+    title: Giải quyết mức chi tối thiểu và đường đáp ứng không lõm khi phương án có nhiều điểm tối ưu cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-allocation-008
+    title: Đặt yêu cầu độ phủ và đầu tư thương hiệu thành ràng buộc kinh doanh có thể giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-allocation-009
+    title: Tính chi phí chuyển đổi, thời gian học của nền tảng và tốc độ tăng chi khả thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-allocation-010
+    title: Trình bày đánh đổi giữa tăng trưởng, lợi nhuận và rủi ro khi không có một phương án thắng mọi tiêu chí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spend-pacing
+  title: Nhịp chi trong kỳ
+  childs:
+  - slug: spend-pacing-001
+    title: Chia ngân sách theo tuần khi chi tiêu hiện tại còn tạo doanh thu ở các tuần kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-pacing-002
+    title: So sánh tăng chi trước cao điểm và ngay trong cao điểm khi giá đấu giá cũng biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-pacing-003
+    title: Lập lộ trình tăng chi để tránh coi hiệu quả giai đoạn học của nền tảng là hiệu quả ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-pacing-004
+    title: Điều chỉnh nhịp giải ngân khi chi thực tế lệch kế hoạch nhưng hợp đồng và trần kỳ vẫn cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-pacing-005
+    title: Gắn lịch chi với tồn kho và năng lực phục vụ để tránh tạo nhu cầu không thể chuyển thành lợi nhuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-pacing-006
+    title: Cập nhật đường đáp ứng khi đối thủ, giá quảng cáo hoặc quy mô đối tượng thay đổi giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-pacing-007
+    title: Chọn nhịp tái phân bổ phù hợp với độ trưởng thành dữ liệu để không chạy theo nhiễu tuần mới nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spend-pacing-008
+    title: Đặt ngưỡng tăng, giảm và tạm dừng chi dựa trên khoảng kết quả cùng giới hạn kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-heterogeneity
+  title: Khác biệt thị trường
+  childs:
+  - slug: market-heterogeneity-001
+    title: So sánh hiệu quả vùng sau điều chỉnh quy mô dân số, doanh thu nền và mức thâm nhập thương hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-heterogeneity-002
+    title: Giải thích chênh lệch chi phí thu hút giữa đô thị và thị trường nhỏ bằng phân phối cùng giá tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-heterogeneity-003
+    title: Tách khác biệt phản ứng quảng cáo khỏi khác biệt cơ cấu khách và giá trị đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-heterogeneity-004
+    title: Đánh giá thị trường đã trưởng thành và thị trường đang mở rộng với mức chi trên đầu người khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-heterogeneity-005
+    title: Dùng chia sẻ thông tin giữa vùng để ổn định ước lượng ở nơi có ít đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-heterogeneity-006
+    title: Phát hiện nghịch lý khi hiệu quả tổng hợp tăng nhưng hiệu quả trong từng nhóm thị trường giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-heterogeneity-007
+    title: Chuẩn hóa khác biệt danh mục, giá và lợi nhuận khi so sánh khả năng sinh lời giữa vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-heterogeneity-008
+    title: Điều chỉnh khách mua chéo vùng để không thưởng ngân sách cho nơi chỉ nhận đơn giao hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-heterogeneity-009
+    title: Kiểm tra giới hạn chuyển kết quả từ thị trường lâu năm sang vùng mới mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: limited-data
+  title: Dữ liệu hạn chế
+  childs:
+  - slug: limited-data-001
+    title: Lập khoảng hiệu quả ban đầu cho kênh mới khi chưa có lịch sử chi tiêu đủ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-002
+    title: Mượn bằng chứng từ thị trường tương tự và công khai giả định khi vùng mới chưa có doanh thu nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-003
+    title: Chọn mức tổng hợp phù hợp khi phần lớn ô vùng tuần không có giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-004
+    title: Gộp các kênh thiếu biến thiên riêng khi việc tách đóng góp vượt khả năng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-005
+    title: Dùng khoảng số liệu bị ẩn để đánh giá kết luận thay vì điền ô bảo mật bằng số không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-006
+    title: Phân tích độ nhạy khi người từ chối theo dõi có xác suất mua khác người được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-007
+    title: Đặt cận tác động khi đơn tại cửa hàng không thể nối đầy đủ với tiếp xúc truyền thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-008
+    title: Ưu tiên thí điểm có kiểm soát khi phương án mới nằm ngoài miền bằng chứng hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: decision-reporting
+  title: Báo cáo quyết định
+  childs:
+  - slug: decision-reporting-001
+    title: Lập bảng quyết định gồm chi tiêu, doanh thu tăng thêm, lợi nhuận và khoảng bất định của từng phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-002
+    title: Đối chiếu tổng đóng góp kênh với doanh thu nền và tổng doanh thu trong báo cáo điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-003
+    title: Hiển thị hiệu quả bình quân và hiệu quả biên với nhãn rõ để tránh chọn sai nơi nhận ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-004
+    title: Công bố độ trưởng thành chuyển đổi và ngày chốt dữ liệu ngay cạnh kết quả tuần gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-005
+    title: Trình bày độ phủ khử trùng lặp và phân phối tần suất mà không cộng các số duy nhất giữa kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-006
+    title: Giải thích chênh lệch giữa báo cáo nền tảng, thử nghiệm và mô hình bằng khác biệt câu hỏi đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-007
+    title: Thiết kế trang BI cho lựa chọn vùng và ngân sách với giả định cùng khoảng ngoại suy nhìn thấy được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-008
+    title: Lưu dữ liệu, phiên bản mô hình và ràng buộc để tái lập một khuyến nghị đã được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: monitoring-and-learning
+  title: Giám sát và học hỏi
+  childs:
+  - slug: monitoring-and-learning-001
+    title: Theo dõi chi tiêu thực hiện so với khuyến nghị để tách lỗi dự báo khỏi phương án chưa được triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-learning-002
+    title: Đối chiếu mức tăng thực tế với khoảng dự kiến sau khi thống nhất kỳ quan sát và tác động kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-learning-003
+    title: Phát hiện thay đổi CPM, độ phủ, chất lượng khách và độ trễ làm đường đáp ứng cũ hết phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-learning-004
+    title: Theo dõi lợi nhuận, hoàn hàng và tồn kho như điều kiện bảo vệ khi mở rộng chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-learning-005
+    title: Giữ nhóm vùng kiểm chứng sau tái phân bổ để đánh giá tác động ngoài mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-learning-006
+    title: Ưu tiên thử nghiệm tiếp theo theo khả năng thay đổi quyết định và giá trị ngân sách đang chịu rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-learning-007
+    title: Ghi lịch sử thay đổi dữ liệu và mô hình để phân biệt hiệu quả kinh doanh với thay đổi cách đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-learning-008
+    title: Tạm dừng mở rộng khi chi tiêu vượt phạm vi đã kiểm chứng và thiết kế bước học bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-channel-reach-project
+  title: Dự án độ phủ liên kênh
+  childs:
+  - slug: cross-channel-reach-project-001
+    title: Chuẩn bị chi tiêu, dấu vết tiếp xúc, mẫu nối danh tính và đơn hàng theo kênh vùng tuần với lịch sử ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-project-002
+    title: Xuất bảng kênh vùng tuần có khóa duy nhất rồi đối soát tổng chi, độ phủ từng nguồn và đơn hàng với dữ liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-project-003
+    title: Dựng bảng số người tiếp cận duy nhất cùng phần giao hai và ba kênh trên cùng phạm vi người và cửa sổ thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-project-004
+    title: Kiểm tra phép khử trùng lặp bằng bộ người mẫu biết đầy đủ lịch tiếp xúc để tổng hợp liên kênh không đếm thiếu hoặc
+      đếm lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-project-005
+    title: Đối chiếu độ phủ đã khử trùng lặp với tổng báo cáo từng nền tảng và giải thích phần chênh do chồng lấn, định danh
+      cùng ngưỡng bảo mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-project-006
+    title: Đo sai lệch suy rộng từ mẫu theo vùng và thử các quy tắc nối danh tính để báo khoảng độ phủ còn chưa chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-project-007
+    title: Xuất phân phối tần suất hợp nhất và độ phủ người mới do thêm một kênh mà không coi người tiếp cận thêm là khách
+      mua tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-reach-project-008
+    title: Bàn giao bảng độ phủ có thể truy vết, danh sách sai lệch nguồn và giới hạn dùng kết quả cho quyết định ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: geo-experiment-project
+  title: Dự án thử nghiệm theo vùng
+  childs:
+  - slug: geo-experiment-project-001
+    title: Chuẩn bị doanh thu và chi tiêu trước can thiệp, lịch cập nhật chuyển đổi, hoàn hàng cùng dấu vết khách tiếp xúc
+      hoặc mua chéo vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiment-project-002
+    title: Chốt tác động của mức tăng chi, vùng phân bổ và đối chứng trước khi ghép cặp theo doanh thu nền, xu hướng cùng
+      hỗn hợp kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiment-project-003
+    title: Mô phỏng chèn mức tác động tối thiểu khác 0 để đánh giá lực kiểm định với số vùng ít và phụ thuộc không gian thực
+      tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiment-project-004
+    title: Lập kế hoạch đo gồm cửa sổ theo dõi, tác động còn kéo dài và kiểm tra nhiễm chéo để chi tiêu thực hiện không phá
+      thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiment-project-005
+    title: Xuất tác động theo phân nhóm ban đầu cùng khoảng bất định rồi đối chiếu với doanh thu phản thực và các phép thử
+      vùng giả, thời điểm giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiment-project-006
+    title: Tách chuyển đổi ghi nhận muộn khỏi tác động quảng cáo kéo dài bằng ảnh báo cáo nhiều ngày chốt và các tuần ngừng
+      chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiment-project-007
+    title: Đối chiếu doanh thu tăng thêm sơ bộ với doanh thu thuần sau hoàn hàng đủ trưởng thành trên cùng kỳ hạn của hai
+      nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiment-project-008
+    title: Hiệu chỉnh đúng đoạn đáp ứng trong mô hình phối thức bằng mức tăng chi thực rồi kiểm chứng trên vùng hoặc giai
+      đoạn chưa dùng hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geo-experiment-project-009
+    title: Bàn giao hồ sơ thiết kế, bảng tác động và giới hạn suy rộng theo mức chi cùng điều kiện dùng thử nghiệm cho phân
+      bổ tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: budget-reallocation-project
+  title: Dự án chuyển ngân sách
+  childs:
+  - slug: budget-reallocation-project-001
+    title: Chuẩn bị đường đáp ứng đã hiệu chỉnh, chi tiêu thực trả, biên đóng góp, hoàn hàng và đoàn hệ khách mới theo kênh
+      cùng vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-reallocation-project-002
+    title: Chốt giữ nguyên ngân sách làm đối chứng rồi lập phương án chuyển tiền giữa hai vùng trên cùng tổng tiền và kỳ hạn
+      đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-reallocation-project-003
+    title: Kiểm chứng lựa chọn bằng bộ dữ liệu hai kênh có ROAS bình quân và hiệu quả khoản chi tiếp theo dẫn tới thứ tự khác
+      nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-reallocation-project-004
+    title: Xuất doanh thu tăng thêm của khoản chi hữu hạn ở nơi nhận cùng doanh thu mất ở nơi giảm để tính lợi nhuận biên
+      ròng toàn phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-reallocation-project-005
+    title: Gắn độ trễ ghi nhận, tác động kéo dài và hoàn hàng về cùng lứa chi để đối chiếu lợi nhuận sau hoàn thay vì chỉ
+      doanh thu tuần hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-reallocation-project-006
+    title: Đánh giá chi phí khách mới tăng thêm theo vùng cùng giá trị đóng góp đoàn hệ và thời gian hoàn vốn dưới các giả
+      định mua lại có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-reallocation-project-007
+    title: Kiểm tra trần chi, lô mua tối thiểu, độ bão hòa và tốc độ đổi chi để phương án chuyển ngân sách có thể triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-reallocation-project-008
+    title: So phương án trên cùng kịch bản đáp ứng có giữ tương quan bất định và kiểm tra độ nhạy khi chi phí hoặc tỷ lệ hoàn
+      thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-reallocation-project-009
+    title: Giữ vùng kiểm chứng sau chuyển chi rồi đối chiếu lợi nhuận tăng thêm thực với khoảng dự kiến khi dữ liệu đã đủ
+      độ trễ và thời gian hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budget-reallocation-project-010
+    title: Bàn giao hồ sơ chuyển ngân sách gồm phương án thay thế, ràng buộc, khoảng lợi ích ròng và điều kiện cập nhật hoặc
+      quay lại mức chi cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

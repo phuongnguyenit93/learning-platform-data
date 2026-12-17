@@ -1,0 +1,22 @@
+references:
+- title: The Rust Programming Language
+  url: https://doc.rust-lang.org/book/
+  description: Giáo trình chính thức về kiểu dữ liệu, ownership, borrowing, lifetime, enum, generic, collection và xử lý lỗi.
+- title: The rustup book
+  url: https://rust-lang.github.io/rustup/
+  description: Hướng dẫn chính thức về cài đặt, cập nhật và lựa chọn toolchain Rust.
+- title: The Cargo Book
+  url: https://doc.rust-lang.org/cargo/
+  description: Tài liệu chính thức về tạo package, cấu hình Cargo.toml, quản lý dependency, biên dịch và kiểm tra dự án.
+- title: The Rust Edition Guide — Rust 2024
+  url: https://doc.rust-lang.org/edition-guide/rust-2024/index.html
+  description: Tài liệu về Edition 2024, phát hành cùng Rust 1.85.0, với các thay đổi và hướng dẫn chuyển edition.
+- title: The Cargo Book — Rust Version
+  url: https://doc.rust-lang.org/cargo/reference/rust-version.html
+  description: Giải thích trường rust-version, cam kết MSRV và yêu cầu tương thích của package cùng dependency.
+- title: The Rust Reference
+  url: https://doc.rust-lang.org/reference/
+  description: Nguồn tra cứu chính thức về cú pháp và ngữ nghĩa Rust khi cần làm rõ quy tắc ngôn ngữ.
+- title: Rust Standard Library
+  url: https://doc.rust-lang.org/std/
+  description: Tra cứu kiểu, trait, collection, iterator, Option và Result của thư viện chuẩn cùng ví dụ sử dụng.

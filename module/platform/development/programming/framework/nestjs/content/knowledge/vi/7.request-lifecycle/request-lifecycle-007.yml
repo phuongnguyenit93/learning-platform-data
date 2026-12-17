@@ -1,0 +1,3 @@
+menuLevel1: Luồng xử lý yêu cầu
+menuLevel2: Đối chiếu APP_* với useGlobal* để chọn cách khởi tạo và thay thế khi kiểm thử
+status: ""

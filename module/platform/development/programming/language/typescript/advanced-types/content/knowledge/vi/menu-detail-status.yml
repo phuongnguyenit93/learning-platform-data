@@ -1,0 +1,2956 @@
+menu:
+- slug: type-design
+  title: Tư duy thiết kế kiểu
+  childs:
+  - slug: type-design-001
+    title: Kiểu như tập giá trị và quan hệ gán được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-002
+    title: Phân biệt tính đúng của kiểu với kiểm tra dữ liệu khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-003
+    title: Chuyển bất biến nghiệp vụ thành ràng buộc của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-004
+    title: Cân đối độ chính xác, khả năng suy luận và độ dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-005
+    title: Phân biệt phép biến đổi kiểu với thuật toán xử lý giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-006
+    title: Xác định trường hợp cần kiểu nâng cao và trường hợp nên đơn giản hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-007
+    title: Thiết lập ví dụ thành công, ví dụ bị từ chối và tiêu chí hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-008
+    title: Ghi lại phiên bản TypeScript và cấu hình dùng để đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-relations
+  title: Nền tảng quan hệ kiểu
+  childs:
+  - slug: type-relations-001
+    title: Structural typing và sự tương thích theo cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-002
+    title: Union, intersection và ý nghĩa khi kết hợp kiểu đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-003
+    title: Literal type, widening và narrowing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-004
+    title: Phân biệt kiểu thiếu thuộc tính với thuộc tính có giá trị undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-005
+    title: Excess property checking và sự khác nhau giữa literal mới với giá trị đã có kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-006
+    title: Readonly ở mức kiểu và giới hạn bảo đảm tính bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-007
+    title: Index signature và quan hệ với các thuộc tính khai báo tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-008
+    title: Nhận diện các điểm không hoàn toàn sound của hệ thống kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: any-unknown-never
+  title: any, unknown và never
+  childs:
+  - slug: any-unknown-never-001
+    title: Vai trò của unknown tại ranh giới dữ liệu chưa được kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: any-unknown-never-002
+    title: any và cách nó lan truyền qua phép biến đổi kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: any-unknown-never-003
+    title: never như tập giá trị rỗng và kết quả của nhánh không thể xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: any-unknown-never-004
+    title: Union, intersection với any, unknown, never
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: any-unknown-never-005
+    title: Điều kiện kiểm tra never và tác động của phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: any-unknown-never-006
+    title: Kiểm tra hoặc cô lập any trong thư viện kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: any-unknown-never-007
+    title: Phân biệt void, undefined, null và never trong kết quả hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: any-unknown-never-008
+    title: Thiết kế nhánh dự phòng để lỗi kiểu không bị che bởi any
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generic-constraints
+  title: Generic và ràng buộc
+  childs:
+  - slug: generic-constraints-001
+    title: Type parameter, constraint và mối quan hệ giữa đầu vào với đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-constraints-002
+    title: Ràng buộc một tham số dựa trên tham số kiểu khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-constraints-003
+    title: Giá trị mặc định cho tham số kiểu và thứ tự khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-constraints-004
+    title: Generic function, generic type và thời điểm lựa chọn tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-constraints-005
+    title: Phân biệt giữ nguyên kiểu cụ thể với trả về kiểu của constraint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-constraints-006
+    title: Nhiều vị trí suy luận và lựa chọn nguồn thông tin chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-constraints-007
+    title: Giảm số type parameter không mang thêm quan hệ hữu ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-constraints-008
+    title: Thiết kế generic vẫn dùng được khi người gọi truyền kiểu tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: literal-inference
+  title: Suy luận và giữ literal
+  childs:
+  - slug: literal-inference-001
+    title: Suy luận từ đối số, kiểu trả về và ngữ cảnh gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: literal-inference-002
+    title: Literal widening khi qua biến, mảng và thuộc tính khả biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: literal-inference-003
+    title: as const và giữ cấu trúc readonly, literal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: literal-inference-004
+    title: satisfies để kiểm tra hợp đồng và giữ thông tin của biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: literal-inference-005
+    title: Const type parameter và ảnh hưởng của constraint tới suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: literal-inference-006
+    title: Ngăn một vị trí tham gia suy luận bằng công cụ như NoInfer khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: literal-inference-007
+    title: Contextual typing cho callback và biểu thức đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: literal-inference-008
+    title: Tránh ép kiểu chỉ để bù cho chữ ký API không giữ được quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: literal-inference-009
+    title: Kiểm tra cùng API với literal, biến trung gian và dữ liệu union
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: keys-and-indexed-access
+  title: Khóa và truy cập kiểu
+  childs:
+  - slug: keys-and-indexed-access-001
+    title: keyof trên đối tượng và tập khóa có thể truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keys-and-indexed-access-002
+    title: Indexed access type với một khóa hoặc union khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keys-and-indexed-access-003
+    title: typeof trong ngữ cảnh kiểu và suy ra từ dữ liệu cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keys-and-indexed-access-004
+    title: PropertyKey, khóa string, number, symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keys-and-indexed-access-005
+    title: Extract, Exclude để chọn tập khóa theo mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keys-and-indexed-access-006
+    title: Quan hệ giữa khóa và giá trị trong generic truy cập thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keys-and-indexed-access-007
+    title: Khóa của union và cách thu thập hoặc bảo toàn quan hệ từng thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keys-and-indexed-access-008
+    title: Ảnh hưởng của index signature tới keyof và truy cập kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mapped-types
+  title: Mapped type
+  childs:
+  - slug: mapped-types-001
+    title: Tạo mapped type bằng tập khóa và biến ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mapped-types-002
+    title: Biến đổi giá trị thuộc tính trong khi giữ quan hệ với khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mapped-types-003
+    title: Thêm, bỏ readonly bằng modifier của mapped type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mapped-types-004
+    title: Thêm, bỏ optional và phân biệt với thêm undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mapped-types-005
+    title: Homomorphic mapped type và việc giữ cấu trúc nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mapped-types-006
+    title: Ánh xạ tuple, readonly tuple và mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mapped-types-007
+    title: Ánh xạ theo union khóa khác với ánh xạ theo cấu trúc đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mapped-types-008
+    title: Kiểm tra descriptor runtime nằm ngoài phạm vi biến đổi kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mapped-types-009
+    title: Tách phép ánh xạ phức tạp thành các bước có tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conditional-types
+  title: Conditional type
+  childs:
+  - slug: conditional-types-001
+    title: Cú pháp extends trong conditional type và kiểm tra khả năng gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-types-002
+    title: Phân biệt conditional type với ràng buộc generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-types-003
+    title: Thiết kế nhánh đúng, nhánh sai và kiểu dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-types-004
+    title: Conditional type lồng nhau và tách nhánh theo nhóm dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-types-005
+    title: Kiểm tra đối tượng, hàm, mảng, tuple và Promise-like
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-types-006
+    title: Deferred conditional type khi chưa biết tham số cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-types-007
+    title: Ảnh hưởng của any, unknown, never tới kết quả điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditional-types-008
+    title: Tránh dùng conditional type khi overload hoặc union đơn giản đã đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: union-distribution
+  title: Phân phối trên union
+  childs:
+  - slug: union-distribution-001
+    title: Naked type parameter và điều kiện tạo phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: union-distribution-002
+    title: Biến đổi từng thành viên union một cách độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: union-distribution-003
+    title: Chặn phân phối bằng cách bọc kiểu trong tuple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: union-distribution-004
+    title: Khác biệt kiểm tra cả union với kiểm tra từng thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: union-distribution-005
+    title: Lọc union bằng never trong nhánh không phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: union-distribution-006
+    title: Giữ quan hệ giữa các thuộc tính khi biến đổi discriminated union
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: union-distribution-007
+    title: Union rỗng và kết quả khi tham số là never
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: union-distribution-008
+    title: Phân phối lồng nhau và sự tăng số lượng tổ hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: union-distribution-009
+    title: Kiểm thử phân phối bằng union có thành viên chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: infer
+  title: infer
+  childs:
+  - slug: infer-001
+    title: Giới thiệu biến kiểu cục bộ trong nhánh kiểm tra điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infer-002
+    title: Suy ra phần tử mảng, thành viên tuple và trường đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infer-003
+    title: Suy ra tham số, giá trị trả về và kiểu instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infer-004
+    title: Nhiều vị trí infer và cách quan hệ giữa các vị trí ảnh hưởng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infer-005
+    title: Constraint cho biến infer để thu hẹp thông tin được trích xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infer-006
+    title: infer trong kiểu hàm với các vị trí đồng biến hoặc nghịch biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infer-007
+    title: Suy luận từ overload và giới hạn khi chỉ có chữ ký được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infer-008
+    title: Tránh trích xuất kiểu làm mất generic hoặc quan hệ đầu vào đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: infer-009
+    title: Đặt tên biến suy luận phản ánh vai trò của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-tuples
+  title: Tuple nâng cao
+  childs:
+  - slug: advanced-tuples-001
+    title: Tuple cố định, phần tử optional và rest element
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-tuples-002
+    title: Phân biệt tuple với mảng có phần tử cùng kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-tuples-003
+    title: Variadic tuple và ghép nhiều danh sách tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-tuples-004
+    title: Trích head, tail, last và phần còn lại bằng infer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-tuples-005
+    title: Giữ tuple readonly trong phép biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-tuples-006
+    title: Tuple có nhãn và ý nghĩa đối với trải nghiệm công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-tuples-007
+    title: Tính độ dài và giới hạn của thuật toán dựa trên tuple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-tuples-008
+    title: Biến đổi tuple có union, phần tử optional và rest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-tuples-009
+    title: Thiết kế zip, concat hoặc hàm nhận chuỗi đối số có quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-function-types
+  title: Kiểu hàm nâng cao
+  childs:
+  - slug: advanced-function-types-001
+    title: Call signature, construct signature và kiểu đối tượng có thể gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-002
+    title: Overload và chữ ký triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-003
+    title: Conditional return type và giới hạn kiểm tra trong thân hàm generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-004
+    title: Parameters, ReturnType, ConstructorParameters và InstanceType
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-005
+    title: Tham số this, ThisParameterType và OmitThisParameter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-006
+    title: Giữ quan hệ giữa tham số callback với kết quả xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-007
+    title: Hàm generic bậc cao và khó khăn khi trích kiểu qua wrapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-008
+    title: Thiết kế decorator phương thức giữ this, tuple đối số có optional hoặc rest và kiểu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-009
+    title: Bảo toàn kết quả đồng bộ hoặc Promise trong decorator, tránh vô tình đổi hợp đồng bằng wrapper async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-010
+    title: Nhận diện giới hạn khi trích chữ ký phương thức generic hoặc overload qua Parameters và ReturnType
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-011
+    title: Thiết kế compose, pipe hoặc partial application theo phạm vi hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-function-types-012
+    title: Cân đối overload rõ ràng với chữ ký generic phức tạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: variance
+  title: Variance
+  childs:
+  - slug: variance-001
+    title: Đồng biến, nghịch biến và bất biến qua quan hệ gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-002
+    title: Kiểu tham số hàm và kết quả hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-003
+    title: strictFunctionTypes và khác biệt của method signature
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-004
+    title: Container chỉ đọc so với container có thao tác ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-005
+    title: Phân tích variance từ các vị trí sử dụng type parameter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-006
+    title: Variance annotation và điều kiện sử dụng khi phiên bản hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-007
+    title: Ảnh hưởng của variance tới callback, event handler và API generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-008
+    title: Kiểm thử quan hệ gán cả hai chiều thay vì suy luận từ tên kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-009
+    title: Tránh dựa vào khả năng gán được không bảo vệ đúng bất biến nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: template-literal-types
+  title: Template literal type
+  childs:
+  - slug: template-literal-types-001
+    title: Tạo tập chuỗi từ literal, union và phần nội suy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-literal-types-002
+    title: Tích Descartes của nhiều union và nguy cơ bùng nổ tổ hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-literal-types-003
+    title: Ràng buộc kiểu chuỗi theo prefix, suffix và cấu trúc phân cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-literal-types-004
+    title: Uppercase, Lowercase, Capitalize và Uncapitalize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-literal-types-005
+    title: Trích phần chuỗi bằng pattern và infer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-literal-types-006
+    title: Phân biệt chuỗi cụ thể với string tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-literal-types-007
+    title: Chuyển khóa đối tượng thành tên sự kiện hoặc tên phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-literal-types-008
+    title: Giới hạn của kiểu chuỗi khi dữ liệu runtime chưa được xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-literal-types-009
+    title: Giữ biểu thức chuỗi đơn giản để thông báo lỗi còn đọc được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: key-filtering-and-remapping
+  title: Lọc và đổi tên khóa
+  childs:
+  - slug: key-filtering-and-remapping-001
+    title: Key remapping với as trong mapped type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: key-filtering-and-remapping-002
+    title: Loại khóa bằng cách ánh xạ sang never
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: key-filtering-and-remapping-003
+    title: Chọn thuộc tính theo kiểu giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: key-filtering-and-remapping-004
+    title: Phân biệt giá trị gán được cho kiểu đích với kiểu đích gán được cho giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: key-filtering-and-remapping-005
+    title: Đổi tên khóa bằng template literal type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: key-filtering-and-remapping-006
+    title: Giữ hoặc loại khóa number, symbol theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: key-filtering-and-remapping-007
+    title: Xử lý nhiều khóa nguồn được ánh xạ về cùng một khóa đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: key-filtering-and-remapping-008
+    title: Phân biệt khóa optional, readonly và khóa bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: key-filtering-and-remapping-009
+    title: Tạo kiểu getter, setter hoặc nhóm handler từ mô hình dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-level-string-parsing
+  title: Phân tích chuỗi ở mức kiểu
+  childs:
+  - slug: type-level-string-parsing-001
+    title: Tách, nối và chuẩn hóa chuỗi bằng conditional type đệ quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-level-string-parsing-002
+    title: Trích tham số từ mẫu đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-level-string-parsing-003
+    title: Phân tích placeholder trong chuỗi định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-level-string-parsing-004
+    title: Đổi quy ước tên khóa với phạm vi ký tự được xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-level-string-parsing-005
+    title: Kiểm tra chuỗi số hoặc giá trị phân loại trong khả năng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-level-string-parsing-006
+    title: Xử lý chuỗi rỗng, dấu phân cách cuối và thành phần trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-level-string-parsing-007
+    title: Giới hạn độ sâu, độ dài và đầu vào string tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-level-string-parsing-008
+    title: Đối chiếu kết quả phân tích kiểu với parser thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-level-string-parsing-009
+    title: Chọn schema hoặc kiểm tra runtime khi ngữ pháp vượt phạm vi hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recursive-types
+  title: Kiểu đệ quy
+  childs:
+  - slug: recursive-types-001
+    title: Recursive conditional type và bài toán biến đổi cấu trúc lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recursive-types-002
+    title: Điều kiện dừng cho primitive, hàm và dữ liệu không cần đi sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recursive-types-003
+    title: Phân biệt xử lý object, array, tuple và cấu trúc đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recursive-types-004
+    title: Tham số độ sâu và fallback khi vượt giới hạn thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recursive-types-005
+    title: Accumulator và cách viết đệ quy có thể giảm công việc của checker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recursive-types-006
+    title: Ảnh hưởng của union phân phối trong mỗi tầng đệ quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recursive-types-007
+    title: Cấu trúc tự tham chiếu và kiểu có vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recursive-types-008
+    title: Nhận diện lỗi khởi tạo kiểu quá sâu hoặc kiểu quá lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recursive-types-009
+    title: Giữ phép biến đổi đệ quy có phạm vi hỗ trợ được mô tả rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deep-transformations
+  title: Biến đổi dữ liệu sâu
+  childs:
+  - slug: deep-transformations-001
+    title: DeepPartial, DeepRequired, DeepReadonly và ý nghĩa cần xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-transformations-002
+    title: Giữ khác biệt giữa thuộc tính optional với giá trị undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-transformations-003
+    title: Đối xử riêng với Date, Map, Set, Promise và hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-transformations-004
+    title: Giữ tuple thay vì biến mọi sequence thành mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-transformations-005
+    title: Giữ nguyên kiểu khóa và phân biệt Map, ReadonlyMap, Set, ReadonlySet khi biến đổi sâu giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-transformations-006
+    title: Định nghĩa quy tắc cho union, intersection và index signature
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-transformations-007
+    title: Loại hoặc thay trường theo kiểu giá trị ở nhiều tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-transformations-008
+    title: Biến đổi cấu trúc thành dạng có thể tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-transformations-009
+    title: Xác định chi phí khi áp dụng lên schema lớn hoặc cấu trúc tự tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deep-transformations-010
+    title: Kiểm tra phép biến đổi cùng mã runtime thực hiện thao tác tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-types
+  title: Utility type
+  childs:
+  - slug: utility-types-001
+    title: Tái tạo Partial, Required và Readonly bằng mapped type rồi kiểm tra modifier trên thuộc tính tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-types-002
+    title: Suy ra cách xây Pick, Omit và Record từ tập khóa, kiểm tra trường hợp khóa không tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-types-003
+    title: Tự viết Exclude và Extract để kiểm chứng phân phối của conditional type trên union
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-types-004
+    title: Phân tích NonNullable trên union, unknown và tham số kiểu tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-types-005
+    title: Dùng infer để mô phỏng Parameters, ReturnType và các utility cho constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-types-006
+    title: Mô hình hóa Awaited đệ quy và kiểm chứng với Promise lồng nhau hoặc thenable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-types-007
+    title: Ghép các utility nhỏ thành phép biến đổi có tên và kiểm tra khả năng giữ quan hệ giữa các trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-types-008
+    title: Giới hạn của utility khi gặp overload, any hoặc generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-types-009
+    title: Đặt tên, tài liệu và chính sách dùng lại utility trong dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: discriminated-unions
+  title: Discriminated union
+  childs:
+  - slug: discriminated-unions-001
+    title: Tag phân biệt và quan hệ giữa tag với payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discriminated-unions-002
+    title: Narrowing theo tag và kiểm tra đầy đủ bằng never
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discriminated-unions-003
+    title: Tạo union từ bảng ánh xạ key sang payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discriminated-unions-004
+    title: Tạo bảng handler từ union sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discriminated-unions-005
+    title: Giữ tương quan giữa khóa, handler và dữ liệu khi gọi generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discriminated-unions-006
+    title: Biến đổi union mà không gộp các trường thành tổ hợp không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discriminated-unions-007
+    title: Mã hóa trạng thái thành công, lỗi và đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discriminated-unions-008
+    title: Thiết kế kết quả trả về giúp consumer phải xử lý các nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discriminated-unions-009
+    title: Nhận diện giới hạn narrowing khi kiểu phụ thuộc vào generic chưa được giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-constraints
+  title: Ràng buộc đối tượng
+  childs:
+  - slug: object-constraints-001
+    title: Yêu cầu ít nhất một thuộc tính hoặc đúng một nhóm lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-constraints-002
+    title: Cặp thuộc tính phải xuất hiện cùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-constraints-003
+    title: Nhóm thuộc tính loại trừ lẫn nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-constraints-004
+    title: Giữ quan hệ giữa chế độ cấu hình và các trường bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-constraints-005
+    title: Branded type và định danh không được trộn lẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-constraints-006
+    title: Unique symbol và phạm vi danh nghĩa hóa theo quy ước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-constraints-007
+    title: Exactness, thuộc tính dư và giới hạn của structural typing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-constraints-008
+    title: Giảm trạng thái không hợp lệ bằng union có tag
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-constraints-009
+    title: Đánh giá độ phức tạp khi kết hợp nhiều ràng buộc tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typed-configuration
+  title: API cấu hình có kiểu
+  childs:
+  - slug: typed-configuration-001
+    title: Suy ra cấu hình từ object literal và giữ literal cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-configuration-002
+    title: Kiểm tra cấu trúc bằng satisfies mà không ép kiểu về hợp đồng rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-configuration-003
+    title: Liên kết trường mặc định với tập lựa chọn hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-configuration-004
+    title: Plugin registry và suy ra khả năng từ plugin được đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-configuration-005
+    title: Phân biệt cấu hình tĩnh với dữ liệu cấu hình đọc lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-configuration-006
+    title: Tạo helper function để cung cấp vị trí suy luận thuận lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-configuration-007
+    title: Thông báo lỗi gần trường cấu hình gây vi phạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-configuration-008
+    title: Giữ API dùng được khi cấu hình được ghép từ nhiều biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-configuration-009
+    title: Cung cấp kiểu công khai dễ đọc cho consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: events-and-routing
+  title: Sự kiện và định tuyến
+  childs:
+  - slug: events-and-routing-001
+    title: Event map giữ quan hệ tên sự kiện với payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-routing-002
+    title: Chữ ký on, off, emit và callback được suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-routing-003
+    title: Giữ đúng kiểu hàm hủy đăng ký khi một sự kiện chấp nhận nhiều dạng payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-routing-004
+    title: Event name từ khóa mô hình qua template literal type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-routing-005
+    title: Suy ra path parameter từ route pattern
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-routing-006
+    title: Phân biệt route có tham số bắt buộc và tham số tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-routing-007
+    title: Gắn request, response và lỗi với từng endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-routing-008
+    title: Ngăn URL builder nhận thiếu hoặc sai tham số trong phạm vi hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-routing-009
+    title: Giữ hợp đồng kiểu đồng nhất với bộ định tuyến runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-routing-010
+    title: Kiểm thử union route và tên sự kiện được tạo động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: builders-and-state-machines
+  title: Builder và máy trạng thái
+  childs:
+  - slug: builders-and-state-machines-001
+    title: Mã hóa trạng thái builder trong type parameter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builders-and-state-machines-002
+    title: Chỉ cho phép build khi các dữ liệu bắt buộc đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builders-and-state-machines-003
+    title: Ẩn hoặc vô hiệu hóa thao tác không phù hợp trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builders-and-state-machines-004
+    title: Phân biệt accumulating builder với state transition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builders-and-state-machines-005
+    title: Giữ kiểu trả về qua chuỗi phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builders-and-state-machines-006
+    title: Dùng bảng chuyển trạng thái để suy ra tập sự kiện hợp lệ và trạng thái đích ở từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builders-and-state-machines-007
+    title: Thiết kế API bất biến để tránh hai biến quan sát trạng thái mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builders-and-state-machines-008
+    title: Đánh giá khả năng suy luận khi chuỗi có rẽ nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builders-and-state-machines-009
+    title: Biểu diễn workflow bằng discriminated union thay cho builder khi đơn giản hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builders-and-state-machines-010
+    title: Kiểm tra tác động của chuỗi dài lên thông báo lỗi và tốc độ kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: schemas-and-contracts
+  title: Schema và hợp đồng dữ liệu
+  childs:
+  - slug: schemas-and-contracts-001
+    title: Suy ra kiểu tĩnh từ schema khai báo trong mã nguồn và nhận diện giới hạn với schema tải động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schemas-and-contracts-002
+    title: Phân biệt kiểu đầu vào thô với dữ liệu sau parse hoặc transform
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schemas-and-contracts-003
+    title: Liên kết validator với type guard và assertion function
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schemas-and-contracts-004
+    title: Giới hạn của predicate khi việc triển khai không thật sự kiểm tra đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schemas-and-contracts-005
+    title: Schema lồng nhau, union và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schemas-and-contracts-006
+    title: Suy ra kiểu giá trị và lỗi theo khóa trường trong biểu mẫu sinh từ schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schemas-and-contracts-007
+    title: Ánh xạ kiểu dữ liệu sang mô hình truyền tải qua API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schemas-and-contracts-008
+    title: Ngày giờ, bigint và các kiểu không tương đương trực tiếp với JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schemas-and-contracts-009
+    title: Giảm trùng định nghĩa giữa kiểu tĩnh và kiểm tra runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schemas-and-contracts-010
+    title: Kiểm tra thay đổi hợp đồng mà không phụ thuộc hoàn toàn vào type assertion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typed-paths-and-queries
+  title: Đường dẫn và truy vấn có kiểu
+  childs:
+  - slug: typed-paths-and-queries-001
+    title: Tạo union đường dẫn thuộc tính cho cấu trúc dữ liệu hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-paths-and-queries-002
+    title: Suy ra giá trị tại đường dẫn và xử lý thành phần thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-paths-and-queries-003
+    title: Phân biệt đường dẫn dạng chuỗi với tuple khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-paths-and-queries-004
+    title: Chính sách cho mảng, chỉ số số và index signature
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-paths-and-queries-005
+    title: Thiết kế select, pick sâu và projection trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-paths-and-queries-006
+    title: Giữ quan hệ giữa trường được chọn với kiểu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-paths-and-queries-007
+    title: Ràng buộc toán tử lọc theo kiểu giá trị của trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-paths-and-queries-008
+    title: Giới hạn độ sâu và số lượng đường dẫn được sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typed-paths-and-queries-009
+    title: Cân nhắc sinh mã hoặc API rõ ràng khi kiểu truy vấn quá lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-tests
+  title: Kiểm thử phép biến đổi kiểu
+  childs:
+  - slug: type-tests-001
+    title: Phân biệt kiểm thử biên dịch với kiểm thử hành vi runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-002
+    title: Tách bộ kiểm thử suy luận khỏi mã chạy và chọn dữ liệu mẫu làm lộ lỗi biến đổi kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-003
+    title: Assertion về khả năng gán và khả năng suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-004
+    title: Helper so sánh kiểu và giới hạn khi có any, overload hoặc generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-005
+    title: Ví dụ dương cho các cách dùng cần được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-006
+    title: Ví dụ âm với @ts-expect-error và kiểm tra lỗi kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-007
+    title: Tách từng lỗi dự kiến ra một dòng và xác nhận nguyên nhân khi gỡ @ts-expect-error
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-008
+    title: Kiểm thử riêng kiểu suy ra thay vì chỉ ép về kiểu mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-009
+    title: Kiểm thử âm decorator với this không tương thích, đối số sai và kiểu trả về không đáp ứng hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-010
+    title: Kiểm tra suy luận generic và từng overload trước sau trang trí bằng ví dụ dương, âm không dùng assertion che lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-011
+    title: Kiểm chứng kiểu suy ra bằng tsd hoặc expect-type với ví dụ hợp lệ và ví dụ bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-012
+    title: Kiểm tra phiên bản TypeScript trong phạm vi thư viện hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-tests-013
+    title: Tránh test chỉ lặp lại định nghĩa mà không bảo vệ hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: edge-cases
+  title: Ma trận trường hợp biên
+  childs:
+  - slug: edge-cases-001
+    title: Kiểu rỗng, object rỗng, never và union một thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edge-cases-002
+    title: any, unknown và tham số generic chưa được cụ thể hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edge-cases-003
+    title: Thuộc tính optional, readonly và giá trị undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edge-cases-004
+    title: Khóa string, number, symbol cùng index signature
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edge-cases-005
+    title: Tuple rỗng, tuple readonly, phần tử optional và rest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edge-cases-006
+    title: Hàm overload, hàm generic và callback có this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edge-cases-007
+    title: Union chồng lấn, intersection mâu thuẫn và tag không duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edge-cases-008
+    title: Cấu trúc tự tham chiếu hoặc dữ liệu có nhiều tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edge-cases-009
+    title: Literal mới, biến trung gian và đầu vào được suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edge-cases-010
+    title: Kiểm tra cả kết quả kiểu lẫn vị trí, mức dễ hiểu của thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-checking-options
+  title: Cấu hình kiểm tra kiểu
+  childs:
+  - slug: type-checking-options-001
+    title: strict và nhóm tùy chọn ảnh hưởng tới quan hệ kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checking-options-002
+    title: strictNullChecks và việc biểu diễn null, undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checking-options-003
+    title: exactOptionalPropertyTypes và ý nghĩa của thuộc tính tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checking-options-004
+    title: noUncheckedIndexedAccess và truy cập qua chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checking-options-005
+    title: strictFunctionTypes và kiểm tra tham số hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checking-options-006
+    title: Ảnh hưởng của lib, target và các khai báo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checking-options-007
+    title: skipLibCheck và phạm vi các lỗi có thể bị bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checking-options-008
+    title: Declaration emit và hình dạng API mà consumer thực tế nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checking-options-009
+    title: Kiểm thử hợp đồng dưới cấu hình tối thiểu mà thư viện cam kết hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: checker-performance
+  title: Đo hiệu năng type checker
+  childs:
+  - slug: checker-performance-001
+    title: Đặt đường cơ sở bằng dự án và đầu vào đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checker-performance-002
+    title: Chạy tsc với extendedDiagnostics và đọc nhóm chỉ số quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checker-performance-003
+    title: Phân biệt thời gian parse, bind, check và emit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checker-performance-004
+    title: Theo dõi số kiểu, số instantiation và bộ nhớ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checker-performance-005
+    title: Thu trace khi cần bằng khả năng generateTrace của compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checker-performance-006
+    title: Tách chi phí do type definition khỏi chi phí module graph hoặc cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checker-performance-007
+    title: Đo lần chạy sạch, tăng dần và trải nghiệm trong trình soạn thảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checker-performance-008
+    title: So sánh nhiều kích thước schema hoặc union để thấy xu hướng tăng trưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checker-performance-009
+    title: Ghi điều kiện đo và tránh kết luận từ một lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-optimization
+  title: Tối ưu phép biến đổi kiểu
+  childs:
+  - slug: type-optimization-001
+    title: Giảm phân phối không cần thiết qua các union lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-optimization-002
+    title: Tránh tích tổ hợp từ template literal và mapped type lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-optimization-003
+    title: Đặt tên intermediate type để cấu trúc dễ đọc và đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-optimization-004
+    title: Giới hạn độ sâu và phạm vi kiểu được biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-optimization-005
+    title: Giảm so sánh cấu trúc lặp lại trong các chữ ký generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-optimization-006
+    title: Cân nhắc interface và cấu trúc composition theo kết quả đo thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-optimization-007
+    title: Chọn overload hoặc hợp đồng đơn giản hơn khi conditional type quá tốn kém
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-optimization-008
+    title: Sinh mã cho tập kiểu lớn có cấu trúc ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-optimization-009
+    title: Đo lại sau tối ưu và kiểm tra không nới lỏng hợp đồng ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-optimization-010
+    title: Thiết lập ngân sách hiệu năng cho utility dùng rộng trong dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-library-design
+  title: Thiết kế thư viện kiểu
+  childs:
+  - slug: type-library-design-001
+    title: Phân biệt kiểu nội bộ phức tạp với giao diện công khai ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-library-design-002
+    title: Đặt tên type parameter, helper và kết quả theo vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-library-design-003
+    title: Viết tài liệu bằng ví dụ suy luận và trường hợp bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-library-design-004
+    title: Giảm chi tiết nội bộ xuất hiện trong thông báo lỗi của consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-library-design-005
+    title: Quản lý thay đổi kiểu như thay đổi hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-library-design-006
+    title: Kiểm tra declaration file và thử tiêu thụ package trong dự án khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-library-design-007
+    title: Phạm vi phiên bản TypeScript và cách quản lý khác biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-library-design-008
+    title: Giữ escape hatch có kiểm soát cho trường hợp không thể biểu diễn chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-library-design-009
+    title: Đánh giá khả năng bảo trì của kiểu phức tạp trước khi công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-diagnostics
+  title: Chẩn đoán lỗi kiểu
+  childs:
+  - slug: type-diagnostics-001
+    title: Rút gọn ví dụ để xác định bước biến đổi gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-diagnostics-002
+    title: Quan sát intermediate type qua alias và phép gán kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-diagnostics-003
+    title: Nhận diện literal bị widen hoặc generic bị suy ra quá rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-diagnostics-004
+    title: Phân biệt mất tương quan union với lỗi của dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-diagnostics-005
+    title: Khoanh vùng phân phối không mong muốn và kết quả never
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-diagnostics-006
+    title: Nhận diện any làm phép kiểm tra có vẻ thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-diagnostics-007
+    title: Xử lý lỗi excessive instantiation bằng giảm độ sâu và số tổ hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-diagnostics-008
+    title: Đọc thông báo lỗi theo quan hệ gán ở hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-diagnostics-009
+    title: Tránh thêm type assertion trước khi hiểu nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-design-exercises
+  title: Bài tập thiết kế kiểu
+  childs:
+  - slug: type-design-exercises-001
+    title: Tạo mapped type lọc trường và đổi tên khóa có bảo toàn modifier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-002
+    title: Viết conditional type trích dữ liệu từ union có tag
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-003
+    title: Xây parser kiểu cho route pattern với phạm vi ngữ pháp rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-004
+    title: Tạo bộ định tuyến có kiểu và đối chiếu tham số đường dẫn, query cùng chữ ký handler với dữ liệu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-005
+    title: Thiết kế event emitter giữ quan hệ tên sự kiện và payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-006
+    title: Tạo builder chỉ hoàn tất khi đủ cấu hình bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-007
+    title: Thiết kế hợp đồng cho hệ thống plugin và phát hiện tên trùng hoặc phụ thuộc còn thiếu ở mức kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-008
+    title: Thiết kế phép biến đổi dữ liệu sâu có giới hạn độ sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-009
+    title: Xây API select dữ liệu với kết quả suy ra theo trường được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-010
+    title: Viết thư viện utility type kèm ví dụ phản chứng cho union, trường tùy chọn và kiểu chỉ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-011
+    title: Viết bộ kiểm thử dương, âm và trường hợp biên cho utility
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-012
+    title: Đo số lần khởi tạo kiểu, thời gian và bộ nhớ khi tăng dần số thành viên của union đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-design-exercises-013
+    title: Đơn giản hóa phương án và bảo vệ lựa chọn bằng kết quả đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

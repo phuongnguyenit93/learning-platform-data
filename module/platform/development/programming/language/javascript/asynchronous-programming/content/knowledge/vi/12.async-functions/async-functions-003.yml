@@ -1,0 +1,3 @@
+menuLevel1: Hàm async
+menuLevel2: throw trong hàm async trở thành rejection của Promise trả về
+status: ""

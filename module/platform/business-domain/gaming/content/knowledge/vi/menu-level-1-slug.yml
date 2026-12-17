@@ -1,0 +1,121 @@
+menu:
+  - title: "Bản đồ vận hành game"
+    slug: game-operations
+    index: 0
+  - title: "Tài khoản người chơi"
+    slug: player-accounts
+    index: 1
+  - title: "Nhân vật và máy chủ"
+    slug: characters-and-servers
+    index: 2
+  - title: "Phiên chơi và kết quả trận"
+    slug: play-sessions-and-match-results
+    index: 3
+  - title: "Tiến trình và mở khóa"
+    slug: progression-and-unlocks
+    index: 4
+  - title: "Nhiệm vụ và thành tựu"
+    slug: quests-and-achievements
+    index: 5
+  - title: "Thời gian và lượt chơi"
+    slug: playtime-and-attempts
+    index: 6
+  - title: "Mô hình kinh tế game"
+    slug: game-economy-models
+    index: 7
+  - title: "Tiền tệ và số dư"
+    slug: virtual-currencies-and-balances
+    index: 8
+  - title: "Nguồn phát sinh tài nguyên"
+    slug: in-game-resource-generation
+    index: 9
+  - title: "Tiêu hao và cân bằng"
+    slug: resource-sinks-and-balance
+    index: 10
+  - title: "Danh mục vật phẩm"
+    slug: item-catalog
+    index: 11
+  - title: "Kho và quyền sở hữu"
+    slug: inventory-and-item-ownership
+    index: 12
+  - title: "Vòng đời vật phẩm"
+    slug: item-lifecycle
+    index: 13
+  - title: "Chế tạo và nâng cấp"
+    slug: crafting-and-upgrades
+    index: 14
+  - title: "Cửa hàng và giá bán"
+    slug: in-game-store-and-pricing
+    index: 15
+  - title: "Giao dịch tài sản"
+    slug: virtual-asset-transactions
+    index: 16
+  - title: "Mua bằng tiền thật"
+    slug: real-money-purchases
+    index: 17
+  - title: "Trao đổi giữa người chơi"
+    slug: player-to-player-trading
+    index: 18
+  - title: "Quyền nhận phần thưởng"
+    slug: reward-eligibility
+    index: 19
+  - title: "Phân phối và nhận thưởng"
+    slug: reward-delivery-and-claims
+    index: 20
+  - title: "Phần thưởng ngẫu nhiên"
+    slug: random-rewards
+    index: 21
+  - title: "Sự kiện vận hành"
+    slug: live-events
+    index: 22
+  - title: "Điểm danh và gói quyền lợi"
+    slug: daily-check-ins-and-benefit-packs
+    index: 23
+  - title: "Mùa giải và vé mùa"
+    slug: seasons-and-season-passes
+    index: 24
+  - title: "Điểm và bảng xếp hạng"
+    slug: scoring-and-leaderboards
+    index: 25
+  - title: "Chốt mùa và phát thưởng hạng"
+    slug: season-close-and-rank-rewards
+    index: 26
+  - title: "Bang hội và hoạt động nhóm"
+    slug: guilds-and-group-activities
+    index: 27
+  - title: "Ghép trận và cạnh tranh"
+    slug: matchmaking-and-competition
+    index: 28
+  - title: "Gian lận và lạm dụng"
+    slug: cheating-and-abuse
+    index: 29
+  - title: "Hoàn tiền và thu hồi"
+    slug: refunds-and-asset-revocation
+    index: 30
+  - title: "Hỗ trợ và bồi hoàn"
+    slug: player-support-and-compensation
+    index: 31
+  - title: "Thay đổi luật và cân bằng"
+    slug: rule-changes-and-game-balance
+    index: 32
+  - title: "Đo lường kinh tế và hành vi"
+    slug: economy-and-player-behavior-metrics
+    index: 33
+  - title: "Dữ liệu và đối soát tài sản"
+    slug: virtual-asset-reconciliation
+    index: 34
+  - title: "Sự cố dịch vụ game"
+    slug: game-service-incidents
+    index: 35
+  - title: "Nghiệm thu vận hành game"
+    slug: game-operations-acceptance
+    index: 36
+  - title: "Hồ sơ quy tắc và ca kiểm thử"
+    slug: game-rules-and-test-cases
+    index: 37
+  - title: "Thực hành Hành Trình Sao"
+    slug: star-journey-case-study
+    index: 38
+  - title: "Đối soát sự cố mùa M01"
+    slug: season-m01-incident-reconciliation
+    index: 39

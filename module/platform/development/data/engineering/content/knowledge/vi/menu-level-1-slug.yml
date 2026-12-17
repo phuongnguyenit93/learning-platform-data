@@ -1,0 +1,148 @@
+menu:
+  - title: "Tổng quan kỹ thuật dữ liệu"
+    slug: data-engineering-overview
+    index: 0
+  - title: "Yêu cầu nền tảng"
+    slug: data-platform-requirements
+    index: 1
+  - title: "Kiến trúc dữ liệu"
+    slug: data-architecture
+    index: 2
+  - title: "SQL và xử lý dữ liệu"
+    slug: sql-and-data-processing
+    index: 3
+  - title: "Mô hình dữ liệu"
+    slug: data-modeling
+    index: 4
+  - title: "Kho dữ liệu"
+    slug: data-warehousing
+    index: 5
+  - title: "Data lake và lưu trữ"
+    slug: data-lakes-and-storage
+    index: 6
+  - title: "Kiến trúc lakehouse"
+    slug: lakehouse-architecture
+    index: 7
+  - title: "Định dạng và schema"
+    slug: file-formats-and-schemas
+    index: 8
+  - title: "Thu thập theo lô"
+    slug: batch-ingestion
+    index: 9
+  - title: "Pipeline Python và Parquet"
+    slug: python-parquet-pipeline
+    index: 10
+  - title: "CDC và đồng bộ"
+    slug: cdc-and-synchronization
+    index: 11
+  - title: "Nền tảng streaming"
+    slug: streaming-fundamentals
+    index: 12
+  - title: "Broker và thông điệp"
+    slug: message-brokers
+    index: 13
+  - title: "Thiết kế pipeline luồng"
+    slug: streaming-pipeline-design
+    index: 14
+  - title: "Thực hành CDC với Kafka"
+    slug: kafka-cdc-lab
+    index: 15
+  - title: "Biến đổi dữ liệu"
+    slug: data-transformation
+    index: 16
+  - title: "Tải tăng dần"
+    slug: incremental-loading
+    index: 17
+  - title: "Nền tảng dbt"
+    slug: dbt-fundamentals
+    index: 18
+  - title: "Mô hình hóa với dbt"
+    slug: dbt-modeling
+    index: 19
+  - title: "Chất lượng trong dbt"
+    slug: dbt-data-quality
+    index: 20
+  - title: "Vận hành dbt"
+    slug: dbt-operations
+    index: 21
+  - title: "Kiến trúc Spark"
+    slug: spark-architecture
+    index: 22
+  - title: "Xử lý bằng Spark"
+    slug: spark-data-processing
+    index: 23
+  - title: "Tối ưu Spark"
+    slug: spark-optimization
+    index: 24
+  - title: "Spark Structured Streaming"
+    slug: spark-structured-streaming
+    index: 25
+  - title: "Cửa sổ dữ liệu với Flink và Beam"
+    slug: flink-and-beam-windowing
+    index: 26
+  - title: "Điều phối tác vụ"
+    slug: workflow-orchestration
+    index: 27
+  - title: "Thực hành Airflow"
+    slug: airflow-lab
+    index: 28
+  - title: "Chất lượng dữ liệu"
+    slug: data-quality
+    index: 29
+  - title: "Kiểm thử pipeline"
+    slug: pipeline-testing
+    index: 30
+  - title: "Metadata và catalog"
+    slug: metadata-and-catalogs
+    index: 31
+  - title: "Nguồn gốc dữ liệu"
+    slug: data-lineage
+    index: 32
+  - title: "Hợp đồng dữ liệu"
+    slug: data-contracts
+    index: 33
+  - title: "Bảo mật dữ liệu"
+    slug: data-security
+    index: 34
+  - title: "Vòng đời và riêng tư"
+    slug: data-lifecycle-and-privacy
+    index: 35
+  - title: "Phát triển theo DataOps"
+    slug: dataops-development
+    index: 36
+  - title: "CI và triển khai"
+    slug: continuous-integration-and-deployment
+    index: 37
+  - title: "Quan sát pipeline"
+    slug: pipeline-observability
+    index: 38
+  - title: "Độ tin cậy vận hành"
+    slug: operational-reliability
+    index: 39
+  - title: "Hiệu năng và chi phí"
+    slug: performance-and-cost
+    index: 40
+  - title: "Cung cấp dữ liệu"
+    slug: data-serving
+    index: 41
+  - title: "Dữ liệu cho ML và RAG"
+    slug: data-for-ml-and-rag
+    index: 42
+  - title: "Hạ tầng nền tảng"
+    slug: platform-infrastructure
+    index: 43
+  - title: "Pipeline trên Google Cloud"
+    slug: google-cloud-pipelines
+    index: 44
+  - title: "Di chuyển dữ liệu"
+    slug: data-migration
+    index: 45
+  - title: "Sản phẩm và quản trị"
+    slug: data-products-and-governance
+    index: 46
+  - title: "Dữ liệu chủ và tham chiếu"
+    slug: master-and-reference-data
+    index: 47
+  - title: "Thực hành tổng hợp"
+    slug: capstone-projects
+    index: 48

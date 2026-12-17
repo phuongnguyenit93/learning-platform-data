@@ -1,0 +1,60 @@
+roadmap:
+- id: generic-rang-buoc
+  title: Generic và ràng buộc
+  purpose: Diễn đạt quan hệ giữa các kiểu và hành vi mà mã tổng quát cần.
+  objectives:
+  - Thiết kế generic với trait bound và mệnh đề where phù hợp.
+  - Lựa chọn tham số generic hoặc associated type theo quan hệ giữa các kiểu.
+  - Giải thích Sized, kiểu có kích thước động và cách dùng ?Sized trong giao diện.
+- id: trait-va-dieu-phoi
+  title: Trait và điều phối
+  purpose: Chọn cách trừu tượng hóa hành vi phù hợp với giao diện thư viện.
+  objectives:
+  - Phân biệt điều phối tĩnh qua generic với điều phối động qua dyn Trait.
+  - Dùng impl Trait cho tham số hoặc kiểu trả về và hiểu giới hạn kiểu cụ thể bị ẩn.
+  - Kiểm tra điều kiện dyn compatibility trước khi tạo trait object.
+  - Áp dụng supertrait và tuân thủ coherence, orphan rule khi triển khai trait.
+- id: closure-hop-dong-goi
+  title: Closure và hợp đồng gọi
+  purpose: Truyền hành vi cùng dữ liệu được bắt giữ qua giao diện có kiểu.
+  objectives:
+  - Phân tích cách closure mượn hoặc sở hữu dữ liệu từ môi trường.
+  - Chọn ràng buộc Fn, FnMut hoặc FnOnce theo cách sử dụng closure.
+  - Phân biệt tác dụng của move với khả năng gọi closure nhiều lần.
+- id: iterator-ket-hop
+  title: Iterator và kết hợp
+  purpose: Thiết kế luồng biến đổi dữ liệu có thể ghép nối và tái sử dụng.
+  objectives:
+  - Triển khai Iterator với associated type Item và phương thức next.
+  - Kết hợp adapter và thao tác tiêu thụ, giải thích tính thực thi trì hoãn.
+  - Chọn cách duyệt mượn hoặc tiêu thụ dữ liệu khi thiết kế API.
+- id: con-tro-thong-minh
+  title: Con trỏ thông minh
+  purpose: Lựa chọn cách sở hữu và chia sẻ dữ liệu với chi phí rõ ràng.
+  objectives:
+  - Chọn Box, Rc hoặc Arc theo nhu cầu sở hữu và chia sẻ dữ liệu.
+  - Giải thích Deref, Drop và giới hạn an toàn luồng của Arc theo kiểu dữ liệu bên trong.
+  - Dùng RefCell cho khả biến bên trong và nhận diện vi phạm vay mượn lúc chạy.
+  - Dùng Weak để tránh chu kỳ tham chiếu mạnh giữ dữ liệu sống.
+- id: truu-tuong-hoa-kieu
+  title: Trừu tượng hóa kiểu
+  purpose: Dùng hệ thống kiểu để bảo vệ bất biến và che giấu biểu diễn nội bộ.
+  objectives:
+  - Phân biệt newtype tạo kiểu mới với type alias đặt tên khác cho kiểu có sẵn.
+  - Thiết kế kiểu bao với trường riêng tư và thao tác kiểm soát bất biến.
+  - Chọn phần hợp đồng cần công khai và phần biểu diễn cần giữ nội bộ.
+- id: macro-sinh-ma
+  title: Macro và sinh mã
+  purpose: Giảm lặp cú pháp với cơ chế sinh mã có giao diện rõ ràng.
+  objectives:
+  - Phân biệt macro_rules với procedural macro dạng derive, attribute và function-like.
+  - Viết macro_rules đơn giản dựa trên khớp mẫu và sinh mã.
+  - Thiết kế lời gọi macro dễ hiểu và kiểm tra hành vi của mã được sinh.
+- id: tuong-thich-api
+  title: Tương thích API
+  purpose: Duy trì khả năng nâng cấp thư viện khi kiểu và hành vi phát triển.
+  objectives:
+  - Đánh giá thay đổi kiểu công khai, trait bound và trait implementation theo SemVer.
+  - Nhận diện ảnh hưởng của thay đổi Send, Sync và khả năng dùng trait object.
+  - Cân nhắc sealed trait và mức đóng gói theo quyền mở rộng dành cho bên dùng thư viện.
+  - Kiểm chứng các cách dùng API đã cam kết trước khi phát hành thay đổi.

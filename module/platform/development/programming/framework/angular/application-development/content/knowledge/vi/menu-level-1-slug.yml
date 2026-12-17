@@ -1,0 +1,112 @@
+menu:
+  - title: "Yêu cầu ứng dụng"
+    slug: application-requirements
+    index: 0
+  - title: "Khởi tạo dự án"
+    slug: project-setup
+    index: 1
+  - title: "Kiến trúc tính năng"
+    slug: feature-architecture
+    index: 2
+  - title: "Thành phần giao diện"
+    slug: ui-components
+    index: 3
+  - title: "Dịch vụ"
+    slug: application-services
+    index: 4
+  - title: "Trạng thái ứng dụng"
+    slug: application-state
+    index: 5
+  - title: "RxJS"
+    slug: rxjs-streams
+    index: 6
+  - title: "Router"
+    slug: routing-and-navigation
+    index: 7
+  - title: "HttpClient"
+    slug: http-client
+    index: 8
+  - title: "Hợp đồng dữ liệu"
+    slug: api-data-contracts
+    index: 9
+  - title: "Biểu mẫu"
+    slug: building-forms
+    index: 10
+  - title: "Kiểm tra dữ liệu"
+    slug: form-validation
+    index: 11
+  - title: "Signal Forms"
+    slug: signal-forms
+    index: 12
+  - title: "Tính năng CRUD"
+    slug: crud-features
+    index: 13
+  - title: "Danh sách và tìm kiếm"
+    slug: lists-and-search
+    index: 14
+  - title: "Quy trình nghiệp vụ"
+    slug: business-workflows
+    index: 15
+  - title: "Angular Material"
+    slug: angular-material
+    index: 16
+  - title: "Angular CDK"
+    slug: angular-cdk
+    index: 17
+  - title: "Xác thực"
+    slug: authentication
+    index: 18
+  - title: "Phân quyền"
+    slug: authorization
+    index: 19
+  - title: "Bảo mật"
+    slug: application-security
+    index: 20
+  - title: "Đa ngôn ngữ"
+    slug: internationalization
+    index: 21
+  - title: "Trải nghiệm sử dụng"
+    slug: user-experience
+    index: 22
+  - title: "Chuyển động và chuyển trang"
+    slug: animations-and-route-transitions
+    index: 23
+  - title: "Khả năng tiếp cận"
+    slug: accessibility
+    index: 24
+  - title: "Kiểm thử đơn vị"
+    slug: unit-testing
+    index: 25
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 26
+  - title: "Kiểm thử nghiệp vụ"
+    slug: end-to-end-testing
+    index: 27
+  - title: "Hiệu năng"
+    slug: application-performance
+    index: 28
+  - title: "SSR và hydration"
+    slug: ssr-and-hydration
+    index: 29
+  - title: "Chất lượng mã"
+    slug: code-quality
+    index: 30
+  - title: "Build và cấu hình"
+    slug: build-configuration
+    index: 31
+  - title: "Triển khai"
+    slug: deployment
+    index: 32
+  - title: "Cập nhật ứng dụng và làm việc ngoại tuyến"
+    slug: app-updates-and-offline-support
+    index: 33
+  - title: "Cập nhật dữ liệu theo thời gian thực"
+    slug: real-time-updates
+    index: 34
+  - title: "Vận hành"
+    slug: production-operations
+    index: 35
+  - title: "Dự án đăng ký khóa học với Angular"
+    slug: course-enrollment-with-signals
+    index: 36

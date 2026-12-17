@@ -1,0 +1,10 @@
+references:
+  - title: "NIST/SEMATECH – Process or Product Monitoring and Control"
+    url: "https://www.itl.nist.gov/div898/handbook/pmc/pmc.htm"
+    description: "Chọn phương pháp giám sát quá trình và phân biệt các nguồn biến động."
+  - title: "NIST/SEMATECH – Assessing Process Capability"
+    url: "https://www.itl.nist.gov/div898/handbook/ppc/section4/ppc46.htm"
+    description: "Đánh giá năng lực đáp ứng giới hạn kỹ thuật sau khi kiểm tra sự ổn định."
+  - title: "Vorne – OEE FAQ"
+    url: "https://www.oee.com/faq/"
+    description: "Xác định sản phẩm đạt ngay khi tính chất lượng trong OEE và xử lý trường hợp sản phẩm cần làm lại."

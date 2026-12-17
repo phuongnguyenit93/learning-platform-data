@@ -1,0 +1,48 @@
+roadmap:
+  - id: vong-doi-va-vung-nho
+    title: "Vòng đời và vùng nhớ đối tượng"
+    purpose: "Hiểu cách C++ cấp phát, khởi tạo và hủy đối tượng trên stack, heap và vùng nhớ tĩnh."
+    objectives:
+      - "Phân biệt thời gian lưu trữ tự động, động và tĩnh của đối tượng."
+      - "Xác định thời điểm constructor và destructor thực thi theo phạm vi khối lệnh."
+      - "Nhận biết rủi ro khi cấp phát và giải phóng thủ công bằng new và delete."
+
+  - id: nguyen-ly-raii
+    title: "Nguyên lý RAII và quản lý tài nguyên"
+    purpose: "Gắn chặt vòng đời tài nguyên với vòng đời đối tượng để thu hồi tự động và an toàn."
+    objectives:
+      - "Trình bày cách constructor nắm giữ tài nguyên và destructor giải phóng tài nguyên."
+      - "Đảm bảo an toàn ngoại lệ khi cơ chế stack unwinding diễn ra."
+      - "Áp dụng nhất quán quy tắc thiết kế hàm hủy, sao chép và di chuyển."
+
+  - id: ngu-nghia-di-chuyen
+    title: "Ngữ nghĩa di chuyển và chuyển giao sở hữu"
+    purpose: "Chuyển quyền sở hữu tài nguyên hiệu quả thay vì sao chép tốn kém."
+    objectives:
+      - "Phân biệt lvalue, rvalue và tham chiếu rvalue trong biểu thức C++."
+      - "Sử dụng std::move, move constructor và move assignment để chuyển giao tài nguyên."
+      - "Xử lý đúng trạng thái hợp lệ nhưng không xác định sau khi đối tượng bị di chuyển."
+
+  - id: con-tro-thong-minh-doc-quyen
+    title: "Quyền sở hữu độc quyền với unique_ptr"
+    purpose: "Quản lý tài nguyên có một chủ sở hữu duy nhất bằng std::unique_ptr."
+    objectives:
+      - "Khởi tạo đối tượng an toàn qua std::make_unique thay cho new trực tiếp."
+      - "Chuyển quyền sở hữu giữa các phạm vi hoặc hàm bằng phép di chuyển."
+      - "Tùy biến deleter để quản lý các tài nguyên hệ thống ngoài bộ nhớ heap."
+
+  - id: con-tro-thong-minh-chia-se
+    title: "Quyền sở hữu chia sẻ và quan sát"
+    purpose: "Phối hợp vòng đời đối tượng dùng chung bằng std::shared_ptr và std::weak_ptr."
+    objectives:
+      - "Giải thích cơ chế đếm tham chiếu và khối điều khiển của std::shared_ptr."
+      - "Ưu tiên std::make_shared và truyền con trỏ thô hoặc tham chiếu khi không chia sẻ sở hữu."
+      - "Dùng std::weak_ptr để phá vỡ vòng lặp tham chiếu gây rò rỉ bộ nhớ."
+
+  - id: phan-tich-loi-bo-nho
+    title: "Phát hiện rò rỉ và tham chiếu mất hiệu lực"
+    purpose: "Nhận diện, phòng tránh và chẩn đoán lỗi rò rỉ bộ nhớ, giải phóng kép và con trỏ treo."
+    objectives:
+      - "Phân biệt memory leak, double free, use-after-free và dangling reference."
+      - "Xác định thời điểm con trỏ, tham chiếu và iterator mất hiệu lực khi bộ nhớ thay đổi."
+      - "Dùng công cụ kiểm tra động như AddressSanitizer và LeakSanitizer để truy vết lỗi."

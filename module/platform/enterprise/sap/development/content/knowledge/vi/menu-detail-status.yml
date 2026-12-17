@@ -1,0 +1,3732 @@
+menu:
+- slug: development-landscape
+  title: Bản đồ phát triển SAP
+  childs:
+  - slug: development-landscape-001
+    title: Vai trò của ABAP, RAP, SAP Fiori, SAPUI5 và SAP BTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-landscape-002
+    title: Phân biệt SAP S/4HANA Cloud Public Edition, Private Edition và hệ thống on-premise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-landscape-003
+    title: Phân biệt phát triển trong hệ thống lõi với phần mở rộng side-by-side
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-landscape-004
+    title: Luồng từ dữ liệu nghiệp vụ đến dịch vụ và giao diện người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-landscape-005
+    title: Xác định phiên bản, loại hệ thống và khả năng được hỗ trợ trước khi thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-landscape-006
+    title: Vai trò của công cụ phát triển, kho mã và transport trong vòng đời ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-landscape-007
+    title: Lựa chọn công nghệ theo nhu cầu mở rộng, tích hợp và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-landscape-008
+    title: Xây dựng ứng dụng mẫu xuyên suốt có dữ liệu, dịch vụ và giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: clean-core
+  title: Clean core
+  childs:
+  - slug: clean-core-001
+    title: Mục tiêu clean core và tác động tới khả năng nâng cấp hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clean-core-002
+    title: Phân biệt cấu hình, key user extensibility và developer extensibility
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clean-core-003
+    title: Mở rộng side-by-side khi cần tách vòng đời khỏi hệ thống lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clean-core-004
+    title: Ưu tiên API, extension point và đối tượng được SAP phát hành cho sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clean-core-005
+    title: Phân biệt đối tượng tồn tại trong hệ thống với đối tượng được phép phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clean-core-006
+    title: Tránh sửa mã chuẩn và phụ thuộc vào chi tiết triển khai nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clean-core-007
+    title: Đánh giá phần mở rộng theo mức độ gắn kết, dữ liệu và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clean-core-008
+    title: Ghi nhận lý do ngoại lệ cùng kế hoạch giảm phụ thuộc không bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clean-core-009
+    title: Kiểm tra tác động của nâng cấp qua hợp đồng API và kiểm thử hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-tools-and-environments
+  title: Môi trường và công cụ
+  childs:
+  - slug: development-tools-and-environments-001
+    title: Thiết lập ABAP Development Tools trong môi trường được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-and-environments-002
+    title: Kết nối project ABAP và xác định hệ thống, client, người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-and-environments-003
+    title: Package, software component và cách tổ chức đối tượng phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-and-environments-004
+    title: Namespace, quy ước đặt tên và ranh giới sở hữu mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-and-environments-005
+    title: Thiết lập SAP Business Application Studio hoặc công cụ frontend phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-and-environments-006
+    title: Kết nối hệ thống backend với môi trường phát triển giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-and-environments-007
+    title: Quản lý thông tin xác thực và quyền phát triển tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-and-environments-008
+    title: Tách môi trường phát triển, kiểm thử và production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-and-environments-009
+    title: Khảo sát tài liệu và tính năng đúng với phiên bản đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: abap-fundamentals
+  title: Nền tảng ABAP
+  childs:
+  - slug: abap-fundamentals-001
+    title: Kiểu dữ liệu cơ bản, cấu trúc và khai báo dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-fundamentals-002
+    title: Internal table, loại bảng, khóa và cách chọn cho từng thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-fundamentals-003
+    title: Biểu thức, cấu trúc điều khiển và xử lý bộ sưu tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-fundamentals-004
+    title: Field symbol, data reference và kiểm soát truy cập dữ liệu động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-fundamentals-005
+    title: Class, interface và tổ chức hành vi theo hướng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-fundamentals-006
+    title: Phân biệt thuộc tính instance, static và hằng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-fundamentals-007
+    title: Xử lý ngoại lệ theo lớp và truyền ngữ cảnh lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-fundamentals-008
+    title: Chuỗi, ngày giờ, giá trị tiền tệ và dữ liệu số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-fundamentals-009
+    title: Viết mã dễ đọc bằng cú pháp phù hợp phiên bản ABAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: abap-cloud
+  title: ABAP Cloud
+  childs:
+  - slug: abap-cloud-001
+    title: Mô hình phát triển ABAP Cloud và phạm vi sử dụng trong từng môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-cloud-002
+    title: ABAP language version và các giới hạn giúp kiểm soát phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-cloud-003
+    title: Released API, release contract và tính tương thích của giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-cloud-004
+    title: Tra cứu đối tượng được phép sử dụng từ công cụ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-cloud-005
+    title: Đóng gói API riêng và công bố hợp đồng cho thành phần khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-cloud-006
+    title: Package interface và kiểm soát phụ thuộc giữa các package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-cloud-007
+    title: Phân biệt cách phát triển ABAP Cloud với cách phát triển ABAP cổ điển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-cloud-008
+    title: Kiểm tra tuân thủ bằng các công cụ phân tích được hệ thống hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-cloud-009
+    title: Thiết kế lớp chuyển tiếp khi hệ thống hiện có phụ thuộc chưa phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: legacy-abap-modernization
+  title: Bảo trì và hiện đại hóa ABAP cũ
+  childs:
+  - slug: legacy-abap-modernization-001
+    title: Xác định môi trường hỗ trợ ABAP cổ điển và ranh giới với ABAP Cloud trước khi nhận bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-002
+    title: Đọc luồng xử lý của chương trình báo cáo từ màn hình chọn đến kết quả ALV
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-003
+    title: Truy từ một cột hiển thị sai trên ALV về khóa nối, đơn vị và phép tính trong mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-004
+    title: Lần theo lời gọi function module, tham số trả về và cách chương trình xử lý ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-005
+    title: Xác định trách nhiệm kết thúc giao dịch khi chương trình hiện hữu gọi BAPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-006
+    title: Phân biệt kết quả lời gọi RFC với trạng thái chứng từ đã lưu ở hệ thống nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-007
+    title: Đọc cấu trúc IDoc và liên kết trạng thái xử lý với mã chứng từ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-008
+    title: Xác định điểm mở rộng BAdI đang tác động đến dữ liệu trước khi lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-009
+    title: Truy nguồn giá trị sai trên biểu mẫu đầu ra qua chương trình cấp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-010
+    title: Viết kiểm thử ghi nhận hành vi hiện tại trước khi tách logic khỏi mã giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-011
+    title: Đánh giá phát hiện của ATC và tìm API được phát hành cho từng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legacy-abap-modernization-012
+    title: Thực hành thay một phần báo cáo cũ rồi so sánh tập dòng, tổng tiền và quyền xem theo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: abap-data-modeling
+  title: Mô hình dữ liệu ABAP
+  childs:
+  - slug: abap-data-modeling-001
+    title: Phân tích thực thể, khóa và quan hệ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-data-modeling-002
+    title: Table, data element, domain và ý nghĩa dùng lại định nghĩa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-data-modeling-003
+    title: Client dependency và phạm vi dữ liệu theo mô hình hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-data-modeling-004
+    title: Khóa kỹ thuật, khóa nghiệp vụ và nhận diện bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-data-modeling-005
+    title: Trường ngày giờ tạo sửa, người thực hiện và dấu phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-data-modeling-006
+    title: Mô hình tiền tệ, đơn vị đo, ngôn ngữ và dữ liệu văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-data-modeling-007
+    title: Ràng buộc dữ liệu và các bất biến cần bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-data-modeling-008
+    title: Thiết kế bảng riêng cho phần mở rộng thay vì can thiệp bảng chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-data-modeling-009
+    title: Xác định vòng đời, thời gian lưu và phương án xóa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: abap-sql-and-performance
+  title: ABAP SQL và hiệu năng dữ liệu
+  childs:
+  - slug: abap-sql-and-performance-001
+    title: Đọc ghi dữ liệu bằng ABAP SQL trong phạm vi API được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-sql-and-performance-002
+    title: Lọc, chọn trường và giảm dữ liệu truyền về tầng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-sql-and-performance-003
+    title: Join, tổng hợp và xử lý dữ liệu theo tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-sql-and-performance-004
+    title: Tránh truy vấn lặp trong vòng lặp và thao tác dư thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-sql-and-performance-005
+    title: Lựa chọn internal table và khóa tìm kiếm dựa trên mẫu truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-sql-and-performance-006
+    title: Kiểm soát tính đúng khi có dữ liệu thiếu hoặc bản ghi trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-sql-and-performance-007
+    title: Phân biệt truy cập dữ liệu trực tiếp với truy cập qua dịch vụ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-sql-and-performance-008
+    title: Đo truy vấn và xác định điểm nghẽn bằng công cụ sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-sql-and-performance-009
+    title: Cân nhắc pushdown mà vẫn giữ hợp đồng và khả năng bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cds-fundamentals
+  title: CDS cơ bản
+  childs:
+  - slug: cds-fundamentals-001
+    title: Vai trò của Core Data Services trong mô hình dữ liệu ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-fundamentals-002
+    title: Khai báo CDS view entity và xác định nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-fundamentals-003
+    title: Khóa, projection, alias và biểu thức tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-fundamentals-004
+    title: Association, cardinality và đường dẫn truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-fundamentals-005
+    title: Join, filter, aggregation và các giới hạn liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-fundamentals-006
+    title: Annotation mô tả ngữ nghĩa và hành vi của mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-fundamentals-007
+    title: Biểu diễn text, currency, unit và value help
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-fundamentals-008
+    title: Phân biệt dữ liệu tính toán với dữ liệu được lưu bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-fundamentals-009
+    title: Khảo sát và kiểm tra kết quả CDS trong công cụ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cds-application-models
+  title: CDS cho ứng dụng
+  childs:
+  - slug: cds-application-models-001
+    title: Phân lớp mô hình CDS theo nguồn dữ liệu và nhu cầu tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-application-models-002
+    title: Projection phục vụ một giao diện ứng dụng cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-application-models-003
+    title: Composition và mô hình quan hệ cha con của business object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-application-models-004
+    title: Metadata extension và tách annotation giao diện khỏi mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-application-models-005
+    title: Value help, text association và hỗ trợ nhập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-application-models-006
+    title: Tìm kiếm, lọc, sắp xếp và các khả năng của dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-application-models-007
+    title: CDS access control và phạm vi bảo vệ dữ liệu đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-application-models-008
+    title: Virtual element hoặc tính toán bổ sung khi môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cds-application-models-009
+    title: Đánh giá tác động hiệu năng của association và annotation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rap-architecture
+  title: Kiến trúc RAP
+  childs:
+  - slug: rap-architecture-001
+    title: Vai trò của ABAP RESTful Application Programming Model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-architecture-002
+    title: Cấu trúc business object từ CDS đến behavior và service
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-architecture-003
+    title: Root entity, child entity và ranh giới nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-architecture-004
+    title: Behavior definition và behavior implementation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-architecture-005
+    title: Managed, unmanaged và tiêu chí lựa chọn mô hình triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-architecture-006
+    title: Projection behavior và giao diện riêng cho từng kịch bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-architecture-007
+    title: Service definition, service binding và cơ chế công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-architecture-008
+    title: Luồng đọc, thay đổi, kiểm tra và lưu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-architecture-009
+    title: Phân biệt trách nhiệm của framework với logic ứng dụng cần viết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: managed-rap
+  title: RAP managed
+  childs:
+  - slug: managed-rap-001
+    title: Tạo business object managed từ mô hình dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: managed-rap-002
+    title: Ánh xạ trường dữ liệu và quản lý persistent table
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: managed-rap-003
+    title: Khai báo create, update, delete và giới hạn thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: managed-rap-004
+    title: Readonly, mandatory và điều kiện thay đổi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: managed-rap-005
+    title: Determination để suy ra hoặc bổ sung dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: managed-rap-006
+    title: Validation để bảo vệ quy tắc trước khi lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: managed-rap-007
+    title: Action cho thao tác nghiệp vụ ngoài CRUD
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: managed-rap-008
+    title: Feature control theo trạng thái đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: managed-rap-009
+    title: Trả thông báo, trường liên quan và kết quả thất bại cho consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rap-transactions
+  title: Giao dịch RAP
+  childs:
+  - slug: rap-transactions-001
+    title: Interaction phase, save sequence và vòng đời thay đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-transactions-002
+    title: Transactional buffer và cách đọc trạng thái chưa được lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-transactions-003
+    title: Entity Manipulation Language để đọc, sửa và gọi action
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-transactions-004
+    title: Phân biệt kết quả mapped, failed và reported
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-transactions-005
+    title: Quy tắc commit, rollback và ranh giới do RAP quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-transactions-006
+    title: Định danh sớm, định danh muộn và điều kiện lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-transactions-007
+    title: Lock, ETag và kiểm soát cập nhật đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-transactions-008
+    title: Authorization control theo thao tác và theo instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-transactions-009
+    title: Tránh tác dụng phụ bên ngoài bị lệch với giao dịch nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-transactions-010
+    title: Thiết kế luồng lỗi có thể hiểu được từ giao diện hoặc API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rap-drafts-and-interactions
+  title: Draft và tương tác RAP
+  childs:
+  - slug: rap-drafts-and-interactions-001
+    title: Mục đích của draft trong quá trình chỉnh sửa nhiều bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-drafts-and-interactions-002
+    title: Phân biệt bản nháp với dữ liệu đã kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-drafts-and-interactions-003
+    title: Draft table và dữ liệu quản trị bản nháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-drafts-and-interactions-004
+    title: Tạo, tiếp tục, bỏ và kích hoạt một phiên chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-drafts-and-interactions-005
+    title: Validation và determination trong các thời điểm của vòng đời draft
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-drafts-and-interactions-006
+    title: Khóa chỉnh sửa, xung đột và trường hợp người dùng mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-drafts-and-interactions-007
+    title: Side effect và cập nhật dữ liệu liên quan trên giao diện khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-drafts-and-interactions-008
+    title: Quyền truy cập dữ liệu draft và thông tin người chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rap-drafts-and-interactions-009
+    title: Kiểm thử hành trình chỉnh sửa dài và dữ liệu chưa hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unmanaged-rap-and-extensions
+  title: RAP unmanaged và mở rộng
+  childs:
+  - slug: unmanaged-rap-and-extensions-001
+    title: Khi nào cần unmanaged behavior thay vì persistence managed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unmanaged-rap-and-extensions-002
+    title: Tích hợp logic nghiệp vụ hiện có qua giao diện được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unmanaged-rap-and-extensions-003
+    title: Triển khai đọc, thay đổi và báo kết quả theo hợp đồng RAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unmanaged-rap-and-extensions-004
+    title: Quản lý transactional buffer trong phần trách nhiệm của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unmanaged-rap-and-extensions-005
+    title: Tích hợp save logic và tránh commit sai vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unmanaged-rap-and-extensions-006
+    title: Unmanaged query và cung cấp dữ liệu từ nguồn khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unmanaged-rap-and-extensions-007
+    title: Custom entity và giới hạn của từng kịch bản tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unmanaged-rap-and-extensions-008
+    title: Thực thi paging, filter, sort và count theo hợp đồng truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unmanaged-rap-and-extensions-009
+    title: Business event và mở rộng behavior khi phiên bản, môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: odata-services
+  title: Dịch vụ OData
+  childs:
+  - slug: odata-services-001
+    title: Vai trò của OData trong tiêu thụ dịch vụ SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: odata-services-002
+    title: Entity, entity set, property, navigation và metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: odata-services-003
+    title: Service definition và chọn thực thể được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: odata-services-004
+    title: Service binding và lựa chọn giao thức theo consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: odata-services-005
+    title: Phân biệt OData V2, V4 và khả năng thực tế của môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: odata-services-006
+    title: Query option cho lọc, chọn trường, mở rộng và phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: odata-services-007
+    title: Action, function và thao tác nghiệp vụ qua dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: odata-services-008
+    title: Batch request, nhóm thay đổi và phạm vi giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: odata-services-009
+    title: Xác thực, CSRF, ETag và kiểm soát cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: odata-services-010
+    title: Kiểm tra metadata, response và lỗi bằng công cụ gọi dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fiori-fundamentals
+  title: Nền tảng SAP Fiori
+  childs:
+  - slug: fiori-fundamentals-001
+    title: SAP Fiori như cách thiết kế trải nghiệm người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-fundamentals-002
+    title: Phân biệt SAP Fiori, SAP Fiori elements và SAPUI5
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-fundamentals-003
+    title: Vai trò người dùng, tác vụ và hành trình nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-fundamentals-004
+    title: Floorplan và cách chọn mẫu giao diện theo dữ liệu, thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-fundamentals-005
+    title: Launchpad hoặc điểm truy cập ứng dụng theo landscape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-fundamentals-006
+    title: Điều hướng theo ý định và liên kết giữa ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-fundamentals-007
+    title: Thiết kế nhất quán thông báo, trạng thái chờ và thao tác lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-fundamentals-008
+    title: Khả năng tiếp cận, đa ngôn ngữ và thiết bị sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-fundamentals-009
+    title: Đánh giá trải nghiệm dựa trên công việc thực tế của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fiori-elements
+  title: SAP Fiori elements
+  childs:
+  - slug: fiori-elements-001
+    title: Tạo ứng dụng từ dịch vụ OData và metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-elements-002
+    title: List Report, Object Page và cấu trúc hành trình dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-elements-003
+    title: Annotation cho cột, nhóm trường, facet và thông tin đầu trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-elements-004
+    title: Selection field, filter bar, tìm kiếm và value help
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-elements-005
+    title: Hiển thị action, quyền thao tác và trạng thái nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-elements-006
+    title: Tương tác create, edit, delete và draft từ dịch vụ RAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-elements-007
+    title: Side effect và cập nhật trường phụ thuộc theo khả năng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-elements-008
+    title: Extension point, controller extension và giới hạn tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-elements-009
+    title: Giữ tùy biến tương thích thay vì can thiệp chi tiết nội bộ framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-elements-010
+    title: Kiểm tra sự khác nhau theo phiên bản Fiori elements và OData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sapui5-fundamentals
+  title: Nền tảng SAPUI5
+  childs:
+  - slug: sapui5-fundamentals-001
+    title: Cấu trúc ứng dụng SAPUI5 và vai trò của component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-fundamentals-002
+    title: manifest.json, cấu hình mô hình và phụ thuộc ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-fundamentals-003
+    title: Module, view, controller và tổ chức mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-fundamentals-004
+    title: XML view, control và cây điều khiển giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-fundamentals-005
+    title: Model, binding context và binding dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-fundamentals-006
+    title: Property binding, aggregation binding và expression binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-fundamentals-007
+    title: Sự kiện, handler và cập nhật trạng thái giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-fundamentals-008
+    title: Fragment và tái sử dụng nhóm điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-fundamentals-009
+    title: Vòng đời component, view, controller và dọn dẹp tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sapui5-odata-models
+  title: SAPUI5 với dữ liệu
+  childs:
+  - slug: sapui5-odata-models-001
+    title: Kết nối OData model với dịch vụ backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-odata-models-002
+    title: Phân biệt cách sử dụng model V2 và V4 theo ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-odata-models-003
+    title: Đọc dữ liệu, binding danh sách và điều hướng quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-odata-models-004
+    title: Tạo, sửa, xóa và quản lý thay đổi đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-odata-models-005
+    title: Gọi action, function và xử lý kết quả nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-odata-models-006
+    title: Batch, group và quyết định thời điểm gửi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-odata-models-007
+    title: Message handling và liên kết lỗi với trường dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-odata-models-008
+    title: Loading state, dữ liệu rỗng và lỗi kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-odata-models-009
+    title: ETag, cập nhật cạnh tranh và trải nghiệm khi dữ liệu đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-odata-models-010
+    title: Giảm số yêu cầu bằng chọn trường và mở rộng dữ liệu có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sapui5-user-experience
+  title: SAPUI5 cho trải nghiệm thực tế
+  childs:
+  - slug: sapui5-user-experience-001
+    title: Routing, target và điều hướng giữa các màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-user-experience-002
+    title: Quản lý trạng thái trang, tham số và liên kết mở trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-user-experience-003
+    title: Resource bundle và nội dung đa ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-user-experience-004
+    title: Định dạng ngày giờ, số, tiền tệ và đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-user-experience-005
+    title: Nhập liệu, value help và kiểm tra dữ liệu gần người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-user-experience-006
+    title: Bàn phím, focus, nhãn và tên truy cập của điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-user-experience-007
+    title: Responsive layout và lựa chọn control phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-user-experience-008
+    title: Dọn event listener, binding và đối tượng khi kết thúc vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-user-experience-009
+    title: Đo thời gian khởi động và tránh tải tài nguyên không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sapui5-user-experience-010
+    title: Phân biệt tùy biến được hỗ trợ với sửa DOM hoặc CSS nội bộ của control
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: apis-and-integration-contracts
+  title: API và hợp đồng tích hợp
+  childs:
+  - slug: apis-and-integration-contracts-001
+    title: Khảo sát API được phát hành và phạm vi nghiệp vụ cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apis-and-integration-contracts-002
+    title: Đọc tài liệu API, metadata và điều kiện sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apis-and-integration-contracts-003
+    title: Phân biệt API đồng bộ, sự kiện và giao diện xử lý theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apis-and-integration-contracts-004
+    title: Ánh xạ khóa, dữ liệu tham chiếu và mã nghiệp vụ giữa hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apis-and-integration-contracts-005
+    title: Thiết kế hợp đồng dữ liệu có phiên bản và tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apis-and-integration-contracts-006
+    title: Paging, delta, giới hạn tốc độ và khối lượng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apis-and-integration-contracts-007
+    title: Idempotency, retry và ngăn tạo giao dịch trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apis-and-integration-contracts-008
+    title: Quy định mã lỗi, ngữ cảnh truy vết và trách nhiệm xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apis-and-integration-contracts-009
+    title: Đánh giá bảo mật, vòng đời và cam kết thay đổi của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apis-and-integration-contracts-010
+    title: Đối chiếu mã yêu cầu của ứng dụng với định danh chứng từ khi phản hồi tạo đơn bị mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: abap-outbound-integration
+  title: Tích hợp từ ABAP
+  childs:
+  - slug: abap-outbound-integration-001
+    title: Gọi dịch vụ ngoài qua cơ chế HTTP được môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-outbound-integration-002
+    title: Communication scenario, arrangement và thông tin kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-outbound-integration-003
+    title: Outbound destination và tách địa chỉ dịch vụ khỏi mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-outbound-integration-004
+    title: Xử lý JSON, dữ liệu cấu trúc và ánh xạ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-outbound-integration-005
+    title: Thiết lập timeout, xác thực và giới hạn kích thước trao đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-outbound-integration-006
+    title: Service consumption model khi giao diện và công cụ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-outbound-integration-007
+    title: Tích hợp API SAP hoặc dịch vụ nội bộ theo hợp đồng được phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-outbound-integration-008
+    title: Tránh giữ giao dịch nghiệp vụ mở trong lời gọi mạng kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-outbound-integration-009
+    title: Quan sát kết quả gọi, thử lại và đối soát khi hệ thống ngoài lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-driven-integration
+  title: Tích hợp sự kiện
+  childs:
+  - slug: event-driven-integration-001
+    title: Sự kiện nghiệp vụ và ranh giới với yêu cầu xử lý đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-002
+    title: Thiết kế payload, khóa định danh và phiên bản sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-003
+    title: Phát và nhận sự kiện qua dịch vụ tích hợp phù hợp landscape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-004
+    title: Vai trò của SAP Integration Suite và Event Mesh theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-005
+    title: Delivery guarantee, xử lý trùng và thứ tự sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-006
+    title: Consumer idempotent và trạng thái đã xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-007
+    title: Retry, dead-letter và công việc sửa dữ liệu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-008
+    title: Đồng bộ master data, transactional data và độ trễ chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-009
+    title: Replay, đối soát và theo dõi luồng sự kiện xuyên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-010
+    title: Kiểm tra phạm vi hỗ trợ sự kiện của hệ thống SAP nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-driven-integration-011
+    title: Thiết kế ca kiểm thử có sự kiện sửa đơn đến trước sự kiện tạo đơn và một bản gửi lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: btp-fundamentals
+  title: Nền tảng SAP BTP
+  childs:
+  - slug: btp-fundamentals-001
+    title: Vai trò của BTP trong phần mở rộng và tích hợp SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-fundamentals-002
+    title: Global account, directory, subaccount và ranh giới quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-fundamentals-003
+    title: Entitlement, quota và dịch vụ được cấp cho môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-fundamentals-004
+    title: Region, environment và tiêu chí lựa chọn nơi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-fundamentals-005
+    title: Cloud Foundry, Kyma và ABAP environment theo yêu cầu ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-fundamentals-006
+    title: Service instance, service binding và cách ứng dụng sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-fundamentals-007
+    title: Thiết lập cảnh quan phát triển, kiểm thử và production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-fundamentals-008
+    title: Phân biệt quyền quản trị nền tảng với quyền nghiệp vụ trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-fundamentals-009
+    title: Theo dõi chi phí, quota và tài nguyên phát sinh từ phần mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: btp-connectivity
+  title: Kết nối BTP với SAP
+  childs:
+  - slug: btp-connectivity-001
+    title: Destination service và cấu hình điểm đích dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-002
+    title: Connectivity service và kết nối tới hệ thống nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-003
+    title: Vai trò của SAP Cloud Connector trong landscape có hệ thống on-premise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-004
+    title: Cấu hình quyền truy cập tối thiểu tới host và tài nguyên cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-005
+    title: Luồng xác thực kỹ thuật và luồng đại diện người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-006
+    title: Principal propagation và điều kiện của các hệ thống tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-007
+    title: Ứng dụng router, tuyến đường và chuyển tiếp yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-008
+    title: Quản lý chứng chỉ, secret và vòng đời thông tin truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-009
+    title: Chẩn đoán lỗi mạng, destination, xác thực và quyền backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-010
+    title: Giữ ranh giới tin cậy rõ ràng khi mở rộng qua nhiều hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-connectivity-011
+    title: Bàn giao cấu hình kết nối theo môi trường cùng cách xác nhận điểm đích trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: side-by-side-extensions
+  title: Phần mở rộng side-by-side
+  childs:
+  - slug: side-by-side-extensions-001
+    title: Xác định trường hợp nên đặt logic ngoài hệ thống lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: side-by-side-extensions-002
+    title: Phân chia dữ liệu gốc, dữ liệu mở rộng và dữ liệu sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: side-by-side-extensions-003
+    title: Thiết kế ứng dụng chỉ phụ thuộc API hoặc sự kiện được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: side-by-side-extensions-004
+    title: Đồng bộ và liên kết định danh giữa BTP với hệ thống nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: side-by-side-extensions-005
+    title: Lựa chọn runtime theo kỹ năng, phụ thuộc và cách vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: side-by-side-extensions-006
+    title: CAP với Node.js hoặc Java như một lựa chọn xây dịch vụ trên BTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: side-by-side-extensions-007
+    title: Xây giao diện Fiori cho phần mở rộng có backend riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: side-by-side-extensions-008
+    title: Độ trễ tích hợp, tính nhất quán và hành vi khi hệ thống lõi không khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: side-by-side-extensions-009
+    title: Thiết kế vòng đời riêng nhưng vẫn phối hợp thay đổi hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: side-by-side-extensions-010
+    title: Đánh giá tổng chi phí và trách nhiệm vận hành của phần mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cap-integration-on-btp
+  title: CAP và tích hợp trên BTP
+  childs:
+  - slug: cap-integration-on-btp-001
+    title: Khởi tạo dự án CAP dùng Node.js hoặc Java và phân biệt CDS của CAP với ABAP CDS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-002
+    title: Thiết kế thực thể, liên kết và cấu trúc cha con bằng CDS cho đối tượng nghiệp vụ của phần mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-003
+    title: Công bố projection và dịch vụ OData với tập trường hoặc thao tác phù hợp từng ứng dụng sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-004
+    title: Viết trình xử lý sự kiện, kiểm tra dữ liệu và action rồi trả lỗi gắn với trường hoặc đối tượng liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-005
+    title: Kiểm chứng commit, rollback và cập nhật đồng thời trong giao dịch cục bộ của CAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-006
+    title: Thiết lập kiểm tra quyền CAP theo vai trò và thuộc tính người dùng rồi thử truy cập chéo phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-007
+    title: Nhập mô hình API S/4HANA được phát hành và cấu hình kết nối ngoài mã để gọi dịch vụ từ CAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-008
+    title: Tách dịch vụ từ xa khỏi dữ liệu lưu cục bộ và xử lý quá thời gian chờ hoặc lỗi quyền tại hệ thống nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-009
+    title: Viết kiểm thử CAP với dữ liệu cô lập, giả lập dịch vụ ngoài và kiểm tra hợp đồng với hệ thống nguồn thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-010
+    title: Thực hành mở rộng CAP với dữ liệu cha con, xử lý lỗi khi gọi S/4HANA và thử gửi lại mà không tạo giao dịch trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-011
+    title: Xây iFlow mẫu trên SAP Integration Suite để nối CAP với API S/4HANA và một hệ thống ngoài theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-012
+    title: Triển khai ánh xạ dữ liệu, mã tương quan và tuyến xử lý lỗi cho iFlow khi quá thời gian chờ, thông điệp trùng hoặc
+      dữ liệu không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cap-integration-on-btp-013
+    title: Thực hành kiểm thử luồng xuyên hệ thống bằng gửi lại có kiểm soát và đối chiếu định danh cùng trạng thái ở các
+      đầu nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: btp-multitenant-applications
+  title: Ứng dụng nhiều khách hàng trên BTP
+  childs:
+  - slug: btp-multitenant-applications-001
+    title: Phân biệt tài khoản cung cấp ứng dụng, tài khoản đăng ký dịch vụ và tenant trong CAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-002
+    title: Chọn mô hình lưu dữ liệu riêng cho từng khách hàng và xác định dữ liệu có thể dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-003
+    title: Theo dõi yêu cầu đăng ký từ dịch vụ quản lý thuê bao đến bước cấp tài nguyên cho tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-004
+    title: Xử lý yêu cầu đăng ký gửi lại khi lần cấp tài nguyên trước chỉ hoàn tất một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-005
+    title: Xác định tenant từ ngữ cảnh đã xác thực trong lời gọi ứng dụng và tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-006
+    title: Tách cấu hình kết nối và quyền gọi hệ thống SAP nguồn cho từng khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-007
+    title: Kiểm thử hai tenant dùng cùng mã đơn hàng nhưng có dữ liệu và quyền phê duyệt khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-008
+    title: Cập nhật mô hình dữ liệu theo đợt và theo dõi phiên bản đã áp dụng cho từng tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-009
+    title: Khôi phục đợt nâng cấp khi một tenant lỗi mà các tenant khác đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-010
+    title: Phân tách nhật ký, cảnh báo và số liệu sử dụng tài nguyên theo khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-011
+    title: Xử lý ngừng thuê bao, thu hồi quyền và lưu giữ dữ liệu theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-multitenant-applications-012
+    title: Thực hành vòng đời hai thuê bao từ đăng ký đến nâng cấp, xử lý lỗi và ngừng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analytical-data-sources
+  title: Nguồn dữ liệu phân tích
+  childs:
+  - slug: analytical-data-sources-001
+    title: Thiết kế ABAP CDS phân tích với chiều phân tích, chỉ tiêu, tiền tệ và đơn vị đo từ nguồn dữ liệu được phép sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-data-sources-002
+    title: Xác định khả năng trích xuất đầy đủ hoặc phần thay đổi của CDS và chọn kênh cung cấp cho SAP Datasphere phù hợp
+      kiến trúc hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-data-sources-003
+    title: Công bố nguồn dữ liệu phân tích rồi kiểm chứng quyền đọc theo kênh trích xuất và kiểm soát quyền ở hệ thống đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-data-sources-004
+    title: Ánh xạ khóa, kiểu dữ liệu, thời gian và thay đổi cấu trúc khi đưa dữ liệu CDS vào Datasphere
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-data-sources-005
+    title: Xây mô hình ngữ nghĩa trong Datasphere với quan hệ và quy tắc tổng hợp phù hợp để SAP Analytics Cloud sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-data-sources-006
+    title: Kiểm thử dữ liệu từ CDS qua Datasphere đến SAC để phát hiện bản ghi trùng, phần thay đổi bị thiếu hoặc sai ngữ
+      nghĩa đơn vị đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-data-sources-007
+    title: Xác định cấp chi tiết của dòng hóa đơn và cách biểu diễn bản đảo trước khi công bố nguồn CDS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-data-sources-008
+    title: Phát hiện dữ liệu bị thiếu giữa lần nạp đầu và lần lấy thay đổi sau khi dịch vụ hoạt động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-data-sources-009
+    title: Bàn giao hợp đồng dữ liệu với khóa ổn định, quy ước tiền tệ và bộ số kiểm soát cho nhóm phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: btp-abap-environment
+  title: ABAP environment trên BTP
+  childs:
+  - slug: btp-abap-environment-001
+    title: Đặc điểm môi trường ABAP trên BTP và phạm vi nghiệp vụ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-abap-environment-002
+    title: Thiết lập kết nối ADT và cấu trúc package ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-abap-environment-003
+    title: Phát triển mô hình CDS, RAP và dịch vụ trong môi trường ABAP Cloud
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-abap-environment-004
+    title: Tiêu thụ API từ hệ thống SAP nguồn qua communication arrangement
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-abap-environment-005
+    title: Quản lý dữ liệu cục bộ của phần mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-abap-environment-006
+    title: Công bố dịch vụ để ứng dụng frontend hoặc hệ thống khác sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-abap-environment-007
+    title: Phân quyền người phát triển, quản trị và người dùng nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-abap-environment-008
+    title: Vận chuyển thay đổi theo cơ chế được landscape hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: btp-abap-environment-009
+    title: Theo dõi ứng dụng, quota và các giới hạn của môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-security-and-authorization
+  title: Bảo mật và phân quyền
+  childs:
+  - slug: application-security-and-authorization-001
+    title: Phân biệt danh tính người dùng, người dùng kỹ thuật và ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-and-authorization-002
+    title: Xác thực bằng giao thức và dịch vụ danh tính phù hợp landscape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-and-authorization-003
+    title: OAuth, token, scope và kiểm tra quyền khi gọi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-and-authorization-004
+    title: Role collection trên BTP và quyền nghiệp vụ trong backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-and-authorization-005
+    title: CDS access control và authorization của RAP theo trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-and-authorization-006
+    title: Kiểm tra quyền ở tầng dịch vụ thay vì chỉ ẩn nút giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-and-authorization-007
+    title: CSRF, CORS và ranh giới bảo vệ của từng cơ chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-and-authorization-008
+    title: Bảo vệ dữ liệu nhạy cảm trong log, thông báo và nội dung giao tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-and-authorization-009
+    title: Quản lý secret, chứng chỉ và quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-and-authorization-010
+    title: Kiểm thử truy cập chéo người dùng, tổ chức và tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workflows-and-ai
+  title: Workflow và AI
+  childs:
+  - slug: workflows-and-ai-001
+    title: Thiết kế quy trình, biểu mẫu, quy tắc quyết định và tác vụ người dùng trong SAP Build Process Automation với hợp
+      đồng dữ liệu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-and-ai-002
+    title: Liên kết luồng phê duyệt với dịch vụ CAP hoặc API được phát hành và kiểm tra quyền tại điểm thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-and-ai-003
+    title: Xây action gọi hệ thống ngoài với ánh xạ dữ liệu đầu vào đầu ra và cách phân loại lỗi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-and-ai-004
+    title: Kiểm chứng khởi tạo quy trình trùng, thông báo kết quả gửi lại và cơ chế thử lại mà không thực hiện tác vụ nghiệp
+      vụ hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-and-ai-005
+    title: Triển khai nhánh từ chối, bổ sung thông tin, hết hạn và chuyển cấp có lưu người quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-and-ai-006
+    title: Chọn điểm tích hợp Joule hoặc dịch vụ AI được môi trường hỗ trợ và xác định phạm vi dữ liệu được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-and-ai-007
+    title: Kiểm tra cấu trúc đầu ra AI và yêu cầu người có quyền duyệt đề xuất trước khi gọi action thay đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-and-ai-008
+    title: Kiểm thử đề xuất sai, dữ liệu nhạy cảm, nội dung gây nhiễu và yêu cầu vượt quyền tại ranh giới AI với luồng xử
+      lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-and-ai-009
+    title: Thực hành quy trình có AI đề xuất, người duyệt và CAP thực thi rồi truy vết quyết định cùng kết quả hoặc lỗi gửi
+      lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-and-ai-010
+    title: Đối chiếu phạm vi flexible workflow với SAP Build Process Automation trước khi phát triển tác vụ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: abap-and-rap-testing
+  title: Kiểm thử ABAP và RAP
+  childs:
+  - slug: abap-and-rap-testing-001
+    title: ABAP Unit cho logic nghiệp vụ độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-and-rap-testing-002
+    title: Tách phụ thuộc để tạo test double theo công cụ được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-and-rap-testing-003
+    title: Chuẩn bị dữ liệu kiểm thử và tránh phụ thuộc dữ liệu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-and-rap-testing-004
+    title: Kiểm thử CDS hoặc lớp truy cập dữ liệu trong môi trường phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-and-rap-testing-005
+    title: Kiểm thử behavior bằng EML và đánh giá mapped, failed, reported
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-and-rap-testing-006
+    title: Kiểm tra validation, determination, action và feature control
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-and-rap-testing-007
+    title: Kiểm thử quyền thao tác và xung đột phiên bản trên đối tượng RAP bằng hai phiên sửa độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-and-rap-testing-008
+    title: Kiểm thử draft, lưu thất bại và dữ liệu cha con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-and-rap-testing-009
+    title: Kiểm tra hồi quy sau thay đổi API hoặc nâng cấp hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abap-and-rap-testing-010
+    title: Chọn kiểm thử tích hợp riêng cho luồng cần framework hoặc hệ thống ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ui-and-integration-testing
+  title: Kiểm thử giao diện và tích hợp
+  childs:
+  - slug: ui-and-integration-testing-001
+    title: Kiểm thử hàm frontend và formatter bằng QUnit hoặc công cụ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-and-integration-testing-002
+    title: Kiểm thử tương tác SAPUI5 với OPA5 hoặc công cụ tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-and-integration-testing-003
+    title: Mock service, dữ liệu mẫu và giới hạn so với backend thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-and-integration-testing-004
+    title: Kiểm tra metadata và hợp đồng OData giữa frontend với backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-and-integration-testing-005
+    title: Kiểm thử tạo sửa xóa, thông báo lỗi và trạng thái chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-and-integration-testing-006
+    title: Kiểm tra đa ngôn ngữ, bàn phím và khả năng tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-and-integration-testing-007
+    title: Kiểm thử destination, xác thực và quyền trong môi trường tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-and-integration-testing-008
+    title: Thử timeout, lỗi dịch vụ ngoài và yêu cầu gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-and-integration-testing-009
+    title: Smoke test artifact sau triển khai và vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-and-integration-testing-010
+    title: Giữ dữ liệu, tài khoản và secret kiểm thử có vòng đời rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: code-quality-and-diagnostics
+  title: Chất lượng và chẩn đoán
+  childs:
+  - slug: code-quality-and-diagnostics-001
+    title: Kiểm tra tĩnh với ATC và quy tắc phù hợp mô hình phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-and-diagnostics-002
+    title: Đánh giá sử dụng API được phát hành và vi phạm clean core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-and-diagnostics-003
+    title: Code review cho ranh giới trách nhiệm, giao dịch và bảo mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-and-diagnostics-004
+    title: Debug ABAP trong công cụ phát triển và theo dấu ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-and-diagnostics-005
+    title: Khảo sát request OData, metadata và response lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-and-diagnostics-006
+    title: Debug SAPUI5 qua công cụ trình duyệt và log ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-and-diagnostics-007
+    title: Đo hiệu năng ABAP, truy vấn và số lần gọi dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-and-diagnostics-008
+    title: Phân biệt lỗi frontend, dịch vụ, quyền và kết nối BTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-and-diagnostics-009
+    title: Thu thập ngữ cảnh để tái hiện lỗi mà không lộ dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: version-control-and-transports
+  title: Quản lý mã và vận chuyển
+  childs:
+  - slug: version-control-and-transports-001
+    title: Phân biệt phiên bản mã nguồn với transport giữa hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-control-and-transports-002
+    title: Tổ chức package và đơn vị vận chuyển có thể kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-control-and-transports-003
+    title: Transport request, phụ thuộc đối tượng và thứ tự nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-control-and-transports-004
+    title: Quản lý thay đổi ABAP theo công cụ được landscape cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-control-and-transports-005
+    title: Quản lý mã SAPUI5 và cấu hình build trong Git
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-control-and-transports-006
+    title: Rà soát khả năng dùng abapGit hoặc gCTS theo môi trường cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-control-and-transports-007
+    title: Vận chuyển cấu hình và artifact BTP bằng dịch vụ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-control-and-transports-008
+    title: Quản lý giá trị cấu hình theo môi trường ngoài artifact dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-control-and-transports-009
+    title: Xác định khả năng quay lui và giới hạn khi dữ liệu hoặc schema đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: build-and-deployment
+  title: Build và triển khai
+  childs:
+  - slug: build-and-deployment-001
+    title: Build ứng dụng SAPUI5 và kiểm tra tài nguyên đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-deployment-002
+    title: Chọn nơi lưu trữ frontend theo kiến trúc SAP và BTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-deployment-003
+    title: Triển khai dịch vụ ABAP, service binding và quyền truy cập liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-deployment-004
+    title: Đóng gói ứng dụng BTP theo runtime và cơ chế triển khai được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-deployment-005
+    title: Descriptor triển khai, phụ thuộc dịch vụ và cấu hình binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-deployment-006
+    title: Pipeline kiểm tra mã, kiểm thử, build và chuyển artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-deployment-007
+    title: Kiểm soát secret, quyền triển khai và môi trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-deployment-008
+    title: Smoke test đường truy cập từ người dùng tới dữ liệu backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-deployment-009
+    title: Phối hợp phát hành frontend, API, cấu hình và migration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-and-deployment-010
+    title: Theo dõi phiên bản artifact và dấu vết bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-operations
+  title: Vận hành ứng dụng
+  childs:
+  - slug: application-operations-001
+    title: Log, metric và truy vết xuyên frontend, BTP, backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-operations-002
+    title: Theo dõi lỗi nghiệp vụ khác với lỗi hạ tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-operations-003
+    title: Health check, trạng thái kết nối và phụ thuộc bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-operations-004
+    title: Theo dõi hàng đợi, retry và công việc cần xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-operations-005
+    title: Quản lý tài nguyên, quota và tải tăng theo số người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-operations-006
+    title: Giám sát vòng đời chứng chỉ, destination và thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-operations-007
+    title: Runbook xử lý lỗi quyền, API thay đổi và mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-operations-008
+    title: Lưu trữ, xóa và phục hồi dữ liệu theo trách nhiệm từng hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-operations-009
+    title: Đối soát sau sự cố để phát hiện giao dịch hoặc sự kiện bị lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: upgrades-and-modernization
+  title: Nâng cấp và hiện đại hóa
+  childs:
+  - slug: upgrades-and-modernization-001
+    title: Khảo sát custom code hiện có và phụ thuộc vào đối tượng nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrades-and-modernization-002
+    title: Phân loại phần mở rộng cần giữ, thay thế, loại bỏ hoặc đưa ra BTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrades-and-modernization-003
+    title: Tìm API và extension point thay thế theo khả năng hệ thống đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrades-and-modernization-004
+    title: Tách logic nghiệp vụ khỏi giao diện và truy cập dữ liệu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrades-and-modernization-005
+    title: Chuyển từng phần sang ABAP Cloud hoặc RAP khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrades-and-modernization-006
+    title: Đánh giá tác động khi thay đổi mô hình dữ liệu và dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrades-and-modernization-007
+    title: Thiết kế cùng tồn tại, đối soát và chuyển lưu lượng từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrades-and-modernization-008
+    title: Chạy kiểm thử hồi quy trước nâng cấp nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrades-and-modernization-009
+    title: Kiểm tra lại release contract, quyền và cấu hình tích hợp sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: upgrades-and-modernization-010
+    title: So sánh đầu ra của bản cũ và bản mới trên cùng dữ liệu đã ẩn danh trước khi chuyển người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-development-projects
+  title: Dự án thực hành
+  childs:
+  - slug: application-development-projects-001
+    title: Xây business object RAP managed có dữ liệu cha con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-002
+    title: Bổ sung validation, determination, action và thông báo nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-003
+    title: Tạo ứng dụng Fiori elements có lọc, value help và chỉnh sửa draft
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-004
+    title: Viết màn hình SAPUI5 tùy biến gọi dịch vụ OData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-005
+    title: Tích hợp một API SAP được phát hành qua cấu hình kết nối tách khỏi mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-006
+    title: Xây phần mở rộng side-by-side lưu dữ liệu bổ sung trên BTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-007
+    title: Xử lý sự kiện có idempotency và cơ chế đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-008
+    title: Kiểm thử hai người cùng sửa đơn qua API, mất phản hồi sau khi lưu và từ chối ghi đè bằng phiên bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-009
+    title: Thiết lập pipeline và vận chuyển ứng dụng qua môi trường kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-010
+    title: Hoàn thiện tài liệu kiến trúc clean core, vận hành và kế hoạch nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-011
+    title: Bàn giao ứng dụng xử lý đơn hàng kèm hợp đồng API, lịch sử thay đổi và bằng chứng thử lại sau lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-012
+    title: Trình bày một quyết định giữ logic trên S/4HANA hoặc chuyển sang BTP bằng kết quả đo và chi phí vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-013
+    title: Mô phỏng ứng dụng mất phản hồi sau khi SAP đã lưu đơn và kiểm thử tra cứu lại bằng khóa của đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-development-projects-014
+    title: Bảo vệ portfolio phát triển SAP bằng một thay đổi mã, ca kiểm thử lỗi và giới hạn của môi trường đã chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

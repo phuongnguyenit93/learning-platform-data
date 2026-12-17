@@ -1,0 +1,3733 @@
+menu:
+- slug: streaming-ecosystem
+  title: Hệ sinh thái dịch vụ
+  childs:
+  - slug: streaming-ecosystem-001
+    title: Mô hình thuê bao, thuê lẻ, mua quyền truy cập và có quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ecosystem-002
+    title: Vai trò của chủ sở hữu quyền và đơn vị cấp phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ecosystem-003
+    title: Quan hệ giữa nhà cung cấp nội dung và nền tảng phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ecosystem-004
+    title: Trách nhiệm của nhà mạng, kho ứng dụng và đối tác bán gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ecosystem-005
+    title: Phân biệt dịch vụ theo yêu cầu, trực tiếp và kênh tuyến tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ecosystem-006
+    title: Dòng bàn giao nội dung, quyền khai thác và doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ecosystem-007
+    title: Đơn vị chào bán gồm phim, tập phim, sự kiện và bản ghi âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ecosystem-008
+    title: Quan hệ giữa danh mục toàn nền tảng và danh mục từng thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ecosystem-009
+    title: Cam kết dịch vụ với người xem và cam kết với đối tác nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ecosystem-010
+    title: Xung đột lợi ích khi một tác phẩm đi qua nhiều kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: media-titles-and-versions
+  title: Tác phẩm và phiên bản
+  childs:
+  - slug: media-titles-and-versions-001
+    title: Phân biệt tác phẩm, bản dựng, bản phát hành và tệp phương tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-titles-and-versions-002
+    title: Quan hệ giữa loạt phim, mùa phim, tập phim và tập đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-titles-and-versions-003
+    title: Định danh tác phẩm xuyên nhà cung cấp và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-titles-and-versions-004
+    title: Đối chiếu mã nội bộ, mã đối tác và định danh ngành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-titles-and-versions-005
+    title: Gộp bản ghi trùng khi tên phim và năm phát hành khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-titles-and-versions-006
+    title: Quản lý bản cắt theo lãnh thổ và nhóm người xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-titles-and-versions-007
+    title: Quan hệ giữa bản gốc, bản lồng tiếng và bản có thuyết minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-titles-and-versions-008
+    title: Tách đoạn giới thiệu, trích đoạn và nội dung đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-titles-and-versions-009
+    title: Giữ lịch sử khai thác tác phẩm khi thay phiên bản nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-titles-and-versions-010
+    title: Nghiệm thu quyền xem khi hai bản dựng có điều khoản khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-ingestion
+  title: Tiếp nhận nội dung
+  childs:
+  - slug: content-ingestion-001
+    title: Thành phần bộ bàn giao tác phẩm từ nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-ingestion-002
+    title: Điều kiện nhận tệp, siêu dữ liệu và chứng từ quyền khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-ingestion-003
+    title: Lịch bàn giao theo mùa phim và từng tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-ingestion-004
+    title: Tiếp nhận nội dung trước khi hợp đồng có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-ingestion-005
+    title: Nhận bổ sung phụ đề và âm thanh sau tệp hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-ingestion-006
+    title: Phân biệt đã nhận bàn giao và đã đủ điều kiện phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-ingestion-007
+    title: Xử lý thiếu tệp, sai tác phẩm và sai thời lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-ingestion-008
+    title: Tiếp nhận lại khi đối tác sửa bộ nội dung đã gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-ingestion-009
+    title: Quản lý trách nhiệm khi bên giao tệp khác bên cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-ingestion-010
+    title: Đối chiếu số lượng nội dung đã nhận với danh sách cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: editing-and-localization
+  title: Biên tập và bản địa hóa
+  childs:
+  - slug: editing-and-localization-001
+    title: Cấu trúc tên hiển thị, tên gốc và tên theo thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-localization-002
+    title: Biên tập mô tả tác phẩm mà không tiết lộ nội dung quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-localization-003
+    title: Quản lý diễn viên, đạo diễn và thông tin ghi công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-localization-004
+    title: Quyền sử dụng áp phích, ảnh đại diện và đoạn giới thiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-localization-005
+    title: Đặc tả ngôn ngữ gốc, phụ đề, lồng tiếng và thuyết minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-localization-006
+    title: Phân biệt phụ đề dịch, phụ đề bắt buộc và phụ đề tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-localization-007
+    title: Điều kiện phát hành khi chưa đủ ngôn ngữ đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-localization-008
+    title: Kiểm soát thay đổi mô tả và tư liệu quảng bá theo lãnh thổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-localization-009
+    title: Phê duyệt bản địa hóa trước ngày ra mắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-localization-010
+    title: Xử lý khiếu nại bản dịch và thay thế tư liệu đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: media-quality-checks
+  title: Chất lượng đầu vào
+  childs:
+  - slug: media-quality-checks-001
+    title: Tiêu chí chấp nhận hình ảnh, âm thanh và thời lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-quality-checks-002
+    title: Đồng bộ phụ đề với đúng bản dựng của tác phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-quality-checks-003
+    title: Phát hiện thiếu cảnh, sai tập và đảo thứ tự tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-quality-checks-004
+    title: Kiểm tra vùng im lặng và âm lượng bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-quality-checks-005
+    title: Kiểm tra phụ đề thiếu đoạn và lỗi ký tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-quality-checks-006
+    title: Đối chiếu nhãn chất lượng với bộ nội dung thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-quality-checks-007
+    title: Phân loại lỗi chặn phát hành và lỗi được miễn trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-quality-checks-008
+    title: Phạm vi kiểm tra lại sau khi sửa tệp hoặc phụ đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-quality-checks-009
+    title: Chấp nhận tạm thời nội dung sát giờ ra mắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-quality-checks-010
+    title: Nghiệm thu thay tệp lỗi mà không làm sai mốc tiếp tục xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: catalog-and-discovery
+  title: Danh mục và khám phá
+  childs:
+  - slug: catalog-and-discovery-001
+    title: Điều kiện tác phẩm được xuất hiện trong danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: catalog-and-discovery-002
+    title: Tách trạng thái sắp ra mắt, đang có và sắp rời dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: catalog-and-discovery-003
+    title: Danh mục theo thị trường, gói và hồ sơ người xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: catalog-and-discovery-004
+    title: Hiển thị nội dung cần thuê lẻ hoặc mua thêm gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: catalog-and-discovery-005
+    title: Tìm kiếm tác phẩm chưa có quyền phát tại thị trường hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: catalog-and-discovery-006
+    title: Quản lý bộ sưu tập và thứ tự tập trong trang loạt phim
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: catalog-and-discovery-007
+    title: Giới thiệu nội dung phù hợp với quyền xem hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: catalog-and-discovery-008
+    title: Thông báo nội dung sắp phát mà chưa cho bắt đầu xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: catalog-and-discovery-009
+    title: Xử lý đường dẫn đã chia sẻ sau khi tác phẩm bị gỡ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: catalog-and-discovery-010
+    title: Nghiệm thu danh mục khi quyền phát và quyền quảng bá khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-licensing-agreements
+  title: Hợp đồng khai thác
+  childs:
+  - slug: content-licensing-agreements-001
+    title: Đối tượng cấp quyền trong hợp đồng nội dung số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-002
+    title: Phạm vi quyền phát theo tác phẩm và phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-003
+    title: Quyền khai thác theo gói thuê bao, thuê lẻ và phát có quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-004
+    title: Điều khoản độc quyền và ngoại lệ độc quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-005
+    title: Quyền phát trực tiếp, xem lại và tải xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-006
+    title: Quyền đối với âm nhạc, hình ảnh và tư liệu đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-007
+    title: Điều khoản về ngôn ngữ, chất lượng và loại thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-008
+    title: Cam kết tối thiểu và nghĩa vụ cung cấp danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-009
+    title: Xử lý điều khoản khác nhau giữa hợp đồng và phụ lục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-010
+    title: Phiên bản điều khoản dùng để giải thích quyết định cho xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-licensing-agreements-011
+    title: Điều kiện chuyển giao và cấp quyền qua đối tác phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: territories-and-distribution-channels
+  title: Lãnh thổ và kênh phát
+  childs:
+  - slug: territories-and-distribution-channels-001
+    title: Biểu diễn lãnh thổ được phép và lãnh thổ bị loại trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territories-and-distribution-channels-002
+    title: Phân biệt quốc gia đăng ký, thanh toán và vị trí xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territories-and-distribution-channels-003
+    title: Quyền phát theo ứng dụng, trang web, truyền hình và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territories-and-distribution-channels-004
+    title: Quyền phát cá nhân và phát tại địa điểm thương mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territories-and-distribution-channels-005
+    title: Xác định quyền khi người xem đi du lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territories-and-distribution-channels-006
+    title: Xử lý vị trí không xác định và dấu hiệu che giấu vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territories-and-distribution-channels-007
+    title: Thay đổi lãnh thổ giữa lúc duyệt danh mục và bắt đầu phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territories-and-distribution-channels-008
+    title: Chuyển vùng trong phiên xem theo chính sách đã thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territories-and-distribution-channels-009
+    title: Xung đột giữa quyền toàn vùng và ngoại lệ từng quốc gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territories-and-distribution-channels-010
+    title: Nghiệm thu một tác phẩm ở hai lãnh thổ và ba kênh phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: licensing-windows
+  title: Cửa sổ bản quyền
+  childs:
+  - slug: licensing-windows-001
+    title: Mốc bắt đầu và kết thúc quyền khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-002
+    title: Phân biệt thời điểm tuyệt đối và giờ địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-003
+    title: Quy tắc bao gồm hoặc loại trừ tại biên thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-004
+    title: Cửa sổ quyền khác nhau cho thuê bao và thuê lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-005
+    title: Khoảng cấm phát giữa các hình thức khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-006
+    title: Quyền bắt đầu xem và quyền tiếp tục xem sau hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-007
+    title: Gia hạn hợp đồng trước và sau khi cửa sổ kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-008
+    title: Xử lý khoảng trống giữa hai lần cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-009
+    title: Điều kiện phát khi hợp đồng chưa xác định ngày kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-010
+    title: Nghiệm thu hết hạn lúc nửa đêm qua hai múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: licensing-windows-011
+    title: Điều chỉnh quyền có hiệu lực hồi tố và dấu vết quyết định cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: release-scheduling
+  title: Lịch phát hành
+  childs:
+  - slug: release-scheduling-001
+    title: Lịch ra mắt toàn cầu và lịch theo từng thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-scheduling-002
+    title: Phát hành trọn bộ và phát lần lượt từng tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-scheduling-003
+    title: Phụ thuộc giữa lịch công bố, quyền phát và nội dung sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-scheduling-004
+    title: Điều kiện mở xem sớm cho một nhóm thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-scheduling-005
+    title: Lập lịch cho tập đặc biệt và nội dung bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-scheduling-006
+    title: Đổi lịch khi nhà cung cấp giao tập chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-scheduling-007
+    title: Giữ lịch truyền thông khi thời điểm mở xem thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-scheduling-008
+    title: Phê duyệt phát hành khi còn lỗi đã được miễn trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-scheduling-009
+    title: Đồng bộ lịch phát với các kênh bán và phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-scheduling-010
+    title: Nghiệm thu tập ra mắt khi có quyền nhưng chưa đủ phụ đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-takedown-and-revocation
+  title: Gỡ và thu hồi nội dung
+  childs:
+  - slug: content-takedown-and-revocation-001
+    title: Gỡ theo lịch hết quyền và gỡ theo yêu cầu khẩn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-takedown-and-revocation-002
+    title: Phân biệt ẩn danh mục, chặn phát mới và dừng phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-takedown-and-revocation-003
+    title: Phạm vi thu hồi theo tác phẩm, phiên bản và lãnh thổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-takedown-and-revocation-004
+    title: Thu hồi tư liệu quảng bá khi quyền quảng bá kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-takedown-and-revocation-005
+    title: Xử lý thuê bao đã thêm nội dung vào danh sách cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-takedown-and-revocation-006
+    title: Xử lý quyền thuê lẻ còn hạn khi nội dung bị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-takedown-and-revocation-007
+    title: Tác động thu hồi đến bản tải và giấy phép ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-takedown-and-revocation-008
+    title: Thông báo người xem về nội dung sắp rời dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-takedown-and-revocation-009
+    title: Khôi phục tác phẩm sau khi được cấp quyền trở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-takedown-and-revocation-010
+    title: Xác nhận gỡ đồng bộ trên ứng dụng và đối tác phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-plans
+  title: Gói dịch vụ
+  childs:
+  - slug: streaming-plans-001
+    title: Thành phần quyền lợi của một gói thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-plans-002
+    title: Danh mục chung và danh mục dành riêng cho gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-plans-003
+    title: Quyền lợi về độ phân giải, âm thanh và thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-plans-004
+    title: Giới hạn xem đồng thời và tải xuống trong cấu hình gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-plans-005
+    title: Gói có quảng cáo và gói không quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-plans-006
+    title: Gói bổ sung theo chủ đề, kênh hoặc sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-plans-007
+    title: Kết hợp gói nền với nhiều gói mua thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-plans-008
+    title: Phiên bản gói dành cho khách cũ và khách mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-plans-009
+    title: Ngừng bán gói mà vẫn phục vụ thuê bao hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-plans-010
+    title: Nghiệm thu gói cho phép chất lượng cao nhưng tác phẩm chỉ có bản thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscription-lifecycle
+  title: Vòng đời thuê bao
+  childs:
+  - slug: subscription-lifecycle-001
+    title: Phân biệt tài khoản, hợp đồng thuê bao và kỳ dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-002
+    title: Thời điểm bắt đầu kỳ dịch vụ sau đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-003
+    title: Trạng thái chờ kích hoạt, đang dùng, tạm ngưng và kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-004
+    title: Quan hệ giữa một thuê bao và nhiều quyền lợi nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-005
+    title: Thuê bao trả trước và thuê bao thu tiền định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-006
+    title: Ghi nhận ngày bắt đầu, ngày kết thúc và ngày tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-007
+    title: Kích hoạt muộn sau khi thanh toán đã thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-008
+    title: Khôi phục thuê bao và giữ lại quyền lợi còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-009
+    title: Thuê bao chồng lấn khi khách mua qua nhiều kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-010
+    title: Nghiệm thu quyền xem tại ranh giới giữa hai kỳ dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rentals-and-purchases
+  title: Thuê và mua lẻ
+  childs:
+  - slug: rentals-and-purchases-001
+    title: Phân biệt thuê theo lượt và mua quyền truy cập dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rentals-and-purchases-002
+    title: Thời hạn bắt đầu xem và thời hạn hoàn tất lượt thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rentals-and-purchases-003
+    title: Quy tắc kích hoạt đồng hồ thuê từ lần phát đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rentals-and-purchases-004
+    title: Quyền xem trước khi giao dịch được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rentals-and-purchases-005
+    title: Mua nội dung đã nằm trong gói thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rentals-and-purchases-006
+    title: Thuê phim theo từng bản chất lượng hoặc ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rentals-and-purchases-007
+    title: Quyền tải xuống và chuyển thiết bị với nội dung thuê lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rentals-and-purchases-008
+    title: Đặt mua trước và mở quyền vào ngày phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rentals-and-purchases-009
+    title: Hoàn tiền và thu hồi quyền truy cập của giao dịch lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rentals-and-purchases-010
+    title: Nghiệm thu lượt thuê còn hạn sau khi cửa sổ bán đã đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscription-pricing-and-offers
+  title: Giá và ưu đãi
+  childs:
+  - slug: subscription-pricing-and-offers-001
+    title: Giá theo thị trường, kênh bán và kỳ thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-and-offers-002
+    title: Quy tắc hiển thị giá trọn kỳ và giá quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-and-offers-003
+    title: Điều kiện đủ tư cách dùng thử nội dung trả phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-and-offers-004
+    title: Kết thúc dùng thử và chuyển sang kỳ tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-and-offers-005
+    title: Mã ưu đãi cho gói nền và gói mua thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-and-offers-006
+    title: Thời điểm bắt đầu và kết thúc giá khuyến mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-and-offers-007
+    title: Xếp chồng ưu đãi và thứ tự áp dụng giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-and-offers-008
+    title: Giữ ưu đãi khi đổi gói hoặc đổi kênh thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-and-offers-009
+    title: Thông báo tăng giá và quyền lựa chọn của thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-and-offers-010
+    title: Nghiệm thu giá mới với thuê bao đang được giữ giá cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: billing-and-renewals
+  title: Thanh toán và gia hạn
+  childs:
+  - slug: billing-and-renewals-001
+    title: Đối chiếu đơn mua gói, giao dịch tiền và quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-002
+    title: Thanh toán thành công nhưng chưa mở được nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-003
+    title: Gia hạn tự động và gia hạn do khách chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-004
+    title: Giao dịch đến chậm quanh thời điểm hết hạn thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-005
+    title: Khoảng tiếp tục phục vụ khi thu tiền gia hạn thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-006
+    title: Thử thu lại và thời điểm ngừng quyền xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-007
+    title: Xử lý thông báo thanh toán trùng hoặc đảo thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-008
+    title: Thanh toán bị đảo và tranh chấp giao dịch sau khi đã xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-009
+    title: Hoàn tiền toàn phần hoặc một phần kỳ dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-010
+    title: Đối chiếu hóa đơn với thời gian quyền lợi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-renewals-011
+    title: Nghiệm thu gia hạn thành công sau khi quyền xem đã tạm ngưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: plan-changes-and-cancellation
+  title: Đổi gói và chấm dứt
+  childs:
+  - slug: plan-changes-and-cancellation-001
+    title: Hiệu lực đổi gói ngay lập tức hoặc từ kỳ tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-002
+    title: Tính phần giá trị còn lại khi nâng gói giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-003
+    title: Hạ gói và xử lý quyền lợi vượt mức mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-004
+    title: Đổi gói trong lúc nhiều thiết bị đang phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-005
+    title: Giữ hay hủy gói mua thêm khi đổi gói nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-006
+    title: Hủy yêu cầu đổi gói chưa đến ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-007
+    title: Hủy gia hạn và thời điểm thực sự mất quyền xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-008
+    title: Tạm dừng thuê bao và điều kiện tiếp tục tính hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-009
+    title: Khôi phục trước hoặc sau ngày chấm dứt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-010
+    title: Nghiệm thu đổi gói khi giao dịch điều chỉnh chưa được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-changes-and-cancellation-011
+    title: Nghiệm thu hạ gói khi đang có bản tải ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partner-sales-channels
+  title: Kênh bán đối tác
+  childs:
+  - slug: partner-sales-channels-001
+    title: Đăng ký qua nhà mạng, kho ứng dụng và gói liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-sales-channels-002
+    title: Đối chiếu mã thuê bao nền tảng với mã khách hàng đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-sales-channels-003
+    title: Kích hoạt quyền lợi từ gói dịch vụ đã mua bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-sales-channels-004
+    title: Nguồn xác nhận quyền khi đối tác quản lý thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-sales-channels-005
+    title: Gia hạn và hủy gói khi dữ liệu đối tác đến chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-sales-channels-006
+    title: Đổi gói bị giới hạn bởi hợp đồng kênh bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-sales-channels-007
+    title: Chuyển từ trả trực tiếp sang thanh toán qua đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-sales-channels-008
+    title: Xử lý quyền trùng từ hai đối tác cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-sales-channels-009
+    title: Thu hồi quyền khi gói liên kết nền đã bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-sales-channels-010
+    title: Nghiệm thu khôi phục quyền sau khi đối tác sửa giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accounts-and-viewer-profiles
+  title: Tài khoản và hồ sơ
+  childs:
+  - slug: accounts-and-viewer-profiles-001
+    title: Phân biệt chủ tài khoản, người thanh toán và người xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-viewer-profiles-002
+    title: Nhiều hồ sơ dùng chung quyền lợi thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-viewer-profiles-003
+    title: Giới hạn độ tuổi theo hồ sơ và nhãn phân loại nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-viewer-profiles-004
+    title: Khóa hồ sơ và điều kiện xác nhận của người lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-viewer-profiles-005
+    title: Chính sách chia sẻ tài khoản trong dịch vụ cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-viewer-profiles-006
+    title: Phân biệt nhóm hộ gia đình với giới hạn phiên đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-viewer-profiles-007
+    title: Chuyển hồ sơ mà không chuyển nhầm quyền thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-viewer-profiles-008
+    title: Đổi chủ tài khoản và quyền đối với nội dung đã mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-viewer-profiles-009
+    title: Xóa hồ sơ khi vẫn cần giữ chứng từ sử dụng để đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-viewer-profiles-010
+    title: Nghiệm thu hồ sơ trẻ em mở nội dung đã tải của hồ sơ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: devices-and-viewing-sessions
+  title: Thiết bị và phiên xem
+  childs:
+  - slug: devices-and-viewing-sessions-001
+    title: Phân biệt thiết bị đăng ký, thiết bị tải và phiên đang phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-002
+    title: Đơn vị tính giới hạn đồng thời theo tài khoản hoặc gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-003
+    title: Giữ chỗ phát và thời điểm bắt đầu chiếm suất xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-004
+    title: Hai thiết bị yêu cầu suất xem cuối cùng một lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-005
+    title: Giải phóng suất khi dừng phát và khi ứng dụng đóng đột ngột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-006
+    title: Xác định phiên còn hoạt động khi mất tín hiệu trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-007
+    title: Xem tiếp trên cùng thiết bị sau khi kết nối lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-008
+    title: Đăng xuất thiết bị từ xa và tác động đến phiên hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-009
+    title: Đổi hồ sơ hoặc mở nhiều cửa sổ trên cùng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-010
+    title: Truyền hình ảnh sang màn hình khác và cách tính suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-and-viewing-sessions-011
+    title: Nghiệm thu hạ giới hạn khi số phiên đang phát vượt gói mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: viewing-entitlements
+  title: Quyết định quyền xem
+  childs:
+  - slug: viewing-entitlements-001
+    title: Điều kiện đồng thời của quyền khai thác và quyền lợi thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-002
+    title: Thứ tự xét lãnh thổ, thời hạn, kênh, gói và thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-003
+    title: Phân biệt quyền hiển thị, bắt đầu phát, tiếp tục và tải xuống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-004
+    title: Quyền xem từ nhiều gói và giao dịch mua lẻ cùng tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-005
+    title: Ưu tiên điều khoản cấm khi nhiều quyền cùng khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-006
+    title: Kiểm tra lại quyền sau khi đã được phép mở trình phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-007
+    title: Hết hạn bản quyền trong lúc người xem đang phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-008
+    title: Thuê bao hết hạn giữa phiên khi bản quyền vẫn còn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-009
+    title: Đổi gói giữa phiên và thời điểm áp dụng quyền lợi mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-010
+    title: Quyết định khi dữ liệu quyền tạm thời chưa đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-011
+    title: Lý do từ chối quyền xem đủ rõ cho hỗ trợ khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewing-entitlements-012
+    title: Nghiệm thu quyền xem với ma trận tác phẩm, vùng, thời điểm và gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-viewing
+  title: Xem ngoại tuyến
+  childs:
+  - slug: offline-viewing-001
+    title: Phân biệt quyền tải tệp và quyền phát bản tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-002
+    title: Điều kiện tải theo tác phẩm, gói, thiết bị và lãnh thổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-003
+    title: Hạn tải còn hiệu lực và hạn xem kể từ lần phát đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-004
+    title: Giới hạn số thiết bị tải và số nội dung lưu trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-005
+    title: Gia hạn giấy phép khi thiết bị kết nối trở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-006
+    title: Hết hạn bản quyền trước thời hạn dự kiến của bản tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-007
+    title: Hủy hoặc hạ gói khi thiết bị đang ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-008
+    title: Thu hồi bản tải trên thiết bị thất lạc hoặc đã đăng xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-009
+    title: Xử lý đồng hồ thiết bị sai khi kiểm tra thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-010
+    title: Đồng bộ lượt xem ngoại tuyến và thời điểm sử dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-viewing-011
+    title: Nghiệm thu bản tải qua mốc hết quyền khi không có kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playback-journey
+  title: Hành trình phát
+  childs:
+  - slug: playback-journey-001
+    title: Từ nút xem đến hình ảnh đầu tiên được phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playback-journey-002
+    title: Khởi động phát lại sau lỗi mà không tạo quyền thuê mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playback-journey-003
+    title: Tạm dừng và tiếp tục khi quyền truy cập đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playback-journey-004
+    title: Tua nội dung và xác định thời lượng thực sự được xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playback-journey-005
+    title: Ghi nhớ vị trí xem theo hồ sơ và phiên bản tác phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playback-journey-006
+    title: Tiếp tục xem khi bản dựng hoặc tệp nội dung đã thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playback-journey-007
+    title: Tự phát tập tiếp theo sau khi tập trước kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playback-journey-008
+    title: Bỏ qua giới thiệu và phần ghi công trong số liệu sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playback-journey-009
+    title: Chuyển thiết bị mà không làm mất trạng thái xem tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playback-journey-010
+    title: Nghiệm thu tự phát tập kế tiếp chưa đến giờ mở quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: live-streaming
+  title: Sự kiện trực tiếp
+  childs:
+  - slug: live-streaming-001
+    title: Đối tượng quyền của sự kiện, chương trình và buổi phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-002
+    title: Bán vé xem trực tiếp và kiểm tra quyền trước giờ mở màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-003
+    title: Khách mua quyền sau khi sự kiện đã bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-004
+    title: Phạm vi xem trực tiếp, xem từ đầu và xem lại sau sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-005
+    title: Lãnh thổ bị cấm phát riêng trong một sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-006
+    title: Giờ bắt đầu thay đổi và chương trình kéo dài quá dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-007
+    title: Độ trễ phát được chấp nhận với sự kiện tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-008
+    title: Tạm ngắt sóng và chuyển sang nội dung dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-009
+    title: Hủy sự kiện, hoãn sự kiện và điều kiện hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-010
+    title: Chuyển bản ghi trực tiếp thành nội dung theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-011
+    title: Ghi nhận thời gian xem qua khoảng gián đoạn của buổi phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-streaming-012
+    title: Nghiệm thu sự kiện kéo dài vượt cửa sổ quyền đã cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: linear-tv-and-catch-up
+  title: Kênh tuyến tính và xem lại
+  childs:
+  - slug: linear-tv-and-catch-up-001
+    title: Phân biệt quyền của kênh và quyền của từng chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linear-tv-and-catch-up-002
+    title: Dữ liệu lịch chương trình và thời điểm lên sóng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linear-tv-and-catch-up-003
+    title: Quyền xem kênh theo gói và đối tác phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linear-tv-and-catch-up-004
+    title: Chặn một chương trình trong kênh theo lãnh thổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linear-tv-and-catch-up-005
+    title: Nội dung thay thế trong khoảng bị hạn chế phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linear-tv-and-catch-up-006
+    title: Quyền xem từ đầu khi chương trình đang lên sóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linear-tv-and-catch-up-007
+    title: Khoảng thời gian được xem lại từng chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linear-tv-and-catch-up-008
+    title: Thay đổi lịch chương trình và cập nhật quyền xem lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linear-tv-and-catch-up-009
+    title: Phần giao nhau giữa hai chương trình trong bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linear-tv-and-catch-up-010
+    title: Nghiệm thu thuê bao được xem kênh nhưng bị chặn một trận đấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-stream-advertising
+  title: Quảng cáo trong luồng
+  childs:
+  - slug: in-stream-advertising-001
+    title: Quyền khai thác quảng cáo của từng tác phẩm và kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-002
+    title: Cam kết số lần và tổng thời lượng quảng cáo trong gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-003
+    title: Vị trí quảng cáo trước, giữa và sau nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-004
+    title: Điều kiện bỏ qua quảng cáo và tiếp tục nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-005
+    title: Quảng cáo khác nhau giữa trực tiếp và bản xem lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-006
+    title: Ngoại lệ quảng cáo với gói không quảng cáo theo điều khoản dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-007
+    title: Xử lý không có quảng cáo phù hợp mà vẫn phải phục vụ nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-008
+    title: Giới hạn lặp quảng cáo theo hồ sơ hoặc thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-009
+    title: Phân biệt lượt yêu cầu, lượt phát và lượt hiển thị quảng cáo hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-010
+    title: Tránh ghi nhận hai lần khi quảng cáo được thay hoặc phát lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stream-advertising-011
+    title: Nghiệm thu gián đoạn quảng cáo mà không làm mất quyền xem tác phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-delivery-and-service-levels
+  title: Phân phối và cam kết
+  childs:
+  - slug: content-delivery-and-service-levels-001
+    title: Chuyển lời hứa về chất lượng thành mức phục vụ có thể đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-002
+    title: Thời gian bắt đầu phát và tỷ lệ mở phát thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-003
+    title: Gián đoạn do chờ nạp nội dung và thời gian khôi phục phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-004
+    title: Phạm vi cam kết độ phân giải trên từng nhóm thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-005
+    title: Thích ứng chất lượng theo mạng và quyền lợi của gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-006
+    title: Phụ đề và âm thanh bị thiếu trên một kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-007
+    title: Độ trễ của phát trực tiếp so với thời điểm tại nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-008
+    title: Tác động của lỗi phân phối vùng đến khả năng xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-009
+    title: Nội dung cũ còn được phân phối sau khi lịch hoặc quyền thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-010
+    title: Năng lực phục vụ vào giờ ra mắt và sự kiện đông người xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-delivery-and-service-levels-011
+    title: Nghiệm thu đổi nguồn phân phối mà không tạo thêm lượt xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-protection
+  title: Bảo vệ nội dung
+  childs:
+  - slug: content-protection-001
+    title: Phân biệt quyền nghiệp vụ và giấy phép giải mã nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-protection-002
+    title: Điều kiện cấp giấy phép phát theo quyền truy cập đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-protection-003
+    title: Thời hạn giấy phép so với bản quyền và thời hạn thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-protection-004
+    title: Làm mới giấy phép trong phiên đang phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-protection-005
+    title: Ràng buộc chất lượng theo mức bảo vệ của thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-protection-006
+    title: Hạn chế đầu ra màn hình và tác động đến trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-protection-007
+    title: Gửi lại yêu cầu giấy phép sau lỗi kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-protection-008
+    title: Dấu nhận diện bản phát để xử lý rò rỉ nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-protection-009
+    title: Từ chối phát khi thiết bị không đáp ứng mức bảo vệ yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-protection-010
+    title: Nghiệm thu giấy phép còn hạn sau khi quyền truy cập đã bị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: music-and-audio-streaming
+  title: Âm nhạc và âm thanh
+  childs:
+  - slug: music-and-audio-streaming-001
+    title: Phân biệt tác phẩm âm nhạc và bản ghi âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: music-and-audio-streaming-002
+    title: Quan hệ giữa ca khúc, album và bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: music-and-audio-streaming-003
+    title: Quyền theo bản ghi, lãnh thổ và loại hình nghe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: music-and-audio-streaming-004
+    title: Thay đổi mã bản ghi mà vẫn giữ liên kết đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: music-and-audio-streaming-005
+    title: Quyền nghe bản đầy đủ và đoạn nghe thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: music-and-audio-streaming-006
+    title: Bản sạch, bản có nội dung nhạy cảm và giới hạn hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: music-and-audio-streaming-007
+    title: Chuyển bài liên tục và cách xác định lần bắt đầu nghe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: music-and-audio-streaming-008
+    title: Nghe lặp, tua bài và ngưỡng sử dụng theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: music-and-audio-streaming-009
+    title: Quyền đối với hình bìa, lời bài hát và thông tin ghi công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: music-and-audio-streaming-010
+    title: Đối soát dữ liệu nghe theo bản ghi và đơn vị nhận tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility-and-playback-options
+  title: Tiếp cận và lựa chọn phát
+  childs:
+  - slug: accessibility-and-playback-options-001
+    title: Lựa chọn phụ đề theo ngôn ngữ và nhu cầu tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-playback-options-002
+    title: Lựa chọn âm thanh mô tả và âm thanh gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-playback-options-003
+    title: Quy tắc mặc định khi hồ sơ yêu cầu ngôn ngữ không có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-playback-options-004
+    title: Giữ lựa chọn ngôn ngữ khi tự phát tập kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-playback-options-005
+    title: Cảnh báo khi bản ngoại tuyến thiếu tùy chọn đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-playback-options-006
+    title: Hiển thị nhãn chất lượng và khả năng tiếp cận trước khi mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-playback-options-007
+    title: Phạm vi quyền khi đổi bản âm thanh giữa phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-playback-options-008
+    title: Tùy chọn phát trên tivi khác với điện thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-playback-options-009
+    title: Tiếp tục sử dụng dịch vụ khi một tùy chọn phát bị lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-playback-options-010
+    title: Nghiệm thu gói đã cam kết phụ đề nhưng bản phát không cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-usage-tracking
+  title: Ghi nhận sử dụng
+  childs:
+  - slug: streaming-usage-tracking-001
+    title: Phân biệt lần mở trình phát, bắt đầu phát và lượt xem hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-002
+    title: Đơn vị phiên, người xem, tác phẩm và bản phát trong số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-003
+    title: Điều kiện ghi nhận lượt xem theo mục đích báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-004
+    title: Đo thời lượng tiêu thụ từ trạng thái đang phát thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-005
+    title: Phân biệt thời lượng tác phẩm với thời gian quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-006
+    title: Tác động của tua, phát nhanh và phát lại đến thời lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-007
+    title: Nối tiếp phiên giữa hai thiết bị mà không đếm sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-008
+    title: Ghi nhận mốc hoàn thành tập phim và sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-009
+    title: Thời điểm phát thực tế khác thời điểm nhận sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-010
+    title: Ghi nhận lượt sử dụng từ bản tải ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-011
+    title: Liên kết lượt xem với phiên bản quyền và gói hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-usage-tracking-012
+    title: Nghiệm thu một phiên bị ngắt tạo nhiều lần khởi động phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: viewership-data-quality
+  title: Chất lượng số liệu
+  childs:
+  - slug: viewership-data-quality-001
+    title: Khóa nhận diện sự kiện và quy tắc chống trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-002
+    title: Sự kiện đến muộn hoặc sai thứ tự trong phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-003
+    title: Thiếu tín hiệu kết thúc và ước lượng phần sử dụng chưa rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-004
+    title: Sai đồng hồ thiết bị và lệch thời điểm máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-005
+    title: Tách lưu lượng kiểm tra khỏi sử dụng của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-006
+    title: Nhận diện phát tự động bất thường và lượt sử dụng không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-007
+    title: Đối chiếu tín hiệu từ trình phát với dữ liệu phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-008
+    title: Sửa định danh tác phẩm trong dữ liệu đã thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-009
+    title: Nhận lại dữ liệu ngoại tuyến sau khi đã chốt kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-010
+    title: Xử lý thay đổi quy tắc đếm qua nhiều phiên bản ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewership-data-quality-011
+    title: Nghiệm thu gửi lại cùng một lô sự kiện mà tổng lượt xem không tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: revenue-sharing
+  title: Doanh thu và phần chia
+  childs:
+  - slug: revenue-sharing-001
+    title: Tách doanh thu theo nguồn thu để xác định phần chia cho chủ sở hữu nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-sharing-002
+    title: Phân bổ doanh thu gói kết hợp cho nhóm nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-sharing-003
+    title: Cơ sở chia doanh thu theo lượt, thời lượng hoặc phí cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-sharing-004
+    title: Phí cấp quyền tối thiểu và phần thanh toán biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-sharing-005
+    title: Khoản khấu trừ theo điều khoản đối tác nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-sharing-006
+    title: Tác động của ưu đãi, dùng thử và bồi hoàn đến phần chia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-sharing-007
+    title: Đồng tiền thanh toán và thời điểm quy đổi theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-sharing-008
+    title: Doanh thu qua đối tác sau phí kênh bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-sharing-009
+    title: Hoàn tiền sau khi doanh thu đã phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-sharing-010
+    title: Nghiệm thu phần chia khi cùng tác phẩm có hai bên nhận tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: media-partner-reconciliation
+  title: Đối soát đối tác
+  childs:
+  - slug: media-partner-reconciliation-001
+    title: Phạm vi kỳ đối soát theo hợp đồng và lãnh thổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-002
+    title: Đối chiếu danh mục cấp quyền với danh mục có sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-003
+    title: Nối tác phẩm, bản phát hành và mã đối tác trong báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-004
+    title: Chọn lượt sử dụng đủ điều kiện thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-005
+    title: So khớp doanh thu, lượt dùng và phần chia của từng đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-006
+    title: Ngưỡng chênh lệch cần giải trình theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-007
+    title: Truy vết một dòng thanh toán về các phiên sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-008
+    title: Chốt kỳ, khóa số và điều chỉnh kỳ đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-009
+    title: Trao đổi dữ liệu sử dụng âm nhạc bằng hồ sơ DDEX phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-010
+    title: Giải quyết tranh chấp về lượt xem ngoài cửa sổ quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-partner-reconciliation-011
+    title: Nghiệm thu dữ liệu gửi muộn làm phát sinh khoản điều chỉnh kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-service-reports
+  title: Báo cáo dịch vụ
+  childs:
+  - slug: streaming-service-reports-001
+    title: Quy mô thuê bao trả phí và thuê bao có quyền còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-reports-002
+    title: Khách sử dụng thực tế trong một kỳ dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-reports-003
+    title: Tỷ lệ chuyển từ dùng thử sang trả phí theo nhóm đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-reports-004
+    title: Gia hạn thành công và mất thuê bao do thanh toán thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-reports-005
+    title: Tỷ lệ mở phát bị từ chối theo nguyên nhân quyền xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-reports-006
+    title: Mức tiêu thụ và tỷ lệ hoàn thành theo nhóm tác phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-reports-007
+    title: Hiệu quả lịch phát hành theo mùa phim và từng tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-reports-008
+    title: Chất lượng phát theo lãnh thổ, thiết bị và gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-reports-009
+    title: Chi phí quyền nội dung so với mức sử dụng và doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-reports-010
+    title: Đọc báo cáo khi định nghĩa lượt xem hoặc phạm vi danh mục thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: viewer-support-and-incidents
+  title: Hỗ trợ và sự cố
+  childs:
+  - slug: viewer-support-and-incidents-001
+    title: Tra cứu vì sao khách đã trả tiền nhưng bị từ chối xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewer-support-and-incidents-002
+    title: Phân biệt lỗi quyền nội dung, thuê bao và khả năng phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewer-support-and-incidents-003
+    title: Giải quyết báo hết suất khi khách đã dừng thiết bị khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewer-support-and-incidents-004
+    title: Giải thích bản tải hết hạn dù thuê bao vẫn còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewer-support-and-incidents-005
+    title: Xử lý mất quyền sau đổi gói qua đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewer-support-and-incidents-006
+    title: Tiếp nhận khiếu nại chất lượng phụ đề hoặc âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewer-support-and-incidents-007
+    title: Thông báo sự cố phát diện rộng và thời điểm cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewer-support-and-incidents-008
+    title: Điều kiện cấp lại quyền, bù ngày và hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewer-support-and-incidents-009
+    title: Sự cố trực tiếp ảnh hưởng một phần thời lượng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: viewer-support-and-incidents-010
+    title: Nghiệm thu bồi hoàn mà không tạo hai lần gia hạn cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-operations-controls
+  title: Kiểm soát vận hành
+  childs:
+  - slug: streaming-operations-controls-001
+    title: Phân quyền sửa hợp đồng, lịch phát và cấu hình gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-operations-controls-002
+    title: Phê duyệt thay đổi quyền có ảnh hưởng nhiều tác phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-operations-controls-003
+    title: Phân biệt người yêu cầu và người duyệt gỡ khẩn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-operations-controls-004
+    title: Lưu dấu thay đổi quyền để giải thích quyết định đã phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-operations-controls-005
+    title: Đối chiếu danh mục đang phát với quyền khai thác mỗi kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-operations-controls-006
+    title: Phát hiện gói bán ra có quyền lợi vượt quá quyền nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-operations-controls-007
+    title: Thay đổi quy tắc phục vụ theo thị trường và ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-operations-controls-008
+    title: Phạm vi dữ liệu lịch sử xem cần dùng cho hỗ trợ và đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-operations-controls-009
+    title: Ẩn danh hoặc xóa lịch sử xem theo chính sách lưu giữ đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-operations-controls-010
+    title: Kiểm soát khôi phục sau sự cố để không mở lại quyền đã hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-service-case-study
+  title: Thực hành dịch vụ Sao Mai
+  childs:
+  - slug: streaming-service-case-study-001
+    title: Bối cảnh giả định với phim F01, tập S01E01 và sự kiện L01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-002
+    title: Quyền phát phim F01 theo gói thuê bao tại Việt Nam hết hạn lúc 00:00 ngày 01/02/2027 theo R01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-003
+    title: Hợp đồng R02 chỉ cho thuê lẻ F01 tại Singapore
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-004
+    title: Gói Cơ bản hai phiên và Cao cấp bốn phiên của Sao Mai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-005
+    title: Tài khoản A01 với tivi D01, điện thoại D02 và máy tính D03
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-006
+    title: Ma trận mở F01 theo lãnh thổ, kênh và quyền thuê bao A01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-007
+    title: Kiểm chứng phiên P01 dừng đúng hạn theo điều khoản khai thác R01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-008
+    title: Nâng A01 lên gói Cao cấp ngày 15/01/2027 và tính lại phí trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-009
+    title: Hạ A01 về Cơ bản ngày 20/01/2027 khi ba thiết bị đang phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-010
+    title: Hai yêu cầu P02 và P03 tranh suất xem cuối cùng của A01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-011
+    title: Tính hạn bản tải O01 từ hạn R01 và hạn thuê bao A01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-012
+    title: Dời lịch S01E01 khi thiếu phụ đề tiếng Việt đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-013
+    title: Sự kiện L01 kéo dài thêm 30 phút ngoài cửa sổ được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-014
+    title: Lô E001 đến E010 có lượt xem trùng, gửi muộn và ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-015
+    title: Phần chia 20% từ 100 triệu đồng doanh thu ròng giả định của F01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-service-case-study-016
+    title: Hồ sơ nghiệm thu Sao Mai gồm kết quả quyền xem và số liệu điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

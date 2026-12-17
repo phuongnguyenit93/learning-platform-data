@@ -1,0 +1,60 @@
+roadmap:
+  - id: nen-tang-liveops
+    title: "Nền tảng LiveOps"
+    purpose: "Xác định mục tiêu và trách nhiệm trong vận hành trò chơi sau phát hành."
+    objectives:
+      - "Mô tả vòng vận hành từ lập kế hoạch đến kết thúc sự kiện."
+      - "Phân công trách nhiệm giữa LiveOps, thiết kế, kỹ thuật, dữ liệu và hỗ trợ."
+      - "Chọn mục tiêu sự kiện và ngưỡng bảo vệ trải nghiệm người chơi."
+  - id: lich-noi-dung-su-kien
+    title: "Lịch nội dung, sự kiện"
+    purpose: "Sắp xếp nhịp nội dung và sự kiện phù hợp với nguồn lực vận hành."
+    objectives:
+      - "Lập lịch theo mùa và nhận diện xung đột giữa các sự kiện."
+      - "Chốt giờ mở, giờ đóng, hạn nhận thưởng và múi giờ áp dụng."
+      - "Xác định người phụ trách và hạn bàn giao nội dung, bản dịch, kiểm thử."
+  - id: nhom-nguoi-choi
+    title: "Nhóm người chơi"
+    purpose: "Chọn đúng người nhận nội dung và kiểm soát các nhóm bị chồng lấn."
+    objectives:
+      - "Định nghĩa điều kiện tham gia và loại trừ bằng thuộc tính người chơi."
+      - "Kiểm tra quy mô nhóm, phiên bản game và giao nhau giữa các chiến dịch."
+      - "Xác nhận hành vi khi tài khoản thử nghiệm vào hoặc rời nhóm."
+  - id: uu-dai-phan-thuong
+    title: "Ưu đãi và phần thưởng"
+    purpose: "Chuẩn bị cấu hình ưu đãi và phần thưởng có thể kiểm tra, đối soát."
+    objectives:
+      - "Lập bảng giá, vật phẩm, số lượng, giới hạn mua và điều kiện nhận."
+      - "Chốt quy tắc nhận thưởng, chống nhận trùng và xử lý thưởng chưa nhận."
+      - "Dự trù tổng lượng tiền ảo, vật phẩm và phương án bù thưởng."
+  - id: chuan-bi-phat-hanh
+    title: "Chuẩn bị phát hành"
+    purpose: "Đưa sự kiện lên môi trường thật bằng quy trình kiểm tra và triển khai có kiểm soát."
+    objectives:
+      - "Kiểm tra môi trường, phiên bản cấu hình, giá trị mặc định và dữ liệu lưu tạm."
+      - "Kiểm thử điều kiện tham gia, mốc thời gian, thanh toán và nhận thưởng."
+      - "Chốt phê duyệt, người thực hiện và nhật ký thay đổi cấu hình."
+      - "Triển khai cho nhóm nhỏ trước khi mở rộng và chuẩn bị cách khôi phục."
+  - id: truyen-thong-cong-dong
+    title: "Truyền thông, cộng đồng"
+    purpose: "Đồng bộ thông tin sự kiện và tổ chức hỗ trợ người chơi."
+    objectives:
+      - "Thống nhất lịch, thể lệ và nội dung thông báo giữa các kênh."
+      - "Chuẩn bị câu hỏi thường gặp, mẫu phản hồi và tuyến chuyển cấp hỗ trợ."
+      - "Tổng hợp phản hồi cộng đồng và thông báo điều chỉnh kịp thời."
+  - id: giam-sat-xu-ly-su-co
+    title: "Giám sát và sự cố"
+    purpose: "Dùng tín hiệu vận hành để quyết định tiếp tục, điều chỉnh hoặc dừng sự kiện."
+    objectives:
+      - "Theo dõi tham gia, nhận thưởng, giao dịch và độ ổn định theo nhóm người chơi."
+      - "Đối chiếu dashboard và phản hồi với ngưỡng cảnh báo đã thống nhất."
+      - "Phân loại tác động, gọi người trực và quyết định tạm dừng hoặc khôi phục."
+      - "Ghi nhận diễn biến, thông báo tình trạng và xác nhận phục hồi."
+  - id: ket-thuc-cai-tien
+    title: "Kết thúc và cải tiến"
+    purpose: "Đóng sự kiện đầy đủ và chuyển bài học thành cải tiến vận hành."
+    objectives:
+      - "Tắt lịch chạy, ưu đãi và thông báo theo đúng hạn đã công bố."
+      - "Đối soát phần thưởng tồn đọng và các yêu cầu hỗ trợ chưa xử lý."
+      - "Đánh giá kết quả theo mục tiêu, nhóm người chơi và bối cảnh so sánh."
+      - "Cập nhật hướng dẫn vận hành và lịch sự kiện từ bài học thực tế."

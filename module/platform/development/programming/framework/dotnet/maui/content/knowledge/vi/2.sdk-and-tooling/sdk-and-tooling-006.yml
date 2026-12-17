@@ -1,0 +1,3 @@
+menuLevel1: SDK và công cụ
+menuLevel2: Kiểm tra và gỡ UseMonoRuntime=true khỏi các TFM .NET 11 để tránh NETSDK1242
+status: ""

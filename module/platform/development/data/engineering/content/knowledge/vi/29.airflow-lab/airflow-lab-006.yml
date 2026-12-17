@@ -1,0 +1,3 @@
+menuLevel1: Thực hành Airflow
+menuLevel2: Thiết lập pool, giới hạn DAG run và cơ chế chờ để backfill không chiếm hết tài nguyên của lịch hằng ngày
+status: WRITTEN

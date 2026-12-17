@@ -1,0 +1,3 @@
+menuLevel1: Mẫu thiết kế và lỗi
+menuLevel2: Tránh dùng sleep làm cơ chế đồng bộ hoặc dùng busy-wait khi có primitive phù hợp
+status: ""

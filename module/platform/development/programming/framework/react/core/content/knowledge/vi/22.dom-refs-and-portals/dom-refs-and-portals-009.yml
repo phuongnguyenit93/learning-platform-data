@@ -1,0 +1,3 @@
+menuLevel1: Ref và DOM
+menuLevel2: Dùng createPortal để đặt nội dung ở vị trí DOM khác mà vẫn giữ quan hệ cha con trong cây React
+status: ""

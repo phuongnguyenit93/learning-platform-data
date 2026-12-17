@@ -1,0 +1,178 @@
+menu:
+  - title: "Nền tảng BI"
+    slug: bi-foundations
+    index: 0
+  - title: "Nhu cầu báo cáo"
+    slug: reporting-requirements
+    index: 1
+  - title: "Chỉ số kinh doanh"
+    slug: business-metrics
+    index: 2
+  - title: "Quy ước dữ liệu"
+    slug: data-conventions
+    index: 3
+  - title: "Nguồn dữ liệu"
+    slug: data-sources
+    index: 4
+  - title: "Tích hợp dữ liệu"
+    slug: data-integration
+    index: 5
+  - title: "Làm sạch dữ liệu"
+    slug: data-cleaning
+    index: 6
+  - title: "Mô hình dữ liệu"
+    slug: data-modeling
+    index: 7
+  - title: "Kho dữ liệu"
+    slug: data-warehousing
+    index: 8
+  - title: "SQL phân tích"
+    slug: analytical-sql
+    index: 9
+  - title: "Lớp ngữ nghĩa"
+    slug: semantic-layer
+    index: 10
+  - title: "Phân tích kinh doanh"
+    slug: business-analysis
+    index: 11
+  - title: "Thiết kế báo cáo"
+    slug: report-design
+    index: 12
+  - title: "Trực quan hóa"
+    slug: data-visualization
+    index: 13
+  - title: "Bảng điều khiển"
+    slug: dashboards
+    index: 14
+  - title: "Excel và công thức cơ bản"
+    slug: excel-basics-and-formulas
+    index: 15
+  - title: "Tra cứu và đối chiếu Excel"
+    slug: excel-lookups-and-reconciliation
+    index: 16
+  - title: "Mảng động trong Excel"
+    slug: excel-dynamic-arrays
+    index: 17
+  - title: "PivotTable và PivotChart"
+    slug: pivot-tables-and-pivot-charts
+    index: 18
+  - title: "Power Pivot trong Excel"
+    slug: excel-power-pivot
+    index: 19
+  - title: "Kiểm toán bảng tính"
+    slug: spreadsheet-auditing
+    index: 20
+  - title: "Google Sheets"
+    slug: google-sheets
+    index: 21
+  - title: "Kết nối và cộng tác Sheets"
+    slug: sheets-connections-and-collaboration
+    index: 22
+  - title: "Apps Script nâng cao cho Sheets"
+    slug: advanced-apps-script-for-sheets
+    index: 23
+  - title: "Nhập và biến đổi với Power Query"
+    slug: power-query-import-and-transformation
+    index: 24
+  - title: "Ngôn ngữ M trong Power Query"
+    slug: power-query-m-language
+    index: 25
+  - title: "Power Query nâng cao"
+    slug: advanced-power-query
+    index: 26
+  - title: "Làm mới truy vấn Power Query"
+    slug: power-query-refresh
+    index: 27
+  - title: "Mô hình dữ liệu Power BI"
+    slug: power-bi-data-modeling
+    index: 28
+  - title: "DAX cơ bản"
+    slug: dax-fundamentals
+    index: 29
+  - title: "Ngữ cảnh tính toán DAX"
+    slug: dax-evaluation-context
+    index: 30
+  - title: "Mẫu tính DAX"
+    slug: dax-calculation-patterns
+    index: 31
+  - title: "Phân tích thời gian với DAX"
+    slug: dax-time-intelligence
+    index: 32
+  - title: "DAX nâng cao và kiểm thử"
+    slug: advanced-dax-and-testing
+    index: 33
+  - title: "Thiết kế báo cáo Power BI"
+    slug: power-bi-report-design
+    index: 34
+  - title: "Power BI Service và phân quyền"
+    slug: power-bi-service-and-permissions
+    index: 35
+  - title: "Hiệu năng Power BI"
+    slug: power-bi-performance
+    index: 36
+  - title: "Tableau và mô hình dữ liệu"
+    slug: tableau-data-modeling
+    index: 37
+  - title: "Trường tính toán Tableau"
+    slug: tableau-calculated-fields
+    index: 38
+  - title: "Table Calculation trong Tableau"
+    slug: tableau-table-calculations
+    index: 39
+  - title: "Tableau LOD và thứ tự lọc"
+    slug: tableau-lod-and-filter-order
+    index: 40
+  - title: "Bàn giao dashboard Tableau"
+    slug: tableau-dashboard-handoff
+    index: 41
+  - title: "Looker và LookML"
+    slug: looker-and-lookml
+    index: 42
+  - title: "Khám phá dữ liệu trong Looker"
+    slug: looker-data-exploration
+    index: 43
+  - title: "Quản trị lớp ngữ nghĩa Looker"
+    slug: looker-semantic-layer-governance
+    index: 44
+  - title: "Data Studio (Looker Studio)"
+    slug: data-studio
+    index: 45
+  - title: "Kiểm tra số liệu"
+    slug: report-data-validation
+    index: 46
+  - title: "Hiệu năng"
+    slug: reporting-performance
+    index: 47
+  - title: "Cập nhật báo cáo"
+    slug: report-refresh
+    index: 48
+  - title: "Phân phối báo cáo"
+    slug: report-distribution
+    index: 49
+  - title: "Bảo mật"
+    slug: bi-security
+    index: 50
+  - title: "Quản trị BI"
+    slug: bi-governance
+    index: 51
+  - title: "Triển khai"
+    slug: bi-deployment
+    index: 52
+  - title: "Vận hành"
+    slug: bi-operations
+    index: 53
+  - title: "Tiếp nhận sử dụng"
+    slug: user-adoption
+    index: 54
+  - title: "Ứng dụng nghiệp vụ"
+    slug: business-applications
+    index: 55
+  - title: "Dự án bảng tính và Power Query"
+    slug: spreadsheet-and-power-query-project
+    index: 56
+  - title: "Dự án dashboard Power BI"
+    slug: power-bi-dashboard-project
+    index: 57
+  - title: "Dự án BI tự chọn"
+    slug: elective-bi-project
+    index: 58

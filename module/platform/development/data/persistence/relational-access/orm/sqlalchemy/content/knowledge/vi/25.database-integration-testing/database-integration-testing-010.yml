@@ -1,0 +1,3 @@
+menuLevel1: Kiểm thử với DB thật
+menuLevel2: Tách bộ kiểm thử theo dialect để phát hiện khác biệt SQLite và DB đích
+status: ""

@@ -1,0 +1,13 @@
+references:
+  - title: "OCEL 2.0 – Object-Centric Event Log"
+    url: "https://www.ocel-standard.org/"
+    description: "Mô tả sự kiện liên hệ với nhiều đối tượng và quan hệ giữa các đối tượng."
+  - title: "PM4Py – Process Discovery"
+    url: "https://processintelligence.solutions/app/pm4py/api/api/pm4py.discovery.html"
+    description: "Đối chiếu cách khám phá luồng xử lý và mô hình quy trình từ nhật ký."
+  - title: "PM4Py – Object-Centric Event Logs"
+    url: "https://processintelligence.solutions/app/pm4py/api/api/pm4py.ocel.html"
+    description: "Tham khảo các phép biến đổi và phân tích nhật ký có nhiều loại đối tượng."
+  - title: "PM4Py – Conformance Checking"
+    url: "https://processintelligence.solutions/app/pm4py/api/api/pm4py.conformance.html"
+    description: "Dùng phát lại và căn chỉnh để tìm bước thiếu hoặc sai thứ tự khi đối chiếu nhật ký với lưới Petri."

@@ -1,0 +1,133 @@
+menu:
+  - title: "Từ kết nối đến tác vụ"
+    slug: connections-to-tasks
+    index: 0
+  - title: "Socket đồng bộ"
+    slug: synchronous-sockets
+    index: 1
+  - title: "Thông điệp trên TCP"
+    slug: tcp-message-framing
+    index: 2
+  - title: "Datagram UDP"
+    slug: udp-datagrams
+    index: 3
+  - title: "I/O mạng với Tokio"
+    slug: tokio-network-io
+    index: 4
+  - title: "Vòng đời kết nối"
+    slug: connection-lifecycle
+    index: 5
+  - title: "Ngữ nghĩa HTTP"
+    slug: http-semantics
+    index: 6
+  - title: "Gửi yêu cầu với reqwest"
+    slug: reqwest-http-requests
+    index: 7
+  - title: "Body và thời hạn client"
+    slug: client-bodies-and-timeouts
+    index: 8
+  - title: "Mô hình tác vụ"
+    slug: task-domain-model
+    index: 9
+  - title: "Hợp đồng Serde"
+    slug: serde-contracts
+    index: 10
+  - title: "Kiểm tra đầu vào"
+    slug: input-validation
+    index: 11
+  - title: "Router Axum"
+    slug: axum-routing
+    index: 12
+  - title: "Extractor"
+    slug: request-extractors
+    index: 13
+  - title: "State và kiến trúc"
+    slug: state-and-architecture
+    index: 14
+  - title: "Phản hồi và lỗi API"
+    slug: api-responses-and-errors
+    index: 15
+  - title: "Phân trang tác vụ"
+    slug: task-pagination
+    index: 16
+  - title: "Tower và middleware"
+    slug: tower-and-middleware
+    index: 17
+  - title: "Lưu trữ quan hệ"
+    slug: relational-storage
+    index: 18
+  - title: "Pool kết nối"
+    slug: connection-pools
+    index: 19
+  - title: "Truy vấn SQLx"
+    slug: sqlx-queries
+    index: 20
+  - title: "Query kiểm tra khi build"
+    slug: compile-time-checked-queries
+    index: 21
+  - title: "Ranh giới giao dịch"
+    slug: transaction-boundaries
+    index: 22
+  - title: "Isolation và tranh chấp"
+    slug: isolation-and-contention
+    index: 23
+  - title: "Migration"
+    slug: database-migrations
+    index: 24
+  - title: "Diesel"
+    slug: diesel
+    index: 25
+  - title: "Ranh giới blocking"
+    slug: blocking-boundaries
+    index: 26
+  - title: "Kiểm thử lưu trữ"
+    slug: storage-testing
+    index: 27
+  - title: "API tác vụ có lưu trữ"
+    slug: persistent-task-api
+    index: 28
+  - title: "Streaming thời gian thực"
+    slug: real-time-streaming
+    index: 29
+  - title: "gRPC với Tonic và Prost"
+    slug: grpc-with-tonic-and-prost
+    index: 30
+  - title: "Ngân sách thời gian"
+    slug: time-budgets
+    index: 31
+  - title: "Lũy đẳng"
+    slug: idempotency
+    index: 32
+  - title: "Cache trong tiến trình"
+    slug: in-process-caching
+    index: 33
+  - title: "Redis"
+    slug: redis
+    index: 34
+  - title: "Job bền vững"
+    slug: durable-jobs
+    index: 35
+  - title: "Transactional outbox"
+    slug: transactional-outbox
+    index: 36
+  - title: "Giới hạn tài nguyên"
+    slug: resource-limits
+    index: 37
+  - title: "Danh tính và bí mật"
+    slug: identity-and-secrets
+    index: 38
+  - title: "Bảo vệ truyền tải"
+    slug: transport-security
+    index: 39
+  - title: "Phụ thuộc và build"
+    slug: dependency-and-build-security
+    index: 40
+  - title: "Quan sát dịch vụ"
+    slug: service-observability
+    index: 41
+  - title: "Khởi động và vận hành"
+    slug: startup-and-operations
+    index: 42
+  - title: "Dự án nhập dữ liệu"
+    slug: data-import-project
+    index: 43

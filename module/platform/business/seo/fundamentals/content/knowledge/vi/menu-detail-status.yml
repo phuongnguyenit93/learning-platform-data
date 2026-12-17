@@ -1,0 +1,5282 @@
+menu:
+- slug: seo-overview
+  title: Tổng quan SEO
+  childs:
+  - slug: seo-overview-001
+    title: Vai trò của SEO trong tiếp cận nhu cầu tìm kiếm và tăng trưởng kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-002
+    title: Phân biệt tìm kiếm tự nhiên, quảng cáo tìm kiếm và các kênh tiếp cận khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-003
+    title: Mối liên hệ giữa SEO kỹ thuật, nội dung, liên kết và trải nghiệm người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-004
+    title: Phân biệt khả năng được khám phá, được lập chỉ mục và được hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-005
+    title: Nhận diện yếu tố có thể kiểm soát và các bất định của kết quả tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-006
+    title: Xác định mục tiêu SEO theo mô hình kinh doanh và giai đoạn phát triển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-007
+    title: Hiểu vai trò của website, thương hiệu và hệ sinh thái nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-008
+    title: Thiết lập nguyên tắc tối ưu bền vững và đánh giá nguồn thông tin SEO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-009
+    title: Chọn lộ trình học SEO theo vai trò, mục tiêu và bài tập thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-010
+    title: Kiểm chứng case study SEO bằng dữ liệu nền, thay đổi thực tế và các cách giải thích khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-overview-011
+    title: Kiểm chứng mẹo về mật độ từ khóa, LSI, số chữ, số heading và cam kết lên hạng hoặc lập chỉ mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: web-foundations
+  title: Nền tảng web
+  childs:
+  - slug: web-foundations-001
+    title: Theo dấu một lượt mở trang từ tên miền và DNS đến máy chủ và trình duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-foundations-002
+    title: Đọc các thành phần của URL và phân biệt đường dẫn, tham số và phân mảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-foundations-003
+    title: Đọc URL tiếng Việt, percent-encoding và ký tự đặc biệt để tránh tạo đường dẫn sai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-foundations-004
+    title: Theo dõi yêu cầu HTTP, mã phản hồi, header và nội dung trả về
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-foundations-005
+    title: Phân biệt vai trò của HTML, CSS và JavaScript trong trang người dùng nhìn thấy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-foundations-006
+    title: Giải thích cách bộ nhớ đệm, CDN và máy chủ gốc cùng cung cấp một trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-foundations-007
+    title: Xác định phần nội dung công khai và phần phụ thuộc cookie hoặc phiên đăng nhập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: how-search-works
+  title: Cơ chế tìm kiếm
+  childs:
+  - slug: how-search-works-001
+    title: Mô hình tổng quan từ khám phá URL đến thu thập, xử lý và lập chỉ mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: how-search-works-002
+    title: Phân biệt crawler, quá trình render và hệ thống phục vụ kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: how-search-works-003
+    title: Vai trò của liên kết, sitemap và tín hiệu khám phá nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: how-search-works-004
+    title: Hiểu truy vấn, mức liên quan và ngữ cảnh tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: how-search-works-005
+    title: Khảo sát các dạng kết quả trên trang tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: how-search-works-006
+    title: Phân biệt tài liệu hướng dẫn chính thức, quan sát thực nghiệm và giả thuyết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: how-search-works-007
+    title: Nhận diện sự khác nhau giữa các công cụ tìm kiếm và thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: how-search-works-008
+    title: Theo dõi thay đổi sản phẩm tìm kiếm và các giới hạn của dữ liệu công khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: information-retrieval
+  title: Truy xuất thông tin
+  childs:
+  - slug: information-retrieval-001
+    title: Minh họa cách tách từ và lập chỉ mục đảo trên một tập tài liệu tiếng Việt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: information-retrieval-002
+    title: So sánh kết quả khớp từ vựng và khớp ngữ nghĩa với cùng một truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: information-retrieval-003
+    title: Phân biệt các thực thể trùng tên bằng thuộc tính, quan hệ và ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: information-retrieval-004
+    title: Mô phỏng đồ thị liên kết và trực giác của PageRank trên một website nhỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: information-retrieval-005
+    title: Phân biệt truy xuất ứng viên, xếp hạng lại và lựa chọn kết quả hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: information-retrieval-006
+    title: Nhận diện giới hạn khi suy luận thuật toán thực tế từ mô hình minh họa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customers-and-markets
+  title: Khách hàng và thị trường
+  childs:
+  - slug: customers-and-markets-001
+    title: Khảo sát sản phẩm, khách hàng, hành trình mua và động lực tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-markets-002
+    title: Xác định thị trường, ngôn ngữ, khu vực và phân khúc mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-markets-003
+    title: Phỏng vấn khách hàng để hiểu việc họ cần làm và đối chiếu với câu hỏi từ cộng đồng, bán hàng, hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-markets-004
+    title: Phân tích nhu cầu theo giai đoạn nhận biết, cân nhắc và chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-markets-005
+    title: Phân biệt nhu cầu hiện hữu với nhu cầu cần phát triển bằng kênh khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-markets-006
+    title: Khảo sát mùa vụ, sự kiện và khác biệt hành vi theo địa phương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-markets-007
+    title: Xác định giá trị kinh doanh và cơ hội chuyển đổi của từng nhóm nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-markets-008
+    title: Lập bản đồ hành trình tìm kiếm và điểm tiếp xúc với nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-markets-009
+    title: Ghi nhận giả định thị trường và kế hoạch kiểm chứng bằng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: keyword-research
+  title: Nghiên cứu từ khóa
+  childs:
+  - slug: keyword-research-001
+    title: Xây dựng danh sách từ khóa gốc từ sản phẩm và vấn đề khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-002
+    title: Mở rộng từ khóa từ công cụ, dữ liệu website và nguồn phản hồi thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-003
+    title: Đánh giá Autocomplete và related searches khi mở rộng câu hỏi, nhận diện thiên lệch gợi ý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-004
+    title: Phân loại truy vấn theo thương hiệu và ý định trên hai trục độc lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-005
+    title: Khai thác từ khóa dài, thực thể và biến thể ngôn ngữ qua câu hỏi và truy vấn so sánh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-006
+    title: Phân loại từ khóa phổ biến, từ khóa ngách và nhu cầu dài hạn hoặc mùa vụ để phân bổ nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-007
+    title: Chọn trang đích theo ý định của từng nhóm truy vấn về sản phẩm, dịch vụ và địa điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-008
+    title: Đọc lượng tìm kiếm, xu hướng, độ cạnh tranh và giới hạn ước lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-009
+    title: Ước lượng cơ hội nhấp khi trang kết quả đã trả lời một phần câu hỏi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-010
+    title: Đọc chỉ số tương đối trên Google Trends và lập lịch mùa vụ theo thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-011
+    title: Làm sạch, chuẩn hóa và loại bỏ từ khóa không phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-012
+    title: Nhóm từ khóa theo chủ đề, mục đích và mức tương đồng kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-013
+    title: Ưu tiên từ khóa theo mức liên quan, cơ hội và giá trị kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-research-014
+    title: Xây dựng bộ từ khóa theo thị trường và cập nhật định kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-intent-and-serps
+  title: Ý định và SERP
+  childs:
+  - slug: search-intent-and-serps-001
+    title: Phân tích ý định tìm thông tin, điều hướng, so sánh và giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-002
+    title: Nhận diện truy vấn nhiều ý định và sự thay đổi ý định theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-003
+    title: Đọc loại trang, định dạng nội dung và góc tiếp cận trên SERP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-004
+    title: Đánh giá cạnh tranh trên SERP và nhận biết truy vấn đòi hỏi thông tin mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-005
+    title: Khảo sát featured snippet, local pack, hình ảnh, video và các thành phần khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-006
+    title: Đọc câu hỏi People Also Ask và thông tin Knowledge Panel để phân tích cơ hội nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-007
+    title: Đánh giá cơ hội hiển thị khi người dùng không cần nhấp vào website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-008
+    title: Phân tích khác biệt SERP theo vị trí, thiết bị và ngôn ngữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-009
+    title: Xác định nội dung và trang đích phù hợp cho từng nhóm truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-010
+    title: Đánh giá nhu cầu hợp nhất hoặc tách trang theo bằng chứng SERP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-intent-and-serps-011
+    title: Ghi nhận thời điểm khảo sát và giới hạn của ảnh chụp thứ hạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: competitor-analysis
+  title: Phân tích đối thủ
+  childs:
+  - slug: competitor-analysis-001
+    title: Phân biệt đối thủ kinh doanh với đối thủ cạnh tranh trên kết quả tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competitor-analysis-002
+    title: Lựa chọn tập website và nhóm truy vấn để so sánh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competitor-analysis-003
+    title: Phân tích độ bao phủ chủ đề và khoảng trống nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competitor-analysis-004
+    title: So sánh cấu trúc website, loại trang và liên kết nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competitor-analysis-005
+    title: Khảo sát chất lượng nội dung, bằng chứng và trải nghiệm sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competitor-analysis-006
+    title: Phân tích nguồn liên kết, mức độ nhắc đến và hoạt động truyền thông
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competitor-analysis-007
+    title: Đánh giá điểm mạnh kỹ thuật và các hạn chế có thể quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competitor-analysis-008
+    title: Phân biệt tương quan với quan hệ nhân quả khi so sánh đối thủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: competitor-analysis-009
+    title: Chuyển phát hiện thành cơ hội có thể kiểm chứng cho website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: strategy-and-roadmap
+  title: Chiến lược và lộ trình
+  childs:
+  - slug: strategy-and-roadmap-001
+    title: Xác định mục tiêu, phạm vi và giả định của chiến lược SEO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strategy-and-roadmap-002
+    title: Kết hợp cơ hội nhu cầu, khả năng cạnh tranh và năng lực thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strategy-and-roadmap-003
+    title: Phân bổ đầu tư giữa kỹ thuật, nội dung và phát triển liên kết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strategy-and-roadmap-004
+    title: Xây dựng chủ đề trọng tâm và danh mục trang đích ưu tiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strategy-and-roadmap-005
+    title: Ưu tiên sáng kiến theo tác động, công sức, độ chắc chắn và rủi ro
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strategy-and-roadmap-006
+    title: Lập roadmap theo giai đoạn và phụ thuộc triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strategy-and-roadmap-007
+    title: Kết nối roadmap SEO và content marketing theo lịch nội dung, phân phối và cơ hội chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strategy-and-roadmap-008
+    title: Xây dựng dự báo bằng kịch bản và thể hiện mức bất định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strategy-and-roadmap-009
+    title: Lập kế hoạch nguồn lực, ngân sách và trách nhiệm phối hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strategy-and-roadmap-010
+    title: Xác định mốc đánh giá và điều kiện điều chỉnh chiến lược
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: website-architecture
+  title: Kiến trúc website
+  childs:
+  - slug: website-architecture-001
+    title: Thiết kế phân cấp danh mục và danh mục con theo cách người dùng tìm sản phẩm hoặc nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-002
+    title: Phân biệt trang danh mục, trang chi tiết, trang chủ đề và trang hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-003
+    title: Xây dựng taxonomy, nhãn và điều hướng dễ hiểu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-004
+    title: Thiết kế URL dễ đọc, ổn định và nhất quán về dấu gạch nối, chữ hoa và chữ thường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-005
+    title: Phân tích độ sâu nhấp chuột và khả năng tiếp cận trang quan trọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-006
+    title: Thiết kế breadcrumb và mối liên hệ giữa các tầng nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-007
+    title: Kết hợp HTML sitemap với điều hướng để nối trang quan trọng và hỗ trợ người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-008
+    title: Quản lý phân trang, bộ lọc, tìm kiếm nội bộ, tham số URL và session ID
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-009
+    title: Thiết kế lại đường dẫn tới trang mồ côi và cụm nội dung bị cô lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-010
+    title: Lập bản đồ từ khóa với URL và quản lý cạnh tranh nội bộ giữa các trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-architecture-011
+    title: Đánh giá khả năng mở rộng cấu trúc khi tăng sản phẩm hoặc thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-planning
+  title: Kế hoạch nội dung
+  childs:
+  - slug: content-planning-001
+    title: Kiểm kê nội dung hiện có và phân loại theo mục đích sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-002
+    title: Xây dựng content map từ nhu cầu, chủ đề và hành trình khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-003
+    title: Lựa chọn trang trụ cột, cụm bài hỗ trợ và trang chuyển đổi để xây dựng content hub
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-004
+    title: Xây dựng content brief từ ý định tìm kiếm và giá trị cần cung cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-005
+    title: Thiết kế mẫu nội dung và bảng kiểm cho từng loại trang từ brief đến nghiệm thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-006
+    title: Xác định góc tiếp cận, câu hỏi cần trả lời và bằng chứng cần thu thập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-007
+    title: Chọn giữa bài hướng dẫn, trang so sánh, công cụ tính và nghiên cứu gốc theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-008
+    title: Xây dựng trang thuật ngữ và quy tắc định nghĩa nhất quán cho toàn website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-009
+    title: Lập lịch sản xuất theo ưu tiên, mùa vụ và nguồn lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-010
+    title: Quyết định tạo mới, cập nhật, hợp nhất, loại bỏ hoặc chọn trang thay thế cho nội dung cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-011
+    title: Phân công chuyên gia, biên tập viên và người phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-planning-012
+    title: Quản lý vòng đời nội dung và tiêu chí đánh giá sau xuất bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: editing-and-publishing
+  title: Biên tập và xuất bản
+  childs:
+  - slug: editing-and-publishing-001
+    title: Chuyển câu hỏi chính của người đọc thành đề cương và danh sách bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-publishing-002
+    title: Phỏng vấn chuyên gia và ghi lại nguồn gốc nhận định có thể kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-publishing-003
+    title: Ghi lại phương pháp thử sản phẩm để người đọc hiểu điều kiện và giới hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-publishing-004
+    title: Biên tập bản nháp để thống nhất thuật ngữ, giọng điệu và kiểm tra tính chính xác, mạch lạc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-publishing-005
+    title: Kiểm tra hình minh họa có hỗ trợ nội dung chính và rà soát liên kết, tác giả trước khi xuất bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-publishing-006
+    title: Chọn nguồn đáng tin cậy, sửa liên kết ngoài bị hỏng và xác minh quyền sử dụng tư liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editing-and-publishing-007
+    title: Đánh giá phản hồi sau xuất bản để lên lịch sửa đổi hoặc bổ sung dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-quality
+  title: Chất lượng nội dung
+  childs:
+  - slug: content-quality-001
+    title: Tạo nội dung hữu ích, có mục đích rõ ràng và đáp ứng nhu cầu thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-002
+    title: Đánh giá tính chính xác, độ đầy đủ và mức cập nhật của thông tin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-003
+    title: Bổ sung trải nghiệm thực tế, dữ liệu gốc và ví dụ có giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-004
+    title: Trình bày tác giả, chuyên môn, nguồn tham khảo và trách nhiệm biên tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-005
+    title: Công khai đơn vị chịu trách nhiệm, thông tin liên hệ và cơ chế tiếp nhận đính chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-006
+    title: Hiểu E-E-A-T và giới hạn khi dùng tài liệu người chấm chất lượng để suy luận xếp hạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-007
+    title: Tổ chức chuyên gia rà soát nội dung nhạy cảm và thông tin ảnh hưởng lớn đến quyết định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-008
+    title: Loại bỏ sao chép máy móc, lặp lại và phần nội dung không phục vụ người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-009
+    title: Sử dụng công cụ AI trong quy trình có kiểm chứng và chịu trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-010
+    title: Công khai tài trợ, liên kết affiliate và lợi ích liên quan trong nội dung đánh giá sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-011
+    title: Thiết kế nội dung dễ đọc, dễ tra cứu và có cấu trúc rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-quality-012
+    title: Xây dựng quy trình cập nhật, đính chính, lưu lịch sử chỉnh sửa và bảo trì nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: on-page-optimization
+  title: Tối ưu trên trang
+  childs:
+  - slug: on-page-optimization-001
+    title: Viết title thể hiện chủ đề chính, ý định tìm kiếm và ngữ cảnh thương hiệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-002
+    title: Viết meta description và lý giải vì sao đoạn trích thay đổi theo truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-003
+    title: Tổ chức heading và cấu trúc nội dung theo thứ bậc hợp lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-004
+    title: Sử dụng từ khóa, biến thể và thuật ngữ tự nhiên theo ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-005
+    title: Phân biệt nội dung chính và boilerplate khi rà soát mức khác biệt giữa các trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-006
+    title: Làm rõ lợi ích và câu trả lời chính trong phần mở đầu người đọc thấy trước khi cuộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-007
+    title: Thiết kế bảng, danh sách và mục lục để hỗ trợ tra cứu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-008
+    title: Cải thiện liên kết, nội dung bổ trợ và lời kêu gọi hành động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-009
+    title: Đồng bộ nội dung chính với tiêu đề, URL và dữ liệu có cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-010
+    title: Kiểm tra trùng lặp tiêu đề theo mẫu và lý giải khi Google chọn title link khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-011
+    title: Chẩn đoán tên website và favicon hiển thị sai trên kết quả tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-page-optimization-012
+    title: Kiểm tra phiên bản trang được render và cách nội dung được hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: internal-linking
+  title: Liên kết nội bộ
+  childs:
+  - slug: internal-linking-001
+    title: Vai trò của liên kết nội bộ trong khám phá và hiểu cấu trúc website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-002
+    title: Phân biệt liên kết điều hướng, liên kết theo ngữ cảnh và liên kết tiện ích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-003
+    title: Thiết kế anchor text mô tả rõ nội dung đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-004
+    title: Kết nối trang trụ cột, trang hỗ trợ và trang chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-005
+    title: Ưu tiên liên kết đến nội dung quan trọng và trang cần được khám phá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-006
+    title: Đánh giá nofollow trên liên kết nội bộ và giới hạn dùng thuộc tính này để điều hướng crawl
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-007
+    title: Đánh giá chất lượng trang đích, phát hiện liên kết hỏng và chuỗi chuyển hướng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-008
+    title: Chẩn đoán trang mồ côi từ dữ liệu crawl, sitemap và Search Console để chọn cách nối lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-009
+    title: Kiểm soát liên kết từ template, footer và thành phần dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-010
+    title: Đánh giá phân bố liên kết bằng dữ liệu crawl và sơ đồ website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-linking-011
+    title: Theo dõi tác động sau khi thay đổi cấu trúc liên kết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: crawling
+  title: Thu thập dữ liệu
+  childs:
+  - slug: crawling-001
+    title: Phân tích cách crawler khám phá và truy cập URL
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-002
+    title: Phân biệt khả năng crawl với quyền được lập chỉ mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-003
+    title: Xác định tài nguyên và loại trang quan trọng đối với quá trình crawl
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-004
+    title: Phân tích crawl budget qua crawl capacity, crawl demand, quy mô và đặc điểm website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-005
+    title: Nhận diện bẫy crawl từ tham số, lịch, bộ lọc và URL vô hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-006
+    title: Đánh giá ảnh hưởng của độ ổn định máy chủ và tốc độ phản hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-007
+    title: Phân tích log để biết bot truy cập trang nào và với tần suất nào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-008
+    title: Đối chiếu tần suất thu thập, mã phản hồi và tình trạng lập chỉ mục theo nhóm URL
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-009
+    title: Kiểm tra xác thực bot và phân biệt truy cập tự động giả mạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-010
+    title: Xây dựng chiến lược cải thiện hiệu quả crawl cho website lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crawling-011
+    title: Theo dõi thay đổi crawl sau khi sửa lỗi hoặc cập nhật kiến trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: robots-and-sitemaps
+  title: Robots và sitemap
+  childs:
+  - slug: robots-and-sitemaps-001
+    title: Đọc và kiểm tra cú pháp robots.txt theo công cụ tìm kiếm mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-002
+    title: Thiết kế quy tắc user-agent, Allow, Disallow, wildcard và khai báo sitemap trong robots.txt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-003
+    title: Đánh giá tác động khi chặn trang hoặc tài nguyên cần render
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-004
+    title: Phân biệt kiểm soát truy cập bot với cơ chế bảo vệ thông tin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-005
+    title: Sử dụng meta robots và X-Robots-Tag theo loại tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-006
+    title: Phân biệt nofollow trong meta robots hoặc X-Robots-Tag với rel=nofollow cấp liên kết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-007
+    title: Giải thích vì sao bot cần truy cập được trang để đọc chỉ thị noindex
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-008
+    title: Thiết kế XML sitemap và sitemap index theo nhóm URL
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-009
+    title: Lựa chọn URL đưa vào sitemap và kiểm soát tính nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-010
+    title: Quản lý lastmod và cập nhật sitemap từ nguồn dữ liệu đáng tin cậy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-011
+    title: Kiểm tra trạng thái tải sitemap và các lỗi được báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robots-and-sitemaps-012
+    title: Đánh giá sitemap cho hình ảnh, video và tin tức khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: indexing
+  title: Lập chỉ mục
+  childs:
+  - slug: indexing-001
+    title: Phân biệt URL được phát hiện, được crawl và được lập chỉ mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-002
+    title: Kiểm tra trạng thái URL bằng công cụ của máy tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-003
+    title: Phân biệt URL đã phát hiện nhưng chưa thu thập với URL đã thu thập nhưng chưa lập chỉ mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-004
+    title: Chẩn đoán xung đột giữa robots.txt, noindex, mã HTTP và canonical
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-005
+    title: Đánh giá chất lượng, tính độc đáo và giá trị của trang cần lập chỉ mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-006
+    title: Phân tích lỗi 404 mềm, nội dung thiếu và phản hồi không nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-007
+    title: Thiết kế chính sách lập chỉ mục theo loại trang và giá trị sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-008
+    title: Ưu tiên xử lý URL quan trọng và theo dõi quá trình tái xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-009
+    title: Chọn giữa ẩn tạm thời, xóa tài nguyên, giới hạn truy cập và gỡ URL lâu dài khỏi tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-010
+    title: Phân biệt yêu cầu làm mới dữ liệu lỗi thời với ẩn tạm thời và gỡ URL lâu dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-011
+    title: Chọn sitemap, yêu cầu thu thập lại, IndexNow hoặc Google Indexing API theo loại URL và nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-012
+    title: Thực hành Google Indexing API với JobPosting hoặc BroadcastEvent trong VideoObject, loại trừ trang sản phẩm thường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indexing-013
+    title: Theo dõi độ bao phủ chỉ mục theo thời gian và nhóm trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: canonicalization-and-duplicates
+  title: Canonical và trùng lặp
+  childs:
+  - slug: canonicalization-and-duplicates-001
+    title: Nhận diện nội dung trùng lặp hoàn toàn, gần giống và nhiều URL cùng mục đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-002
+    title: Gom cụm URL trùng lặp và kiểm tra bản chuẩn được chọn cho từng cụm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-003
+    title: Phân biệt canonical khai báo với URL chuẩn được máy tìm kiếm lựa chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-004
+    title: Phân biệt canonical tự tham chiếu với canonical trỏ về bản chuẩn trong và ngoài tên miền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-005
+    title: Chọn canonical qua HTML hoặc HTTP Link header cho trang web và tài liệu PDF
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-006
+    title: Đồng bộ canonical với chuyển hướng, sitemap và liên kết nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-007
+    title: Xử lý biến thể giao thức, hostname, dấu gạch chéo và chữ hoa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-008
+    title: Phân tích URL theo dõi, bộ lọc, sắp xếp và phiên bản in hoặc tải xuống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-009
+    title: Xử lý nội dung phân trang và biến thể sản phẩm theo mục đích thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-010
+    title: Đánh giá nội dung được phân phối lại trên nhiều website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-011
+    title: Xác định quyền sở hữu và trách nhiệm cập nhật nội dung khi phân phối lại trên website khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-012
+    title: Phân biệt hợp nhất trang trùng lặp với xử lý cạnh tranh từ khóa nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: canonicalization-and-duplicates-013
+    title: Kiểm tra canonical sai, chuỗi canonical và URL đích không hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: javascript-and-rendering
+  title: JavaScript và render
+  childs:
+  - slug: javascript-and-rendering-001
+    title: Phân biệt HTML nguồn với DOM và nội dung sau render
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-002
+    title: Đánh giá CSR, SSR, SSG, ISR và các mô hình render kết hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-003
+    title: Đánh giá giới hạn dynamic rendering và chọn cách render bền vững cho crawler, người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-004
+    title: Kiểm tra nội dung và liên kết phụ thuộc JavaScript
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-005
+    title: Nhận diện tài nguyên bị chặn, lỗi script và dữ liệu tải không thành công
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-006
+    title: Kiểm tra điều hướng, URL và mã phản hồi của SPA với History API, fragment và lỗi soft 404
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-007
+    title: Đánh giá lazy loading, infinite scroll và nội dung cần tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-008
+    title: Kiểm tra liên kết có href và khả năng mở trực tiếp từng trang trong danh sách tải thêm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-009
+    title: Bảo đảm metadata, canonical và structured data nhất quán sau render
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-010
+    title: Phân tích hydration, nội dung tạm thời và sự khác biệt giữa các lần tải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-011
+    title: So sánh kiểm tra trình duyệt, crawl có render và dữ liệu công cụ tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-rendering-012
+    title: Lập kế hoạch kiểm thử SEO khi thay đổi framework frontend
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-and-infrastructure
+  title: HTTP và hạ tầng
+  childs:
+  - slug: http-and-infrastructure-001
+    title: Đọc mã trạng thái HTTP và ý nghĩa vận hành của từng nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-002
+    title: Thiết kế chuyển hướng tạm thời, lâu dài và bản đồ URL đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-003
+    title: Xử lý redirect chain, redirect loop và chuyển hướng không tương đương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-004
+    title: Phân biệt trang lỗi 404, tài nguyên đã xóa và lỗi máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-005
+    title: Kiểm tra HTTPS, chứng chỉ và tính nhất quán giữa các hostname
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-006
+    title: Đánh giá CDN, cache và khác biệt phản hồi theo vị trí hoặc user-agent
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-007
+    title: Kiểm tra nén HTTP và Content-Encoding để giảm dung lượng HTML, CSS và JavaScript
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-008
+    title: Kiểm tra WAF, cơ chế chống bot và giới hạn truy cập ngoài ý muốn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-009
+    title: Phân tích DNS, thời gian ngừng hoạt động và lỗi kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-010
+    title: Kiểm soát môi trường thử nghiệm, staging và dữ liệu không nên công khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-infrastructure-011
+    title: Đánh giá nội dung cá nhân hóa và phản hồi theo phiên đăng nhập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: page-performance
+  title: Hiệu năng trang
+  childs:
+  - slug: page-performance-001
+    title: Liên hệ giữa hiệu năng, trải nghiệm người dùng và mục tiêu website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-002
+    title: Phân biệt kết quả trong phòng thử nghiệm với dữ liệu người dùng thực tế ở cấp URL và origin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-003
+    title: Đọc LCP, INP và CLS ở phân vị 75 theo thiết bị và kiểm tra độ đầy đủ của mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-004
+    title: Phân tích thời gian phản hồi máy chủ và đường hiển thị nội dung chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-005
+    title: Tối ưu hình ảnh, font, CSS và JavaScript theo bằng chứng đo lường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-006
+    title: Ưu tiên xử lý tài nguyên chặn hiển thị và code splitting từ đường render quan trọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-007
+    title: Kiểm soát tài nguyên bên thứ ba và tác vụ chặn luồng chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-008
+    title: Giảm dịch chuyển bố cục từ quảng cáo, ảnh và nội dung tải muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-009
+    title: Áp dụng cache, CDN và phân phối tài nguyên phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-010
+    title: Phân tích hiệu năng theo template, thiết bị và nhóm người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-performance-011
+    title: Thiết lập ngân sách hiệu năng và theo dõi hồi quy sau triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mobile-and-user-experience
+  title: Di động và trải nghiệm
+  childs:
+  - slug: mobile-and-user-experience-001
+    title: Kiểm tra tính tương đương nội dung, liên kết và metadata khi Google lập chỉ mục theo phiên bản di động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-and-user-experience-002
+    title: Kiểm tra viewport và responsive design trên nhiều kích thước màn hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-and-user-experience-003
+    title: Kiểm tra điều hướng, biểu mẫu, nút bấm và vùng tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-and-user-experience-004
+    title: Đánh giá quảng cáo, consent overlay và hộp thoại làm che nội dung hoặc cản trở thao tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-and-user-experience-005
+    title: Kiểm tra tính dễ đọc, tương phản và cấu trúc ngữ nghĩa HTML
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-and-user-experience-006
+    title: Thiết kế trải nghiệm tiếp cận được bằng bàn phím và công nghệ hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-and-user-experience-007
+    title: Phân tích hành trình từ tìm kiếm đến hoàn thành mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-and-user-experience-008
+    title: Kết hợp phát hiện SEO với nghiên cứu trải nghiệm và tối ưu chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-and-user-experience-009
+    title: Tránh suy diễn quan hệ xếp hạng từ từng chỉ số hành vi riêng lẻ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structured-data
+  title: Dữ liệu có cấu trúc
+  childs:
+  - slug: structured-data-001
+    title: Vai trò của schema và structured data trong mô tả nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-002
+    title: Lựa chọn kiểu dữ liệu phù hợp với trang và tính năng tìm kiếm mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-003
+    title: So sánh JSON-LD, Microdata và RDFa khi chọn cách biểu diễn dữ liệu có cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-004
+    title: Triển khai JSON-LD với @id, quan hệ lồng nhau và liên kết thực thể nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-005
+    title: Mô tả tổ chức, breadcrumb, Article, NewsArticle và thông tin địa điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-006
+    title: Mô tả sản phẩm, ưu đãi, đánh giá, AggregateRating, biến thể và chính sách giao hàng, đổi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-007
+    title: Kiểm tra Person và ProfilePage theo tác giả, trang hồ sơ và quan hệ với bài viết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-008
+    title: Chọn DiscussionForumPosting hoặc QAPage theo cấu trúc thảo luận và quy tắc câu trả lời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-009
+    title: Kiểm tra Dataset và ImageObject theo nguồn gốc, giấy phép và nội dung hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-010
+    title: Đối chiếu Recipe và Course list với nội dung công thức, danh sách khóa học và điều kiện hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-011
+    title: Chọn SoftwareApplication cho trang ứng dụng từ tính năng, giá và nền tảng hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-012
+    title: Chọn JobPosting hoặc Event cho trang tuyển dụng, sự kiện và xử lý khi hết hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-013
+    title: Đồng bộ dữ liệu có cấu trúc với nội dung người dùng nhìn thấy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-014
+    title: Kiểm tra cú pháp, thuộc tính và chính sách dữ liệu có cấu trúc của từng tính năng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-015
+    title: Phân biệt từ vựng Schema.org với những loại kết quả mà Google còn hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-016
+    title: Phân biệt dữ liệu hợp lệ với khả năng được hiển thị rich result
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-017
+    title: Theo dõi lỗi, cảnh báo và biến động sau khi thay đổi template
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-018
+    title: Quản lý structured data theo CMS và nguồn dữ liệu chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: image-seo
+  title: SEO hình ảnh
+  childs:
+  - slug: image-seo-001
+    title: Chọn ảnh gốc có chất lượng và phù hợp với nhu cầu tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-seo-002
+    title: Tối ưu tên tệp, văn bản thay thế và ngữ cảnh xung quanh ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-seo-003
+    title: Đánh giá kích thước, định dạng, nén và chất lượng hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-seo-004
+    title: Thiết kế responsive image và chiến lược tải ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-seo-005
+    title: Kiểm tra khả năng khám phá URL ảnh và quyền truy cập tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-seo-006
+    title: Quản lý CDN ảnh, URL biến thể và thay đổi đường dẫn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-seo-007
+    title: Đánh giá image sitemap, metadata và thông tin bản quyền khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-seo-008
+    title: Đo hiệu quả hiển thị, nhấp chuột và giá trị từ tìm kiếm hình ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: video-and-multimedia
+  title: Video và đa phương tiện
+  childs:
+  - slug: video-and-multimedia-001
+    title: Xác định nhu cầu tìm kiếm phù hợp với nội dung video
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-002
+    title: Thiết kế trang xem video và vai trò của video trong nội dung chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-003
+    title: Viết tiêu đề, mô tả, bản chép lời và kiểm tra khả năng truy cập ảnh thu nhỏ của video
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-004
+    title: Kiểm tra khả năng phát, truy cập và khám phá tài nguyên video
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-005
+    title: Sử dụng dữ liệu có cấu trúc và video sitemap khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-006
+    title: Chọn key moments cho video từ mốc thời gian, tên đoạn và khả năng mở đúng phần nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-007
+    title: Đánh giá lựa chọn tự lưu trữ, nhúng và phân phối đa nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-008
+    title: Phân biệt YouTube Search với tìm kiếm video trên Google và chọn nguồn dữ liệu đo lường tương ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-009
+    title: Nghiên cứu chủ đề và khán giả theo thị trường từ truy vấn YouTube Search trong YouTube Analytics
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-010
+    title: Tối ưu video cho ý định tìm kiếm trên YouTube bằng tiêu đề, nội dung, chương và phụ đề nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-011
+    title: Thử tiêu đề và thumbnail YouTube, đối chiếu giữ chân với dấu hiệu hài lòng của người xem
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-012
+    title: Tổ chức playlist và kênh YouTube theo chủ đề, hành trình xem và nhu cầu tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-013
+    title: Đánh giá hiệu quả YouTube Search qua lượt xem, thời gian xem và giữ chân cùng phạm vi áp dụng của impression và
+      CTR
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-014
+    title: Quản lý nội dung âm thanh, tài liệu PDF và tài nguyên có thể tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-015
+    title: Đo lường hiển thị và hành vi sử dụng nội dung đa phương tiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-multimedia-016
+    title: Theo dõi lỗi liên quan đến xử lý và lập chỉ mục video
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ecommerce-seo-architecture
+  title: Kiến trúc SEO thương mại điện tử
+  childs:
+  - slug: ecommerce-seo-architecture-001
+    title: Nghiên cứu nhu cầu theo danh mục, sản phẩm, thuộc tính và tình huống sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-seo-architecture-002
+    title: Thiết kế trang danh mục và trang sản phẩm đáp ứng ý định mua
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-seo-architecture-003
+    title: Thiết kế trang thương hiệu và danh sách sản phẩm theo nhu cầu chọn lựa, so sánh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-seo-architecture-004
+    title: Chọn bộ lọc làm trang đích và xử lý tổ hợp URL rỗng, trùng hoặc vô hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-seo-architecture-005
+    title: Lập chính sách truy cập, crawl và index cho giỏ hàng, checkout, tài khoản và wishlist
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-seo-architecture-006
+    title: Chọn chính sách lập chỉ mục cho wishlist riêng tư hoặc chia sẻ, tìm kiếm nội bộ và bộ lọc rỗng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-seo-architecture-007
+    title: Xử lý sản phẩm hết hàng, ngừng bán và thay đổi danh mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-seo-architecture-008
+    title: Phân biệt danh mục rỗng, sản phẩm hết hàng tạm thời và trang theo mùa sẽ sử dụng lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-seo-architecture-009
+    title: Thiết kế URL và canonical cho biến thể sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-seo-architecture-010
+    title: Giữ URL sản phẩm ổn định và đo tác động SEO, doanh thu khi hàng hết hoặc có sản phẩm thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-content
+  title: Nội dung sản phẩm
+  childs:
+  - slug: product-content-001
+    title: Tạo nội dung sản phẩm có giá trị ngoài mô tả chung của nhà cung cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-content-002
+    title: Chuẩn hóa thông số, định danh, ảnh và video sản phẩm từ dữ liệu có thể kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-content-003
+    title: Viết hướng dẫn chọn mua theo ngân sách, tiêu chí và hạn chế của từng nhóm khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-content-004
+    title: Lập bảng so sánh sản phẩm từ tiêu chí kiểm chứng và nêu rõ đối tượng phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-content-005
+    title: Xây dựng bài theo tình huống sử dụng với điều kiện, lựa chọn và giới hạn sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-content-006
+    title: Viết hướng dẫn sử dụng, bảo quản và xử lý vấn đề sau mua từ câu hỏi thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-content-007
+    title: Lập bản đồ liên kết từ bài chọn mua, so sánh và chăm sóc tới danh mục và sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-content-008
+    title: Quản lý đánh giá, nội dung người dùng và kiểm soát chất lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-content-009
+    title: Tổ chức hỏi đáp, nội dung riêng cho biến thể và gợi ý sản phẩm liên quan hoặc thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-data
+  title: Dữ liệu sản phẩm
+  childs:
+  - slug: product-data-001
+    title: Đồng bộ thông tin giá, tồn kho, structured data và nguồn cấp dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-data-002
+    title: Truy nguyên sai lệch giá và tồn kho giữa biến thể trên trang, dữ liệu có cấu trúc và Merchant Center
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-data-003
+    title: Phân biệt kết quả sản phẩm miễn phí, tìm kiếm web và quảng cáo mua sắm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-data-004
+    title: Đo lượt khám phá sản phẩm từ kết quả web tự nhiên và các trang thông tin miễn phí trên Google
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-data-005
+    title: Đo giá trị SEO theo doanh thu, lợi nhuận và nhóm sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-data-006
+    title: Ưu tiên tối ưu ở quy mô template và danh mục lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-seo
+  title: SEO địa phương
+  childs:
+  - slug: local-seo-001
+    title: Giải thích kết quả địa phương theo mức phù hợp, khoảng cách và độ nổi bật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-002
+    title: Xác định điều kiện tạo Google Business Profile cho cửa hàng, cơ sở phục vụ tận nơi và mô hình kết hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-003
+    title: Đồng bộ tên, địa chỉ, số liên hệ và giờ hoạt động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-004
+    title: Chọn địa chỉ hiển thị và khu vực phục vụ theo cách khách hàng gặp doanh nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-005
+    title: Xây dựng trang địa điểm và dịch vụ địa phương với thông tin riêng, chỉ đường và phạm vi phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-006
+    title: Thiết kế store locator và cấu trúc trang cho nhiều chi nhánh, nhượng quyền hoặc vùng dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-007
+    title: Chuẩn hóa dữ liệu cơ sở nhượng quyền và kiểm tra nhất quán trên danh bạ địa phương, chuyên ngành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-008
+    title: Quản lý danh mục, ảnh, sản phẩm và thông tin trên hồ sơ địa điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-009
+    title: Thu thập và phản hồi đánh giá theo chính sách nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-010
+    title: Xử lý hồ sơ trùng lặp, xác minh và thay đổi khi doanh nghiệp mở, đóng, đổi tên hoặc chuyển địa chỉ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-011
+    title: Lập hồ sơ bằng chứng và kế hoạch xử lý khi hồ sơ doanh nghiệp bị tạm ngưng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-012
+    title: Hợp tác với hiệp hội, báo chí và ban tổ chức sự kiện địa phương để tạo liên kết có ích cho cộng đồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-013
+    title: Đo hiệu quả qua cuộc gọi, chỉ đường, đặt lịch và chuyển đổi thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-014
+    title: So sánh hiệu quả từng chi nhánh và giải thích sai lệch do vị trí người tìm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-015
+    title: Đọc lưới thứ hạng địa phương theo vị trí người tìm và giới hạn của phạm vi lấy mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-specific-strategy
+  title: Chiến lược theo thị trường
+  childs:
+  - slug: market-specific-strategy-001
+    title: Đánh giá quy mô cơ hội và mức cạnh tranh của từng quốc gia hoặc khu vực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-specific-strategy-002
+    title: Lựa chọn công cụ tìm kiếm và kênh khám phá theo hành vi địa phương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-specific-strategy-003
+    title: Nghiên cứu Google, Bing và nền tảng khác theo thị trường mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-specific-strategy-004
+    title: Khảo sát khác biệt về thuật ngữ, nhu cầu và cách diễn đạt truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-specific-strategy-005
+    title: Đánh giá nội dung đối thủ và yêu cầu tạo niềm tin tại thị trường mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-specific-strategy-006
+    title: Lựa chọn phạm vi bản địa hóa sản phẩm, nội dung và hành trình chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-specific-strategy-007
+    title: Phân tích nguồn lực, đối tác và ràng buộc vận hành từng thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-specific-strategy-008
+    title: Xây dựng bộ KPI và nguồn dữ liệu phù hợp cho từng thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-specific-strategy-009
+    title: Ưu tiên mở rộng theo giá trị, khả năng đáp ứng và mức bất định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multilingual-websites
+  title: Website đa ngôn ngữ
+  childs:
+  - slug: multilingual-websites-001
+    title: Lựa chọn ccTLD, tên miền chung, subdomain hoặc thư mục cho nhiều thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-002
+    title: Phân biệt ngôn ngữ nội dung với quốc gia hoặc khu vực mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-003
+    title: Thiết kế hreflang và quan hệ giữa các phiên bản tương ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-004
+    title: Chọn thẻ HTML, sitemap hoặc HTTP Link header khi khai báo hreflang cho HTML và PDF
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-005
+    title: Kiểm tra hreflang tự tham chiếu, đối ứng, mã locale và x-default trong cùng cụm phiên bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-006
+    title: Đồng bộ cụm locale trong hreflang, canonical, sitemap và liên kết nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-007
+    title: Xử lý URL cùng ngôn ngữ bị trùng nội dung hoặc cạnh tranh sai thị trường khi chọn canonical
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-008
+    title: Quản lý nội dung dịch, bản địa hóa và trang chưa có phiên bản tương đương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-009
+    title: Phân công người duyệt bản dịch, hình ảnh và metadata theo văn hóa từng thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-010
+    title: Thiết kế lựa chọn ngôn ngữ, nội dung theo vị trí và quy tắc chuyển hướng giữa thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-011
+    title: Quản lý tiền tệ, địa chỉ, đơn vị, định dạng ngày và thông tin liên hệ theo văn hóa từng thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-012
+    title: Kiểm tra giới hạn theo IP và khu vực có cản trở crawler truy cập từng phiên bản hay không
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-websites-013
+    title: Đo hiệu quả, chuyển đổi và chẩn đoán trang sai thị trường được hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: backlink-analysis
+  title: Phân tích liên kết ngoài
+  childs:
+  - slug: backlink-analysis-001
+    title: Thu thập dữ liệu backlink từ nhiều nguồn và nhận diện giới hạn bao phủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backlink-analysis-002
+    title: Phân tích mức liên quan, bối cảnh biên tập và giá trị với người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backlink-analysis-003
+    title: Phân biệt liên kết, lượt nhắc đến và các chỉ số ước lượng của công cụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backlink-analysis-004
+    title: Khảo sát anchor text, trang đích và phân bố nguồn liên kết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backlink-analysis-005
+    title: Kiểm tra liên kết mất, liên kết hỏng và thay đổi URL đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backlink-analysis-006
+    title: Đối chiếu hồ sơ liên kết với đối thủ theo nhóm nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backlink-analysis-007
+    title: Nhận diện liên kết quảng cáo, tài trợ và nội dung do người dùng tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backlink-analysis-008
+    title: Đánh giá dấu hiệu thao túng và các vấn đề cần điều tra thêm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backlink-analysis-009
+    title: Tránh kết luận chất lượng chỉ từ một điểm số domain hoặc spam score
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backlink-analysis-010
+    title: Xây dựng danh sách cơ hội và việc cần xử lý dựa trên bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authority-building
+  title: Phát triển uy tín
+  childs:
+  - slug: authority-building-001
+    title: Xây dựng nội dung, dữ liệu và tài nguyên xứng đáng được tham khảo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-002
+    title: Lập chiến dịch digital PR từ dữ liệu gốc, câu chuyện và nhu cầu độc giả theo thời điểm công bố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-003
+    title: Nghiên cứu nhà báo, chuyên gia và cộng đồng để xây dựng quan hệ đúng chủ đề
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-004
+    title: Mời chuyên gia đóng góp nhận định có kiểm chứng qua cộng đồng ngành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-005
+    title: Thiết kế hoạt động tiếp cận cá nhân hóa và có giá trị trao đổi rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-006
+    title: Viết pitch có bằng chứng và chọn thời điểm tiếp cận theo lịch biên tập hoặc sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-007
+    title: Lập danh sách người nhận theo chủ đề, vai trò biên tập và mức phù hợp của tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-008
+    title: Ghi nhận phản hồi và bước tiếp theo cho từng người nhận trong nhật ký outreach
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-009
+    title: Soạn thư liên hệ lại dựa trên phản hồi và giới hạn số lần tiếp cận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-010
+    title: Đặt điều kiện dừng liên hệ và lưu yêu cầu không tiếp tục nhận thư
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-011
+    title: Tổng hợp tỷ lệ phản hồi, cơ hội được chấp nhận và liên kết thu được theo nhóm người nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-012
+    title: Khai thác lượt nhắc thương hiệu và khôi phục liên kết bị mất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-013
+    title: Tiếp cận trang tài nguyên và đề xuất thay liên kết hỏng bằng nội dung tương đương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-014
+    title: Phối hợp nội dung nghiên cứu, công cụ và tài nguyên hữu ích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-015
+    title: Phối hợp mạng xã hội để phân phối nội dung và đánh giá tác động gián tiếp tới tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-016
+    title: Chọn thuộc tính sponsored, ugc hoặc nofollow cho liên kết đi theo bối cảnh xuất bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-017
+    title: Đánh giá chất lượng cơ hội thay vì chỉ đặt chỉ tiêu số lượng liên kết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-018
+    title: Đo hiệu quả qua tiếp cận, lưu lượng giới thiệu và giá trị kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-building-019
+    title: Nhận diện rủi ro mua bán liên kết, PBN, trao đổi và hệ thống thao túng để chọn dừng hoặc yêu cầu gỡ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-policies-and-safety
+  title: Chính sách và an toàn
+  childs:
+  - slug: search-policies-and-safety-001
+    title: Theo dõi nguyên tắc nội dung và chính sách spam của công cụ tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-002
+    title: Nhận diện cloaking, trang cửa ngõ và nội dung tạo hàng loạt thiếu giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-003
+    title: Phân biệt nhồi từ khóa, ẩn chữ hoặc liên kết để thao túng với nội dung hỗ trợ tiếp cận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-004
+    title: Phân biệt hợp tác biên tập hợp lệ với lạm dụng uy tín website và tên miền hết hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-005
+    title: Phân biệt tác vụ thủ công với biến động từ hệ thống tự động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-006
+    title: Kiểm tra website bị xâm nhập, chèn nội dung và chuyển hướng độc hại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-007
+    title: Phân tích cảnh báo bảo mật và thông báo trong công cụ quản trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-008
+    title: Lập kế hoạch xử lý, xác minh khắc phục và yêu cầu xem xét khi áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-009
+    title: Lập kế hoạch khôi phục website sau nội dung rác hoặc phần mềm độc hại, khắc phục nguyên nhân và xác minh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-010
+    title: Đánh giá trường hợp cần xử lý hoặc từ chối liên kết theo bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-011
+    title: Bảo vệ quyền truy cập công cụ SEO, CMS và dữ liệu đo lường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-policies-and-safety-012
+    title: Thiết lập quy trình phòng ngừa tái diễn và theo dõi sau khắc phục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seo-audits
+  title: Kiểm toán SEO
+  childs:
+  - slug: seo-audits-001
+    title: Xác định phạm vi, mục tiêu và câu hỏi của cuộc audit
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-002
+    title: Kết hợp crawl, dữ liệu công cụ tìm kiếm, analytics và log máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-003
+    title: Cấu hình crawler theo quy mô, xác thực và khả năng render
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-004
+    title: Lấy mẫu theo template, loại trang và mức quan trọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-005
+    title: Kiểm toán nội dung, liên kết, crawl, index và trải nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-006
+    title: Audit spam sao chép và schema gây hiểu lầm bằng mẫu trang, nguồn gốc nội dung và bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-007
+    title: Đối chiếu cảnh báo công cụ với tác động thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-008
+    title: Phân biệt lỗi, cơ hội và lựa chọn thiết kế có chủ đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-009
+    title: Ưu tiên phát hiện theo mức ảnh hưởng, phạm vi và công sức xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-010
+    title: Viết khuyến nghị kèm bằng chứng, tiêu chí hoàn thành và người phụ trách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-audits-011
+    title: Xác minh sau sửa lỗi và duy trì nhật ký thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-console
+  title: Search Console
+  childs:
+  - slug: search-console-001
+    title: Thiết lập property, xác minh quyền sở hữu và quản lý truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-002
+    title: Phân tích click, impression, CTR và vị trí theo ngữ cảnh báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-003
+    title: Phân đoạn hiệu quả theo truy vấn, trang, quốc gia và thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-004
+    title: Chẩn đoán trạng thái trang từ kết quả URL Inspection để chọn hướng xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-005
+    title: Đối chiếu bản trong chỉ mục và URL trực tiếp để phân biệt dữ liệu cũ với lỗi đang xảy ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-006
+    title: Đọc báo cáo lập chỉ mục và phân tích nhóm URL bị ảnh hưởng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-007
+    title: Theo dõi sitemap, crawl stats và thông tin xử lý tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-008
+    title: Phân tích các báo cáo trải nghiệm và dữ liệu có cấu trúc được cung cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-009
+    title: Kiểm tra thông báo tác vụ thủ công và vấn đề bảo mật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-010
+    title: Xuất dữ liệu và xây dựng chuỗi lịch sử phù hợp nhu cầu phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-011
+    title: Hiểu độ trễ, mức tổng hợp và giới hạn dữ liệu trong báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-console-012
+    title: Đối chiếu với công cụ quản trị của các máy tìm kiếm khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seo-performance-measurement
+  title: Đo lường hiệu quả
+  childs:
+  - slug: seo-performance-measurement-001
+    title: Xây dựng hệ KPI từ khả năng hiển thị đến kết quả kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-002
+    title: Xác định nguồn phiên tìm kiếm tự nhiên và trang đích trong GA4
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-003
+    title: Định nghĩa chuyển đổi, giá trị chuyển đổi và chất lượng khách hàng tiềm năng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-004
+    title: Chọn sự kiện chính cho website bán hàng hoặc nhận khách hàng tiềm năng và kiểm tra ghi nhận trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-005
+    title: Phân tích landing page, hành trình và hiệu quả theo nhóm nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-006
+    title: Phân biệt traffic thương hiệu và phi thương hiệu trong giới hạn dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-007
+    title: Đánh giá doanh thu, lợi nhuận và chi phí đầu tư SEO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-008
+    title: Hiểu mô hình phân bổ đóng góp và vai trò hỗ trợ của SEO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-009
+    title: Chẩn đoán chênh lệch lượt nhấp Search Console và phiên GA4 theo URL, múi giờ và phạm vi đo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-010
+    title: Xử lý thay đổi tracking, consent và khoảng trống dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-performance-measurement-011
+    title: Thiết lập dashboard theo nhu cầu vận hành và quản lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experimentation-and-reporting
+  title: Thử nghiệm và báo cáo
+  childs:
+  - slug: experimentation-and-reporting-001
+    title: Xây dựng giả thuyết SEO có thể kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-002
+    title: Chọn chỉ số chính, chỉ số bảo vệ và thời gian quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-003
+    title: Thiết kế thử nghiệm theo nhóm trang và nhóm đối chứng khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-004
+    title: Ghép nhóm URL tương đồng và kiểm tra xu hướng trước khi chia nhóm thử nghiệm và đối chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-005
+    title: Kiểm soát mùa vụ, nhu cầu thị trường và thay đổi đồng thời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-006
+    title: Đánh giá cỡ mẫu, biến động, ý nghĩa thống kê và ý nghĩa thực tiễn trong giới hạn suy luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-007
+    title: Phân biệt kiểm thử SEO với thử landing page, CTA và trải nghiệm nhằm cải thiện chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-008
+    title: Ghi nhận thay đổi, ngày triển khai và mức bao phủ thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-009
+    title: Thử title và meta description với nhóm đối chứng, theo dõi CTR cùng vị trí và truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-010
+    title: Thử liên kết nội bộ với nhóm trang đích đối chứng, đo lượt nhấp và khả năng được crawl
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-011
+    title: Thử một thay đổi template trên nhóm URL và đối chiếu lượt nhấp, chuyển đổi cùng lỗi lập chỉ mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-012
+    title: Thử cập nhật nội dung với nhóm đối chứng và theo dõi độ bao phủ truy vấn, lượt nhấp, chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-013
+    title: Thử schema hoặc hiệu năng với nhóm đối chứng, kiểm tra hiển thị, chỉ mục và chỉ số bảo vệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-014
+    title: Trình bày kết quả với mức chắc chắn và các cách giải thích thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-015
+    title: Đọc chênh lệch thay đổi giữa hai nhóm, ghi nhận nhiễu và kết luận triển khai hoặc hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-016
+    title: Viết báo cáo từ phát hiện đến hành động và giá trị kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-reporting-017
+    title: Duy trì kho bài học và quyết định triển khai tiếp hoặc hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-monitoring
+  title: Giám sát tìm kiếm
+  childs:
+  - slug: search-monitoring-001
+    title: Xây dựng tập truy vấn theo dõi đại diện cho thị trường và mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-monitoring-002
+    title: Theo dõi thứ hạng theo khu vực, thiết bị và dạng kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-monitoring-003
+    title: Đọc visibility và share of voice với giới hạn của tập từ khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-monitoring-004
+    title: Phân biệt share of search về nhu cầu thương hiệu với visibility và share of voice từ bộ từ khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-monitoring-005
+    title: Theo dõi thay đổi SERP, đối thủ và đặc điểm truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-monitoring-006
+    title: Giám sát số trang quan trọng bị mất chỉ mục hoặc thay đổi canonical
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-monitoring-007
+    title: Thiết lập cảnh báo lỗi máy chủ, robots, noindex và redirect
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-monitoring-008
+    title: Theo dõi biến động theo template, thư mục và nhóm thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-monitoring-009
+    title: Đối chiếu cảnh báo với lịch triển khai và sự kiện kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-monitoring-010
+    title: Xây dựng mức ưu tiên và quy trình phản ứng cho từng loại cảnh báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: traffic-drop-diagnosis
+  title: Chẩn đoán sụt giảm
+  childs:
+  - slug: traffic-drop-diagnosis-001
+    title: Xác nhận sụt giảm thực tế và loại trừ lỗi đo lường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-002
+    title: Phân rã biến động theo click, impression, CTR và vị trí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-003
+    title: Khoanh vùng trang, truy vấn, thị trường, thiết bị và loại kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-004
+    title: Phân biệt giảm nhu cầu tìm kiếm với mất khả năng cạnh tranh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-005
+    title: Kiểm tra lịch triển khai, thay đổi nội dung và cấu hình kỹ thuật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-006
+    title: Điều tra crawl, index, canonical, redirect và lỗi máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-007
+    title: Đánh giá thay đổi chất lượng nội dung, đối thủ và cấu trúc SERP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-008
+    title: Đối chiếu thời điểm cập nhật hệ thống tìm kiếm mà không suy diễn từ thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-009
+    title: Kiểm tra tác vụ thủ công, bảo mật và thay đổi hồ sơ liên kết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-010
+    title: Lập cây giả thuyết, thu thập bằng chứng và ưu tiên nguyên nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-011
+    title: Thiết kế kế hoạch phục hồi với tiêu chí theo dõi rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-drop-diagnosis-012
+    title: Đánh giá tiến triển và điều chỉnh giả thuyết khi chưa có cải thiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: website-migration
+  title: Di chuyển website
+  childs:
+  - slug: website-migration-001
+    title: Phân loại chuyển HTTPS, đổi tên miền, cấu trúc URL, CMS, giao diện và hạ tầng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-002
+    title: Lập danh sách URL, nội dung, liên kết và dữ liệu nền trước chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-003
+    title: Xây dựng bản đồ URL cũ sang URL mới theo mức tương đương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-004
+    title: Lập bản đồ gộp hoặc chia tách website theo nội dung, thương hiệu và thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-005
+    title: Thiết kế redirect hàng loạt một bước và xử lý URL không có trang thay thế phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-006
+    title: Cập nhật canonical, hreflang, sitemap và liên kết nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-007
+    title: Kiểm thử môi trường mới trước khi cho phép truy cập công khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-008
+    title: Crawl thử website mới và đối chiếu nội dung, metadata của từng URL với bản cũ trước khi ra mắt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-009
+    title: Lập checklist phát hành, phân công trách nhiệm và điều kiện hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-010
+    title: Chạy crawl nghiệm thu ngay khi phát hành và đối chiếu lỗi với tiêu chí hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-011
+    title: So sánh crawl, chỉ mục, lỗi, lưu lượng và chuyển đổi trước và sau khi di chuyển website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-012
+    title: Quản lý thay đổi tên miền và công cụ thông báo khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-013
+    title: Duy trì chuyển hướng, tên miền và dữ liệu lịch sử trong giai đoạn theo dõi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-014
+    title: Phân tích mất nội dung, liên kết và tín hiệu sau migration
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-015
+    title: Cập nhật backlink quan trọng và xử lý hồi quy theo nhật ký triển khai, dữ liệu trước sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cms-seo
+  title: SEO trong CMS
+  childs:
+  - slug: cms-seo-001
+    title: Đánh giá khả năng quản lý URL, metadata và trạng thái lập chỉ mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-seo-002
+    title: Thiết kế template cho danh mục, bài viết, sản phẩm và địa điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-seo-003
+    title: Kiểm soát taxonomy, tag, archive và nội dung tự sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-seo-004
+    title: Quản lý plugin, tiện ích và xung đột cấu hình SEO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-seo-005
+    title: Tự động hóa sitemap, canonical và structured data từ dữ liệu chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-seo-006
+    title: Thiết kế quy trình xuất bản có kiểm tra chất lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-seo-007
+    title: Quản lý cập nhật, xóa, hợp nhất và chuyển hướng nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-seo-008
+    title: Kiểm thử SEO trong CI và quy trình nghiệm thu phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-seo-009
+    title: Theo dõi ảnh hưởng của thay đổi template ở quy mô toàn website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-seo-010
+    title: Phối hợp quyền biên tập, quyền cấu hình và trách nhiệm vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: programmatic-seo
+  title: SEO theo mẫu dữ liệu
+  childs:
+  - slug: programmatic-seo-001
+    title: Xác định nhu cầu đủ khác biệt để tạo nhiều trang từ một tập dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-seo-002
+    title: Kiểm tra nguồn dữ liệu, độ mới và độ đầy đủ của thuộc tính bắt buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-seo-003
+    title: Thiết kế mẫu trang có thông tin riêng cho từng thực thể và từng nhóm nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-seo-004
+    title: Đặt điều kiện xuất bản và lập chỉ mục cho tổ hợp thiếu dữ liệu hoặc gần trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-seo-005
+    title: Lấy mẫu theo loại trang để kiểm tra độ chính xác và giá trị cho người đọc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-seo-006
+    title: Phát hành theo đợt và quyết định dừng mở rộng khi chất lượng suy giảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programmatic-seo-007
+    title: Xử lý bản ghi hết hạn, thay đổi định danh và hợp nhất thực thể trùng lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: news-seo
+  title: SEO tin tức
+  childs:
+  - slug: news-seo-001
+    title: Phân biệt tin gốc, tin nóng và nhu cầu tìm kiếm của nội dung có vòng đời ngắn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-seo-002
+    title: Thiết kế quy trình cập nhật tin nóng có xác minh, ghi nhận thay đổi và đính chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-seo-003
+    title: Quản lý thông tin ngày xuất bản, cập nhật và trách nhiệm biên tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-seo-004
+    title: Đo hiệu quả Google News theo nguồn hiển thị và tách khỏi lưu lượng Search, Discover
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-seo-005
+    title: Chọn nội dung gốc phù hợp sở thích độc giả và đánh giá khả năng phân phối qua Discover
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-seo-006
+    title: Kiểm tra ảnh xem trước cỡ lớn và tiêu đề theo chính sách Discover, rồi phân tích biến động từng bài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-seo-007
+    title: Xử lý nội dung trả phí, đăng ký và giới hạn truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: community-seo
+  title: SEO cộng đồng
+  childs:
+  - slug: community-seo-001
+    title: Quản lý diễn đàn, nội dung cộng đồng và vấn đề chất lượng ở quy mô lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-seo-002
+    title: Thiết kế quy trình kiểm duyệt nội dung do người dùng tạo (UGC) cho bài đăng, bình luận và hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-seo-003
+    title: Lọc chủ đề rác, liên kết spam và nội dung lặp bằng hàng chờ kiểm duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-seo-004
+    title: Lập bảng xử lý chủ đề và hồ sơ mỏng theo giá trị, mức lặp và khả năng cải thiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-seo-005
+    title: Hợp nhất thảo luận trùng và giữ lại câu trả lời hữu ích cùng đường dẫn thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-seo-006
+    title: Chọn lập chỉ mục, noindex hoặc xóa cho chủ đề và hồ sơ sau kiểm duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: community-seo-007
+    title: Đo tỷ lệ spam tái diễn và theo dõi lập chỉ mục của nội dung cộng đồng được giữ lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: services-and-saas-seo
+  title: SEO dịch vụ và SaaS
+  childs:
+  - slug: services-and-saas-seo-001
+    title: Thiết kế SEO cho tài liệu hướng dẫn, cơ sở tri thức và website SaaS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-saas-seo-002
+    title: Lập bản đồ truy vấn với trang dịch vụ, giải pháp, ngành và tích hợp cho website B2B hoặc SaaS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-saas-seo-003
+    title: Soạn trang dịch vụ với phạm vi cung cấp, quy trình, chi phí và bước liên hệ rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-saas-seo-004
+    title: Thiết kế trang giải pháp theo vấn đề, vai trò người mua và kết quả cần đạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-saas-seo-005
+    title: Xây dựng trang so sánh sản phẩm SaaS với giải pháp thay thế theo tiêu chí và bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-saas-seo-006
+    title: Viết trang tích hợp với tính tương thích, cách kết nối và trường hợp sử dụng thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-saas-seo-007
+    title: Bổ sung case study, bằng chứng kết quả và giới hạn áp dụng vào trang chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: services-and-saas-seo-008
+    title: Gắn trang đích SEO với lead đủ điều kiện và cơ hội bán hàng để ưu tiên nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: listing-seo
+  title: SEO tin đăng
+  childs:
+  - slug: listing-seo-001
+    title: Phân tích website tuyển dụng, sự kiện và nội dung hết hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-seo-002
+    title: Thiết kế danh mục, bộ lọc và tiêu chí chất lượng tin đăng cho danh bạ hoặc sàn giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-seo-003
+    title: Quản lý vòng đời tin đăng, phát hiện trùng tin và chọn hợp nhất, hết hạn hoặc gỡ khỏi chỉ mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-seo-004
+    title: Lựa chọn tín hiệu đo lường phù hợp với từng mô hình website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seo-and-ai-search
+  title: SEO và tìm kiếm AI
+  childs:
+  - slug: seo-and-ai-search-001
+    title: Phân biệt dùng AI hỗ trợ công việc SEO với tối ưu sự hiện diện trong kết quả AI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-and-ai-search-002
+    title: Giải thích vai trò của khả năng truy cập, nội dung gốc và nguồn dẫn trong câu trả lời AI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-and-ai-search-003
+    title: Phân biệt hiển thị, nhắc tên, trích dẫn và lượt truy cập khi đánh giá hiệu quả tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-and-ai-search-004
+    title: Xác định khi nào cần khảo sát chuyên sâu AEO và GEO theo mục tiêu kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collaboration-and-operations
+  title: Phối hợp và vận hành
+  childs:
+  - slug: collaboration-and-operations-001
+    title: Phân công trách nhiệm giữa SEO, nội dung, kỹ thuật, thiết kế, sản phẩm, analytics và truyền thông
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-002
+    title: Nhận bàn giao ban đầu bằng kiểm kê tài khoản, tài sản nội dung, dữ liệu nền và việc tồn đọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-003
+    title: Chuyển phát hiện SEO thành yêu cầu triển khai có tiêu chí nghiệm thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-004
+    title: Quản lý backlog, phụ thuộc và ưu tiên cùng mục tiêu kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-005
+    title: Tham gia sớm vào thiết kế tính năng, nội dung và cấu trúc website
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-006
+    title: Thiết lập lịch review, báo cáo và cập nhật rủi ro
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-007
+    title: Xây dựng tài liệu hướng dẫn cho biên tập viên và nhóm phát triển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-008
+    title: Kiểm soát chất lượng khi làm việc với agency, freelancer và nhà cung cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-009
+    title: Quản lý tài khoản, quyền truy cập và bàn giao dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-010
+    title: Duy trì nhật ký thay đổi và tri thức vận hành SEO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-011
+    title: Soạn runbook sự cố với người trực, bước khoanh vùng, khôi phục và hậu kiểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-operations-012
+    title: Đánh giá hiệu quả quy trình và năng lực cần phát triển trong nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: foundational-exercises
+  title: Bài tập nền tảng
+  childs:
+  - slug: foundational-exercises-001
+    title: Nghiên cứu nhu cầu tìm kiếm và xây dựng bản đồ từ khóa cho một thị trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundational-exercises-002
+    title: Thiết kế kiến trúc website và kế hoạch nội dung theo ý định tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundational-exercises-003
+    title: Audit crawl, index, canonical và JavaScript cho website thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundational-exercises-004
+    title: Tối ưu một nhóm trang bằng nội dung, metadata và liên kết nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: personal-website-project
+  title: Dự án website cá nhân
+  childs:
+  - slug: personal-website-project-001
+    title: Khởi động dự án website cá nhân bằng audit, bộ từ khóa và bản đồ trang đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personal-website-project-002
+    title: Thiết lập Search Console và lưu số liệu nền của dự án website cá nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personal-website-project-003
+    title: Triển khai trang, metadata và liên kết nội bộ cho website cá nhân kèm nhật ký thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personal-website-project-004
+    title: So sánh chỉ mục, lượt nhấp và chuyển đổi của website cá nhân trước và sau khi tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-hub-project
+  title: Dự án Content Hub
+  childs:
+  - slug: content-hub-project-001
+    title: Lập bản đồ nhu cầu và chọn trang trụ cột, bài hỗ trợ cho dự án Content Hub
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-hub-project-002
+    title: Xuất bản trang trụ cột và bài hỗ trợ cho content hub theo brief và bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-hub-project-003
+    title: Rà soát content hub bằng sơ đồ liên kết, kiểm tra trang mồ côi và xử lý bài chồng lấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-hub-project-004
+    title: Báo cáo content hub theo độ bao phủ truy vấn, lượt nhấp và kết quả của nhóm trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ecommerce-project
+  title: Dự án thương mại điện tử
+  childs:
+  - slug: ecommerce-project-001
+    title: Xây dựng phương án SEO cho danh mục thương mại điện tử lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-project-002
+    title: Bàn giao dự án thương mại điện tử bằng bảng bộ lọc, URL lập chỉ mục và đối chiếu nguồn cấp sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-project-003
+    title: Đánh giá dự án thương mại điện tử theo phễu xem sản phẩm, thêm giỏ, thanh toán và mua hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-seo-project
+  title: Dự án SEO địa phương
+  childs:
+  - slug: local-seo-project-001
+    title: Lập bản đồ từ khóa và phương án SEO cho doanh nghiệp địa phương có cửa hàng hoặc dịch vụ tận nơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-project-002
+    title: Nghiệm thu dự án SEO địa phương bằng bảng kiểm hồ sơ, trang địa điểm và thông tin doanh nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-seo-project-003
+    title: So sánh cuộc gọi, chỉ đường, đặt lịch và khách hàng thực tế trước và sau dự án SEO địa phương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multilingual-website-project
+  title: Dự án đa ngôn ngữ
+  childs:
+  - slug: multilingual-website-project-001
+    title: Thiết kế website đa ngôn ngữ với bản đồ URL và hreflang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-website-project-002
+    title: Nghiệm thu dự án đa ngôn ngữ bằng kiểm tra cụm hreflang, canonical, sitemap và URL tự tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-website-project-003
+    title: Báo cáo dự án đa ngôn ngữ theo trang sai thị trường, lưu lượng và chuyển đổi từng locale
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-exercises
+  title: Bài tập vận hành
+  childs:
+  - slug: operations-exercises-001
+    title: Lập kế hoạch phát triển tài nguyên nội dung và digital PR
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-exercises-002
+    title: Xây dựng dashboard gắn dữ liệu tìm kiếm với chuyển đổi kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-exercises-003
+    title: Điều tra tình huống sụt giảm lưu lượng bằng cây giả thuyết và bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: website-migration-project
+  title: Dự án di chuyển website
+  childs:
+  - slug: website-migration-project-001
+    title: Lập kế hoạch migration cùng checklist nghiệm thu và theo dõi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-project-002
+    title: Bàn giao dự án di chuyển website bằng bản đồ URL, kiểm thử redirect và đối chiếu metadata
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-migration-project-003
+    title: Diễn tập rollback dự án di chuyển website và đánh giá crawl, traffic, chuyển đổi sau ra mắt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seo-capstone-project
+  title: Dự án SEO tổng hợp
+  childs:
+  - slug: seo-capstone-project-001
+    title: Thiết kế thử nghiệm SEO và báo cáo kết quả với giới hạn suy luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-capstone-project-002
+    title: Xây dựng roadmap cải tiến theo giá trị, công sức và mức độ chắc chắn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-capstone-project-003
+    title: Bảo vệ dự án SEO từ dữ liệu ban đầu tới thay đổi đã triển khai, kết quả và quyết định tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-capstone-project-004
+    title: Bàn giao dự án SEO hoàn chỉnh với bản đồ URL, backlog ưu tiên và bằng chứng kiểm tra sau sửa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-capstone-project-005
+    title: Nghiệm thu dự án SEO bằng báo cáo thay đổi KPI, giới hạn đánh giá và kế hoạch theo dõi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seo-capstone-project-006
+    title: Bảo vệ đề xuất đầu tư SEO bằng chi phí, lợi ích kỳ vọng, rủi ro và điều kiện tiếp tục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

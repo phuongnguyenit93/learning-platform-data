@@ -1,0 +1,3 @@
+menuLevel1: Dựng FreeRTOS
+menuLevel2: Ghép kernel vào startup, vector ngắt và cấu hình clock của firmware
+status: ""

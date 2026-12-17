@@ -1,0 +1,163 @@
+menu:
+  - title: "Tổng quan Unity"
+    slug: unity-overview
+    index: 0
+  - title: "Dự án và Editor"
+    slug: projects-and-editor
+    index: 1
+  - title: "C# cho Unity"
+    slug: csharp-for-unity
+    index: 2
+  - title: "MonoBehaviour"
+    slug: monobehaviour-lifecycle
+    index: 3
+  - title: "GameObject và Transform"
+    slug: gameobjects-and-transforms
+    index: 4
+  - title: "Quản lý scene"
+    slug: scene-management
+    index: 5
+  - title: "Prefab"
+    slug: prefabs
+    index: 6
+  - title: "Dữ liệu và serialization"
+    slug: data-and-serialization
+    index: 7
+  - title: "Kiến trúc mã"
+    slug: code-architecture
+    index: 8
+  - title: "Thời gian và bất đồng bộ"
+    slug: timing-and-async-operations
+    index: 9
+  - title: "Nhập liệu"
+    slug: input-system
+    index: 10
+  - title: "Toán chuyển động"
+    slug: movement-math
+    index: 11
+  - title: "Vật lý 3D"
+    slug: physics-3d
+    index: 12
+  - title: "Vật lý 2D"
+    slug: physics-2d
+    index: 13
+  - title: "Nhân vật và camera"
+    slug: characters-and-cameras
+    index: 14
+  - title: "Animation"
+    slug: animation
+    index: 15
+  - title: "Timeline và điện ảnh"
+    slug: timeline-and-cinematics
+    index: 16
+  - title: "AI và điều hướng"
+    slug: ai-and-navigation
+    index: 17
+  - title: "Hệ thống gameplay"
+    slug: gameplay-systems
+    index: 18
+  - title: "Import tài nguyên"
+    slug: asset-import
+    index: 19
+  - title: "Tải và quản lý tài nguyên"
+    slug: asset-loading-and-management
+    index: 20
+  - title: "Render pipeline"
+    slug: render-pipelines
+    index: 21
+  - title: "Vật liệu và shader"
+    slug: materials-and-shaders
+    index: 22
+  - title: "Ánh sáng"
+    slug: lighting
+    index: 23
+  - title: "Hiệu ứng hình ảnh"
+    slug: visual-effects
+    index: 24
+  - title: "Phát triển 2D"
+    slug: game-development-2d
+    index: 25
+  - title: "Giao diện người dùng"
+    slug: user-interfaces
+    index: 26
+  - title: "Menu với UI Toolkit"
+    slug: ui-toolkit-menus
+    index: 27
+  - title: "Âm thanh"
+    slug: audio
+    index: 28
+  - title: "Lưu tiến trình"
+    slug: saving-progress
+    index: 29
+  - title: "Công cụ Editor"
+    slug: editor-tools
+    index: 30
+  - title: "Kiểm thử và gỡ lỗi"
+    slug: testing-and-debugging
+    index: 31
+  - title: "Đo hiệu năng"
+    slug: performance-profiling
+    index: 32
+  - title: "Tối ưu CPU"
+    slug: cpu-optimization
+    index: 33
+  - title: "Tối ưu GPU"
+    slug: gpu-optimization
+    index: 34
+  - title: "Bộ nhớ và tải"
+    slug: memory-and-loading
+    index: 35
+  - title: "Jobs và dữ liệu"
+    slug: jobs-and-data-oriented-design
+    index: 36
+  - title: "Đo hiệu năng Jobs và ECS"
+    slug: jobs-and-ecs-profiling
+    index: 37
+  - title: "Trò chơi nhiều người"
+    slug: multiplayer
+    index: 38
+  - title: "Thiết bị và nền tảng"
+    slug: devices-and-platforms
+    index: 39
+  - title: "Thực hành XR"
+    slug: xr-workshops
+    index: 40
+  - title: "Bản địa hóa và tiếp cận"
+    slug: localization-and-accessibility
+    index: 41
+  - title: "Dịch vụ và tích hợp"
+    slug: services-and-integrations
+    index: 42
+  - title: "Phiên chơi với Netcode"
+    slug: netcode-sessions
+    index: 43
+  - title: "Build và đóng gói"
+    slug: builds-and-packaging
+    index: 44
+  - title: "Cộng tác và CI"
+    slug: collaboration-and-ci
+    index: 45
+  - title: "Phát hành và vận hành"
+    slug: release-and-operations
+    index: 46
+  - title: "Cập nhật Addressables"
+    slug: addressables-content-updates
+    index: 47
+  - title: "Mẫu gameplay Unity"
+    slug: gameplay-patterns
+    index: 48
+  - title: "Huấn luyện với ML-Agents"
+    slug: ml-agents-training
+    index: 49
+  - title: "Tự viết render pipeline"
+    slug: custom-render-pipeline
+    index: 50
+  - title: "Plugin C++ cho Unity"
+    slug: native-cpp-plugins
+    index: 51
+  - title: "Địa hình và tải vùng chơi"
+    slug: terrain-and-world-streaming
+    index: 52
+  - title: "Thực hành tổng hợp"
+    slug: integrated-game-projects
+    index: 53

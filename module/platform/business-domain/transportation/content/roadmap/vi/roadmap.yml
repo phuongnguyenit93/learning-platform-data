@@ -1,0 +1,57 @@
+roadmap:
+  - id: mo-hinh-dich-vu
+    title: "Mô hình dịch vụ"
+    purpose: "Hiểu cách dịch vụ theo tuyến và theo yêu cầu đáp ứng nhu cầu đi lại."
+    objectives:
+      - "Phân biệt yêu cầu đặt chuyến, chuyến xe và hành trình của hành khách."
+      - "Xác định vai trò của hành khách, tài xế, phương tiện và đơn vị vận hành."
+      - "Nhận diện cam kết về thời gian, sức chứa và chất lượng phục vụ."
+  - id: tuyen-lich-va-nang-luc
+    title: "Tuyến, lịch và năng lực"
+    purpose: "Mô tả mạng lưới, lịch chạy và nguồn lực có thể đưa vào khai thác."
+    objectives:
+      - "Mô hình hóa điểm dừng, chặng, ngày phục vụ và chuyến xe cụ thể."
+      - "Đánh giá năng lực theo chặng, sơ đồ ghế và khả năng tiếp cận."
+      - "Kiểm tra xung đột lịch xe, ca tài xế và thời gian quay đầu."
+  - id: dat-cho-va-ban-ve
+    title: "Đặt chỗ và bán vé"
+    purpose: "Chuyển nhu cầu đi lại thành quyền sử dụng dịch vụ có thể kiểm chứng."
+    objectives:
+      - "Phân biệt giữ chỗ, xác nhận đặt chỗ, thanh toán và phát hành vé."
+      - "Xác định quy tắc đặt nhóm, bán theo chặng, đổi và hủy vé."
+      - "Đặt tiêu chí nghiệm thu khi nhiều khách cùng chọn một ghế."
+  - id: dieu-phoi-theo-yeu-cau
+    title: "Điều phối theo yêu cầu"
+    purpose: "Ghép yêu cầu đi lại với tài xế và phương tiện đủ điều kiện."
+    objectives:
+      - "Mô tả báo giá, vùng phục vụ, đặt trước và tìm xe."
+      - "Xây dựng quy tắc mời nhận chuyến, hết hạn và điều phối lại."
+      - "Kiểm chứng trường hợp hai tài xế cùng nhận một chuyến."
+  - id: van-hanh-hanh-trinh
+    title: "Vận hành hành trình"
+    purpose: "Theo dõi đón trả khách và xử lý thay đổi trong suốt chuyến đi."
+    objectives:
+      - "Tách trạng thái chuyến xe khỏi trạng thái lên xuống của từng hành khách."
+      - "Xử lý khách vắng mặt, chậm chuyến, đổi xe và gián đoạn phục vụ."
+      - "Phân biệt vị trí cuối cùng, vị trí hiện tại và thời gian đến dự kiến."
+  - id: gia-cuoc-va-doi-soat
+    title: "Giá cước và đối soát"
+    purpose: "Giải thích số tiền phải trả và kiểm tra kết quả tài chính của chuyến."
+    objectives:
+      - "Mô tả giá theo tuyến, chặng, thời gian, quãng đường và phụ phí."
+      - "Xác định căn cứ điều chỉnh giá, hoàn tiền và xử lý thu tiền thất bại."
+      - "Đối chiếu vé, chuyến thực hiện, tiền thu và khoản phải trả đối tác."
+  - id: chat-luong-va-du-lieu
+    title: "Chất lượng và dữ liệu"
+    purpose: "Dùng dữ liệu vận hành để đánh giá dịch vụ và bảo vệ thông tin hành khách."
+    objectives:
+      - "Đo đúng giờ, mức sử dụng sức chứa, tỷ lệ nhận chuyến và bỏ chuyến."
+      - "Kiểm tra tính nhất quán giữa lịch chạy, vé và dữ liệu thời gian thực."
+      - "Xác định quyền xem hành trình, dấu vết điều chỉnh và thời hạn lưu dữ liệu."
+  - id: thuc-hanh-nghiem-thu
+    title: "Thực hành nghiệm thu"
+    purpose: "Hoàn thiện một tình huống vận tải kết hợp tuyến cố định và xe đón theo yêu cầu."
+    objectives:
+      - "Dựng dữ liệu tuyến, chuyến, ghế, khách, tài xế và xe độc lập."
+      - "Kiểm chứng tranh chấp ghế, nhận chuyến đồng thời và thay xe ít ghế hơn."
+      - "Nghiệm thu khách vắng mặt, mất định vị và đối soát sau phục vụ."

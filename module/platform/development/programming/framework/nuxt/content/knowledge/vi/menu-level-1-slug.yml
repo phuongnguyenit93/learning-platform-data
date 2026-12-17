@@ -1,0 +1,103 @@
+menu:
+  - title: "Nền tảng Nuxt"
+    slug: nuxt-fundamentals
+    index: 0
+  - title: "Khởi tạo dự án"
+    slug: project-setup
+    index: 1
+  - title: "Kiến trúc ứng dụng"
+    slug: application-architecture
+    index: 2
+  - title: "Vue và component"
+    slug: vue-components
+    index: 3
+  - title: "Định tuyến theo tệp"
+    slug: file-based-routing
+    index: 4
+  - title: "Layout"
+    slug: layouts
+    index: 5
+  - title: "Route middleware"
+    slug: route-middleware
+    index: 6
+  - title: "Composable"
+    slug: composables
+    index: 7
+  - title: "Plugin"
+    slug: plugins
+    index: 8
+  - title: "Module và layer"
+    slug: modules-and-layers
+    index: 9
+  - title: "Cấu hình"
+    slug: configuration
+    index: 10
+  - title: "useAsyncData"
+    slug: use-async-data
+    index: 11
+  - title: "Gọi API"
+    slug: api-requests
+    index: 12
+  - title: "Trạng thái ứng dụng"
+    slug: state-management
+    index: 13
+  - title: "Chế độ kết xuất"
+    slug: rendering-modes
+    index: 14
+  - title: "Hydration"
+    slug: hydration
+    index: 15
+  - title: "Nitro"
+    slug: nitro-server
+    index: 16
+  - title: "API máy chủ"
+    slug: server-api-routes
+    index: 17
+  - title: "Dữ liệu máy chủ"
+    slug: server-data-access
+    index: 18
+  - title: "Xác thực và quyền"
+    slug: authentication-and-authorization
+    index: 19
+  - title: "Biểu mẫu"
+    slug: forms
+    index: 20
+  - title: "Nuxt Content"
+    slug: nuxt-content
+    index: 21
+  - title: "SEO"
+    slug: seo
+    index: 22
+  - title: "Tài nguyên giao diện"
+    slug: frontend-assets
+    index: 23
+  - title: "Đa ngôn ngữ"
+    slug: internationalization
+    index: 24
+  - title: "Bộ nhớ đệm"
+    slug: caching
+    index: 25
+  - title: "Bảo mật"
+    slug: application-security
+    index: 26
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 27
+  - title: "Kiểm thử"
+    slug: testing
+    index: 28
+  - title: "Hiệu năng"
+    slug: performance
+    index: 29
+  - title: "Build và phát hành"
+    slug: build-and-release
+    index: 30
+  - title: "Triển khai"
+    slug: deployment
+    index: 31
+  - title: "Vận hành và nâng cấp"
+    slug: operations-and-upgrades
+    index: 32
+  - title: "Dự án tích hợp"
+    slug: full-stack-projects
+    index: 33

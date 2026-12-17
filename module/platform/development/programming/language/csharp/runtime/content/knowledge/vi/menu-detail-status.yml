@@ -1,0 +1,2851 @@
+menu:
+- slug: clr-overview
+  title: Tổng quan CLR
+  childs:
+  - slug: clr-overview-001
+    title: Vai trò của CLR trong thực thi mã C#
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clr-overview-002
+    title: Phân biệt ngôn ngữ, thư viện nền tảng và runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clr-overview-003
+    title: Mã được quản lý và mã không được quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clr-overview-004
+    title: Các thành phần nạp mã, biên dịch và quản lý bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clr-overview-005
+    title: Kiểu dữ liệu chung và hợp đồng thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clr-overview-006
+    title: Phân biệt đặc tả với chi tiết triển khai runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clr-overview-007
+    title: Ảnh hưởng của kiến trúc CPU và hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clr-overview-008
+    title: Xác định phiên bản runtime khi phân tích hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution
+  title: Từ mã nguồn đến thực thi
+  childs:
+  - slug: execution-001
+    title: Biên dịch C# thành assembly và mã trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-002
+    title: Metadata, tài nguyên và thông tin gỡ lỗi trong đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-003
+    title: Nạp assembly và phân giải phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-004
+    title: Khởi tạo kiểu và thực thi mã khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-005
+    title: Chuyển mã trung gian thành mã máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-006
+    title: Liên hệ chế độ build với khả năng tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-007
+    title: Phân biệt thời gian khởi động với hiệu năng ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-008
+    title: Theo dõi một phương thức từ mã nguồn đến mã máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: assemblies
+  title: Assembly và nạp mã
+  childs:
+  - slug: assemblies-001
+    title: Cấu trúc assembly, module và định danh kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assemblies-002
+    title: Đọc metadata của kiểu, thành viên và tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assemblies-003
+    title: Phân giải assembly theo ngữ cảnh chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assemblies-004
+    title: Vai trò của AssemblyLoadContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assemblies-005
+    title: Cô lập phụ thuộc và giới hạn của ngữ cảnh nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assemblies-006
+    title: Thiết kế nạp và gỡ thành phần có thể thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assemblies-007
+    title: Nhận diện tham chiếu khiến ngữ cảnh không được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assemblies-008
+    title: Chẩn đoán lỗi thiếu phụ thuộc hoặc không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assemblies-009
+    title: Phân biệt danh tính kiểu giữa các ngữ cảnh nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: il
+  title: Đọc mã trung gian
+  childs:
+  - slug: il-001
+    title: Mô hình ngăn xếp đánh giá của mã trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: il-002
+    title: Biểu diễn biến cục bộ, tham số và giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: il-003
+    title: Đọc lệnh gọi phương thức và truy cập trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: il-004
+    title: Nhận diện tạo đối tượng, mảng và boxing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: il-005
+    title: Phân biệt tải giá trị với tải địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: il-006
+    title: Đọc nhánh, vòng lặp và xử lý ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: il-007
+    title: Liên hệ generic cùng ràng buộc với mã sinh ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: il-008
+    title: Nhận diện mã sinh cho closure và state machine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: il-009
+    title: Không suy luận chi phí cuối cùng chỉ từ số lệnh IL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: jit
+  title: Biên dịch JIT
+  childs:
+  - slug: jit-001
+    title: Biên dịch phương thức theo nhu cầu thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jit-002
+    title: Phân biệt mã IL với mã máy sau tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jit-003
+    title: Tiered compilation và thay đổi mức tối ưu theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jit-004
+    title: Profile-guided optimization theo khả năng runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jit-005
+    title: Inlining và ảnh hưởng đến đường gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jit-006
+    title: Devirtualization và loại bỏ lời gọi gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jit-007
+    title: Loại bỏ kiểm tra biên khi runtime chứng minh được điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jit-008
+    title: Lan truyền hằng, loại bỏ mã không dùng và tối ưu vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jit-009
+    title: Phân bổ thanh ghi và tác động của hình dạng phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jit-010
+    title: Đọc disassembly để kiểm chứng giả thuyết hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: aot
+  title: Mã dựng trước và AOT
+  childs:
+  - slug: aot-001
+    title: Phân biệt JIT, ReadyToRun và Native AOT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aot-002
+    title: Đánh giá khởi động, dung lượng và hiệu năng ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aot-003
+    title: Hiểu phần công việc còn lại trong bản dựng trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aot-004
+    title: Ảnh hưởng của trimming đến mã được truy cập gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aot-005
+    title: Đánh giá reflection, dynamic code và sinh mã khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aot-006
+    title: Quản lý phụ thuộc và cấu hình xuất bản phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aot-007
+    title: Kiểm tra khác biệt nền tảng và tập lệnh mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aot-008
+    title: So sánh kích thước, bộ nhớ và thời gian khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aot-009
+    title: Giữ đường thực thi được kiểm thử trong cấu hình phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: value-reference-types
+  title: Kiểu giá trị và kiểu tham chiếu
+  childs:
+  - slug: value-reference-types-001
+    title: Ngữ nghĩa giá trị và ngữ nghĩa tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-reference-types-002
+    title: Vị trí lưu dữ liệu không chỉ phụ thuộc từ khóa struct hoặc class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-reference-types-003
+    title: Trường kiểu giá trị nằm trong đối tượng chứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-reference-types-004
+    title: Mảng kiểu giá trị và mảng tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-reference-types-005
+    title: Kiểu nullable và cách biểu diễn giá trị có thể vắng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-reference-types-006
+    title: Phân biệt bất biến với khả năng thay đổi của biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-reference-types-007
+    title: Quản lý alias khi nhiều tham chiếu trỏ cùng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-reference-types-008
+    title: Thiết kế kiểu theo vòng đời và đặc điểm sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-reference-types-009
+    title: Đánh giá kích thước dữ liệu khi chọn struct hoặc class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-layout
+  title: Bố trí dữ liệu
+  childs:
+  - slug: data-layout-001
+    title: Kích thước trường, căn chỉnh và khoảng đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-002
+    title: Bố trí đối tượng tham chiếu và chi tiết phụ thuộc runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-003
+    title: Ảnh hưởng của thứ tự trường đến kích thước thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-004
+    title: Layout tự động, tuần tự và tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-005
+    title: Quy tắc packing và đánh đổi giữa kích thước với truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-006
+    title: Phân biệt biểu diễn được quản lý với biểu diễn liên tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-007
+    title: Chứa tham chiếu trong struct và tác động đến GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-008
+    title: Đọc kích thước dữ liệu bằng công cụ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-009
+    title: Thiết kế dữ liệu liên tục và giảm truy cập qua nhiều cấp tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-010
+    title: Không cố định giả định layout giữa nền tảng và phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stack-lifetime
+  title: Stack và thời gian sống
+  childs:
+  - slug: stack-lifetime-001
+    title: Khung gọi hàm, tham số và biến cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stack-lifetime-002
+    title: Phân biệt thời gian sống biến trong mã với thời gian cần thiết khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stack-lifetime-003
+    title: Giá trị trong thanh ghi, stack và vùng nhớ của đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stack-lifetime-004
+    title: Tham chiếu được GC theo dõi trong khung thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stack-lifetime-005
+    title: Giới hạn stack và rủi ro đệ quy hoặc cấp phát lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stack-lifetime-006
+    title: Ảnh hưởng của tối ưu hóa đến quan sát biến khi gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stack-lifetime-007
+    title: Thoát phạm vi không đồng nghĩa đối tượng được thu gom ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stack-lifetime-008
+    title: Giữ đối tượng sống đến điểm cần thiết bằng cơ chế phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stack-lifetime-009
+    title: Phân tích dữ liệu được giữ bởi closure và state machine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: copying
+  title: Sao chép dữ liệu
+  childs:
+  - slug: copying-001
+    title: Sao chép struct khi gán, truyền tham số và trả kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-002
+    title: Phân biệt sao chép tham chiếu với sao chép đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-003
+    title: Chi phí struct lớn trong collection và vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-004
+    title: Nhận diện bản sao phòng vệ khi truy cập readonly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-005
+    title: Ảnh hưởng của thuộc tính trả về theo giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-006
+    title: Phân biệt shallow copy với deep copy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-007
+    title: Tránh sao chép ngoài ý muốn bằng thiết kế API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-008
+    title: Đánh giá giới hạn tối ưu loại bỏ bản sao của JIT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-009
+    title: So sánh truyền giá trị với truyền bằng tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copying-010
+    title: Đo chi phí trên kích thước dữ liệu và đường gọi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: boxing
+  title: Boxing và unboxing
+  childs:
+  - slug: boxing-001
+    title: Điều kiện chuyển kiểu giá trị thành đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boxing-002
+    title: Boxing qua object và giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boxing-003
+    title: Unboxing và yêu cầu kiểu tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boxing-004
+    title: Phân biệt boxing với chuyển đổi số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boxing-005
+    title: Boxing kiểu nullable và trường hợp không có giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boxing-006
+    title: Nhận diện boxing trong collection không generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boxing-007
+    title: Đánh giá boxing trong định dạng, logging và lời gọi hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boxing-008
+    title: Giảm boxing bằng generic và ràng buộc phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boxing-009
+    title: Nhận diện allocation trong thao tác equality hoặc enum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boxing-010
+    title: Đo số lần boxing và bộ nhớ được cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generic-dispatch
+  title: Generic và dispatch
+  childs:
+  - slug: generic-dispatch-001
+    title: Biểu diễn kiểu generic trong runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-dispatch-002
+    title: Chia sẻ hoặc chuyên biệt mã theo đặc điểm kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-dispatch-003
+    title: Ràng buộc generic và cách gọi thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-dispatch-004
+    title: Phân biệt virtual call, interface call và lời gọi trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-dispatch-005
+    title: Ảnh hưởng của kiểu cụ thể đến devirtualization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-dispatch-006
+    title: Đánh giá generic với kiểu giá trị và kiểu tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-dispatch-007
+    title: Chi phí delegate và lời gọi gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-dispatch-008
+    title: Quản lý kích thước mã khi chuyên biệt nhiều kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-dispatch-009
+    title: Kiểm chứng cách dispatch bằng IL và disassembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: allocations
+  title: Cấp phát được quản lý
+  childs:
+  - slug: allocations-001
+    title: Cơ chế tạo đối tượng và mảng trên bộ nhớ được quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocations-002
+    title: Chi phí khởi tạo và đặt giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocations-003
+    title: Phân biệt số đối tượng với tổng số byte cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocations-004
+    title: Nhận diện allocation ẩn trong biểu thức và API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocations-005
+    title: Cấp phát ngắn hạn so với dữ liệu sống lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocations-006
+    title: Đánh giá chuỗi, mảng và đối tượng trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocations-007
+    title: Phân biệt allocation rate với lượng bộ nhớ còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocations-008
+    title: Ảnh hưởng của kích thước và số lượng đối tượng đến GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocations-009
+    title: Giới hạn tối ưu loại bỏ cấp phát theo runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocations-010
+    title: Thiết kế đường xử lý ít cấp phát dựa trên phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: garbage-collection
+  title: Cơ chế GC
+  childs:
+  - slug: garbage-collection-001
+    title: Theo dõi khả năng truy cập thay cho đếm tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-002
+    title: GC root và đồ thị đối tượng còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-003
+    title: Phân loại thế hệ và giả thuyết đối tượng ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-004
+    title: Các giai đoạn đánh dấu, di chuyển và thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-005
+    title: Vai trò của write barrier và thông tin tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-006
+    title: Thu gom thế hệ trẻ và thu gom phạm vi lớn hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-007
+    title: Large object heap và đặc điểm đối tượng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-008
+    title: Pinned object heap theo khả năng runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-009
+    title: Phân biệt tổng heap, dữ liệu sống và bộ nhớ tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-010
+    title: Hiểu GC không quyết định đúng thời điểm giải phóng tài nguyên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gc-tuning
+  title: Cấu hình và chi phí GC
+  childs:
+  - slug: gc-tuning-001
+    title: Phân biệt workstation GC với server GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-tuning-002
+    title: Hiểu thu gom nền và các khoảng dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-tuning-003
+    title: Đánh giá throughput với độ trễ phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-tuning-004
+    title: Ảnh hưởng của số lõi, tải và giới hạn bộ nhớ môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-tuning-005
+    title: Phân tích promotion và dữ liệu sống qua nhiều chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-tuning-006
+    title: Đánh giá phân mảnh và compact theo loại heap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-tuning-007
+    title: Sử dụng chế độ độ trễ thấp trong phạm vi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-tuning-008
+    title: Nhận diện rủi ro khi gọi GC.Collect thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-tuning-009
+    title: Đo tác động cấu hình thay vì áp dụng giá trị mặc định theo suy đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gc-roots
+  title: GC root và giữ bộ nhớ
+  childs:
+  - slug: gc-roots-001
+    title: Tham chiếu từ biến tĩnh, stack và handle
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-roots-002
+    title: Đối tượng bị giữ bởi event handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-roots-003
+    title: Closure, cache và collection sống lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-roots-004
+    title: Async state machine giữ dữ liệu qua thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-roots-005
+    title: Phân biệt rò rỉ bộ nhớ được quản lý với cấp phát cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-roots-006
+    title: Đọc đường dẫn từ GC root đến đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-roots-007
+    title: Sử dụng weak reference theo ngữ nghĩa phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-roots-008
+    title: Không dùng tham chiếu yếu để thay thế giao thức sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-roots-009
+    title: Kiểm tra khả năng thu gom sau khi kết thúc tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: finalization
+  title: Tài nguyên và finalization
+  childs:
+  - slug: finalization-001
+    title: Phân biệt thu hồi bộ nhớ với giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: finalization-002
+    title: Thiết kế IDisposable và phạm vi using
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: finalization-003
+    title: Giải phóng bất đồng bộ với IAsyncDisposable khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: finalization-004
+    title: Finalizer và thời điểm thực thi không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: finalization-005
+    title: Chi phí đối tượng có finalizer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: finalization-006
+    title: Quản lý tài nguyên gốc bằng SafeHandle
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: finalization-007
+    title: Ngăn dispose lặp gây sai trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: finalization-008
+    title: Tránh giữ hoặc dùng tài nguyên sau khi dispose
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: finalization-009
+    title: Hiểu khả năng đối tượng được giữ lại trong luồng finalization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: finalization-010
+    title: Kiểm thử đường lỗi và bảo đảm cleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pooling
+  title: Pooling
+  childs:
+  - slug: pooling-001
+    title: Đánh giá tái sử dụng đối tượng so với cấp phát mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-002
+    title: Sử dụng ArrayPool để thuê và trả bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-003
+    title: Phân biệt chiều dài yêu cầu với chiều dài mảng thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-004
+    title: Thiết kế quyền sở hữu và tránh sử dụng sau khi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-005
+    title: Xóa dữ liệu nhạy cảm hoặc tham chiếu khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-006
+    title: Quản lý bộ đệm lớn và giới hạn giữ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-007
+    title: Sử dụng object pool với quy tắc đặt lại trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-008
+    title: Kiểm tra thao tác trả tài nguyên trên mọi đường thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-009
+    title: Đo lợi ích GC cùng chi phí đồng bộ và bộ nhớ tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: references
+  title: Ref và truy cập tham chiếu
+  childs:
+  - slug: references-001
+    title: Phân biệt tham số ref, out và truyền theo giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-002
+    title: Sử dụng ref local và ref return
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-003
+    title: Alias qua ref và ảnh hưởng đến dữ liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-004
+    title: Truy cập phần tử lớn mà không sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-005
+    title: Giữ rõ quyền thay đổi khi thiết kế API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-006
+    title: Ngăn trả tham chiếu đến dữ liệu có thời gian sống ngắn hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-007
+    title: Đánh giá ảnh hưởng của ref đến khả năng tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-008
+    title: Phân biệt ref với con trỏ không an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-009
+    title: Kiểm thử thay đổi dữ liệu qua nhiều alias
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-010
+    title: Đo trước khi thay toàn bộ tham số bằng ref
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ref-safety
+  title: Readonly và an toàn phạm vi
+  childs:
+  - slug: ref-safety-001
+    title: Sử dụng in và ref readonly theo ý định API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ref-safety-002
+    title: Thiết kế readonly struct và thành viên readonly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ref-safety-003
+    title: Nhận diện defensive copy của kiểu giá trị có thể thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ref-safety-004
+    title: Giới hạn thoát tham chiếu và phân tích thời gian sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ref-safety-005
+    title: Vai trò của scoped theo khả năng ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ref-safety-006
+    title: Ràng buộc của ref struct trong lưu trữ và truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ref-safety-007
+    title: Kiểm tra giới hạn khi phối hợp với async hoặc iterator theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ref-safety-008
+    title: Phân biệt readonly của tham chiếu với bất biến sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ref-safety-009
+    title: Thiết kế API tránh làm lộ tham chiếu không an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: span
+  title: Span
+  childs:
+  - slug: span-001
+    title: Span như một vùng nhìn liên tục không sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: span-002
+    title: Tạo Span từ mảng và nguồn dữ liệu hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: span-003
+    title: Phân biệt Span với ReadOnlySpan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: span-004
+    title: Cắt vùng dữ liệu bằng Slice mà không tạo mảng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: span-005
+    title: Truy cập phần tử, sao chép và điền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: span-006
+    title: Phân tích kiểm tra biên và khả năng tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: span-007
+    title: Giữ thời gian sống của nguồn trong suốt lúc sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: span-008
+    title: Giới hạn lưu trữ Span và nguyên nhân thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: span-009
+    title: Tạo API xử lý bộ đệm không cần biết nguồn cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: span-010
+    title: Kiểm thử span rỗng, vùng chồng lấn và dữ liệu biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-ownership
+  title: Memory và quyền sở hữu
+  childs:
+  - slug: memory-ownership-001
+    title: Phân biệt Memory với Span trong lưu trữ và vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ownership-002
+    title: Sử dụng ReadOnlyMemory cho vùng nhìn chỉ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ownership-003
+    title: Chuyển từ Memory sang Span trong phạm vi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ownership-004
+    title: Truyền bộ đệm qua thao tác bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ownership-005
+    title: Phân biệt consumer, owner và thời hạn được phép sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ownership-006
+    title: Quản lý tài nguyên bằng IMemoryOwner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ownership-007
+    title: Sử dụng MemoryPool khi cần quyền sở hữu bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ownership-008
+    title: Ngăn dùng dữ liệu sau khi owner đã dispose
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ownership-009
+    title: Phân tích pin bộ nhớ khi giao tiếp với API gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-ownership-010
+    title: Tài liệu hóa hợp đồng bộ đệm của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stackalloc
+  title: Stackalloc
+  childs:
+  - slug: stackalloc-001
+    title: Cấp phát bộ đệm tạm bằng stackalloc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stackalloc-002
+    title: Kết hợp stackalloc với Span để kiểm soát truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stackalloc-003
+    title: Lựa chọn ngưỡng bộ đệm theo kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stackalloc-004
+    title: Tránh cấp phát lớn hoặc lặp lại không kiểm soát trên stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stackalloc-005
+    title: Khởi tạo dữ liệu trước khi đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stackalloc-006
+    title: Giữ vùng nhớ trong thời gian sống hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stackalloc-007
+    title: Kết hợp bộ đệm stack nhỏ với nguồn thuê cho trường hợp lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stackalloc-008
+    title: Đánh giá chi phí dọn và sao chép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stackalloc-009
+    title: Kiểm chứng lợi ích so với cấp phát heap hoặc pooling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: string-buffers
+  title: Chuỗi và xử lý bộ đệm
+  childs:
+  - slug: string-buffers-001
+    title: Chi phí chuỗi bất biến và phép nối lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-buffers-002
+    title: Phân biệt code unit UTF-16 với ký tự người dùng nhìn thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-buffers-003
+    title: Đọc phần chuỗi bằng ReadOnlySpan thay vì tạo chuỗi con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-buffers-004
+    title: Phân tích số và định dạng vào bộ đệm đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-buffers-005
+    title: Lựa chọn StringBuilder hoặc tạo chuỗi theo kích thước biết trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-buffers-006
+    title: Xử lý văn bản UTF-8 với hợp đồng mã hóa rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-buffers-007
+    title: Giảm mảng và chuỗi trung gian trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-buffers-008
+    title: Kiểm tra biên, đầu vào sai và dung lượng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-buffers-009
+    title: Đo allocation cùng throughput trên dữ liệu đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unsafe-interop
+  title: Unsafe và liên tác bộ nhớ
+  childs:
+  - slug: unsafe-interop-001
+    title: Phân biệt ngữ cảnh unsafe trong mã C# do CLR quản lý với mã native gọi qua P/Invoke
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-002
+    title: Sử dụng con trỏ trong phạm vi có lý do rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-003
+    title: Pin đối tượng bằng fixed hoặc cơ chế handle phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-004
+    title: Hiểu pinning có thể ảnh hưởng đến di chuyển và phân mảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-005
+    title: Truy cập biểu diễn byte bằng MemoryMarshal theo ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-006
+    title: Đánh giá chuyển kiểu vùng nhớ và kiểu chứa tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-007
+    title: Quản lý alignment, kích thước và vùng truy cập hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-008
+    title: Phối hợp bộ nhớ được quản lý với API native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-009
+    title: Khai báo lời gọi P/Invoke bằng DllImport hoặc LibraryImport theo chữ ký và calling convention của hàm native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-010
+    title: Nạp thư viện native theo hệ điều hành và kiến trúc rồi chẩn đoán lỗi thiếu thư viện hoặc entry point
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-011
+    title: Marshalling chuỗi và struct theo mã hóa, độ rộng kiểu, layout và packing của ABI native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-012
+    title: Quản lý quyền sở hữu bộ đệm qua P/Invoke và dùng SafeHandle để giải phóng handle bằng đúng API native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-013
+    title: Giữ delegate và trạng thái callback còn sống đến khi native ngừng gọi và chặn ngoại lệ tại callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-014
+    title: Kiểm thử P/Invoke qua thư viện native mẫu với chuỗi, struct, callback và các đường lỗi giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-015
+    title: Giảm bề mặt unsafe và kiểm thử lỗi vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-interop-016
+    title: So sánh ràng buộc unmanaged trên kiểu generic với quyền dùng cú pháp con trỏ trong khối unsafe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generated-code
+  title: Chi phí mã sinh tự động
+  childs:
+  - slug: generated-code-001
+    title: Closure và đối tượng giữ biến được capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generated-code-002
+    title: Khác biệt giữa lambda có capture với không capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generated-code-003
+    title: Delegate, method group và khả năng tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generated-code-004
+    title: State machine của phương thức async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generated-code-005
+    title: Iterator và đối tượng enumerator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generated-code-006
+    title: Phân biệt Task với ValueTask theo hợp đồng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generated-code-007
+    title: Ảnh hưởng của boxing khi duyệt qua giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generated-code-008
+    title: Giữ dữ liệu không cần thiết trong thao tác đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generated-code-009
+    title: Đọc IL và đo allocation thay vì suy luận từ cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reflection
+  title: Reflection và dynamic
+  childs:
+  - slug: reflection-001
+    title: Đọc metadata bằng reflection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-002
+    title: Chi phí tra cứu thành viên và gọi gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-003
+    title: Cache thông tin truy cập theo vòng đời phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-004
+    title: Tạo delegate thay cho reflection lặp khi có cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-005
+    title: Phân biệt expression tree với delegate đã biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-006
+    title: Đánh giá dynamic dispatch và call site
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-007
+    title: Tương thích với trimming và Native AOT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-008
+    title: Tránh cache giữ kiểu hoặc assembly cần thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-009
+    title: Đo chi phí khởi tạo riêng với chi phí gọi lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metrics
+  title: Đo lường runtime
+  childs:
+  - slug: metrics-001
+    title: Xác định giả thuyết và chỉ số cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-002
+    title: Tách cold start, warmup và trạng thái ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-003
+    title: Kiểm soát ảnh hưởng của tiered JIT và tối ưu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-004
+    title: Thiết kế benchmark không bị loại bỏ công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-005
+    title: Đo thời gian, lượng cấp phát và số chu kỳ GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-006
+    title: Phân biệt cấp phát theo thread với toàn tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-007
+    title: So sánh bản release trên môi trường có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-008
+    title: Đánh giá độ biến động và chi phí công cụ đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-009
+    title: Sử dụng disassembly cùng số liệu bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-010
+    title: Ghi nhận phiên bản runtime, phần cứng và cấu hình chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostics
+  title: Công cụ chẩn đoán
+  childs:
+  - slug: diagnostics-001
+    title: Theo dõi bộ đếm tiến trình và GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-002
+    title: Thu thập trace để phân tích CPU cùng khoảng dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-003
+    title: Lấy heap dump hoặc GC dump theo mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-004
+    title: Phân tích loại đối tượng và kích thước còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-005
+    title: Tìm đường giữ đối tượng từ GC root
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-006
+    title: Đọc allocation stack để tìm nguồn cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-007
+    title: Phân tích crash dump có thông tin ký hiệu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-008
+    title: Liên hệ bộ nhớ native với bộ nhớ managed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-009
+    title: Kiểm soát chi phí và dữ liệu nhạy cảm khi thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-access
+  title: Tối ưu truy cập bộ nhớ
+  childs:
+  - slug: memory-access-001
+    title: Thiết kế dữ liệu liên tục theo đường truy cập thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-access-002
+    title: So sánh mảng struct với mảng tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-access-003
+    title: Đánh giá cấu trúc mảng đối tượng và phân tách các trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-access-004
+    title: Giảm pointer chasing và dữ liệu không cần nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-access-005
+    title: Phân tích cache locality và kích thước tập làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-access-006
+    title: Lựa chọn ref hoặc Span khi tránh sao chép có lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-access-007
+    title: Đánh giá khả năng vector hóa theo runtime và phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-access-008
+    title: Giảm allocation mà không kéo dài vòng đời dữ liệu quá mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-access-009
+    title: Kiểm chứng tối ưu trên tải ứng dụng thay vì chỉ microbenchmark
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-access-010
+    title: Giữ an toàn vòng đời và hợp đồng API trong quá trình tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing
+  title: Kiểm thử mã tối ưu
+  childs:
+  - slug: testing-001
+    title: So sánh kết quả với phiên bản đơn giản làm đường cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-002
+    title: Kiểm thử vùng rỗng, kích thước biên và vùng chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-003
+    title: Kiểm tra dữ liệu chưa khởi tạo hoặc bộ đệm thiếu dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-004
+    title: Kiểm thử hủy, ngoại lệ và trả tài nguyên về pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-005
+    title: Phát hiện dùng sau dispose hoặc sau trả bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-006
+    title: Kiểm tra lỗi do alias và tham chiếu thoát phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-007
+    title: Chạy trên kiến trúc cùng chế độ build mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-008
+    title: Đánh giá hồi quy về thời gian và bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-009
+    title: Tài liệu hóa giả định phụ thuộc phiên bản runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: projects
+  title: Dự án thực hành
+  childs:
+  - slug: projects-001
+    title: Phân tích một chương trình từ C# qua IL đến mã máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-002
+    title: So sánh class và struct theo bố trí cùng kiểu truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-003
+    title: Đo boxing qua object, interface và generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-004
+    title: Phát hiện nguồn cấp phát ẩn trong closure hoặc iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-005
+    title: Chẩn đoán đối tượng bị giữ bởi event hoặc cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-006
+    title: Tối ưu parser văn bản bằng ReadOnlySpan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-007
+    title: Thiết kế API bộ đệm bất đồng bộ với Memory và owner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-008
+    title: So sánh cấp phát mới, stackalloc và ArrayPool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-009
+    title: Phân tích tác động GC trên một luồng xử lý dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-010
+    title: Viết báo cáo tính đúng đắn, thời gian và chi phí bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

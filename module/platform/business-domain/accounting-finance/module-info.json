@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ kế toán và tài chính doanh nghiệp. Truy từ chứng từ gốc qua sổ chi tiết đến sổ cái và báo cáo. Kiểm chứng ghi nhận sai kỳ, hóa đơn trùng, phân bổ chi phí, khấu hao, bút toán đảo và điều chỉnh sau khóa sổ. Nêu rõ giả định về chuẩn mực, kỳ và chính sách kế toán. Tách nghiệp vụ doanh nghiệp khỏi sổ giao dịch ngân hàng và cấu hình phân hệ ERP."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_ACCOUNTING_FINANCE"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích nghiệp vụ kế toán và tài chính doanh nghiệp từ chứng từ, định khoản, công nợ, tài sản và dòng tiền đến ngân sách, đối chiếu sổ, khóa kỳ và lập báo cáo tài chính."
+  }
+}

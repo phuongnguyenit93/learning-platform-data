@@ -1,0 +1,44 @@
+references:
+  - title: "Nuxt Documentation — Introduction"
+    url: "https://nuxt.com/docs/4.x/getting-started/introduction"
+    description: "Tài liệu chính thức giới thiệu kiến trúc, tính năng cốt lõi và cách bắt đầu với Nuxt."
+
+  - title: "Nuxt Routing — File-based Routing"
+    url: "https://nuxt.com/docs/4.x/getting-started/routing"
+    description: "Hướng dẫn cơ chế định tuyến theo cấu trúc tệp, tham số động và điều hướng với NuxtLink."
+
+  - title: "Nuxt Layouts Directory"
+    url: "https://nuxt.com/docs/4.x/directory-structure/app/layouts"
+    description: "Tài liệu về định nghĩa, sử dụng và chuyển đổi khung giao diện dùng chung qua layouts."
+
+  - title: "Nuxt Route Middleware"
+    url: "https://nuxt.com/docs/4.x/directory-structure/app/middleware"
+    description: "Hướng dẫn viết middleware định tuyến ẩn danh, đặt tên và toàn cục trong Nuxt."
+
+  - title: "Nuxt Data Fetching"
+    url: "https://nuxt.com/docs/4.x/getting-started/data-fetching"
+    description: "Tổng quan cách nạp dữ liệu theo yêu cầu bằng useFetch, useAsyncData và $fetch."
+
+  - title: "useAsyncData API Reference"
+    url: "https://nuxt.com/docs/4.x/api/composables/use-async-data"
+    description: "Đặc tả chi tiết tham số, khóa cache, tùy chọn và giá trị trả về của useAsyncData."
+
+  - title: "Nuxt Server & API Routes"
+    url: "https://nuxt.com/docs/4.x/getting-started/server"
+    description: "Hướng dẫn xây dựng API route, server handler và middleware máy chủ tích hợp Nitro."
+
+  - title: "Nuxt Rendering Modes"
+    url: "https://nuxt.com/docs/4.x/guide/concepts/rendering"
+    description: "Giải thích chi tiết SSR, CSR, SSG, kết xuất lai và cấu hình routeRules cùng bộ nhớ đệm."
+
+  - title: "Nuxt SEO and Meta"
+    url: "https://nuxt.com/docs/4.x/getting-started/seo-meta"
+    description: "Hướng dẫn cấu hình tiêu đề, thẻ meta động và tối ưu SEO với useHead và useSeoMeta."
+
+  - title: "Nuxt Deployment"
+    url: "https://nuxt.com/docs/4.x/getting-started/deployment"
+    description: "Tài liệu đóng gói và triển khai ứng dụng Nuxt lên Node.js, static hosting, serverless và edge."
+
+  - title: "Nitro Server Engine Documentation"
+    url: "https://nitro.build/"
+    description: "Tài liệu chính thức của Nitro về định tuyến máy chủ, bộ nhớ đệm, lưu trữ và preset triển khai."

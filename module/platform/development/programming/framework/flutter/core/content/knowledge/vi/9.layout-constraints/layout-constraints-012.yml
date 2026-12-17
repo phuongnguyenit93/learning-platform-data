@@ -1,0 +1,4 @@
+menuLevel1: Ràng buộc bố cục
+menuLevel2: Triển khai performLayout và computeDryLayout nhất quán với constraints, kích thước con và vị trí trong parent
+  data
+status: ""

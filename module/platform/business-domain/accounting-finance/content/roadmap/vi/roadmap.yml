@@ -1,0 +1,57 @@
+roadmap:
+  - id: boi-canh-va-chinh-sach
+    title: "Bối cảnh và chính sách"
+    purpose: "Đặt nghiệp vụ trong đúng đơn vị báo cáo, kỳ và chính sách kế toán."
+    objectives:
+      - "Phân biệt kế toán doanh nghiệp, quản trị tài chính và nghĩa vụ thuế."
+      - "Xác định chuẩn mực tham chiếu, kỳ báo cáo và giả định áp dụng."
+      - "Nhận diện đối tượng kế toán và cơ sở ghi nhận."
+  - id: chung-tu-den-so-cai
+    title: "Chứng từ đến sổ cái"
+    purpose: "Truy nguyên một sự kiện kinh tế qua chứng từ, định khoản và các lớp sổ."
+    objectives:
+      - "Liên kết chứng từ gốc với bút toán và sổ chi tiết."
+      - "Kiểm tra cân đối Nợ Có và chuyển sổ vào sổ cái."
+      - "Phát hiện chứng từ thiếu, hóa đơn trùng và ghi nhận sai kỳ."
+  - id: cong-no-va-thanh-toan
+    title: "Công nợ và thanh toán"
+    purpose: "Phân tích vòng đời phải thu, phải trả và tác động đến tiền của doanh nghiệp."
+    objectives:
+      - "Theo dõi ghi nhận, đối trừ và tất toán công nợ theo từng đối tượng."
+      - "Xử lý ứng trước, thanh toán từng phần, trả lại và tranh chấp."
+      - "Đối chiếu tiền trên sổ doanh nghiệp với bằng chứng thu chi."
+  - id: chi-phi-va-tai-san
+    title: "Chi phí và tài sản"
+    purpose: "Phân tích cách hình thành giá trị tài sản và phân bổ chi phí qua các kỳ."
+    objectives:
+      - "Phân biệt chi phí trong kỳ, trả trước và khoản được vốn hóa."
+      - "Kiểm chứng giá vốn, tiêu thức phân bổ và lịch khấu hao."
+      - "Theo dõi điều chuyển, suy giảm giá trị và thanh lý tài sản."
+  - id: ngan-sach-va-dong-tien
+    title: "Ngân sách và dòng tiền"
+    purpose: "Kết nối kế hoạch tài chính với cam kết chi, số thực tế và khả năng thanh toán."
+    objectives:
+      - "Phân tích ngân sách theo đơn vị, khoản mục và phiên bản."
+      - "Giải thích chênh lệch kế hoạch với thực tế."
+      - "Dự báo dòng tiền từ lịch thu nợ, trả nợ và các giả định."
+  - id: doi-chieu-va-khoa-ky
+    title: "Đối chiếu và khóa kỳ"
+    purpose: "Đảm bảo số liệu đầy đủ, nhất quán trước khi hoàn tất một kỳ kế toán."
+    objectives:
+      - "Đối chiếu sổ chi tiết, sổ cái và bằng chứng bên ngoài."
+      - "Kiểm chứng trích trước, bút toán đảo và kết chuyển cuối kỳ."
+      - "Kiểm soát mở lại kỳ và điều chỉnh sau khóa sổ."
+  - id: bao-cao-va-giai-trinh
+    title: "Báo cáo và giải trình"
+    purpose: "Truy số liệu báo cáo về sổ và giải thích tác động của các điều chỉnh."
+    objectives:
+      - "Liên kết số dư tài khoản với chỉ tiêu báo cáo và thuyết minh."
+      - "Phân biệt lợi nhuận, dòng tiền và biến động vốn lưu động."
+      - "Phân tích ảnh hưởng của sai sót, ước tính và sự kiện sau kỳ báo cáo."
+  - id: kiem-chung-nghiep-vu
+    title: "Kiểm chứng nghiệp vụ"
+    purpose: "Nghiệm thu một chu trình kế toán bằng dữ liệu và số kiểm soát cụ thể."
+    objectives:
+      - "Dựng bộ chứng từ xuyên suốt từ mua bán đến khóa kỳ."
+      - "Tính kết quả kỳ vọng ở công nợ, tài sản, sổ cái và báo cáo."
+      - "Kiểm tra ngoại lệ, lịch sử sửa đổi và khả năng truy vết."

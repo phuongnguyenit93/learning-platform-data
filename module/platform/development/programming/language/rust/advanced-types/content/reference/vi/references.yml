@@ -1,0 +1,34 @@
+references:
+- title: The Rust Reference — Traits
+  url: https://doc.rust-lang.org/reference/items/traits.html
+  description: Quy tắc trait, associated item, supertrait và điều kiện dyn compatibility của trait object.
+- title: The Rust Reference — Impl trait
+  url: https://doc.rust-lang.org/reference/types/impl-trait.html
+  description: Ngữ nghĩa impl Trait ở vị trí tham số và kiểu trả về, cùng các ràng buộc của kiểu cụ thể bị ẩn.
+- title: The Rust Reference — Implementations
+  url: https://doc.rust-lang.org/reference/items/implementations.html
+  description: Quy tắc triển khai kiểu và trait, coherence, xung đột implementation và orphan rule.
+- title: The Rust Programming Language — Closures
+  url: https://doc.rust-lang.org/book/ch13-01-closures.html
+  description: Cách closure bắt dữ liệu, tác dụng của move và quan hệ giữa Fn, FnMut, FnOnce.
+- title: Rust Standard Library — std::iter
+  url: https://doc.rust-lang.org/std/iter/
+  description: Iterator, IntoIterator, cách duyệt dữ liệu, adapter và tính thực thi trì hoãn.
+- title: The Rust Programming Language — Smart Pointers
+  url: https://doc.rust-lang.org/book/ch15-00-smart-pointers.html
+  description: Nền tảng Box, Rc, RefCell, Deref, Drop, khả biến bên trong và chu kỳ tham chiếu.
+- title: Rust Standard Library — Arc
+  url: https://doc.rust-lang.org/std/sync/struct.Arc.html
+  description: Sở hữu chia sẻ bằng đếm tham chiếu nguyên tử, Weak và điều kiện Send, Sync của dữ liệu bên trong.
+- title: The Rust Programming Language — Advanced Types
+  url: https://doc.rust-lang.org/book/ch20-03-advanced-types.html
+  description: Newtype, type alias, kiểu không bao giờ trả về và kiểu có kích thước động.
+- title: The Rust Reference — Macros
+  url: https://doc.rust-lang.org/reference/macros.html
+  description: Tổng quan macro khai báo, procedural macro và cơ chế mở rộng lời gọi macro khi biên dịch.
+- title: The Cargo Book — SemVer Compatibility
+  url: https://doc.rust-lang.org/cargo/reference/semver.html
+  description: Hướng dẫn đánh giá thay đổi API, generic, trait và các cam kết tương thích của thư viện Rust.
+- title: Rust API Guidelines — Future proofing
+  url: https://rust-lang.github.io/api-guidelines/future-proofing.html
+  description: Hướng dẫn dùng sealed trait, trường riêng tư và newtype để giữ khả năng phát triển API.

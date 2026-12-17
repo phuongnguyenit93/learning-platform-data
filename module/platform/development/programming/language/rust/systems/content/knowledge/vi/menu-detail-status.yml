@@ -1,0 +1,2587 @@
+menu:
+- slug: systems-foundations
+  title: Nền tảng hệ thống
+  childs:
+  - slug: systems-foundations-001
+    title: Vai trò của Rust trong lập trình hệ thống và ranh giới với mã ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-foundations-002
+    title: Không gian người dùng, kernel, lời gọi hệ thống và tài nguyên hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-foundations-003
+    title: Ownership, borrowing và lifetime trong API quản lý tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-foundations-004
+    title: RAII, Drop, thứ tự hủy và giải phóng tài nguyên khi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-foundations-005
+    title: Phân biệt tính an toàn bộ nhớ, tính đúng đắn logic và an toàn luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-foundations-006
+    title: Chi phí trừu tượng hóa, biểu diễn dữ liệu và mô hình thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-foundations-007
+    title: Đánh đổi giữa tính khả chuyển, hiệu năng và quyền kiểm soát phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-foundations-008
+    title: Đọc tài liệu API, hợp đồng an toàn và mức hỗ trợ của từng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tooling-and-configuration
+  title: Công cụ và cấu hình
+  childs:
+  - slug: tooling-and-configuration-001
+    title: Tổ chức Cargo workspace cho thư viện, CLI và lớp tích hợp hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-and-configuration-002
+    title: Toolchain stable, nightly, rustup và quản lý phiên bản công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-and-configuration-003
+    title: Cargo features, optional dependencies và cấu hình theo cfg
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-and-configuration-004
+    title: Cấu hình dev, release, debug symbols, panic strategy và overflow checks
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-and-configuration-005
+    title: Build script, biến môi trường Cargo và sinh mã theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-and-configuration-006
+    title: Quản lý phụ thuộc native, linker và đường dẫn tìm thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-and-configuration-007
+    title: Đọc target triple, target specification và thuộc tính kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-and-configuration-008
+    title: Kiểm tra cây phụ thuộc, feature graph và điều kiện tái lập bản dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cli-design
+  title: Thiết kế CLI
+  childs:
+  - slug: cli-design-001
+    title: Thiết kế lệnh, subcommand, đối số vị trí và cờ tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-002
+    title: Phân tích và kiểm tra đầu vào dòng lệnh bằng clap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-003
+    title: Đọc args_os và xử lý đối số không phải UTF-8
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-004
+    title: Kết hợp tham số, biến môi trường và tệp cấu hình theo độ ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-005
+    title: Tách kết quả stdout, chẩn đoán stderr và mã thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-006
+    title: Thiết kế đầu ra cho người dùng, JSON và công cụ trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-007
+    title: Đọc stdin, phát hiện terminal và xử lý tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-008
+    title: Xử lý BrokenPipe, lệnh trợ giúp, phiên bản và shell completion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-009
+    title: Thông báo lỗi có ngữ cảnh, log level và dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-010
+    title: Kiểm thử CLI qua tiến trình con, snapshot và thư mục tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-paths
+  title: Tệp và đường dẫn
+  childs:
+  - slug: files-and-paths-001
+    title: Path, PathBuf, OsStr và OsString trong mô hình đường dẫn đa nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-paths-002
+    title: Đường dẫn tuyệt đối, tương đối, canonicalize và thư mục làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-paths-003
+    title: Mở tệp bằng File và OpenOptions với chế độ truy cập phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-paths-004
+    title: Đọc metadata, loại tệp, kích thước, mốc thời gian và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-paths-005
+    title: Duyệt thư mục, xử lý lỗi từng mục và kiểm soát liên kết tượng trưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-paths-006
+    title: Tạo, đổi tên, sao chép và xóa tài nguyên tệp một cách có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-paths-007
+    title: Tệp tạm, ghi thay thế nguyên tử và khác biệt giữa các filesystem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-paths-008
+    title: Khóa tệp, xung đột truy cập và phối hợp nhiều tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-paths-009
+    title: Tính bền vững dữ liệu với flush, sync_data, sync_all và đồng bộ thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-paths-010
+    title: Path traversal, kiểm tra rồi sử dụng và giới hạn tin cậy của đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synchronous-io
+  title: I/O đồng bộ
+  childs:
+  - slug: synchronous-io-001
+    title: Các trait Read, Write, Seek và BufRead cùng hợp đồng của từng thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-io-002
+    title: Partial read, partial write, Interrupted và vòng lặp đọc ghi đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-io-003
+    title: BufReader, BufWriter và lựa chọn kích thước bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-io-004
+    title: Đọc dòng, đọc theo delimiter và xử lý UTF-8 không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-io-005
+    title: Luồng dữ liệu lớn bằng copy, take, chain và adapter I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-io-006
+    title: Khóa stdin, stdout và tránh tranh chấp khi ghi log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-io-007
+    title: Ghi phân tán với IoSlice, vectored I/O và giới hạn hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-io-008
+    title: Phân biệt EOF, WouldBlock, lỗi tạm thời và lỗi không thể phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-io-009
+    title: Đóng gói nguồn dữ liệu bằng trait, generic và dynamic dispatch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: binary-data
+  title: Dữ liệu nhị phân
+  childs:
+  - slug: binary-data-001
+    title: Biểu diễn byte, endianness và chuyển đổi số nguyên tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-002
+    title: Thiết kế header, framing, version và độ dài bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-003
+    title: Đọc cấu trúc nhị phân với giới hạn kích thước và kiểm tra biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-004
+    title: Xử lý dữ liệu chưa đủ, dữ liệu hỏng và phục hồi trạng thái parser
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-005
+    title: Checksum, integrity check và phát hiện cắt cụt dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-006
+    title: Zero-copy parsing, borrowed view và ràng buộc lifetime của bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-007
+    title: Sự khác nhau giữa định dạng lưu trữ và bố trí struct trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-008
+    title: Thiết kế reader, writer và round-trip test cho định dạng nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asynchronous-io
+  title: I/O bất đồng bộ
+  childs:
+  - slug: asynchronous-io-001
+    title: Future, polling, wakeup và vai trò của async runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-002
+    title: Runtime Tokio, task, spawn và lựa chọn mô hình thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-003
+    title: AsyncRead, AsyncWrite, framing và buffering cho luồng bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-004
+    title: Phân biệt I/O bất đồng bộ với tác vụ CPU và blocking I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-005
+    title: Đưa công việc chặn sang spawn_blocking và giới hạn số tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-006
+    title: Cancellation safety, timeout và tài nguyên khi future bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-007
+    title: Channel có giới hạn, semaphore và backpressure trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-008
+    title: Chọn và phối hợp future với select, join và kiểm soát lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-009
+    title: Graceful shutdown, theo dõi task và drain công việc đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: network-programming
+  title: Lập trình mạng
+  childs:
+  - slug: network-programming-001
+    title: TCP listener, stream và chu kỳ sống của một kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-programming-002
+    title: UDP, datagram, giới hạn kích thước và xử lý mất gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-programming-003
+    title: Phân giải tên, địa chỉ IPv4, IPv6 và nhiều địa chỉ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-programming-004
+    title: Framing giao thức ứng dụng trên byte stream TCP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-programming-005
+    title: Read timeout, write timeout, idle timeout và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-programming-006
+    title: Half-close, shutdown, reset kết nối và phát hiện ngắt kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-programming-007
+    title: Nonblocking socket, readiness và mô hình event loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-programming-008
+    title: TLS qua thư viện Rust và quản lý xác minh chứng thư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-programming-009
+    title: Unix domain socket và khác biệt với cơ chế IPC trên Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-management
+  title: Quản lý tiến trình
+  childs:
+  - slug: process-management-001
+    title: Khởi chạy lệnh bằng Command và truyền đối số không qua shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-002
+    title: Cấu hình thư mục làm việc, biến môi trường và kế thừa tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-003
+    title: Chọn Stdio cho stdin, stdout, stderr và kết nối pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-004
+    title: Đọc đồng thời stdout, stderr để tránh deadlock do đầy pipe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-005
+    title: Quản lý Child, wait, try_wait và thu hồi tiến trình đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-006
+    title: ExitStatus, mã thoát, lỗi khởi chạy và kết thúc do tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-007
+    title: Giới hạn thời gian, hủy tác vụ và dọn cây tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-008
+    title: Process group, session và job object theo hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-009
+    title: Tránh command injection, rò rỉ handle và kế thừa môi trường ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: threads-and-synchronization
+  title: Luồng và đồng bộ
+  childs:
+  - slug: threads-and-synchronization-001
+    title: Thread, scoped thread và quyền sở hữu dữ liệu giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-synchronization-002
+    title: Send, Sync và điều kiện công bố API an toàn luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-synchronization-003
+    title: Arc, Mutex, RwLock và lựa chọn chiến lược chia sẻ trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-synchronization-004
+    title: Channel, bounded queue và truyền quyền sở hữu thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-synchronization-005
+    title: Condvar, barrier và tránh đánh thức sai điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-synchronization-006
+    title: Atomic, happens-before và lựa chọn memory ordering
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-synchronization-007
+    title: Data race, race condition, deadlock, livelock và starvation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-synchronization-008
+    title: Poisoning, lỗi trong worker và dừng phối hợp nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-synchronization-009
+    title: Thread pool, phân vùng công việc và giới hạn mức song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-synchronization-010
+    title: False sharing, lock contention và chi phí đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-lifecycle
+  title: Vòng đời ứng dụng
+  childs:
+  - slug: application-lifecycle-001
+    title: Tiếp nhận tín hiệu Unix và sự kiện điều khiển trên Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-002
+    title: Giới hạn thao tác trong signal handler và chuyển xử lý sang vòng lặp chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-003
+    title: Hủy có phối hợp bằng cờ trạng thái, channel và cancellation token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-004
+    title: Thứ tự dừng listener, worker, tiến trình con và ghi bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-005
+    title: Panic, unwinding, abort và giới hạn khả năng dọn dẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-006
+    title: Daemon, service và tích hợp vòng đời do hệ điều hành quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-007
+    title: Giới hạn tài nguyên, timeout shutdown và phương án dừng cưỡng bức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifecycle-008
+    title: Dừng ứng dụng khi lỗi cục bộ, lỗi dây chuyền và trạng thái khởi tạo dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: serde-fundamentals
+  title: Serde nền tảng
+  childs:
+  - slug: serde-fundamentals-001
+    title: Serialize, Deserialize, derive và Serde data model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-fundamentals-002
+    title: Struct, enum, tuple, map và biểu diễn dữ liệu có kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-fundamentals-003
+    title: Rename, alias, default, skip và flatten trong hợp đồng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-fundamentals-004
+    title: Enum externally tagged, internally tagged, adjacently tagged và untagged
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-fundamentals-005
+    title: Viết serialize_with, deserialize_with và module chuyển đổi dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-fundamentals-006
+    title: Newtype và kiểm tra bất biến khi chuyển từ dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-fundamentals-007
+    title: Deserialize có mượn dữ liệu, DeserializeOwned và lifetime đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-fundamentals-008
+    title: Cow, borrowed string và giảm cấp phát khi giải tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-fundamentals-009
+    title: Triển khai Serializer, Deserializer hoặc Visitor khi derive không đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-formats-and-schemas
+  title: Định dạng và schema
+  childs:
+  - slug: data-formats-and-schemas-001
+    title: JSON cho cấu hình, trao đổi dữ liệu và đầu ra CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formats-and-schemas-002
+    title: TOML và YAML với cấu trúc cấu hình, kiểu dữ liệu và thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formats-and-schemas-003
+    title: CSV, dữ liệu dạng bảng và xử lý từng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formats-and-schemas-004
+    title: Định dạng nhị phân như CBOR, MessagePack và Postcard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formats-and-schemas-005
+    title: Đọc ghi streaming qua reader, writer và giới hạn giữ dữ liệu trong RAM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formats-and-schemas-006
+    title: NDJSON, nhiều tài liệu liên tiếp và ranh giới bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formats-and-schemas-007
+    title: Tương thích schema, giá trị mặc định và chiến lược nâng phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formats-and-schemas-008
+    title: Giới hạn độ sâu, kích thước, dữ liệu không tin cậy và lỗi có vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formats-and-schemas-009
+    title: Golden file, round-trip và kiểm thử tương thích giữa các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ownership-and-memory
+  title: Sở hữu và bộ nhớ
+  childs:
+  - slug: ownership-and-memory-001
+    title: Stack, heap, vùng tĩnh và thời gian tồn tại của giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-memory-002
+    title: Borrowing qua ranh giới I/O, callback và bộ đệm dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-memory-003
+    title: Box, Rc, Arc, Weak và lựa chọn mô hình sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-memory-004
+    title: Interior mutability với Cell, RefCell và UnsafeCell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-memory-005
+    title: Move, Copy, Clone và chi phí sao chép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-memory-006
+    title: Chu trình tham chiếu, memory leak và tài nguyên không được Drop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-memory-007
+    title: Pin, Unpin và lý do một số giá trị không được di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-memory-008
+    title: Thiết kế self-referential data và lựa chọn thay thế bằng index hoặc arena
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-memory-009
+    title: Đo kích thước, alignment và chi phí lưu trữ của kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: allocation-and-layout
+  title: Cấp phát và bố trí
+  childs:
+  - slug: allocation-and-layout-001
+    title: Layout, alignment, padding và kiểm tra kích thước biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-layout-002
+    title: repr Rust, repr C, repr transparent, repr packed và repr align
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-layout-003
+    title: Vec, String, capacity, reserve và tái sử dụng vùng cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-layout-004
+    title: Boxed slice, inline storage và bộ đệm có dung lượng cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-layout-005
+    title: Arena, slab, pool và đánh đổi khi quản lý nhiều đối tượng nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-layout-006
+    title: Global allocator, GlobalAlloc và trách nhiệm của bộ cấp phát tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-layout-007
+    title: Phân mảnh heap, cấp phát thất bại và API try_reserve
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-layout-008
+    title: Chuyển quyền sở hữu vùng cấp phát bằng into_raw và from_raw
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-and-layout-009
+    title: Bố trí enum, niche optimization và giới hạn dựa vào chi tiết triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unsafe-contracts
+  title: Hợp đồng unsafe
+  childs:
+  - slug: unsafe-contracts-001
+    title: Unsafe block, unsafe function và nghĩa vụ của người gọi, người triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-contracts-002
+    title: Các thao tác cần unsafe và giới hạn mà unsafe không thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-contracts-003
+    title: Bất biến hợp lệ của kiểu, aliasing và nguyên nhân undefined behavior
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-contracts-004
+    title: Viết SAFETY comment và xác định phạm vi cần chứng minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-contracts-005
+    title: Thiết kế safe wrapper bảo toàn bất biến của phần triển khai unsafe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-contracts-006
+    title: Unsafe trait, Send, Sync và chứng minh điều kiện triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-contracts-007
+    title: Panic safety, exception safety và trạng thái khởi tạo một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-contracts-008
+    title: Đọc hướng dẫn Rust về unsafe, mức bảo đảm và giả định chưa ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-contracts-009
+    title: Rà soát unsafe theo ranh giới module và giảm diện tích cần kiểm toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pointers-and-initialization
+  title: Con trỏ và khởi tạo
+  childs:
+  - slug: pointers-and-initialization-001
+    title: Raw pointer, null, NonNull và điều kiện dereference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-initialization-002
+    title: Provenance, địa chỉ bộ nhớ và giới hạn chuyển đổi con trỏ với số nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-initialization-003
+    title: Pointer arithmetic, in-bounds access và kiểm tra overflow kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-initialization-004
+    title: Tạo slice từ raw parts và bảo đảm vùng nhớ liên tục hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-initialization-005
+    title: ptr read, write, copy, copy_nonoverlapping và quyền sở hữu giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-initialization-006
+    title: MaybeUninit, khởi tạo một phần và tránh đọc bộ nhớ chưa khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-initialization-007
+    title: ManuallyDrop, drop_in_place và tránh double free
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-initialization-008
+    title: Transmute, chuyển đổi byte và kiểm tra điều kiện hợp lệ của đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-initialization-009
+    title: Truy cập unaligned, volatile và khác biệt với đồng bộ atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: c-ffi
+  title: FFI với C
+  childs:
+  - slug: c-ffi-001
+    title: Khai báo extern C, liên kết symbol và lựa chọn calling convention
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-ffi-002
+    title: Dùng kiểu từ core ffi, std ffi và kiểu dữ liệu tương thích C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-ffi-003
+    title: CStr, CString, byte string và dữ liệu có hoặc không có NUL kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-ffi-004
+    title: Truyền con trỏ, slice qua cặp pointer-length và kiểm tra đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-ffi-005
+    title: Ownership, lifetime và cặp hàm cấp phát, giải phóng qua biên FFI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-ffi-006
+    title: Mã lỗi, errno, last-error và chuyển đổi lỗi sang Rust
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-ffi-007
+    title: Callback, user data, reentrancy và vòng đời ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-ffi-008
+    title: Ngăn panic vượt biên FFI và lựa chọn ABI hỗ trợ unwinding khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-ffi-009
+    title: Bọc C handle bằng RAII và kiểm soát thread safety
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-ffi-010
+    title: Viết lớp API Rust an toàn từ hợp đồng thư viện C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: abi-and-native-libraries
+  title: ABI và thư viện native
+  childs:
+  - slug: abi-and-native-libraries-001
+    title: Tạo staticlib, cdylib, rlib và lựa chọn sản phẩm liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-and-native-libraries-002
+    title: Xuất API C, kiểm soát tên symbol và sinh header bằng cbindgen
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-and-native-libraries-003
+    title: Sinh binding bằng bindgen và kiểm tra kiểu, layout, hằng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-and-native-libraries-004
+    title: Biên dịch mã C hoặc C++ bằng build script và công cụ native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-and-native-libraries-005
+    title: Liên kết tĩnh, liên kết động, symbol visibility và đường dẫn tải thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-and-native-libraries-006
+    title: ABI ổn định, versioning và tránh công bố kiểu Rust không có cam kết ABI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-and-native-libraries-007
+    title: Tích hợp C++ qua lớp cầu nối và giới hạn exception, ownership
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-and-native-libraries-008
+    title: Nạp thư viện lúc chạy, giữ lifetime của library và symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-and-native-libraries-009
+    title: Kiểm thử ABI trên nhiều kiến trúc, compiler và chế độ đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operating-system-apis
+  title: API hệ điều hành
+  childs:
+  - slug: operating-system-apis-001
+    title: File descriptor Unix và handle Windows với kiểu sở hữu, kiểu mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-apis-002
+    title: Chuyển giao raw descriptor, duplicate và xử lý đóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-apis-003
+    title: Gọi API Unix qua libc hoặc lớp bọc Rust phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-apis-004
+    title: Gọi Windows API với kiểu, chuỗi UTF-16 và quy ước lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-apis-005
+    title: Memory mapping, page protection và vòng đời vùng ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-apis-006
+    title: IPC bằng pipe, named pipe, shared memory và socket cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-apis-007
+    title: Clock đơn điệu, thời gian hệ thống và đo khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-apis-008
+    title: Quyền truy cập, đặc quyền và chạy với quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-apis-009
+    title: Tách mã theo cfg unix, cfg windows và kiểm soát khác biệt hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: systems-api-design
+  title: Thiết kế API hệ thống
+  childs:
+  - slug: systems-api-design-001
+    title: Biểu diễn trạng thái hợp lệ bằng newtype, enum và typestate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-api-design-002
+    title: RAII guard cho khóa, giao dịch tài nguyên và thay đổi trạng thái tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-api-design-003
+    title: Tách chính sách xử lý khỏi cơ chế I/O và lời gọi hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-api-design-004
+    title: Thiết kế lỗi có kiểu, thêm ngữ cảnh và bảo toàn nguyên nhân gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-api-design-005
+    title: Giới hạn lifetime của handle mượn và quyền sở hữu khi đóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-api-design-006
+    title: API blocking, async và chi phí khi chuyển đổi giữa hai mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-api-design-007
+    title: Các lựa chọn generic, trait object và khả năng tương thích phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-api-design-008
+    title: Ghi tài liệu bất biến, cancellation safety và điều kiện sử dụng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-measurement
+  title: Đo hiệu năng
+  childs:
+  - slug: performance-measurement-001
+    title: Xác định latency, throughput, CPU, RAM và mục tiêu đo có ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-002
+    title: Thiết kế benchmark tái lập với workload và kích thước dữ liệu đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-003
+    title: Microbenchmark bằng Criterion và tránh compiler loại bỏ phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-004
+    title: Đo cold start, steady state, percentile và biến động kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-005
+    title: CPU profiling, sampling và đọc flamegraph
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-006
+    title: Đo heap allocation, peak memory và nguyên nhân tăng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-007
+    title: Theo dõi system call, disk I/O, network I/O và thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-008
+    title: Đọc assembly, LLVM IR và phân biệt phỏng đoán với điểm nghẽn thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-009
+    title: Đánh giá hồi quy hiệu năng và so sánh baseline có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpu-optimization
+  title: Tối ưu CPU
+  childs:
+  - slug: cpu-optimization-001
+    title: Chọn thuật toán và cấu trúc dữ liệu trước khi tinh chỉnh chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-optimization-002
+    title: Cache locality, traversal và array of structs so với struct of arrays
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-optimization-003
+    title: Branch prediction, vòng lặp nóng và giảm công việc lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-optimization-004
+    title: Inlining, monomorphization và đánh đổi giữa tốc độ với kích thước mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-optimization-005
+    title: Iterator, bounds check và điều kiện để compiler tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-optimization-006
+    title: Auto-vectorization, SIMD và phát hiện khả năng CPU lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-optimization-007
+    title: Target CPU, target feature và tương thích với máy triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-optimization-008
+    title: LTO, codegen units, PGO và kiểm chứng hiệu quả của từng cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-optimization-009
+    title: Song song hóa tác vụ CPU và giới hạn do scheduling, đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-optimization
+  title: Tối ưu tài nguyên
+  childs:
+  - slug: resource-optimization-001
+    title: Giảm allocation, clone và chuyển đổi chuỗi trên đường thực thi nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-002
+    title: Tái sử dụng buffer, reserve dung lượng và kiểm soát mức giữ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-003
+    title: Batching, vectored I/O và giảm số lần gọi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-004
+    title: Zero-copy, memory mapping và chi phí vòng đời vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-005
+    title: Backpressure, hàng đợi có giới hạn và tránh tăng RAM khi tải cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-006
+    title: Giảm lock contention bằng phân mảnh trạng thái và message passing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-007
+    title: Chọn kích thước chunk, buffer và mức đồng thời theo phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-008
+    title: Giảm kích thước binary, thời gian khởi động và phụ thuộc runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-009
+    title: Đánh giá đánh đổi giữa latency, throughput, RAM và độ phức tạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: no-std-programming
+  title: Lập trình no_std
+  childs:
+  - slug: no-std-programming-001
+    title: Phân biệt core, alloc, std và các dịch vụ phải tự cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: no-std-programming-002
+    title: Khai báo no_std và tách thư viện dùng chung khỏi lớp phụ thuộc std
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: no-std-programming-003
+    title: Dùng alloc với global allocator và kiểm soát tài nguyên heap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: no-std-programming-004
+    title: Thiết kế API không cấp phát với slice, array và dung lượng cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: no-std-programming-005
+    title: Panic handler, panic abort và chiến lược báo lỗi khi thiếu runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: no-std-programming-006
+    title: Điểm vào no_main, startup code và trách nhiệm khởi tạo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: no-std-programming-007
+    title: Feature std, alloc và kiểm tra dependency hỗ trợ no_std
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: no-std-programming-008
+    title: Đồng bộ khi thiếu thread, thiếu atomic hoặc cần critical section
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: no-std-programming-009
+    title: Formatting, logging và tuần tự hóa trên thiết bị hạn chế bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: no-std-programming-010
+    title: Kiểm thử logic no_std trên host và xác minh trên đích thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: embedded-systems
+  title: Hệ thống nhúng
+  childs:
+  - slug: embedded-systems-001
+    title: Mô hình bare metal, firmware và ranh giới với hệ điều hành thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-002
+    title: PAC, HAL, board support crate và trait embedded-hal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-003
+    title: Thanh ghi memory-mapped, volatile và đồng bộ truy cập ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-004
+    title: Interrupt handler, tài nguyên dùng chung và critical section
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-005
+    title: DMA, quyền sở hữu buffer, alignment và tính nhất quán cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-006
+    title: Async embedded, executor và tác vụ không có heap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-007
+    title: Linker script, memory map, section và kích thước stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-008
+    title: Flash firmware, probe, breakpoint và chẩn đoán thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-009
+    title: Ngân sách RAM, flash, thời gian đáp ứng và giới hạn thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: webassembly
+  title: WebAssembly
+  childs:
+  - slug: webassembly-001
+    title: Phân biệt đích Wasm cho trình duyệt và môi trường WASI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-002
+    title: Linear memory, host import, export và trao đổi dữ liệu qua biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-003
+    title: Tích hợp JavaScript bằng wasm-bindgen và quản lý ownership
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-004
+    title: Truy cập tệp, môi trường và capability trong WASI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-005
+    title: Khác biệt về thread, atomic, socket và lời gọi hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-006
+    title: Xử lý lỗi, panic và quan sát hành vi trong Wasm runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-007
+    title: Tối ưu kích thước module, thời gian tải và chi phí sao chép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-008
+    title: Kiểm thử trên host runtime, trình duyệt và phiên bản đích được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-compilation
+  title: Biên dịch đa đích
+  childs:
+  - slug: cross-compilation-001
+    title: Phân biệt host và target trong build script, macro và thư viện native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-compilation-002
+    title: Cài target, cấu hình linker và lựa chọn toolchain biên dịch chéo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-compilation-003
+    title: Sysroot, libc, GNU, musl, MSVC và phụ thuộc nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-compilation-004
+    title: Khác biệt pointer width, endianness, alignment và hỗ trợ atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-compilation-005
+    title: Target có std, target chỉ có core và các mức hỗ trợ nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-compilation-006
+    title: Target specification tùy biến, build-std và phần cần nightly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-compilation-007
+    title: Freestanding, kernel hoặc đích chuyên biệt với yêu cầu runtime riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-compilation-008
+    title: Chạy kiểm thử qua emulator, runner từ xa hoặc phần cứng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-compilation-009
+    title: Ma trận build, feature và kiến trúc để phát hiện lệch cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-and-diagnostics
+  title: Kiểm thử và chẩn đoán
+  childs:
+  - slug: testing-and-diagnostics-001
+    title: Unit test, integration test và tách logic khỏi tài nguyên hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-diagnostics-002
+    title: Fault injection cho partial I/O, timeout, mất kết nối và thiếu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-diagnostics-003
+    title: Property-based testing cho parser, serializer và trạng thái tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-diagnostics-004
+    title: Fuzzing đầu vào không tin cậy và biên FFI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-diagnostics-005
+    title: Miri để phát hiện một số vi phạm bộ nhớ và giới hạn của công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-diagnostics-006
+    title: Sanitizer, debugger và phân tích crash dump theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-diagnostics-007
+    title: Kiểm thử xen kẽ luồng bằng Loom và mô hình hóa đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-diagnostics-008
+    title: Phát hiện rò rỉ descriptor, handle, tiến trình con và thread
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-diagnostics-009
+    title: Chuỗi kiểm tra fmt, Clippy, documentation và các feature cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-diagnostics-010
+    title: Logging có cấu trúc, tracing và thu thập bằng chứng khi lỗi khó tái hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: packaging-and-distribution
+  title: Đóng gói và phân phối
+  childs:
+  - slug: packaging-and-distribution-001
+    title: Xây dựng binary release cho từng hệ điều hành và kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-distribution-002
+    title: Phân phối binary độc lập và kiểm tra phụ thuộc thư viện động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-distribution-003
+    title: Gói cài đặt, shell completion, tài liệu trợ giúp và tệp cấu hình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-distribution-004
+    title: Kiểm soát feature, lockfile và nguồn gốc dependency trong bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-distribution-005
+    title: Ký artifact, checksum và xác minh tính toàn vẹn gói phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-distribution-006
+    title: Lưu debug symbols, thông tin phiên bản và khả năng truy vết sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-distribution-007
+    title: Tương thích cấu hình, dữ liệu trên đĩa và giao diện CLI qua các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-distribution-008
+    title: CI đa nền tảng, kiểm tra gói thật và tự động hóa phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hands-on-projects
+  title: Dự án thực hành
+  childs:
+  - slug: hands-on-projects-001
+    title: CLI xử lý tệp lớn với streaming, progress và lỗi từng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-002
+    title: Công cụ chuyển đổi JSON, TOML, YAML và CSV bằng Serde
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-003
+    title: Trình quản lý tiến trình với pipeline, timeout và graceful shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-004
+    title: TCP server có framing, backpressure và giới hạn kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-005
+    title: Thư viện bọc C API với RAII, callback và kiểm thử hợp đồng unsafe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-006
+    title: Bộ lưu trữ nhị phân có version, checksum và cập nhật bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-007
+    title: Thư viện no_std dùng chung cho host, firmware và WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-projects-008
+    title: Tối ưu một công cụ hệ thống từ profiling đến đo lại và phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

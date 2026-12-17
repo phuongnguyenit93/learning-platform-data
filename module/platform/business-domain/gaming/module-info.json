@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ trò chơi và vận hành dịch vụ game. Theo dõi nguồn phát sinh, tiêu dùng và thu hồi tiền ảo, vật phẩm và phần thưởng theo từng người chơi. Kiểm chứng nhận thưởng lặp khi mất kết nối, hai giao dịch dùng chung số dư, đồng điểm khi chốt mùa và điều chỉnh kết quả sau khi phát thưởng. Tập trung vào luật chơi và cân đối kinh tế trong game, không dạy lập trình game."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_GAMING"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích nghiệp vụ vận hành trò chơi từ tài khoản người chơi, tiến trình và nhiệm vụ đến tiền tệ trong game, kho vật phẩm, giao dịch, mùa giải, bảng xếp hạng và phân phối phần thưởng."
+  }
+}

@@ -1,0 +1,3 @@
+menuLevel1: Bộ nhớ và ánh xạ tệp
+menuLevel2: Chọn MAP_PRIVATE hoặc MAP_SHARED và kiểm tra mmap trả MAP_FAILED trước khi truy cập
+status: ""

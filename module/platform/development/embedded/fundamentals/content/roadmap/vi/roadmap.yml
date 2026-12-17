@@ -1,0 +1,51 @@
+roadmap:
+  - id: he-thong-nhung
+    title: "Hệ thống nhúng"
+    purpose: "Nhận diện bài toán nhúng và các ràng buộc của thiết bị."
+    objectives:
+      - "Phân biệt hệ thống nhúng, vi điều khiển và bo phát triển."
+      - "Mô tả luồng cảm biến, xử lý và đầu ra của một thiết bị."
+      - "Xác định giới hạn bộ nhớ, năng lượng và thời hạn phản hồi."
+  - id: vi-dieu-khien-bo-nho
+    title: "Vi điều khiển và bộ nhớ"
+    purpose: "Hiểu cách chương trình và ngoại vi hoạt động trong vi điều khiển."
+    objectives:
+      - "Phân biệt vai trò CPU, ROM, Flash và RAM."
+      - "Tra bản đồ bộ nhớ để nhận diện vùng dữ liệu và thanh ghi ngoại vi."
+      - "Mô tả quá trình reset, khởi động và chạy firmware."
+  - id: mach-cam-bien
+    title: "Mạch cảm biến"
+    purpose: "Kết nối cảm biến dựa trên sơ đồ mạch và giới hạn điện."
+    objectives:
+      - "Đọc sơ đồ chân, nguồn cấp và đường mass chung của mạch."
+      - "Áp dụng quan hệ điện áp, dòng điện và điện trở cho mạch đơn giản."
+      - "Kiểm tra mức logic, dải tín hiệu và cấu hình GPIO theo datasheet."
+  - id: xung-nhip-thoi-gian
+    title: "Xung nhịp và thời gian"
+    purpose: "Liên hệ nguồn xung nhịp với định thời và chu kỳ lấy mẫu."
+    objectives:
+      - "Giải thích vai trò bộ dao động và bộ chia xung."
+      - "Tính quan hệ giữa tần số, chu kỳ và khoảng lấy mẫu."
+      - "Phân biệt chờ bận với định thời bằng timer và ngắt."
+  - id: thu-thap-giao-tiep
+    title: "Thu thập và giao tiếp"
+    purpose: "Chọn đường thu nhận và truyền dữ liệu phù hợp với cảm biến."
+    objectives:
+      - "Đọc ADC và giải thích ảnh hưởng của độ phân giải, điện áp tham chiếu."
+      - "Phân biệt vai trò và đường tín hiệu của UART, I2C và SPI."
+      - "Quy đổi số đo sang đơn vị vật lý theo đặc tính cảm biến."
+  - id: firmware-bo-ghi
+    title: "Firmware bộ ghi"
+    purpose: "Ghép các thành phần thành bộ ghi nhiệt độ theo chu kỳ."
+    objectives:
+      - "Tổ chức vòng lặp hoặc máy trạng thái để lấy mẫu và xuất bản ghi."
+      - "Gắn thời gian từ lúc khởi động và giới hạn bộ đệm RAM."
+      - "Xử lý số đo ngoài dải và tình huống đầu ra chậm."
+  - id: mo-phong-bo-that
+    title: "Mô phỏng và bo thật"
+    purpose: "Kiểm chứng bộ ghi bằng các quan sát phù hợp với từng môi trường."
+    objectives:
+      - "Thử luồng lấy mẫu bằng tín hiệu mô phỏng và ghi rõ giả định thay cảm biến."
+      - "Tra giới hạn ngoại vi của trình mô phỏng trước khi diễn giải kết quả."
+      - "Nạp firmware, đọc log và dùng breakpoint để khoanh vùng lỗi."
+      - "Đo nguồn, tín hiệu và chu kỳ lấy mẫu trên bo thật để đối chiếu thiết kế."

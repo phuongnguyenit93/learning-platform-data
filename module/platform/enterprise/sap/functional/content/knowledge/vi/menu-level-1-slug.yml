@@ -1,0 +1,133 @@
+menu:
+  - title: "Vai trò functional"
+    slug: functional-consulting
+    index: 0
+  - title: "Nền tảng và phạm vi"
+    slug: product-landscape-and-scope
+    index: 1
+  - title: "Cấu trúc tổ chức"
+    slug: organizational-units
+    index: 2
+  - title: "Dữ liệu chủ"
+    slug: master-data-management
+    index: 3
+  - title: "Phương pháp cấu hình"
+    slug: configuration-methods
+    index: 4
+  - title: "Cấu hình Public Edition"
+    slug: public-edition-configuration
+    index: 5
+  - title: "Tài chính tổng hợp"
+    slug: general-ledger
+    index: 6
+  - title: "Công nợ phải trả"
+    slug: fi-accounts-payable
+    index: 7
+  - title: "Công nợ phải thu"
+    slug: fi-accounts-receivable
+    index: 8
+  - title: "Tài sản và ngân hàng"
+    slug: asset-and-bank-accounting
+    index: 9
+  - title: "Ngân quỹ và thanh khoản"
+    slug: treasury-and-liquidity
+    index: 10
+  - title: "Kiểm soát chi phí"
+    slug: cost-controlling
+    index: 11
+  - title: "Vòng đời nhân sự"
+    slug: employee-lifecycle
+    index: 12
+  - title: "Quyền và đồng bộ HR"
+    slug: hr-permissions-and-synchronization
+    index: 13
+  - title: "Giá thành sản phẩm"
+    slug: product-costing
+    index: 14
+  - title: "Mua hàng"
+    slug: mm-purchasing
+    index: 15
+  - title: "Tồn kho và định giá"
+    slug: stock-management-and-valuation
+    index: 16
+  - title: "Kiểm tra hóa đơn mua"
+    slug: logistics-invoice-verification
+    index: 17
+  - title: "Mua sắm và công tác"
+    slug: ariba-and-concur
+    index: 18
+  - title: "Đơn bán và giá bán"
+    slug: sales-orders-and-pricing
+    index: 19
+  - title: "Giao hàng và vận chuyển"
+    slug: outbound-delivery-and-shipping
+    index: 20
+  - title: "Billing và doanh thu"
+    slug: billing-and-revenue
+    index: 21
+  - title: "Khách hàng và dịch vụ"
+    slug: customer-management-and-service
+    index: 22
+  - title: "Kế hoạch cung cầu"
+    slug: ibp-demand-and-supply-planning
+    index: 23
+  - title: "Hoạch định sản xuất"
+    slug: production-planning
+    index: 24
+  - title: "Lập lịch chi tiết SAP PP/DS"
+    slug: pp-ds-detailed-scheduling
+    index: 25
+  - title: "Thực hiện sản xuất"
+    slug: production-execution
+    index: 26
+  - title: "Sản xuất theo mẻ SAP PP-PI"
+    slug: pp-pi-process-manufacturing
+    index: 27
+  - title: "Quản lý chất lượng SAP QM"
+    slug: qm-quality-management
+    index: 28
+  - title: "Đối chiếu tồn kho"
+    slug: stock-reconciliation
+    index: 29
+  - title: "Quản lý kho SAP EWM"
+    slug: ewm-warehouse-management
+    index: 30
+  - title: "Quản lý vận tải SAP TM"
+    slug: tm-transportation-management
+    index: 31
+  - title: "Quản lý bảo trì SAP EAM/PM"
+    slug: eam-plant-maintenance
+    index: 32
+  - title: "Quản lý dự án SAP PS"
+    slug: ps-project-management
+    index: 33
+  - title: "Tích hợp liên phân hệ"
+    slug: cross-module-integration
+    index: 34
+  - title: "Thuế và ngoại tệ"
+    slug: tax-and-foreign-currency
+    index: 35
+  - title: "Đối chiếu và khóa sổ"
+    slug: financial-close-and-reconciliation
+    index: 36
+  - title: "Báo cáo tập đoàn"
+    slug: group-reporting
+    index: 37
+  - title: "Phân tích và kế hoạch"
+    slug: analytics-and-planning
+    index: 38
+  - title: "Kiểm thử nghiệp vụ"
+    slug: business-process-testing
+    index: 39
+  - title: "Chẩn đoán sai lệch"
+    slug: discrepancy-analysis
+    index: 40
+  - title: "Thay đổi và chuyển đổi"
+    slug: configuration-changes-and-cutover
+    index: 41
+  - title: "Di chuyển dữ liệu với Migration Cockpit"
+    slug: migration-cockpit
+    index: 42
+  - title: "Thực hành cấu hình"
+    slug: configuration-labs
+    index: 43

@@ -1,0 +1,3 @@
+menuLevel1: ViewModel
+menuLevel2: Giữ model giao diện độc lập với DbContext và các chi tiết lưu trữ
+status: ""

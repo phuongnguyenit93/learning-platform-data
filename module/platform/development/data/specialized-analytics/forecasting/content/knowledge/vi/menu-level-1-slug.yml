@@ -1,0 +1,106 @@
+menu:
+  - title: "Dự báo cho quyết định"
+    slug: decision-focused-forecasting
+    index: 0
+  - title: "Phiên bản dự báo"
+    slug: forecast-versions
+    index: 1
+  - title: "Dữ liệu tại thời điểm lập"
+    slug: as-of-input-data
+    index: 2
+  - title: "Số thực tế và mục tiêu"
+    slug: actuals-and-target-definitions
+    index: 3
+  - title: "Mốc so sánh"
+    slug: forecast-benchmarks
+    index: 4
+  - title: "Đánh giá cuốn chiếu"
+    slug: rolling-origin-evaluation
+    index: 5
+  - title: "Chọn mô hình không rò rỉ"
+    slug: leakage-free-model-selection
+    index: 6
+  - title: "Nhiều kỳ dự báo"
+    slug: multi-horizon-forecasting
+    index: 7
+  - title: "Biến biết trước và kịch bản"
+    slug: known-future-inputs-and-scenarios
+    index: 8
+  - title: "Thước đo dự báo điểm"
+    slug: point-forecast-metrics
+    index: 9
+  - title: "Sai lệch có hệ thống"
+    slug: systematic-bias
+    index: 10
+  - title: "Nhu cầu gián đoạn"
+    slug: intermittent-demand
+    index: 11
+  - title: "Chuỗi mới và vòng đời"
+    slug: new-series-and-lifecycle
+    index: 12
+  - title: "Đổi chế độ và cú sốc"
+    slug: regime-shifts-and-shocks
+    index: 13
+  - title: "Đầu ra xác suất"
+    slug: probabilistic-outputs
+    index: 14
+  - title: "Độ phủ và độ sắc nét"
+    slug: coverage-and-sharpness
+    index: 15
+  - title: "Đánh giá phân phối"
+    slug: distribution-evaluation
+    index: 16
+  - title: "Đường đi nhiều kỳ"
+    slug: multi-period-sample-paths
+    index: 17
+  - title: "Hiệu chỉnh xác suất"
+    slug: probabilistic-calibration
+    index: 18
+  - title: "Cấu trúc nhiều cấp"
+    slug: hierarchical-structures
+    index: 19
+  - title: "Điều hòa dự báo điểm"
+    slug: point-forecast-reconciliation
+    index: 20
+  - title: "Điều hòa theo thời gian"
+    slug: temporal-reconciliation
+    index: 21
+  - title: "Điều hòa xác suất"
+    slug: probabilistic-reconciliation
+    index: 22
+  - title: "Sai số sau điều hòa"
+    slug: post-reconciliation-errors
+    index: 23
+  - title: "Phối hợp mô hình"
+    slug: forecast-combinations
+    index: 24
+  - title: "Điều chỉnh chuyên gia"
+    slug: expert-adjustments
+    index: 25
+  - title: "Chi phí thừa và thiếu"
+    slug: over-and-underforecast-costs
+    index: 26
+  - title: "Độ chắc chắn so sánh"
+    slug: comparison-uncertainty
+    index: 27
+  - title: "Kịch bản và kiểm tra sức chịu"
+    slug: scenarios-and-stress-tests
+    index: 28
+  - title: "Phát hành và bàn giao"
+    slug: forecast-release-and-handoff
+    index: 29
+  - title: "Giám sát dự báo"
+    slug: forecast-monitoring
+    index: 30
+  - title: "Báo cáo và kiểm chứng"
+    slug: reporting-and-validation
+    index: 31
+  - title: "Dự án kiểm thử cuốn chiếu"
+    slug: rolling-backtest-project
+    index: 32
+  - title: "Dự án điều hòa nhiều cấp"
+    slug: hierarchical-reconciliation-project
+    index: 33
+  - title: "Dự án chuyên gia và giám sát"
+    slug: expert-adjustment-monitoring-project
+    index: 34

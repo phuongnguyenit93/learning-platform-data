@@ -1,0 +1,3 @@
+menuLevel1: Triển khai và vận hành
+menuLevel2: Triển khai NestJS theo đợt rồi chạy smoke test HTTP, transport và worker trước khi tiếp tục hoặc rollback
+status: ""

@@ -1,0 +1,34 @@
+references:
+- title: RFC 9110 — HTTP Semantics
+  url: https://www.rfc-editor.org/rfc/rfc9110.html
+  description: Tiêu chuẩn HTTP về method, status code, header, nội dung thông điệp và tính idempotent.
+- title: Tokio — Networking
+  url: https://docs.rs/tokio/latest/tokio/net/index.html
+  description: Các kiểu kết nối mạng bất đồng bộ, TCP listener, TCP stream và socket trong Tokio.
+- title: Axum — Tài liệu crate chính thức
+  url: https://docs.rs/axum/latest/axum/
+  description: Routing, handler, extractor, response, state và tích hợp middleware cho dịch vụ HTTP.
+- title: Serde — Overview
+  url: https://serde.rs/
+  description: Tài liệu tác giả về chuyển đổi dữ liệu Rust qua Serialize, Deserialize và các định dạng trao đổi.
+- title: SQLx — query
+  url: https://docs.rs/sqlx/latest/sqlx/macro.query.html
+  description: Query macro kiểm tra với schema, gắn tham số, ánh xạ kết quả và chuẩn bị metadata ở chế độ offline.
+- title: SQLx — Transaction
+  url: https://docs.rs/sqlx/latest/sqlx/struct.Transaction.html
+  description: Vòng đời transaction, savepoint, commit và rollback trong SQLx.
+- title: PostgreSQL — Transaction Isolation
+  url: https://www.postgresql.org/docs/current/transaction-iso.html
+  description: Ví dụ chính thức về mức cô lập, bất thường khi truy cập đồng thời và yêu cầu thử lại giao dịch.
+- title: SQLx — Migrations
+  url: https://docs.rs/sqlx/latest/sqlx/migrate/index.html
+  description: Các thành phần quản lý migration, phiên bản script SQL và quá trình áp dụng schema.
+- title: SQLx — Test support
+  url: https://docs.rs/sqlx/latest/sqlx/attr.test.html
+  description: Kiểm thử async với cơ sở dữ liệu, tạo môi trường cô lập, áp dụng migration và fixture.
+- title: Tower HTTP — Trace
+  url: https://docs.rs/tower-http/latest/tower_http/trace/index.html
+  description: Middleware tracing để quan sát request, response, lỗi và độ trễ của dịch vụ HTTP.
+- title: Axum — Serve and graceful shutdown
+  url: https://docs.rs/axum/latest/axum/serve/struct.Serve.html
+  description: Vận hành HTTP server và nối tín hiệu dừng với quy trình graceful shutdown.

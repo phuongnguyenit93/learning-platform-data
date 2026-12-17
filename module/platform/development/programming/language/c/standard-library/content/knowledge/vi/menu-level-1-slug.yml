@@ -1,0 +1,85 @@
+menu:
+  - title: "Hợp đồng của thư viện"
+    slug: library-contracts
+    index: 0
+  - title: "Header và kiểu nền tảng"
+    slug: headers-and-foundational-types
+    index: 1
+  - title: "Byte và biểu diễn đối tượng"
+    slug: bytes-and-object-representation
+    index: 2
+  - title: "Thao tác vùng nhớ"
+    slug: memory-operations
+    index: 3
+  - title: "Chuỗi kết thúc bằng null"
+    slug: null-terminated-strings
+    index: 4
+  - title: "Phân loại ký tự"
+    slug: character-classification
+    index: 5
+  - title: "Cấp phát bộ nhớ"
+    slug: memory-allocation
+    index: 6
+  - title: "Chuyển văn bản thành số"
+    slug: text-to-number-conversion
+    index: 7
+  - title: "Định dạng dữ liệu"
+    slug: data-formatting
+    index: 8
+  - title: "Nhập dữ liệu có định dạng"
+    slug: formatted-input
+    index: 9
+  - title: "Báo lỗi và chẩn đoán"
+    slug: error-reporting-and-diagnostics
+    index: 10
+  - title: "Quản lý luồng FILE"
+    slug: file-stream-management
+    index: 11
+  - title: "Đọc ghi văn bản"
+    slug: text-io
+    index: 12
+  - title: "Tệp nhị phân và vị trí"
+    slug: binary-files-and-positioning
+    index: 13
+  - title: "Locale và quy tắc vùng"
+    slug: locales
+    index: 14
+  - title: "Văn bản đa byte"
+    slug: multibyte-text
+    index: 15
+  - title: "Sắp xếp và tìm kiếm"
+    slug: sorting-and-searching
+    index: 16
+  - title: "Số nguyên và bit"
+    slug: integers-and-bits
+    index: 17
+  - title: "Toán học số thực"
+    slug: floating-point-math
+    index: 18
+  - title: "Số phức và môi trường số thực"
+    slug: complex-math-and-floating-point-env
+    index: 19
+  - title: "Sinh số giả ngẫu nhiên"
+    slug: pseudo-random-numbers
+    index: 20
+  - title: "Ngày giờ và thời lượng"
+    slug: date-time-and-duration
+    index: 21
+  - title: "Môi trường và kết thúc chương trình"
+    slug: environment-and-program-termination
+    index: 22
+  - title: "Nguyên tử và luồng"
+    slug: atomics-and-threads
+    index: 23
+  - title: "Tính di động C17 và C23"
+    slug: c17-and-c23-portability
+    index: 24
+  - title: "Kiểm thử mã dùng thư viện"
+    slug: testing-library-usage
+    index: 25
+  - title: "Dự án đọc đo đạc theo khối"
+    slug: blockwise-measurement-reader-project
+    index: 26
+  - title: "Dự án báo cáo theo trạm"
+    slug: station-report-project
+    index: 27

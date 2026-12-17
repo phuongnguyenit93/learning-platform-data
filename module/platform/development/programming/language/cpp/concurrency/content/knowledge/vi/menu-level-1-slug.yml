@@ -1,0 +1,100 @@
+menu:
+  - title: "Nền tảng đồng thời"
+    slug: fundamentals
+    index: 0
+  - title: "Môi trường và công cụ"
+    slug: tools
+    index: 1
+  - title: "Phân chia công việc"
+    slug: work-partitioning
+    index: 2
+  - title: "Quản lý std::thread"
+    slug: threads
+    index: 3
+  - title: "jthread và dừng cộng tác"
+    slug: jthread
+    index: 4
+  - title: "Dữ liệu dùng chung"
+    slug: shared-data
+    index: 5
+  - title: "Mutex"
+    slug: mutexes
+    index: 6
+  - title: "Lớp quản lý khóa"
+    slug: lock-wrappers
+    index: 7
+  - title: "Bế tắc và tiến triển"
+    slug: deadlocks
+    index: 8
+  - title: "Biến điều kiện"
+    slug: condition-variables
+    index: 9
+  - title: "Chờ và thời hạn"
+    slug: deadlines
+    index: 10
+  - title: "Khóa đọc ghi"
+    slug: shared-locking
+    index: 11
+  - title: "Primitive đồng bộ bổ sung"
+    slug: synchronization
+    index: 12
+  - title: "Future và Promise"
+    slug: futures
+    index: 13
+  - title: "std::async"
+    slug: async
+    index: 14
+  - title: "Tác vụ và thread pool"
+    slug: thread-pools
+    index: 15
+  - title: "Điều phối coroutine"
+    slug: coroutine-scheduling
+    index: 16
+  - title: "Hàng đợi đồng thời"
+    slug: concurrent-queues
+    index: 17
+  - title: "Mô hình bộ nhớ"
+    slug: memory-model
+    index: 18
+  - title: "Atomic nền tảng"
+    slug: atomics
+    index: 19
+  - title: "Thứ tự bộ nhớ"
+    slug: memory-order
+    index: 20
+  - title: "Mẫu công bố dữ liệu"
+    slug: publication
+    index: 21
+  - title: "Compare-exchange và RMW"
+    slug: compare-exchange
+    index: 22
+  - title: "Atomic wait và notify"
+    slug: atomic-wait
+    index: 23
+  - title: "Thuật toán không khóa"
+    slug: lock-free-algorithms
+    index: 24
+  - title: "Thu hồi bộ nhớ"
+    slug: reclamation
+    index: 25
+  - title: "Bộ chứa và API đồng thời"
+    slug: concurrent-containers
+    index: 26
+  - title: "Thuật toán song song"
+    slug: parallel-algorithms
+    index: 27
+  - title: "Chi phí đồng bộ"
+    slug: contention
+    index: 28
+  - title: "Kiểm chứng đồng thời"
+    slug: verification
+    index: 29
+  - title: "Gỡ lỗi đa luồng"
+    slug: debugging
+    index: 30
+  - title: "Thiết kế đáng tin cậy"
+    slug: reliability
+    index: 31
+  - title: "Dự án thực hành"
+    slug: projects
+    index: 32

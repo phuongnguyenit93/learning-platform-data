@@ -1,0 +1,34 @@
+references:
+- title: Atlassian — What is product management?
+  url: https://www.atlassian.com/agile/product-management
+  description: Giới thiệu vai trò quản lý sản phẩm và cách kết nối nhu cầu khách hàng, mục tiêu kinh doanh với nhóm phát triển.
+- title: 'Teresa Torres — Product Discovery Basics: Everything You Need to Know'
+  url: https://www.producttalk.org/product-discovery/
+  description: Bài viết của tác giả về xác định kết quả mong muốn, tìm cơ hội qua phỏng vấn và kiểm chứng giả định liên tục.
+- title: Strategyzer — The Value Proposition Canvas
+  url: https://www.strategyzer.com/library/the-value-proposition-canvas
+  description: Nguồn chính thức của công cụ mô tả công việc, khó khăn, lợi ích của khách hàng và giá trị mà sản phẩm cung cấp.
+- title: April Dunford — A Quickstart Guide to Positioning
+  url: https://aprildunford.substack.com/p/a-quickstart-guide-to-positioning
+  description: Hướng dẫn của tác giả về lựa chọn thay thế, năng lực khác biệt, giá trị, khách hàng mục tiêu và bối cảnh thị trường.
+- title: 'Intercom — RICE: Simple prioritization for product managers'
+  url: https://www.intercom.com/blog/rice-simple-prioritization-for-product-managers
+  description: Giải thích cách ưu tiên sáng kiến theo phạm vi ảnh hưởng, tác động, độ tin cậy và công sức, cùng giới hạn của điểm số.
+- title: 'Atlassian — Agile roadmaps: Build, share, use, and evolve'
+  url: https://www.atlassian.com/agile/product-management/roadmaps
+  description: Hướng dẫn xây dựng, chia sẻ và điều chỉnh lộ trình để thống nhất tầm nhìn, ưu tiên và công việc thực hiện.
+- title: Atlassian — New product development process
+  url: https://www.atlassian.com/agile/product-management/new-product-development-process
+  description: Trình bày quá trình phát triển sản phẩm, phối hợp ra mắt, hỗ trợ người dùng và học hỏi sau phát hành.
+- title: 'Google Research — Measuring the User Experience on a Large Scale: User-Centered Metrics for Web Applications'
+  url: https://research.google/pubs/measuring-the-user-experience-on-a-large-scale-user-centered-metrics-for-web-applications/
+  description: Công trình gốc về HEART và cách chuyển mục tiêu sản phẩm thành chỉ số trải nghiệm lấy người dùng làm trung tâm.
+- title: "Microsoft Research — Patterns of Trustworthy Experimentation"
+  url: "https://www.microsoft.com/en-us/research/articles/patterns-of-trustworthy-experimentation-during-experiment-stage/"
+  description: "Kiểm tra tỷ lệ phân nhóm, chất lượng dữ liệu và chỉ số bảo vệ trước khi quyết định mở rộng thử nghiệm."
+- title: "Jira Product Discovery — Link an idea to a Jira work item"
+  url: "https://support.atlassian.com/jira-product-discovery/docs/link-an-idea-to-a-jira-issue/"
+  description: "Nối ý tưởng sản phẩm với công việc thực hiện và theo dõi tiến độ từ bản ghi liên kết."
+- title: "Amplitude — Funnel Analysis FAQ"
+  url: "https://amplitude.com/docs/analytics/charts/funnel-analysis/faq"
+  description: "Kiểm tra thứ tự sự kiện, đơn vị đếm và cửa sổ chuyển đổi khi đối chiếu phễu với nhật ký gốc."

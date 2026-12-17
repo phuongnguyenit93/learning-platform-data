@@ -1,0 +1,3 @@
+menuLevel1: Cấu hình Django
+menuLevel2: Thiết lập BASE_DIR, STATIC_URL, MEDIA_URL và SECURE_PROXY_SSL_HEADER cho proxy tin cậy
+status: ""

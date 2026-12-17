@@ -1,0 +1,24 @@
+references:
+  - title: "Microsoft Learn: The C# type system"
+    url: "https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/types/"
+    description: "Tài liệu chính thức về hệ thống kiểu C#, phân biệt kiểu giá trị, kiểu tham chiếu và tính an toàn kiểu."
+
+  - title: "Microsoft Learn: Statements, expressions, and operators"
+    url: "https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/statements-expressions-operators/"
+    description: "Hướng dẫn chi tiết về biểu thức, toán tử và các câu lệnh điều khiển luồng trong C#."
+
+  - title: "Microsoft Learn: Methods (C# Programming Guide)"
+    url: "https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/classes-and-structs/methods"
+    description: "Tài liệu về khai báo phương thức, giá trị trả về và truyền tham số trong C#."
+
+  - title: "Microsoft Learn: Object-Oriented programming (C#)"
+    url: "https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/object-oriented/"
+    description: "Tổng quan thiết kế lớp, đóng gói, kế thừa và đa hình trong lập trình hướng đối tượng với C#."
+
+  - title: "Microsoft Learn: Interfaces - define behavior for multiple types"
+    url: "https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/types/interfaces"
+    description: "Hướng dẫn định nghĩa và triển khai giao diện (interface) để mô tả hợp đồng hành vi."
+
+  - title: "Microsoft Learn: Exceptions and Exception Handling"
+    url: "https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/exceptions/"
+    description: "Nguyên tắc sử dụng try/catch/finally, ném ngoại lệ và xử lý lỗi an toàn trong C#."

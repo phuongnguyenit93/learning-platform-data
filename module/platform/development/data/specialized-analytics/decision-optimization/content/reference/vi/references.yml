@@ -1,0 +1,7 @@
+references:
+  - title: "Google OR-Tools – Employee Scheduling"
+    url: "https://developers.google.com/optimization/scheduling/employee_scheduling"
+    description: "Diễn đạt yêu cầu phủ ca và giới hạn phân công bằng biến quyết định."
+  - title: "Google OR-Tools – Capacity Constraints"
+    url: "https://developers.google.com/optimization/routing/cvrp"
+    description: "Kiểm tra phương án phân tuyến có giới hạn tải của từng xe."

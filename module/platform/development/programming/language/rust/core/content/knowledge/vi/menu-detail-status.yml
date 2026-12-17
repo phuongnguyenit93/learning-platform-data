@@ -1,0 +1,2296 @@
+menu:
+- slug: rust-orientation
+  title: Định hướng Rust
+  childs:
+  - slug: rust-orientation-001
+    title: 'Rust giải quyết điều gì: an toàn bộ nhớ, hiệu năng và mô hình chi phí'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-orientation-002
+    title: Rust phù hợp ở đâu và cách xác định phạm vi kiến thức nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-orientation-003
+    title: Đọc chương trình Rust đầu tiên và hiểu vòng đời biên dịch, liên kết, thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-orientation-004
+    title: Stack, heap, địa chỉ, giá trị và tài nguyên dưới góc nhìn người học Rust
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-orientation-005
+    title: Quy ước đặt tên, phong cách mã và cách đọc tài liệu Rust
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: toolchain-setup
+  title: Toolchain
+  childs:
+  - slug: toolchain-setup-001
+    title: Cài đặt Rust bằng rustup và kiểm tra rustc, cargo, rustup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-setup-002
+    title: Phân biệt toolchain stable, beta, nightly và chọn phiên bản phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-setup-003
+    title: Quản lý toolchain mặc định, override theo thư mục và rust-toolchain.toml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-setup-004
+    title: Cài component rustfmt, Clippy, tài liệu và target biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-setup-005
+    title: Thiết lập trình soạn thảo với rust-analyzer và hỗ trợ gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-setup-006
+    title: Hiểu host, target triple, linker và các điều kiện biên dịch chéo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-setup-007
+    title: Tra cứu tài liệu ngoại tuyến bằng rustup doc và tài liệu thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-setup-008
+    title: Đọc thông báo lỗi compiler, mã lỗi và hướng dẫn rustc --explain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cargo-workflow
+  title: Cargo
+  childs:
+  - slug: cargo-workflow-001
+    title: Tạo package ứng dụng và thư viện bằng cargo new, cargo init
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-workflow-002
+    title: Phân biệt package, crate, crate root, binary target và library target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-workflow-003
+    title: 'Đọc Cargo.toml: package, dependencies, dev-dependencies và build-dependencies'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-workflow-004
+    title: Khai báo phiên bản dependency, nguồn crates.io, Git và đường dẫn cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-workflow-005
+    title: Hiểu Cargo.lock, cập nhật dependency và khả năng tái lập bản dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-workflow-006
+    title: Sử dụng cargo check, build, run, test, doc và clean trong vòng lặp phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-workflow-007
+    title: Phân biệt profile dev, release và tác động của cấu hình tối ưu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-workflow-008
+    title: Quản lý nhiều package bằng workspace và các lệnh chọn package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-workflow-009
+    title: Khai báo feature và điều kiện cfg ở mức nhập môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-workflow-010
+    title: Đặt biến môi trường, truyền tham số chương trình và kiểm soát cấu hình Cargo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: edition-2024
+  title: Edition 2024
+  childs:
+  - slug: edition-2024-001
+    title: Phân biệt phiên bản compiler, Rust edition và phiên bản package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edition-2024-002
+    title: Khai báo edition và rust-version để thể hiện yêu cầu của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edition-2024-003
+    title: Hiểu khả năng tương tác giữa các crate dùng edition khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edition-2024-004
+    title: Nhận diện nhóm thay đổi của Edition 2024 về cú pháp, phạm vi và quy tắc an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edition-2024-005
+    title: Ảnh hưởng của Edition 2024 đến pattern, lifetime tạm thời và suy luận kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edition-2024-006
+    title: Di chuyển dự án sang Edition 2024 bằng cargo fix --edition và kiểm tra thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edition-2024-007
+    title: Kiểm tra dependency, MSRV và kiểm thử hồi quy khi nâng edition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: basic-syntax
+  title: Cú pháp cơ bản
+  childs:
+  - slug: basic-syntax-001
+    title: Khai báo biến bằng let, tính bất biến mặc định và từ khóa mut
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-syntax-002
+    title: Phân biệt shadowing, gán lại và chuyển đổi kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-syntax-003
+    title: Hằng số const, biến static và phạm vi sử dụng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-syntax-004
+    title: Type inference, chú thích kiểu và cách xử lý lỗi không suy luận được kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-syntax-005
+    title: Phân biệt statement, expression, dấu chấm phẩy và giá trị trả về của khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-syntax-006
+    title: Phạm vi từ vựng, khối lồng nhau và thời điểm kết thúc giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-syntax-007
+    title: Comment thông thường, doc comment và ví dụ tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-syntax-008
+    title: Định dạng đầu ra bằng print!, println!, format! và các placeholder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-types
+  title: Kiểu dữ liệu
+  childs:
+  - slug: data-types-001
+    title: Kiểu số nguyên có dấu, không dấu, kích thước cố định và isize, usize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-002
+    title: Literal số, hậu tố kiểu, hệ cơ số và dấu phân cách chữ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-003
+    title: Phép toán số nguyên, tràn số và nhóm checked, wrapping, saturating, overflowing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-004
+    title: Kiểu f32, f64, độ chính xác, NaN và lưu ý khi so sánh số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-005
+    title: Kiểu bool, phép toán logic, short-circuit và phép toán bit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-006
+    title: Kiểu char, Unicode scalar value và khác biệt với byte
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-007
+    title: Tuple, truy cập phần tử, destructuring và unit type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-008
+    title: Array, độ dài thuộc kiểu, truy cập phần tử và kiểm tra biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-009
+    title: Ép kiểu bằng as, chuyển đổi tường minh và nguy cơ mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-010
+    title: Kiểu never, biểu thức phân kỳ và quan hệ với luồng điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: control-flow
+  title: Luồng điều khiển
+  childs:
+  - slug: control-flow-001
+    title: Biểu thức if, else if, else và yêu cầu thống nhất kiểu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-002
+    title: Vòng lặp loop và trả giá trị bằng break
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-003
+    title: Vòng lặp while và các điều kiện kết thúc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-004
+    title: Vòng lặp for trên range, array, slice và collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-005
+    title: Range đóng, mở, phạm vi vô hạn và lựa chọn giới hạn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-006
+    title: break, continue và nhãn cho vòng lặp hoặc khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-007
+    title: match để lựa chọn nhánh và yêu cầu bao phủ trường hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-008
+    title: if let, while let và let else cho luồng xử lý dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: functions-and-methods
+  title: Hàm và phương thức
+  childs:
+  - slug: functions-and-methods-001
+    title: Khai báo hàm, tham số, kiểu trả về và biểu thức cuối hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-methods-002
+    title: return sớm, guard clause và tổ chức luồng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-methods-003
+    title: Truyền tham số bằng giá trị, tham chiếu và tham chiếu mutable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-methods-004
+    title: Chọn kiểu tham số dựa trên quyền sở hữu và nhu cầu gọi hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-methods-005
+    title: Khối impl, associated function và phương thức có receiver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-methods-006
+    title: Phân biệt self, &self, &mut self và Self
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-methods-007
+    title: Function item, function pointer và truyền hàm làm tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-methods-008
+    title: Thiết kế hàm nhỏ có hợp đồng đầu vào, đầu ra và tác dụng phụ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ownership
+  title: Quyền sở hữu
+  childs:
+  - slug: ownership-001
+    title: Ba quy tắc ownership và mối liên hệ với quản lý tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-002
+    title: Move khi gán biến, truyền đối số và trả kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-003
+    title: Copy, kiểu có ngữ nghĩa sao chép và khác biệt với move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-004
+    title: Clone tường minh, chi phí sao chép và quyền sở hữu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-005
+    title: Ownership của dữ liệu trên stack và heap qua ví dụ String
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-006
+    title: Phạm vi sống, Drop, RAII và giải phóng tài nguyên xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-007
+    title: Partial move, destructuring và giới hạn sử dụng giá trị còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-008
+    title: Ownership trong struct, enum, tuple và collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-009
+    title: Khôi phục quyền sở hữu bằng replace, take và Option::take
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-010
+    title: Đọc và sửa lỗi use after move, double move và giá trị đã bị drop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: borrowing
+  title: Vay mượn
+  childs:
+  - slug: borrowing-001
+    title: Tham chiếu chia sẻ &T và vay mượn không chuyển ownership
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrowing-002
+    title: Tham chiếu độc quyền &mut T và quyền thay đổi giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrowing-003
+    title: Quy tắc aliasing giữa shared borrow và mutable borrow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrowing-004
+    title: Phạm vi borrow, non-lexical lifetimes và điểm sử dụng cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrowing-005
+    title: Reborrow, dereference và chuỗi tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrowing-006
+    title: Borrow field riêng biệt và giới hạn khi truy cập nhiều phần của cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrowing-007
+    title: Vay mượn trong vòng lặp, khi gọi phương thức và khi sửa collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrowing-008
+    title: Tham chiếu treo và cách borrow checker ngăn dữ liệu không còn hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrowing-009
+    title: Phân biệt tính mutable của binding, giá trị và tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrowing-010
+    title: Chiến lược sửa lỗi borrow checker mà không lạm dụng clone
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: slices-and-strings
+  title: Slice và chuỗi
+  childs:
+  - slug: slices-and-strings-001
+    title: Slice [T], & [T] và &mut [T] dưới góc nhìn vùng dữ liệu liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-002
+    title: Tạo slice từ array, Vec và phạm vi chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-003
+    title: Dùng get, first, last và xử lý truy cập ngoài giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-004
+    title: Chia slice bằng split_at, split_at_mut và các phương thức chia vùng an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-005
+    title: String, str, &str và lựa chọn dạng chuỗi cho API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-006
+    title: String literal, dữ liệu tĩnh và chuyển đổi giữa chuỗi sở hữu với chuỗi vay mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-007
+    title: UTF-8, byte, char và ranh giới ký tự khi cắt chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-008
+    title: Tạo, nối, chèn, xóa và xây dựng String hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-009
+    title: Duyệt bytes, chars, char_indices và hiểu giới hạn với ký tự hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-010
+    title: Chuẩn hóa đầu vào bằng trim, split, lines, replace và parse
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slices-and-strings-011
+    title: Định dạng chuỗi, format_args! và phân biệt Display với Debug
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structs
+  title: Struct
+  childs:
+  - slug: structs-001
+    title: Struct có tên trường, tuple struct và unit-like struct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structs-002
+    title: Khởi tạo struct, field shorthand và cú pháp cập nhật struct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structs-003
+    title: Truy cập trường, thay đổi dữ liệu và ownership khi cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structs-004
+    title: Đặt phương thức trong impl và chia nhiều khối impl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structs-005
+    title: Constructor, associated constant và kiểm tra bất biến lúc khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structs-006
+    title: Derived trait cho Debug, Clone, Copy, PartialEq, Eq và Default
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structs-007
+    title: Newtype để phân biệt giá trị cùng kiểu biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structs-008
+    title: Đóng gói dữ liệu bằng trường private và API thao tác có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structs-009
+    title: Destructuring struct và sử dụng pattern để tách dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: enums-and-patterns
+  title: Enum và pattern
+  childs:
+  - slug: enums-and-patterns-001
+    title: Enum để biểu diễn tập trường hợp đóng và dữ liệu theo từng biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: enums-and-patterns-002
+    title: Phân biệt enum đơn giản, enum mang dữ liệu và mô hình kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: enums-and-patterns-003
+    title: Option<T> để mô hình hóa sự hiện diện và vắng mặt của giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: enums-and-patterns-004
+    title: Result<T, E> để biểu diễn thành công và thất bại có kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: enums-and-patterns-005
+    title: match đầy đủ, nhánh mặc định và tác động khi thêm biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: enums-and-patterns-006
+    title: Pattern với literal, binding, wildcard, range và nhiều lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: enums-and-patterns-007
+    title: Destructuring enum, tuple, struct, array và slice
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: enums-and-patterns-008
+    title: Match guard, binding bằng @ và cách kết hợp điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: enums-and-patterns-009
+    title: Match ergonomics, pattern trên tham chiếu và kiểm soát move hoặc borrow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: enums-and-patterns-010
+    title: Phân biệt pattern refutable, irrefutable và ngữ cảnh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: modules-and-scope
+  title: Module và phạm vi
+  childs:
+  - slug: modules-and-scope-001
+    title: Tổ chức crate bằng mod, crate root và module lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-scope-002
+    title: Tách module ra tệp và thư mục theo quy tắc tìm kiếm của Rust
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-scope-003
+    title: Đường dẫn crate, self, super và đường dẫn tuyệt đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-scope-004
+    title: Import bằng use, alias, nhóm import và tránh xung đột tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-scope-005
+    title: Visibility với pub, pub(crate), pub(super) và phạm vi private
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-scope-006
+    title: Re-export bằng pub use để thiết kế API công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-scope-007
+    title: Prelude, external crate và cách compiler phân giải tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modules-and-scope-008
+    title: Tổ chức thư viện, binary và mã dùng chung trong cùng package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: traits
+  title: Trait
+  childs:
+  - slug: traits-001
+    title: Khai báo trait để biểu diễn hành vi chung giữa nhiều kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-002
+    title: Cài đặt trait, phương thức bắt buộc và triển khai mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-003
+    title: Associated type, associated constant và lựa chọn nơi đặt thông tin kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-004
+    title: Supertrait và cách biểu diễn quan hệ giữa các khả năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-005
+    title: Trait bound, where clause và kết hợp nhiều ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-006
+    title: impl Trait ở tham số và kết quả trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-007
+    title: Trait object dyn Trait, dynamic dispatch và giới hạn dyn compatibility
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-008
+    title: Static dispatch, dynamic dispatch và tác động đến thiết kế API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-009
+    title: Quy tắc coherence, orphan rule và newtype khi mở rộng hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-010
+    title: 'Nhóm trait chuẩn thường gặp: Default, Display, Debug, From, TryFrom, AsRef và Borrow'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generics
+  title: Generic
+  childs:
+  - slug: generics-001
+    title: Hàm, struct và enum tổng quát theo tham số kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-002
+    title: Khối impl cho kiểu generic và phương thức có tham số kiểu riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-003
+    title: Monomorphization và mối quan hệ giữa tính tổng quát với chi phí biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-004
+    title: Ràng buộc kiểu tối thiểu và tránh áp đặt trait không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-005
+    title: Type alias để đặt tên kiểu phức tạp và khác biệt với newtype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-006
+    title: Const generic cho kích thước và hằng số ở cấp kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-007
+    title: Kiểu có kích thước xác định, Sized và ?Sized ở mức nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-008
+    title: Chọn generic, enum hoặc trait object cho một tập kiểu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lifetimes
+  title: Lifetime
+  childs:
+  - slug: lifetimes-001
+    title: Lifetime của giá trị, lifetime của tham chiếu và lý do cần quan hệ giữa chúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetimes-002
+    title: Đọc lỗi tham chiếu sống lâu hơn dữ liệu được tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetimes-003
+    title: Lifetime annotation mô tả quan hệ và không kéo dài thời gian sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetimes-004
+    title: Lifetime parameter trong chữ ký hàm và nhiều tham số tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetimes-005
+    title: Quy tắc lifetime elision trong hàm và phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetimes-006
+    title: Struct và enum chứa tham chiếu, cùng giới hạn thiết kế tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetimes-007
+    title: 'Lifetime bound, quan hệ outlives và khác biệt giữa ''a với T: ''a'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetimes-008
+    title: '''static cho tham chiếu và ràng buộc ''static đối với kiểu dữ liệu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetimes-009
+    title: Kết hợp lifetime với generic, trait và impl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetimes-010
+    title: Chọn dữ liệu sở hữu hoặc dữ liệu vay mượn để đơn giản hóa API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: smart-pointers
+  title: Con trỏ thông minh
+  childs:
+  - slug: smart-pointers-001
+    title: Box<T> cho sở hữu dữ liệu trên heap và kiểu đệ quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-002
+    title: Box<dyn Trait> và sở hữu giá trị có kiểu cụ thể bị che giấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-003
+    title: Deref, deref coercion và cách gọi phương thức qua con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-004
+    title: Drop, thứ tự giải phóng và giải phóng sớm bằng std::mem::drop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-005
+    title: Rc<T> cho sở hữu chung trong một luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-006
+    title: Weak<T>, vòng tham chiếu và quản lý quan hệ không sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-007
+    title: Arc<T> cho đếm tham chiếu an toàn giữa các luồng và ranh giới Send, Sync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-008
+    title: Cow để trì hoãn sao chép dữ liệu khi cần chuyển từ borrow sang ownership
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-009
+    title: So sánh T, &T, Box<T>, Rc<T>, Arc<T> và lựa chọn mô hình sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interior-mutability
+  title: Nội biến
+  childs:
+  - slug: interior-mutability-001
+    title: Interior mutability và sự khác biệt với mutable borrow thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-002
+    title: Cell<T> cho thay thế giá trị thông qua tham chiếu chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-003
+    title: RefCell<T>, Ref, RefMut và kiểm tra borrow khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-004
+    title: try_borrow, try_borrow_mut và xử lý xung đột không gây panic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-005
+    title: Kết hợp Rc<RefCell<T>> và các nguy cơ phụ thuộc trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-006
+    title: OnceCell, OnceLock và khởi tạo giá trị một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-007
+    title: Phân biệt Cell, RefCell, Mutex và RwLock theo nhu cầu chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-008
+    title: Giới hạn Send, Sync và lý do một số mô hình nội biến chỉ phù hợp một luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collections
+  title: Collection
+  childs:
+  - slug: collections-001
+    title: 'Vec<T>: tạo, thêm, xóa, cập nhật, truy cập và duyệt phần tử'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-002
+    title: Độ dài, capacity, cấp phát lại và hiệu lực của tham chiếu đến phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-003
+    title: Di chuyển dữ liệu bằng into_iter, drain, retain, split_off và append
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-004
+    title: VecDeque cho hàng đợi và thao tác ở hai đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-005
+    title: 'HashMap: thêm, lấy, sửa, xóa và duyệt cặp khóa giá trị'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-006
+    title: Entry API để cập nhật HashMap với một lần tra cứu logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-007
+    title: Yêu cầu Eq, Hash đối với khóa và lưu ý khi chọn dữ liệu làm khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-008
+    title: HashSet cho tập hợp, loại trùng và phép toán giữa các tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-009
+    title: BTreeMap, BTreeSet và khi cần thứ tự có thể dự đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-010
+    title: BinaryHeap và lựa chọn cấu trúc theo thao tác ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-011
+    title: Lựa chọn collection theo thứ tự, tìm kiếm, cập nhật, bộ nhớ và độ phức tạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-012
+    title: Sắp xếp, tìm kiếm, so sánh và loại trùng trên Vec hoặc slice
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: closures
+  title: Closure
+  childs:
+  - slug: closures-001
+    title: Khai báo closure, suy luận tham số và kiểu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-002
+    title: Capture môi trường bằng shared borrow, mutable borrow hoặc move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-003
+    title: move closure và mối quan hệ với ownership của dữ liệu được capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-004
+    title: Fn, FnMut, FnOnce và cách compiler xác định khả năng gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-005
+    title: Nhận closure làm tham số bằng generic và trait bound
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-006
+    title: Trả closure bằng impl Trait hoặc Box<dyn Fn> khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-007
+    title: Thời gian sống của dữ liệu capture và lỗi closure vượt phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-008
+    title: Chọn closure, function pointer hoặc phương thức theo nhu cầu sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iterators
+  title: Iterator
+  childs:
+  - slug: iterators-001
+    title: Iterator, IntoIterator, Item và giao thức next
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-002
+    title: Phân biệt iter, iter_mut và into_iter qua ownership và kiểu phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-003
+    title: Tính lazy của iterator và thời điểm công việc được thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-004
+    title: Adapter map, filter, filter_map, flat_map và chain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-005
+    title: enumerate, zip, take, skip, peekable và xử lý chuỗi phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-006
+    title: Consumer collect, fold, reduce, sum, any, all và find
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-007
+    title: collect với type annotation, turbofish và FromIterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-008
+    title: Iterator trên Option, Result và cách tổng hợp kết quả có lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-009
+    title: Short-circuit bằng try_fold, try_for_each và các phương thức phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-010
+    title: Cài đặt iterator đơn giản cho kiểu tự định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-011
+    title: Cân bằng tính dễ đọc, cấp phát và quyền sở hữu trong chuỗi iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling
+  title: Xử lý lỗi
+  childs:
+  - slug: error-handling-001
+    title: Phân biệt lỗi có thể phục hồi, vi phạm bất biến và panic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-002
+    title: Thiết kế kết quả hàm bằng Option hoặc Result theo ý nghĩa nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-003
+    title: Xử lý Option bằng match, map, and_then, ok_or và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-004
+    title: Xử lý Result bằng match, map, map_err, and_then và phương án dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-005
+    title: Toán tử ? để lan truyền lỗi hoặc sự vắng mặt của giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-006
+    title: Tạo error enum, cài Display, Debug và std::error::Error
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-007
+    title: Chuyển đổi lỗi bằng From, TryFrom và cách ? dùng chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-008
+    title: Lưu nguyên nhân lỗi bằng source và bổ sung ngữ cảnh hữu ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-009
+    title: Chọn lỗi cụ thể, lỗi tổng hợp hoặc Box<dyn Error> cho ranh giới API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-010
+    title: unwrap, expect, panic! và tiêu chí sử dụng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-011
+    title: Panic unwinding, abort và giới hạn của catch_unwind
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-012
+    title: Xử lý lỗi ở main, mã thoát và thông báo dành cho người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-modeling
+  title: Mô hình hóa trạng thái
+  childs:
+  - slug: state-modeling-001
+    title: Dùng kiểu dữ liệu để biểu diễn bất biến và giảm trạng thái không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-002
+    title: Enum trạng thái có dữ liệu thay cho cờ boolean hoặc trường tùy chọn rời rạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-003
+    title: Chuyển trạng thái bằng match và yêu cầu xử lý đầy đủ các nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-004
+    title: Newtype cho mã định danh, đơn vị đo và dữ liệu đã được kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-005
+    title: Constructor fallible và ranh giới giữa dữ liệu thô với dữ liệu hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-006
+    title: Typestate bằng generic và PhantomData ở mức nhập môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-007
+    title: Builder cho đối tượng nhiều tùy chọn và xác thực trước khi hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-008
+    title: Thiết kế API tiêu thụ self để kiểm soát quyền sử dụng sau chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-009
+    title: Mô hình hóa workflow thực tế và kiểm thử các đường chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: standard-library
+  title: Thư viện chuẩn
+  childs:
+  - slug: standard-library-001
+    title: Đọc cấu trúc std, core, alloc và nhận diện phạm vi no_std
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-library-002
+    title: Path, PathBuf, OsStr, OsString và dữ liệu đường dẫn đặc thù hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-library-003
+    title: Đọc, ghi tệp bằng std::fs và truyền lỗi qua Result
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-library-004
+    title: Read, Write, BufRead và bộ đệm cho luồng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-library-005
+    title: stdin, stdout, stderr và giao tiếp dòng lệnh cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-library-006
+    title: Duration, Instant, SystemTime và lựa chọn đo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-library-007
+    title: std::env cho tham số, biến môi trường và thư mục hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-library-008
+    title: So sánh PartialEq, Eq, PartialOrd, Ord và xử lý thứ tự không toàn phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-library-009
+    title: 'Macro có sẵn: vec!, assert!, matches!, dbg! và include_str!'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unsafe-basics
+  title: Unsafe cơ bản
+  childs:
+  - slug: unsafe-basics-001
+    title: Phân biệt safe Rust, unsafe Rust và trách nhiệm duy trì bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-basics-002
+    title: Unsafe block, unsafe function và hợp đồng an toàn tại điểm gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-basics-003
+    title: Raw pointer, null và khác biệt với tham chiếu hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-basics-004
+    title: Những thao tác cần unsafe và ranh giới đóng gói bằng API an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-basics-005
+    title: Undefined behavior, aliasing, dữ liệu chưa khởi tạo và lifetime không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-basics-006
+    title: Đọc mã unsafe có chú thích hợp đồng và ưu tiên abstraction thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-basics-007
+    title: Nhận diện ranh giới FFI và các yêu cầu an toàn liên quan đến Edition 2024
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-and-code-quality
+  title: Kiểm thử và chất lượng
+  childs:
+  - slug: testing-and-code-quality-001
+    title: Unit test trong module, integration test và cách tổ chức thư mục tests
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-002
+    title: assert!, assert_eq!, assert_ne! và thông báo khi kiểm thử thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-003
+    title: Kiểm thử hàm trả Result, nhánh lỗi và panic có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-004
+    title: Doctest và ví dụ tài liệu phản ánh hợp đồng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-005
+    title: Kiểm thử quyền sở hữu và thiết kế API qua các tình huống biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-006
+    title: Định dạng bằng cargo fmt và phân tích lint bằng cargo clippy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-007
+    title: Phân biệt warning, lint và lỗi compiler; dùng allow, warn, deny có mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-008
+    title: Debug bằng dbg!, Debug formatting và debugger
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-009
+    title: Đọc mã Rust theo ownership, borrow, lifetime, invariant và đường lan truyền lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-010
+    title: Nhận diện clone, cấp phát và chuyển đổi thừa trước khi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-code-quality-011
+    title: Thực hành ứng dụng dòng lệnh kết hợp module, collection, kiểu trạng thái và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

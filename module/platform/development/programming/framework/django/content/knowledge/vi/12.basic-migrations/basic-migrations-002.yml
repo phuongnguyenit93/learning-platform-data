@@ -1,0 +1,3 @@
+menuLevel1: Migration cơ bản
+menuLevel2: Kiểm tra custom user nằm trong 0001_initial của app trước khi chạy migrate nếu đã chọn tùy biến
+status: ""

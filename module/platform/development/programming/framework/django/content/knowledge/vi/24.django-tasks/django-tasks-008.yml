@@ -1,0 +1,3 @@
+menuLevel1: Django Tasks
+menuLevel2: Đăng ký enqueue bằng transaction.on_commit để tránh đọc dữ liệu chưa commit
+status: ""

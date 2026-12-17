@@ -1,0 +1,3349 @@
+menu:
+- slug: property-transactions
+  title: Bản đồ giao dịch
+  childs:
+  - slug: property-transactions-001
+    title: Phân biệt bất động sản, tin đăng, phiếu giữ chỗ, khoản cọc và hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-transactions-002
+    title: Vòng đời bán căn từ mở bán đến hoàn tất nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-transactions-003
+    title: Vòng đời cho thuê từ chào diện tích đến trả mặt bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-transactions-004
+    title: Phân biệt bán sơ cấp, bán lại và cho thuê lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-transactions-005
+    title: Vai trò chủ đầu tư, chủ sở hữu, đơn vị phân phối và đơn vị quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-transactions-006
+    title: Phân biệt quyền sở hữu, quyền sử dụng và quyền khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-transactions-007
+    title: Trạng thái vật lý, pháp lý và thương mại của cùng một căn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-transactions-008
+    title: Mối liên hệ giữa hồ sơ giao dịch và dòng tiền thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-transactions-009
+    title: Phạm vi chính sách theo dự án, loại giao dịch và thời gian hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-transactions-010
+    title: Điều khoản hợp đồng giả lập và giới hạn áp dụng trong bài thực hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: projects-and-unit-inventory
+  title: Dự án và quỹ sản phẩm
+  childs:
+  - slug: projects-and-unit-inventory-001
+    title: Cấu trúc dự án, phân khu, tòa, tầng và căn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-and-unit-inventory-002
+    title: Mã căn ổn định khi thay đổi tên thương mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-and-unit-inventory-003
+    title: Phân loại căn hộ, nhà liền kề, văn phòng và diện tích thương mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-and-unit-inventory-004
+    title: Thuộc tính hướng, tầng, công năng và tiêu chuẩn hoàn thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-and-unit-inventory-005
+    title: Quỹ sản phẩm kinh doanh, giữ lại và tạm ngừng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-and-unit-inventory-006
+    title: Mở bán theo đợt và điều kiện đưa căn vào từng đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-and-unit-inventory-007
+    title: Gộp căn, tách căn và bảo toàn lịch sử giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-and-unit-inventory-008
+    title: Thay đổi thiết kế ảnh hưởng danh mục sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-and-unit-inventory-009
+    title: Đối chiếu quỹ căn với bản vẽ và danh mục được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-and-unit-inventory-010
+    title: Nghiệm thu nhập danh mục có mã căn trùng hoặc sai tòa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: floor-area-and-usage-rights
+  title: Diện tích và quyền sử dụng
+  childs:
+  - slug: floor-area-and-usage-rights-001
+    title: Phân biệt diện tích đất, diện tích xây dựng và diện tích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floor-area-and-usage-rights-002
+    title: Diện tích thông thủy và tim tường trong bối cảnh hợp đồng căn hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floor-area-and-usage-rights-003
+    title: Diện tích cho thuê và diện tích dùng tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floor-area-and-usage-rights-004
+    title: Cơ sở đo, đơn vị đo và nguồn xác nhận diện tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floor-area-and-usage-rights-005
+    title: Phần sở hữu riêng và phần sử dụng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floor-area-and-usage-rights-006
+    title: Ban công, lô gia, chỗ đỗ xe và kho đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floor-area-and-usage-rights-007
+    title: Quyền sử dụng độc quyền đối với tiện ích kèm căn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floor-area-and-usage-rights-008
+    title: Sai lệch diện tích thiết kế và diện tích bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floor-area-and-usage-rights-009
+    title: Ngưỡng sai lệch và cách điều chỉnh giá theo hợp đồng giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floor-area-and-usage-rights-010
+    title: Nghiệm thu đổi cơ sở đo mà không làm mất số liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-records-and-eligibility
+  title: Hồ sơ và điều kiện kinh doanh
+  childs:
+  - slug: property-records-and-eligibility-001
+    title: Bộ hồ sơ dự án và bộ hồ sơ của từng bất động sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-records-and-eligibility-002
+    title: Bằng chứng quyền định đoạt của bên bán hoặc bên cho thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-records-and-eligibility-003
+    title: Điều kiện kinh doanh của sản phẩm có sẵn và hình thành trong tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-records-and-eligibility-004
+    title: Thông tin thế chấp, giải chấp và hạn chế giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-records-and-eligibility-005
+    title: Hồ sơ bảo lãnh gắn với giao dịch hình thành trong tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-records-and-eligibility-006
+    title: Thông tin công khai trước giao dịch và phiên bản đã cung cấp cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-records-and-eligibility-007
+    title: Điểm chặn mở bán khi hồ sơ điều kiện chưa đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-records-and-eligibility-008
+    title: Quản lý thời hạn, phạm vi và trạng thái xác minh tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-records-and-eligibility-009
+    title: Đối chiếu quy định Việt Nam theo phiên bản và thời điểm giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-records-and-eligibility-010
+    title: Nghiệm thu giao dịch bị dừng khi bằng chứng đủ điều kiện bị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parties-and-signing-authority
+  title: Chủ thể và thẩm quyền
+  childs:
+  - slug: parties-and-signing-authority-001
+    title: Hồ sơ người mua, người thuê và bên đồng giao kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parties-and-signing-authority-002
+    title: Khách hàng cá nhân, hộ gia đình và tổ chức trong giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parties-and-signing-authority-003
+    title: Đồng sở hữu và tỷ lệ quyền lợi trong hồ sơ mua bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parties-and-signing-authority-004
+    title: Người đại diện và phạm vi ủy quyền ký kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parties-and-signing-authority-005
+    title: Bên thanh toán khác với bên đứng tên hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parties-and-signing-authority-006
+    title: Đơn vị đứng tên hợp đồng thuê và đơn vị sử dụng mặt bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parties-and-signing-authority-007
+    title: Thay đổi thông tin khách hàng sau khi đã nhận cọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parties-and-signing-authority-008
+    title: Xác minh danh tính và đối chiếu hồ sơ người ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parties-and-signing-authority-009
+    title: Quyền truy cập hồ sơ khách hàng theo dự án và nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parties-and-signing-authority-010
+    title: Nghiệm thu ủy quyền hết hạn tại thời điểm ký phụ lục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-sales-channels
+  title: Phân phối sản phẩm
+  childs:
+  - slug: property-sales-channels-001
+    title: Quyền phân phối độc quyền và phân phối không độc quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-channels-002
+    title: Phân bổ quỹ căn cho đại lý và nhóm bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-channels-003
+    title: Hạn mức phân bổ và thời hạn nhận sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-channels-004
+    title: Thu hồi căn từ đại lý khi hết thời gian phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-channels-005
+    title: Chuyển căn giữa đại lý khi đã có khách quan tâm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-channels-006
+    title: Quyền xem, chào giá và yêu cầu giữ chỗ của nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-channels-007
+    title: Xác nhận nguồn khách và trách nhiệm của đơn vị giới thiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-channels-008
+    title: Xung đột quyền phân phối giữa các kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-channels-009
+    title: Đối chiếu quỹ phân phối với quỹ khả dụng của chủ đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-channels-010
+    title: Nghiệm thu đại lý chào căn đã bị thu hồi quyền bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: listings-and-offers
+  title: Tin đăng và chào hàng
+  childs:
+  - slug: listings-and-offers-001
+    title: Một bất động sản có nhiều tin đăng trên nhiều kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listings-and-offers-002
+    title: Thông tin tài sản gốc và nội dung quảng bá của tin đăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listings-and-offers-003
+    title: Giá chào, khoảng giá và điều kiện được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listings-and-offers-004
+    title: Ảnh, bản vẽ và tài liệu đi kèm đúng phiên bản sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listings-and-offers-005
+    title: Duyệt đăng, hẹn ngày công bố và hết hạn tin đăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listings-and-offers-006
+    title: Tạm ẩn tin khi căn đang giữ chỗ hoặc ngừng kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listings-and-offers-007
+    title: Tin đăng cho một căn cụ thể và tin cho nhóm sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listings-and-offers-008
+    title: Loại bỏ tin trùng mà vẫn giữ lịch sử nguồn khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listings-and-offers-009
+    title: Đồng bộ thay đổi giá và trạng thái lên kênh công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listings-and-offers-010
+    title: Nghiệm thu tin đã gỡ nhưng kênh bên ngoài vẫn hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: buyer-needs-and-viewings
+  title: Nhu cầu và lịch xem
+  childs:
+  - slug: buyer-needs-and-viewings-001
+    title: Nhu cầu mua để ở, đầu tư và thuê để kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-needs-and-viewings-002
+    title: Ngân sách khách hàng và tổng chi phí dự kiến của giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-needs-and-viewings-003
+    title: Ghép nhu cầu với căn hoặc diện tích phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-needs-and-viewings-004
+    title: Lịch xem căn thực tế và lịch tham quan nhà mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-needs-and-viewings-005
+    title: Điều kiện tiếp cận căn đang có người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-needs-and-viewings-006
+    title: Xung đột lịch xem giữa khách, môi giới và chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-needs-and-viewings-007
+    title: Kết quả xem và các cam kết cần xác nhận bằng văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-needs-and-viewings-008
+    title: Đổi người phụ trách khách khi đang thương lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-needs-and-viewings-009
+    title: Khách quan tâm nhiều căn và nhiều khách quan tâm cùng căn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-needs-and-viewings-010
+    title: Nghiệm thu hủy lịch xem sau khi căn được ký hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-pricing-and-incentives
+  title: Giá và ưu đãi
+  childs:
+  - slug: property-pricing-and-incentives-001
+    title: Bảng giá theo đợt mở bán, loại căn và thời gian hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-pricing-and-incentives-002
+    title: Cấu phần giá cơ bản, hệ số vị trí và hạng mục bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-pricing-and-incentives-003
+    title: Giá niêm yết, giá thương lượng và giá ký hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-pricing-and-incentives-004
+    title: Chiết khấu thanh toán sớm theo điều kiện giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-pricing-and-incentives-005
+    title: Ưu đãi theo nhóm khách và kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-pricing-and-incentives-006
+    title: Thứ tự cộng gộp hoặc loại trừ các chương trình ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-pricing-and-incentives-007
+    title: Thuế, phí và khoản thu hộ trong báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-pricing-and-incentives-008
+    title: Phê duyệt giá ngoài thẩm quyền của nhân viên bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-pricing-and-incentives-009
+    title: Khóa phiên bản báo giá khi chuyển sang đặt cọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-pricing-and-incentives-010
+    title: Nghiệm thu bảng giá đổi trong thời gian phiếu giữ chỗ còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unit-reservations-and-allocation
+  title: Giữ chỗ và phân bổ
+  childs:
+  - slug: unit-reservations-and-allocation-001
+    title: Phiếu giữ chỗ và giới hạn cam kết đối với khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-reservations-and-allocation-002
+    title: Điều kiện tạo giữ chỗ trên một căn đang khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-reservations-and-allocation-003
+    title: Thời điểm bắt đầu, hết hạn và múi giờ của lượt giữ chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-reservations-and-allocation-004
+    title: Ngăn hai nhân viên đồng thời giữ cùng căn A-1208
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-reservations-and-allocation-005
+    title: Quy tắc ưu tiên khi nhiều yêu cầu đến gần nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-reservations-and-allocation-006
+    title: Gia hạn giữ chỗ theo thẩm quyền và số lần cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-reservations-and-allocation-007
+    title: Hủy giữ chỗ và trả căn về đúng quỹ phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-reservations-and-allocation-008
+    title: Chuyển giữ chỗ sang căn khác mà không chiếm hai căn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-reservations-and-allocation-009
+    title: Chuyển phiếu giữ chỗ thành hồ sơ đặt cọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-reservations-and-allocation-010
+    title: Nghiệm thu yêu cầu gửi lại và giải phóng căn khi hệ thống gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: purchase-deposits
+  title: Đặt cọc mua bán
+  childs:
+  - slug: purchase-deposits-001
+    title: Thỏa thuận đặt cọc và khoản tiền thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-deposits-002
+    title: Điều kiện cho phép nhận cọc theo loại sản phẩm và thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-deposits-003
+    title: Số tiền cọc cố định và số tiền cọc theo tỷ lệ trong hợp đồng giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-deposits-004
+    title: Ngày ký thỏa thuận, hạn nộp tiền và hạn ký hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-deposits-005
+    title: Nhận cọc một phần và điều kiện hoàn tất nghĩa vụ cọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-deposits-006
+    title: Tiền cọc do bên thứ ba chuyển thay khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-deposits-007
+    title: Khóa căn sau khi xác nhận khoản cọc hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-deposits-008
+    title: Chuyển tiền cọc vào nghĩa vụ thanh toán đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-deposits-009
+    title: Thay đổi khách đứng tên trong giai đoạn đặt cọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-deposits-010
+    title: Nghiệm thu một khoản tiền bị gắn nhầm vào hai thỏa thuận cọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-expiry-and-settlement
+  title: Hết hạn và xử lý cọc
+  childs:
+  - slug: deposit-expiry-and-settlement-001
+    title: Phân biệt hết hạn nộp cọc và hết hạn ký hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-expiry-and-settlement-002
+    title: Tiền đến trước hạn nhưng được đối soát sau hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-expiry-and-settlement-003
+    title: Tiền đến sau hạn khi căn đã được cấp cho khách khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-expiry-and-settlement-004
+    title: Gia hạn thỏa thuận cọc bằng phụ lục có hiệu lực xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-expiry-and-settlement-005
+    title: Hoàn cọc khi điều kiện giao dịch không được đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-expiry-and-settlement-006
+    title: Xử lý khách rút lui theo điều khoản cọc giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-expiry-and-settlement-007
+    title: Xử lý bên bán không tiếp tục giao dịch theo điều khoản giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-expiry-and-settlement-008
+    title: Chuyển cọc sang căn khác và lưu căn cứ đồng ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-expiry-and-settlement-009
+    title: Phê duyệt hoàn tiền và theo dõi nghĩa vụ chưa chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-expiry-and-settlement-010
+    title: Nghiệm thu hết hạn cọc đồng thời với yêu cầu ký hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-sale-contracts
+  title: Hợp đồng mua bán
+  childs:
+  - slug: property-sale-contracts-001
+    title: Cấu trúc đối tượng mua bán và các phụ lục kèm theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sale-contracts-002
+    title: Giá hợp đồng, đồng tiền và các khoản ngoài giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sale-contracts-003
+    title: Điều kiện giao kết đối với căn đã có thỏa thuận đặt cọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sale-contracts-004
+    title: Tiêu chuẩn hoàn thiện và danh mục hạng mục cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sale-contracts-005
+    title: Quyền và nghĩa vụ liên quan đến diện tích chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sale-contracts-006
+    title: Ngày dự kiến bàn giao và điều kiện điều chỉnh mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sale-contracts-007
+    title: Nghĩa vụ thanh toán gắn với tiến độ xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sale-contracts-008
+    title: Điều kiện tạm dừng, chấm dứt và bồi thường trong hợp đồng giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sale-contracts-009
+    title: Phiên bản hợp đồng mẫu theo loại sản phẩm và đợt kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sale-contracts-010
+    title: Nghiệm thu hợp đồng dẫn chiếu sai căn hoặc sai phụ lục giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contract-signing-and-effectiveness
+  title: Ký kết và hiệu lực
+  childs:
+  - slug: contract-signing-and-effectiveness-001
+    title: Từ hồ sơ dự thảo đến hợp đồng sẵn sàng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-signing-and-effectiveness-002
+    title: Kiểm tra thẩm quyền của các bên tại ngày ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-signing-and-effectiveness-003
+    title: Thứ tự ký và thời điểm nhận đủ chữ ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-signing-and-effectiveness-004
+    title: Phân biệt ngày ký, ngày hiệu lực và ngày ghi nhận nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-signing-and-effectiveness-005
+    title: Ký bản giấy và ký điện tử trong phạm vi giao dịch xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-signing-and-effectiveness-006
+    title: Từ chối ký và xử lý hồ sơ phải soạn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-signing-and-effectiveness-007
+    title: Khóa nội dung đã ký và quản lý bản đính chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-signing-and-effectiveness-008
+    title: Điều kiện giải phóng căn khi hợp đồng chưa có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-signing-and-effectiveness-009
+    title: Thông báo hiệu lực cho bộ phận thu tiền và bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-signing-and-effectiveness-010
+    title: Nghiệm thu bản ký đến muộn sau khi dự thảo đã bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: installment-schedules
+  title: Lịch thanh toán
+  childs:
+  - slug: installment-schedules-001
+    title: Lịch thu theo ngày cố định và theo sự kiện tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installment-schedules-002
+    title: Giá trị đợt thu và nguyên tắc làm tròn đến đơn vị tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installment-schedules-003
+    title: Đưa tiền cọc vào đợt đầu mà không thu trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installment-schedules-004
+    title: Điều kiện phát hành thông báo đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installment-schedules-005
+    title: Khoảng báo trước và ngày làm việc trong điều khoản giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installment-schedules-006
+    title: Giữ lại khoản thanh toán chờ bàn giao hoặc hoàn tất hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installment-schedules-007
+    title: Phụ lục đổi lịch thanh toán khi chưa phát sinh thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installment-schedules-008
+    title: Đổi tiến độ thanh toán khi đã phân bổ tiền vào các đợt cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installment-schedules-009
+    title: Ảnh hưởng của chậm xây dựng tới ngày đến hạn theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installment-schedules-010
+    title: Nghiệm thu tổng các đợt sau điều chỉnh khớp nghĩa vụ hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-payment-reconciliation
+  title: Thu tiền và đối soát
+  childs:
+  - slug: property-payment-reconciliation-001
+    title: Yêu cầu thanh toán và chứng từ xác nhận thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-payment-reconciliation-002
+    title: Thu qua tài khoản dự án và nhận diện người chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-payment-reconciliation-003
+    title: Mã tham chiếu của căn, khách hàng và hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-payment-reconciliation-004
+    title: Phân bổ một khoản thu cho nhiều đợt thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-payment-reconciliation-005
+    title: Phân bổ nhiều khoản thu cho một nghĩa vụ đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-payment-reconciliation-006
+    title: Khoản tiền thừa, thiếu và chưa xác định giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-payment-reconciliation-007
+    title: Đối chiếu sao kê với sổ thu tiền của giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-payment-reconciliation-008
+    title: Đảo khoản thu bị ghi nhận sai hoặc bị ngân hàng hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-payment-reconciliation-009
+    title: Hoàn tiền một phần và liên kết chứng từ chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-payment-reconciliation-010
+    title: Nghiệm thu sao kê nhập lại mà không nhân đôi khoản thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-receivables-and-arrears
+  title: Công nợ và quá hạn
+  childs:
+  - slug: property-receivables-and-arrears-001
+    title: Số phải thu, số đã thu và số dư theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-receivables-and-arrears-002
+    title: Phân biệt quá hạn nghĩa vụ và chậm đối soát ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-receivables-and-arrears-003
+    title: Tuổi nợ theo đợt thu và theo khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-receivables-and-arrears-004
+    title: Nhắc nợ theo mức độ quá hạn và trạng thái tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-receivables-and-arrears-005
+    title: Lãi chậm trả theo cơ sở ngày và tỷ lệ giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-receivables-and-arrears-006
+    title: Miễn hoặc giảm lãi theo thẩm quyền được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-receivables-and-arrears-007
+    title: Cam kết trả nợ và tác động tới lịch thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-receivables-and-arrears-008
+    title: Chặn bàn giao khi chưa đủ điều kiện thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-receivables-and-arrears-009
+    title: Bù trừ công nợ giữa khoản phải thu và khoản được hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-receivables-and-arrears-010
+    title: Nghiệm thu tính quá hạn khi đổi ngày đến hạn có hiệu lực hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sale-contract-amendments
+  title: Điều chỉnh mua bán
+  childs:
+  - slug: sale-contract-amendments-001
+    title: Phụ lục thay đổi giá và ngày bắt đầu áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-contract-amendments-002
+    title: Điều chỉnh diện tích sau đo đạc thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-contract-amendments-003
+    title: Khách đổi căn trước và sau khi ký hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-contract-amendments-004
+    title: Thay đổi gói hoàn thiện và chênh lệch nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-contract-amendments-005
+    title: Thêm hoặc rút một bên đồng mua theo điều kiện giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-contract-amendments-006
+    title: Thay đổi người nhận thông báo và địa chỉ liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-contract-amendments-007
+    title: Điều chỉnh điều kiện ưu đãi khi khách vi phạm cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-contract-amendments-008
+    title: Thứ tự áp dụng nhiều phụ lục đang cùng hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-contract-amendments-009
+    title: Truy nguyên công nợ từ hợp đồng gốc đến các lần điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-contract-amendments-010
+    title: Nghiệm thu phụ lục mới không ghi đè điều khoản đã dùng để thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sale-transfers-and-cancellations
+  title: Chuyển nhượng và hủy bán
+  childs:
+  - slug: sale-transfers-and-cancellations-001
+    title: Phân biệt chuyển nhượng hợp đồng và bán lại tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-transfers-and-cancellations-002
+    title: Điều kiện tiếp nhận hồ sơ chuyển nhượng theo bối cảnh giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-transfers-and-cancellations-003
+    title: Chốt công nợ của bên chuyển nhượng tại ngày xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-transfers-and-cancellations-004
+    title: Chuyển nghĩa vụ còn lại sang bên nhận chuyển nhượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-transfers-and-cancellations-005
+    title: Lưu chuỗi chủ thể giao dịch và chứng từ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-transfers-and-cancellations-006
+    title: Chấm dứt mua bán theo thỏa thuận của hai bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-transfers-and-cancellations-007
+    title: Hủy giao dịch do vi phạm và căn cứ được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-transfers-and-cancellations-008
+    title: Quyết toán tiền thu, khoản khấu trừ và tiền hoàn sau hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-transfers-and-cancellations-009
+    title: Đưa căn trở lại kinh doanh sau khi đủ điều kiện giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sale-transfers-and-cancellations-010
+    title: Nghiệm thu hủy hợp đồng khi đang có lệnh hoàn tiền chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: construction-progress
+  title: Tiến độ dự án
+  childs:
+  - slug: construction-progress-001
+    title: Mốc xây dựng liên quan đến thu tiền và bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: construction-progress-002
+    title: Nguồn xác nhận hoàn thành mốc tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: construction-progress-003
+    title: Tiến độ theo dự án, tòa và nhóm căn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: construction-progress-004
+    title: Phân biệt tiến độ dự kiến và tiến độ đã nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: construction-progress-005
+    title: Thông báo chậm tiến độ cho nhóm hợp đồng chịu ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: construction-progress-006
+    title: Thay đổi kế hoạch thu khi mốc xây dựng bị lùi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: construction-progress-007
+    title: Điều kiện dừng thu khi hồ sơ tiến độ chưa được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: construction-progress-008
+    title: Thay đổi chủ đầu tư hoặc đơn vị quản lý dự án trong hồ sơ giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: construction-progress-009
+    title: Đối chiếu cam kết hợp đồng với kế hoạch cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: construction-progress-010
+    title: Nghiệm thu mốc tiến độ bị điều chỉnh sau khi đã phát hành thông báo thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: handover-preparation
+  title: Chuẩn bị bàn giao
+  childs:
+  - slug: handover-preparation-001
+    title: Điều kiện pháp lý, kỹ thuật và thanh toán trước bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-preparation-002
+    title: Danh sách căn đủ điều kiện mời nhận bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-preparation-003
+    title: Thông báo bàn giao và bằng chứng đã gửi cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-preparation-004
+    title: Lịch hẹn bàn giao theo nguồn lực và thời lượng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-preparation-005
+    title: Người nhận bàn giao theo chủ thể hoặc ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-preparation-006
+    title: Bộ chìa khóa, thẻ và hồ sơ hướng dẫn đi kèm căn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-preparation-007
+    title: Danh mục kiểm tra theo gói hoàn thiện của hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-preparation-008
+    title: Chỉ số điện nước ban đầu và thông tin thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-preparation-009
+    title: Khách chưa thể đến nhận và điều kiện hẹn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-preparation-010
+    title: Nghiệm thu căn bị loại khỏi lịch khi xuất hiện nghĩa vụ chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-handover-and-acceptance
+  title: Nghiệm thu bàn giao
+  childs:
+  - slug: property-handover-and-acceptance-001
+    title: Phân biệt nghiệm thu nội bộ và bàn giao cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-handover-and-acceptance-002
+    title: Đối chiếu hạng mục thực tế với danh mục đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-handover-and-acceptance-003
+    title: Bàn giao thiếu thiết bị bếp theo hợp đồng giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-handover-and-acceptance-004
+    title: Phân loại khiếm khuyết cản trở nhận bàn giao và tồn tại có thể khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-handover-and-acceptance-005
+    title: Biên bản nhận có điều kiện và trách nhiệm hoàn thành hạng mục thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-handover-and-acceptance-006
+    title: Khách từ chối nhận và ghi nhận lý do có bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-handover-and-acceptance-007
+    title: Tái kiểm tra, xác nhận khắc phục và đóng tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-handover-and-acceptance-008
+    title: Thời điểm chuyển quyền sử dụng và bắt đầu tính các khoản phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-handover-and-acceptance-009
+    title: Thu hồi biên bản lập sai và quản lý phiên bản thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-handover-and-acceptance-010
+    title: Nghiệm thu bàn giao một phần mà không đánh dấu hoàn thành toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ownership-records-and-aftercare
+  title: Hồ sơ sở hữu và hậu mãi
+  childs:
+  - slug: ownership-records-and-aftercare-001
+    title: Bộ hồ sơ đề nghị xác lập quyền sở hữu theo loại tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-records-and-aftercare-002
+    title: Theo dõi hồ sơ đã nộp, yêu cầu bổ sung và kết quả tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-records-and-aftercare-003
+    title: Khoản phải thu còn lại gắn với hoàn tất hồ sơ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-records-and-aftercare-004
+    title: Bàn giao giấy tờ gốc và xác nhận người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-records-and-aftercare-005
+    title: Thời điểm bắt đầu bảo hành theo điều khoản được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-records-and-aftercare-006
+    title: Yêu cầu bảo hành liên quan đến hạng mục đã bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-records-and-aftercare-007
+    title: Phân biệt bảo hành, bảo trì và yêu cầu ngoài cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-records-and-aftercare-008
+    title: Trách nhiệm chủ đầu tư, nhà thầu và đơn vị quản lý vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-records-and-aftercare-009
+    title: Đối chiếu tồn tại bàn giao với yêu cầu hậu mãi đang mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-records-and-aftercare-010
+    title: Nghiệm thu kết thúc mua bán khi vẫn còn nghĩa vụ bảo hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: leasable-space-inventory
+  title: Danh mục mặt bằng thuê
+  childs:
+  - slug: leasable-space-inventory-001
+    title: Cấu trúc tòa nhà, tầng, khu và đơn vị diện tích cho thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leasable-space-inventory-002
+    title: Mặt bằng nguyên sàn và mặt bằng chia nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leasable-space-inventory-003
+    title: Diện tích riêng, diện tích chung phân bổ và cơ sở tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leasable-space-inventory-004
+    title: Công năng được phép và điều kiện ngành nghề của bên thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leasable-space-inventory-005
+    title: Tiện ích, tải trọng, công suất điện và điều kiện kỹ thuật đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leasable-space-inventory-006
+    title: Gộp hoặc tách mặt bằng trong thời gian chuẩn bị cho thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leasable-space-inventory-007
+    title: Quỹ trống hiện tại và diện tích sẽ trống trong tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leasable-space-inventory-008
+    title: Khoảng thời gian sửa chữa khiến mặt bằng chưa thể giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leasable-space-inventory-009
+    title: Đơn vị diện tích cấp cha và phần diện tích thuê cấp con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leasable-space-inventory-010
+    title: Nghiệm thu cho thuê nguyên sàn khi một phần sàn đã có hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lease-negotiation
+  title: Đàm phán thuê
+  childs:
+  - slug: lease-negotiation-001
+    title: Thư chào thuê và bảng điều khoản dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-negotiation-002
+    title: Thời hạn thuê tối thiểu và quyền chọn gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-negotiation-003
+    title: Giá thuê cơ bản, giá hiệu dụng và chi phí sử dụng dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-negotiation-004
+    title: Thời gian miễn tiền thuê và thời gian thi công nội thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-negotiation-005
+    title: Đóng góp hoàn thiện mặt bằng và điều kiện giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-negotiation-006
+    title: Điều kiện độc quyền ngành hàng tại khu thương mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-negotiation-007
+    title: Quyền đặt biển hiệu, chỗ đỗ xe và diện tích phụ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-negotiation-008
+    title: Điều kiện chuyển giao hoặc cho thuê lại mặt bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-negotiation-009
+    title: Thỏa thuận nguyên tắc và điều kiện trước khi ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-negotiation-010
+    title: Nghiệm thu đề nghị thuê chấp thuận nhưng chưa đủ điều kiện khóa lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: leases-and-occupancy
+  title: Hợp đồng thuê và chiếm dụng
+  childs:
+  - slug: leases-and-occupancy-001
+    title: Đối tượng thuê và ranh giới diện tích trong hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leases-and-occupancy-002
+    title: Ngày bàn giao, ngày bắt đầu thuê và ngày bắt đầu tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leases-and-occupancy-003
+    title: Khoảng thời gian có quyền chiếm dụng mặt bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leases-and-occupancy-004
+    title: Quy ước bao gồm hoặc loại trừ ngày kết thúc thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leases-and-occupancy-005
+    title: Ngăn trùng lịch thuê đối với cùng một diện tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leases-and-occupancy-006
+    title: Xung đột giữa thời gian thi công nội thất và thuê kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leases-and-occupancy-007
+    title: Quyền thuê có điều kiện và thời điểm chuyển thành cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leases-and-occupancy-008
+    title: Cho thuê lại và đối chiếu thời hạn của hợp đồng thuê gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leases-and-occupancy-009
+    title: Sơ đồ diện tích có nhiều hợp đồng thuê từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leases-and-occupancy-010
+    title: Nghiệm thu hợp đồng mới bắt đầu đúng ngày hợp đồng cũ kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rent-and-escalation
+  title: Tiền thuê và điều chỉnh giá
+  childs:
+  - slug: rent-and-escalation-001
+    title: Tiền thuê theo mét vuông và theo toàn bộ mặt bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rent-and-escalation-002
+    title: Chu kỳ thanh toán trước hoặc sau kỳ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rent-and-escalation-003
+    title: Tính tiền cho kỳ đầu và kỳ cuối không trọn tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rent-and-escalation-004
+    title: Bậc giá thuê theo từng năm hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rent-and-escalation-005
+    title: Điều chỉnh giá theo tỷ lệ hoặc chỉ số được thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rent-and-escalation-006
+    title: Giới hạn tăng giảm và thời điểm thông báo giá mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rent-and-escalation-007
+    title: Tiền thuê theo doanh thu và mức tối thiểu trong mô hình giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rent-and-escalation-008
+    title: Ưu đãi miễn giảm thuê và điều kiện thu hồi ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rent-and-escalation-009
+    title: Điều chỉnh tiền thuê khi thay đổi diện tích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rent-and-escalation-010
+    title: Nghiệm thu hai lần điều chỉnh giá rơi trong cùng một kỳ thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lease-deposits-and-guarantees
+  title: Cọc thuê và bảo đảm
+  childs:
+  - slug: lease-deposits-and-guarantees-001
+    title: Phân biệt cọc bảo đảm thuê và tiền thuê trả trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-deposits-and-guarantees-002
+    title: Mức cọc theo số tháng thuê trong điều khoản giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-deposits-and-guarantees-003
+    title: Thời hạn nộp cọc trước khi nhận mặt bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-deposits-and-guarantees-004
+    title: Bổ sung cọc khi giá thuê hoặc diện tích thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-deposits-and-guarantees-005
+    title: Bảo lãnh thay thế cọc tiền theo phạm vi thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-deposits-and-guarantees-006
+    title: Quản lý số dư cọc và các lần bổ sung hoặc khấu trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-deposits-and-guarantees-007
+    title: Khấu trừ cọc vào tiền thuê còn nợ theo căn cứ được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-deposits-and-guarantees-008
+    title: Khấu trừ chi phí khắc phục hư hỏng có bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-deposits-and-guarantees-009
+    title: Hoàn cọc sau quyết toán và giải quyết khoản còn tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-deposits-and-guarantees-010
+    title: Nghiệm thu hoàn cọc một phần khi chưa đủ số liệu điện nước cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-charge-reconciliation
+  title: Phí và quyết toán khai thác
+  childs:
+  - slug: service-charge-reconciliation-001
+    title: Phí quản lý và dịch vụ theo loại diện tích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-charge-reconciliation-002
+    title: Phân bổ chi phí khu chung cho nhiều bên thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-charge-reconciliation-003
+    title: Điện nước theo công tơ riêng và công tơ tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-charge-reconciliation-004
+    title: Phí gửi xe, ngoài giờ và tiện ích bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-charge-reconciliation-005
+    title: Khoản thu hộ và trách nhiệm đối chiếu với nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-charge-reconciliation-006
+    title: Tạm thu phí và quyết toán chênh lệch cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-charge-reconciliation-007
+    title: Thuế và chứng từ theo bối cảnh hợp đồng cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-charge-reconciliation-008
+    title: Điều chỉnh kỳ phí khi mặt bằng bàn giao giữa tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-charge-reconciliation-009
+    title: Khiếu nại phí dịch vụ và phần nghĩa vụ tạm chờ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-charge-reconciliation-010
+    title: Nghiệm thu thay công tơ giữa kỳ mà không tính trùng sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tenancy-management
+  title: Vận hành quan hệ thuê
+  childs:
+  - slug: tenancy-management-001
+    title: Bàn giao mặt bằng thuê và xác nhận tình trạng ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenancy-management-002
+    title: Phê duyệt thi công nội thất theo quyền của đơn vị quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenancy-management-003
+    title: Điều kiện khai trương và đưa diện tích vào sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenancy-management-004
+    title: Đầu mối liên hệ của chủ sở hữu, bên thuê và đơn vị vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenancy-management-005
+    title: Yêu cầu sửa chữa theo trách nhiệm trong hợp đồng thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenancy-management-006
+    title: Gián đoạn sử dụng và điều kiện giảm tiền thuê giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenancy-management-007
+    title: Kiểm tra định kỳ và quyền tiếp cận mặt bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenancy-management-008
+    title: Vi phạm công năng sử dụng và trình tự yêu cầu khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenancy-management-009
+    title: Thay đổi đơn vị quản lý nhưng giữ liên tục hồ sơ thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tenancy-management-010
+    title: Nghiệm thu mặt bằng tạm ngừng sử dụng vẫn còn nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lease-renewals-and-changes
+  title: Gia hạn và biến động thuê
+  childs:
+  - slug: lease-renewals-and-changes-001
+    title: Thông báo sắp hết hạn và hạn thực hiện quyền chọn gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-renewals-and-changes-002
+    title: Gia hạn tự động theo điều khoản giả lập có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-renewals-and-changes-003
+    title: Gia hạn thương lượng với giá và thời hạn mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-renewals-and-changes-004
+    title: Đề nghị gia hạn xung đột với cam kết cho khách mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-renewals-and-changes-005
+    title: Mở rộng diện tích thuê sang phần mặt bằng liền kề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-renewals-and-changes-006
+    title: Thu hẹp diện tích và xác định thời điểm giải phóng phần trả lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-renewals-and-changes-007
+    title: Chuyển bên thuê sang mặt bằng khác trong cùng tòa nhà
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-renewals-and-changes-008
+    title: Chuyển giao hợp đồng thuê và thẩm quyền chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-renewals-and-changes-009
+    title: Đồng bộ phụ lục thuê với lịch chiếm dụng và lịch thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lease-renewals-and-changes-010
+    title: Nghiệm thu gia hạn bị từ chối sau khi đã lập lịch thu kỳ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: move-out-and-lease-settlement
+  title: Trả mặt bằng và thanh lý
+  childs:
+  - slug: move-out-and-lease-settlement-001
+    title: Thông báo chấm dứt trước hạn theo thời gian báo trước giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-out-and-lease-settlement-002
+    title: Điều kiện thực hiện quyền chấm dứt giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-out-and-lease-settlement-003
+    title: Lịch kiểm tra trả mặt bằng và yêu cầu hoàn trả hiện trạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-out-and-lease-settlement-004
+    title: Phân biệt hao mòn thông thường và hư hỏng phải khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-out-and-lease-settlement-005
+    title: Thu hồi chìa khóa, thẻ ra vào và quyền tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-out-and-lease-settlement-006
+    title: Chốt chỉ số điện nước và các khoản phí chưa xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-out-and-lease-settlement-007
+    title: Tiền thuê trong thời gian bên thuê chậm trả mặt bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-out-and-lease-settlement-008
+    title: Biên bản thanh lý và nghĩa vụ còn tồn sau chấm dứt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-out-and-lease-settlement-009
+    title: Đưa diện tích về quỹ trống sau thời gian khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-out-and-lease-settlement-010
+    title: Nghiệm thu hợp đồng đã hết hạn nhưng mặt bằng chưa được trả thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: broker-commissions-and-partnerships
+  title: Hoa hồng và hợp tác
+  childs:
+  - slug: broker-commissions-and-partnerships-001
+    title: Căn cứ ghi nhận hoa hồng theo loại giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-commissions-and-partnerships-002
+    title: Tỷ lệ hoa hồng và cơ sở giá dùng tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-commissions-and-partnerships-003
+    title: Chia hoa hồng giữa đại lý, nhóm bán và người giới thiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-commissions-and-partnerships-004
+    title: Điều kiện được chi khi khách đã nộp đủ khoản cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-commissions-and-partnerships-005
+    title: Chi hoa hồng theo nhiều đợt thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-commissions-and-partnerships-006
+    title: Thưởng doanh số và điều kiện loại trừ sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-commissions-and-partnerships-007
+    title: Thu hồi hoa hồng khi hủy hoặc đổi giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-commissions-and-partnerships-008
+    title: Đối soát công nợ hoa hồng với đơn vị phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-commissions-and-partnerships-009
+    title: Hoa hồng gia hạn thuê và khách được giới thiệu lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: broker-commissions-and-partnerships-010
+    title: Nghiệm thu chuyển nhượng hợp đồng không tự phát sinh hoa hồng bán mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-data-interoperability
+  title: Dữ liệu và liên thông
+  childs:
+  - slug: property-data-interoperability-001
+    title: Định danh tài sản thống nhất giữa bán hàng, hợp đồng và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-data-interoperability-002
+    title: Đối chiếu dữ liệu tin đăng với danh mục tài sản theo ngữ nghĩa RESO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-data-interoperability-003
+    title: Trao đổi trạng thái căn giữa chủ đầu tư và đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-data-interoperability-004
+    title: Liên kết chứng từ ngân hàng với sổ thu tiền bất động sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-data-interoperability-005
+    title: Liên kết hợp đồng thuê với dữ liệu tính phí tòa nhà
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-data-interoperability-006
+    title: Dữ liệu cung cấp cho kế toán thuê tài sản trong phạm vi IFRS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-data-interoperability-007
+    title: Nhận bản ký điện tử và đối chiếu đúng phiên bản hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-data-interoperability-008
+    title: Chuyển dữ liệu hợp đồng đang chạy từ hệ thống cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-data-interoperability-009
+    title: Khôi phục đồng bộ khi trạng thái giao dịch đến sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-data-interoperability-010
+    title: Nghiệm thu chênh lệch số dư đầu kỳ giữa hợp đồng và công nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-reporting-and-controls
+  title: Báo cáo và kiểm soát
+  childs:
+  - slug: property-reporting-and-controls-001
+    title: Báo cáo quỹ căn theo khả dụng, giữ chỗ, cọc và hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-reporting-and-controls-002
+    title: Phễu chuyển đổi từ khách quan tâm đến giao dịch có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-reporting-and-controls-003
+    title: Doanh số ký bán, tiền thực thu và doanh thu kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-reporting-and-controls-004
+    title: Tỷ lệ lấp đầy theo diện tích và theo thời gian sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-reporting-and-controls-005
+    title: Dòng tiền dự kiến từ lịch thu mua bán và cho thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-reporting-and-controls-006
+    title: Cảnh báo căn bị chiếm bởi nhiều cam kết cùng hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-reporting-and-controls-007
+    title: Phân quyền phê duyệt giá, gia hạn cọc và hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-reporting-and-controls-008
+    title: Dấu vết sửa giá, đổi trạng thái căn và sửa điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-reporting-and-controls-009
+    title: Đối soát bàn giao, công nợ và quyền sử dụng tại ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-reporting-and-controls-010
+    title: Nghiệm thu báo cáo lịch sử theo trạng thái tại ngày được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-sales-and-leasing-case-study
+  title: Thực hành xuyên suốt
+  childs:
+  - slug: property-sales-and-leasing-case-study-001
+    title: Bộ dữ liệu giả lập An Phú gồm căn A-1208, A-1209 và mặt bằng V-301
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-and-leasing-case-study-002
+    title: Hồ sơ khách Lan, Minh và Công ty Sao Mai cùng vai trò nhân viên Hòa, An
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-and-leasing-case-study-003
+    title: Chính sách giả lập giữ căn 30 phút áp dụng đợt mở bán AP-01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-and-leasing-case-study-004
+    title: Hai nhân viên đồng thời giữ A-1208 và kết quả phân bổ duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-and-leasing-case-study-005
+    title: 'Thỏa thuận cọc giả lập AP-01 cho A-1208: 100 triệu đồng, hạn 17 giờ ngày 15/06/2026'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-and-leasing-case-study-006
+    title: Tiền cọc A-1208 đến lúc 17 giờ 05 khi căn đã được giữ cho khách khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-and-leasing-case-study-007
+    title: 'Phụ lục giả lập A-1209 giá 3 tỷ đồng: đổi bốn đợt thu thành năm đợt sau khi thu 600 triệu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-and-leasing-case-study-008
+    title: 'Điều khoản bàn giao giả lập A-1209: thiếu bếp từ và cam kết khắc phục trong 10 ngày'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-and-leasing-case-study-009
+    title: 'Điều khoản thuê giả lập V-301: kỳ cũ hết 30/09/2026, kỳ mới bắt đầu 25/09/2026'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-sales-and-leasing-case-study-010
+    title: Đối soát cuối bài giữa quỹ căn, cọc, phụ lục, tiền thu và biên bản bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

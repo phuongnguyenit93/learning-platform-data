@@ -1,0 +1,61 @@
+roadmap:
+  - id: thiet-ke-quy-trinh
+    title: "Thiết kế quy trình"
+    purpose: "Xác định đầu vào và HTML cần bàn giao cho dự án."
+    objectives:
+      - "Phân biệt mã nguồn, HTML được xuất và DOM trong trình duyệt."
+      - "Dùng Live Preview để chạy trang qua HTTP cục bộ và tìm tài nguyên lỗi trong Network."
+      - "Chọn luồng tạo tài liệu theo nguồn nội dung."
+      - "Thiết lập lệnh build có thể chạy lại."
+  - id: soan-va-dinh-dang
+    title: "Soạn và định dạng"
+    purpose: "Soạn nguồn HTML nhất quán bằng công cụ trong trình soạn thảo."
+    objectives:
+      - "Dùng Emmet để tạo và chỉnh khung markup."
+      - "Cấu hình Prettier cho loại tệp được hỗ trợ."
+      - "Rà soát cấu trúc và khoảng trắng sau khi định dạng."
+      - "Tái hiện lỗi hiển thị trên MDN Playground bằng phần HTML và CSS tối thiểu."
+  - id: tao-html-tu-noi-dung
+    title: "Tạo HTML từ nội dung"
+    purpose: "Kết hợp template với dữ liệu để xuất tài liệu nhất quán."
+    objectives:
+      - "Tách cấu trúc dùng chung khỏi dữ liệu trang."
+      - "Chuyển Markdown hoặc nội dung CMS thành HTML."
+      - "Kiểm soát escaping, HTML thô và dữ liệu thiếu."
+  - id: sinh-va-dong-goi-trang
+    title: "Sinh và đóng gói trang"
+    purpose: "Tạo thư mục HTML cùng tài nguyên sẵn sàng để kiểm tra."
+    objectives:
+      - "Biến đổi cây HTML theo quy tắc của dự án."
+      - "Kết nối công cụ sinh trang với quy trình build."
+      - "Giữ đường dẫn, ID và liên kết ổn định trong đầu ra."
+      - "Dùng Sharp tạo các cỡ ảnh và xác nhận ảnh trình duyệt đã tải cho từng bố cục."
+  - id: kiem-tra-html
+    title: "Kiểm tra HTML"
+    purpose: "Phát hiện lỗi trong tài liệu và liên kết trước phát hành."
+    objectives:
+      - "Kiểm tra cấu trúc bằng Nu Html Checker hoặc linter phù hợp."
+      - "Dùng lychee để tìm liên kết hỏng và đích neo bị thiếu."
+      - "Phân biệt kết quả của Schema Markup Validator và Rich Results Test trên cùng một trang."
+      - "Xuất báo cáo lỗi kèm trang nguồn để sửa."
+  - id: kiem-chung-trai-nghiem
+    title: "Kiểm chứng trải nghiệm"
+    purpose: "Đánh giá tài liệu sau khi trình duyệt hiển thị."
+    objectives:
+      - "Dùng Playwright để đối chiếu nội dung và DOM."
+      - "Đối chiếu báo cáo axe với thao tác bàn phím và nội dung NVDA hoặc VoiceOver đọc khi biểu mẫu có lỗi."
+      - "Kiểm tra trang trên trình duyệt đích và khi JavaScript không hoạt động."
+  - id: nhanh-html-email
+    title: "Nhánh HTML email"
+    purpose: "Tạo email phù hợp với các ứng dụng nhận thư cần hỗ trợ."
+    objectives:
+      - "Biên dịch nguồn MJML thành HTML email."
+      - "Kiểm tra CSS nội tuyến, URL tuyệt đối và bản văn bản thuần."
+      - "Kiểm tra email khi ứng dụng chặn ảnh hoặc tự đổi màu."
+  - id: tu-dong-hoa-va-xuat-ban
+    title: "Tự động hóa và xuất bản"
+    purpose: "Phát hành bản HTML đã kiểm tra và có thể truy vết."
+    objectives:
+      - "Chạy build và các kiểm tra đã chọn trong CI."
+      - "Lưu HTML đầu ra cùng báo cáo của từng bản phát hành."
+      - "Kiểm tra URL sau xuất bản và giữ liên kết khi chuyển trang cũ."

@@ -1,0 +1,2005 @@
+menu:
+- slug: tools-overview
+  title: Tổng quan công cụ
+  childs:
+  - slug: tools-overview-001
+    title: Vai trò của công cụ trong vòng đời soạn thảo, sinh và xuất bản HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-overview-002
+    title: Phân biệt trình soạn thảo, bộ máy template, trình dựng trang và CMS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-overview-003
+    title: Phân biệt quy trình tạo HTML cho website và email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-overview-004
+    title: Lựa chọn công cụ theo nguồn nội dung, quy mô và yêu cầu triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-overview-005
+    title: Thiết kế chuỗi xử lý từ nội dung nguồn đến HTML đã kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tools-overview-006
+    title: Xác định tiêu chí chấp nhận trước khi phát hành HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workspace-setup
+  title: Môi trường làm việc
+  childs:
+  - slug: workspace-setup-001
+    title: Thiết lập trình soạn thảo và tiện ích hỗ trợ HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-setup-002
+    title: Cấu hình runtime, trình quản lý gói và công cụ dòng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-setup-003
+    title: Khởi tạo dự án với thư mục nguồn, template, tài nguyên và đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-setup-004
+    title: Thiết lập máy chủ xem trước và tải lại khi nội dung thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-setup-005
+    title: Cấu hình mã hóa UTF-8, xuống dòng và thuộc tính tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-setup-006
+    title: Quản lý phiên bản công cụ và khóa phụ thuộc để dựng lại nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-setup-007
+    title: Tổ chức cấu hình dùng chung giữa máy cá nhân và môi trường CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-workflow
+  title: Quy trình dự án
+  childs:
+  - slug: project-workflow-001
+    title: Tách nội dung nguồn, mã giao diện và sản phẩm dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workflow-002
+    title: Thiết lập lệnh phát triển, định dạng, kiểm tra, dựng và xem trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workflow-003
+    title: Quản lý thay đổi template và nội dung bằng hệ thống phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workflow-004
+    title: Quy ước tên tệp, đường dẫn, URL và cấu trúc thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workflow-005
+    title: Thiết kế bản dựng cho nhiều môi trường và nhiều đích xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workflow-006
+    title: Quản lý cấu hình công khai và thông tin xác thực của pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workflow-007
+    title: Lập danh mục sản phẩm đầu ra và điều kiện phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: emmet-basics
+  title: Emmet cơ bản
+  childs:
+  - slug: emmet-basics-001
+    title: Kích hoạt Emmet và xác định ngữ cảnh mở rộng HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: emmet-basics-002
+    title: Tạo phần tử, lớp, định danh và thuộc tính bằng cú pháp viết tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: emmet-basics-003
+    title: Kết hợp phần tử con, phần tử cùng cấp và thao tác quay về cấp cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: emmet-basics-004
+    title: Nhân bản phần tử, đánh số thứ tự và nhóm biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: emmet-basics-005
+    title: Chèn nội dung văn bản và ký tự cần thoát trong biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: emmet-basics-006
+    title: Sinh bộ khung tài liệu và cấu trúc biểu mẫu thông dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: emmet-basics-007
+    title: Đọc, mở rộng và kiểm tra mã HTML sinh từ biểu thức Emmet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-emmet
+  title: Emmet nâng cao
+  childs:
+  - slug: advanced-emmet-001
+    title: Bao nội dung có sẵn bằng cấu trúc HTML với Emmet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-emmet-002
+    title: Tách, nối và điều hướng giữa các cặp thẻ khi chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-emmet-003
+    title: Tạo snippet và biến dùng chung cho thành phần lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-emmet-004
+    title: Điều chỉnh Emmet cho template và loại tệp có HTML nhúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-emmet-005
+    title: Tùy chỉnh phím tắt, cách xuất thuộc tính và định dạng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-emmet-006
+    title: Kết hợp Emmet với định dạng tự động khi lưu tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-emmet-007
+    title: Chẩn đoán biểu thức không mở rộng, mở rộng sai và xung đột phím tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prettier
+  title: Prettier
+  childs:
+  - slug: prettier-001
+    title: Cài đặt và chạy Prettier cho HTML và nội dung liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prettier-002
+    title: Thiết lập tệp cấu hình, phạm vi áp dụng và quy tắc bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prettier-003
+    title: Cấu hình chiều rộng dòng, thụt lề và xử lý khoảng trắng HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prettier-004
+    title: Định dạng HTML có CSS, JavaScript và mã template nhúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prettier-005
+    title: Định dạng Markdown và kiểm soát thay đổi xuống dòng văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prettier-006
+    title: Tích hợp định dạng khi lưu, kiểm tra trước commit và kiểm tra trên CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prettier-007
+    title: Phân biệt kiểm tra định dạng, lint và xác thực tính hợp lệ HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prettier-008
+    title: Xử lý xung đột cấu hình, thay đổi hàng loạt và mã không thể phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: template-design
+  title: Thiết kế template
+  childs:
+  - slug: template-design-001
+    title: Tách layout, partial, component và nội dung từng trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-design-002
+    title: Khai báo biến, giá trị mặc định và vùng nội dung có thể thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-design-003
+    title: Sử dụng điều kiện, vòng lặp và bộ lọc để sinh HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-design-004
+    title: Tổ chức kế thừa layout và tái sử dụng thành phần giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-design-005
+    title: Quy ước đầu vào, đầu ra và hợp đồng dữ liệu của template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-design-006
+    title: Quản lý trạng thái trống, dữ liệu thiếu và lỗi khi render
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-design-007
+    title: Kiểm soát thoát ký tự theo ngữ cảnh HTML và thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-design-008
+    title: Thiết kế template dễ kiểm thử và dễ thay đổi theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: template-engines
+  title: Công cụ template
+  childs:
+  - slug: template-engines-001
+    title: So sánh hướng tiếp cận template dạng chuỗi và thành phần giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-engines-002
+    title: Render HTML với Nunjucks và cơ chế kế thừa layout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-engines-003
+    title: Render HTML với Handlebars, partial và helper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-engines-004
+    title: Render HTML với Liquid và bộ lọc nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-engines-005
+    title: Tích hợp template engine vào lệnh dựng và chế độ theo dõi thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-engines-006
+    title: Đăng ký bộ lọc, helper và thành phần dùng chung trong dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: template-engines-007
+    title: Lựa chọn công cụ theo khả năng mở rộng, kiểm soát đầu ra và hệ sinh thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-data
+  title: Dữ liệu nội dung
+  childs:
+  - slug: content-data-001
+    title: Đọc dữ liệu JSON, YAML và front matter để sinh trang HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-data-002
+    title: Thiết kế schema cho trang, danh mục và thành phần nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-data-003
+    title: Kiểm tra kiểu dữ liệu, trường bắt buộc và ràng buộc trước khi render
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-data-004
+    title: Ánh xạ dữ liệu thành danh sách, bảng và điều hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-data-005
+    title: Xử lý nội dung dài, dữ liệu trống và ký tự đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-data-006
+    title: Chuẩn hóa slug, ngày tháng và URL từ nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-data-007
+    title: Tạo dữ liệu mẫu và bộ tình huống biên cho template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: markdown
+  title: Markdown
+  childs:
+  - slug: markdown-001
+    title: Chuyển đổi Markdown thành HTML và xác định phương ngữ cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: markdown-002
+    title: Tổ chức front matter, nội dung trang và thông tin điều hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: markdown-003
+    title: Thiết lập pipeline với markdown-it hoặc hệ công cụ remark và rehype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: markdown-004
+    title: Xử lý tiêu đề, mục lục, bảng, khối mã và đánh dấu cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: markdown-005
+    title: Sinh định danh tiêu đề và liên kết nội bộ ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: markdown-006
+    title: Quản lý HTML nhúng, phần mở rộng cú pháp và nội dung không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: markdown-007
+    title: Ánh xạ đường dẫn ảnh, tệp tải xuống và liên kết tương đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: markdown-008
+    title: Kiểm tra HTML sau chuyển đổi và xử lý lỗi từ nội dung nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cms-integration
+  title: Tích hợp CMS
+  childs:
+  - slug: cms-integration-001
+    title: Phân biệt CMS truyền thống, CMS tách giao diện và nguồn nội dung dạng tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-integration-002
+    title: Thiết kế mô hình nội dung phục vụ template và trang xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-integration-003
+    title: Lấy dữ liệu qua API, phân trang và xử lý giới hạn truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-integration-004
+    title: Chuyển rich text và thành phần nội dung CMS thành HTML có ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-integration-005
+    title: Quản lý bản nháp, lịch xuất bản và bản xem trước có kiểm soát truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-integration-006
+    title: Dựng lại trang qua webhook và xác định nội dung cần cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-integration-007
+    title: Xử lý nội dung bị xóa, liên kết thay đổi và tài nguyên không còn tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cms-integration-008
+    title: Bảo vệ thông tin xác thực và kiểm soát nội dung CMS trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: static-site-generation
+  title: Sinh trang tĩnh
+  childs:
+  - slug: static-site-generation-001
+    title: Lựa chọn trình dựng trang tĩnh cho nội dung Markdown, template và CMS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-site-generation-002
+    title: Tổ chức trang và layout trong Eleventy, Astro hoặc Hugo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-site-generation-003
+    title: Sinh trang chi tiết, trang danh mục, phân trang và điều hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-site-generation-004
+    title: Tách bước lấy dữ liệu, xử lý nội dung và render HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-site-generation-005
+    title: Thiết lập base URL, đường dẫn tài nguyên và triển khai dưới thư mục con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-site-generation-006
+    title: Xem trước sản phẩm dựng bằng máy chủ HTTP cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-site-generation-007
+    title: Kiểm soát tệp được xuất và phát hiện nội dung thiếu trong bản dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: html-structure
+  title: Cấu trúc HTML
+  childs:
+  - slug: html-structure-001
+    title: Tạo doctype, phần tử gốc và khai báo ngôn ngữ tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-structure-002
+    title: Sinh head với charset, viewport, tiêu đề và mô tả trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-structure-003
+    title: Thiết kế vùng điều hướng, nội dung chính và các landmark
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-structure-004
+    title: Duy trì thứ bậc tiêu đề và thứ tự đọc trong template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-structure-005
+    title: Sinh danh sách, bảng và biểu mẫu bằng phần tử phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-structure-006
+    title: Quản lý định danh duy nhất và tham chiếu giữa các phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-structure-007
+    title: Phân biệt mã nguồn HTML, cây DOM và thay đổi do trình duyệt sửa lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: frontend-assets
+  title: Tài nguyên giao diện
+  childs:
+  - slug: frontend-assets-001
+    title: Sao chép, tham chiếu và tổ chức CSS, JavaScript, ảnh và phông chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-002
+    title: Sinh tên tệp có dấu vân tay nội dung và cập nhật tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-003
+    title: Tạo ảnh thích ứng, kích thước ảnh và văn bản thay thế phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-004
+    title: Quản lý tải chậm, ưu tiên tải và tài nguyên cần thiết khi mở trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-005
+    title: Xử lý đường dẫn tương đối, đường dẫn tuyệt đối và tài nguyên từ CDN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-006
+    title: Kiểm tra MIME type, tệp bị thiếu và liên kết đến tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: frontend-assets-007
+    title: Kiểm soát tài nguyên bên thứ ba và khả năng hoạt động khi tải thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multilingual-content
+  title: Đa ngôn ngữ
+  childs:
+  - slug: multilingual-content-001
+    title: Tách chuỗi giao diện, nội dung dịch và dữ liệu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-content-002
+    title: Sinh thuộc tính lang và hướng văn bản cho từng trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-content-003
+    title: Tổ chức URL theo ngôn ngữ và liên kết chuyển đổi ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-content-004
+    title: Xử lý Unicode, ký tự có dấu và định dạng dữ liệu theo vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-content-005
+    title: Quản lý nội dung chưa dịch và quy tắc ngôn ngữ dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multilingual-content-006
+    title: Kiểm tra liên kết, layout và metadata của từng phiên bản ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-security
+  title: An toàn nội dung
+  childs:
+  - slug: content-security-001
+    title: Phân loại nguồn tin cậy và ranh giới xử lý nội dung HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-security-002
+    title: Phân biệt thoát ký tự, mã hóa URL và làm sạch HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-security-003
+    title: Làm sạch HTML từ Markdown, rich text và nội dung CMS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-security-004
+    title: Kiểm soát thẻ, thuộc tính, giao thức URL và nội dung nhúng được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-security-005
+    title: Ngăn chèn mã khi đưa dữ liệu vào văn bản, thuộc tính và script
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-security-006
+    title: Kiểm tra thông tin nhạy cảm trong HTML và sản phẩm dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-security-007
+    title: Thiết lập tình huống kiểm thử cho nội dung độc hại và cấu hình làm sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: html-validation
+  title: Kiểm tra HTML
+  childs:
+  - slug: html-validation-001
+    title: Xác thực HTML đầu ra bằng Nu HTML Checker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-validation-002
+    title: Thiết lập kiểm tra cục bộ với html-validate hoặc HTMLHint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-validation-003
+    title: Phát hiện thẻ lồng sai, thuộc tính không hợp lệ và phần tử thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-validation-004
+    title: Kiểm tra định danh trùng, tham chiếu hỏng và thuộc tính bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-validation-005
+    title: Phân biệt lỗi tính hợp lệ, cảnh báo và quy ước riêng của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-validation-006
+    title: Áp dụng cấu hình kiểm tra riêng cho trang web và tài liệu email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-validation-007
+    title: Ánh xạ lỗi HTML đầu ra về template hoặc nội dung nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-validation-008
+    title: Xuất báo cáo và dừng phát hành khi phát hiện lỗi cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: link-checking
+  title: Kiểm tra liên kết
+  childs:
+  - slug: link-checking-001
+    title: Thu thập liên kết từ HTML, điều hướng và tài nguyên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: link-checking-002
+    title: Kiểm tra tệp nội bộ, đường dẫn tương đối và định danh phân đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: link-checking-003
+    title: Kiểm tra liên kết ngoài, chuyển hướng và mã trạng thái HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: link-checking-004
+    title: Chạy công cụ kiểm tra liên kết như Linkinator hoặc lychee
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: link-checking-005
+    title: Xử lý URL có query, ký tự mã hóa, dấu gạch cuối và phân biệt hoa thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: link-checking-006
+    title: Kiểm tra URL trong bản xem trước, thư mục con và tên miền chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: link-checking-007
+    title: Cấu hình timeout, giới hạn đồng thời, thử lại và ngoại lệ có lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: link-checking-008
+    title: Phân loại liên kết hỏng, lỗi mạng tạm thời và đường dẫn cần sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility
+  title: Khả năng tiếp cận
+  childs:
+  - slug: accessibility-001
+    title: Xác định phạm vi kiểm tra theo WCAG và tiêu chí của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-002
+    title: Tích hợp axe-core, Pa11y hoặc Lighthouse vào quy trình kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-003
+    title: Kiểm tra landmark, thứ bậc tiêu đề và tên truy cập của phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-004
+    title: Kiểm tra văn bản thay thế, chú thích và nội dung phi văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-005
+    title: Kiểm tra nhãn biểu mẫu, thông báo lỗi và quan hệ giữa các phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-006
+    title: Kiểm tra tương phản màu, trạng thái focus và khả năng phóng to
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-007
+    title: Kiểm tra điều hướng bàn phím, thứ tự focus và liên kết bỏ qua nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-008
+    title: Đánh giá thủ công bằng trình đọc màn hình và đối chiếu lỗi tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-009
+    title: Quản lý báo cáo, mức độ ảnh hưởng và kiểm tra lại sau khi sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: browser-testing
+  title: Kiểm thử trình duyệt
+  childs:
+  - slug: browser-testing-001
+    title: Kiểm thử HTML đã dựng trên các trình duyệt mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-002
+    title: Kiểm tra bố cục trên màn hình nhỏ, màn hình lớn và khi đổi hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-003
+    title: Dùng DevTools để kiểm tra DOM, CSS, network và console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-004
+    title: Tự động mở trang và xác minh nội dung với Playwright
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-005
+    title: So sánh ảnh chụp để phát hiện thay đổi giao diện ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-006
+    title: Kiểm tra biểu mẫu, liên kết điều hướng và hành vi phụ thuộc JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-testing-007
+    title: Kiểm tra trải nghiệm khi tài nguyên tải chậm hoặc không thể tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: output-quality
+  title: Chất lượng đầu ra
+  childs:
+  - slug: output-quality-001
+    title: Kiểm tra tiêu đề, mô tả, canonical và metadata chia sẻ của trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: output-quality-002
+    title: Sinh sitemap, robots và chỉ dẫn lập chỉ mục theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: output-quality-003
+    title: Kiểm tra hreflang và tính nhất quán giữa các phiên bản ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: output-quality-004
+    title: Xác thực dữ liệu có cấu trúc khi template xuất JSON-LD
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: output-quality-005
+    title: Đo kích thước HTML, tài nguyên chặn hiển thị và hiệu năng tải trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: output-quality-006
+    title: Rút gọn HTML có kiểm soát khoảng trắng và nội dung nhạy định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: output-quality-007
+    title: Phát hiện nội dung thiếu, nội dung mẫu và metadata trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: output-quality-008
+    title: Tổng hợp cấu trúc, liên kết, tiếp cận và hiệu năng thành báo cáo phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: website-publishing
+  title: Xuất bản website
+  childs:
+  - slug: website-publishing-001
+    title: Chuẩn bị bản dựng và cấu hình đích triển khai website tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-publishing-002
+    title: Triển khai lên hosting tĩnh, object storage hoặc CDN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-publishing-003
+    title: Kiểm tra trang lỗi, chuyển hướng và quy tắc định tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-publishing-004
+    title: Cấu hình HTTPS, cache và header phục vụ tài liệu HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-publishing-005
+    title: Tạo bản xem trước để kiểm tra nội dung trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-publishing-006
+    title: Phát hành nhất quán giữa HTML và tài nguyên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-publishing-007
+    title: Chạy kiểm tra nhanh sau triển khai trên URL thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: website-publishing-008
+    title: Lưu phiên bản phát hành và khôi phục khi phát hiện lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: email-templates
+  title: Template email
+  childs:
+  - slug: email-templates-001
+    title: Xác định ràng buộc HTML và CSS theo nhóm trình đọc email mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-templates-002
+    title: Thiết kế layout email bằng bảng và cấu trúc trình bày phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-templates-003
+    title: Tạo vùng đầu thư, nội dung, lời kêu gọi hành động và chân thư tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-templates-004
+    title: Thiết kế email thích ứng với màn hình nhỏ và nội dung dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-templates-005
+    title: Quản lý ảnh, phông chữ, văn bản thay thế và phương án dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-templates-006
+    title: Đảm bảo thứ tự đọc, tên liên kết và khả năng tiếp cận của email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-templates-007
+    title: Ánh xạ biến cá nhân hóa và giá trị dự phòng từ dữ liệu gửi thư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: email-compilation
+  title: Biên dịch email
+  childs:
+  - slug: email-compilation-001
+    title: Xây dựng pipeline từ template và dữ liệu đến HTML email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-compilation-002
+    title: Sinh email bằng MJML hoặc công cụ template phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-compilation-003
+    title: Nội tuyến hóa CSS và kiểm soát thứ tự ưu tiên kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-compilation-004
+    title: Giữ lại media query, mã điều kiện và phần tương thích cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-compilation-005
+    title: Chuyển tài nguyên sang URL tuyệt đối truy cập được từ trình đọc email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-compilation-006
+    title: Sinh bản văn bản thuần và gói nội dung gửi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-compilation-007
+    title: Kiểm tra biến chưa thay thế, ký tự đặc biệt và kích thước HTML email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: email-testing
+  title: Kiểm thử email
+  childs:
+  - slug: email-testing-001
+    title: Thiết lập ma trận trình đọc email và thiết bị cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-testing-002
+    title: Dùng bản xem trước và dịch vụ kiểm thử hiển thị như Litmus hoặc Email on Acid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-testing-003
+    title: Kiểm tra bố cục, nút bấm và ảnh trong Gmail, Outlook và Apple Mail
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-testing-004
+    title: Kiểm tra chế độ tối, chặn ảnh và thay đổi kích thước chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-testing-005
+    title: Kiểm tra liên kết, tham số theo dõi và đường dẫn hủy đăng ký khi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-testing-006
+    title: Kiểm tra tiếp cận và bản văn bản thuần trước khi chuyển sang hệ thống gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: email-testing-007
+    title: Gửi thử có kiểm soát và duyệt sản phẩm email cuối cùng trước phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workflow-automation
+  title: Tự động hóa
+  childs:
+  - slug: workflow-automation-001
+    title: Ghép định dạng, xác thực dữ liệu, render và kiểm tra đầu ra thành pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-automation-002
+    title: Chạy kiểm tra nhanh trước commit và kiểm tra đầy đủ trên CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-automation-003
+    title: Dựng từ checkout sạch và cài đặt phụ thuộc theo tệp khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-automation-004
+    title: Phân tách kiểm tra nội dung nguồn và kiểm tra sản phẩm đã dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-automation-005
+    title: Chạy song song các kiểm tra độc lập và kiểm soát mã thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-automation-006
+    title: Lưu báo cáo lỗi, ảnh chụp và sản phẩm dựng làm artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-automation-007
+    title: Tạo bản xem trước cho thay đổi template và nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-automation-008
+    title: Chặn phát hành khi vi phạm tiêu chí cấu trúc, liên kết hoặc tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pipeline-optimization
+  title: Tối ưu pipeline
+  childs:
+  - slug: pipeline-optimization-001
+    title: Đo thời gian lấy nội dung, render, kiểm tra và triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-optimization-002
+    title: Dùng cache dữ liệu và cache bản dựng với điều kiện vô hiệu hóa rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-optimization-003
+    title: Dựng tăng dần và xác định trang chịu ảnh hưởng khi nội dung thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-optimization-004
+    title: Tránh kết quả không ổn định từ thời gian, thứ tự dữ liệu và nguồn bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-optimization-005
+    title: Kiểm soát lỗi tạm thời, thử lại và giới hạn tốc độ của API nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-optimization-006
+    title: Giảm phụ thuộc plugin và đánh giá thay đổi khi nâng cấp công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-optimization-007
+    title: Theo dõi kích thước đầu ra, số trang và thời gian kiểm tra theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: troubleshooting
+  title: Xử lý sự cố
+  childs:
+  - slug: troubleshooting-001
+    title: Chẩn đoán lỗi cú pháp template và dữ liệu không khớp schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-002
+    title: Xử lý HTML bị thoát hai lần hoặc nội dung bị làm sạch ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-003
+    title: Sửa liên kết hoạt động cục bộ nhưng hỏng sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-004
+    title: Xử lý lỗi Unicode, ký tự có dấu và khác biệt xuống dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-005
+    title: Chẩn đoán bản dựng cũ do cache, webhook hoặc nguồn CMS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-006
+    title: Điều tra thay đổi giao diện do định dạng, rút gọn và nội tuyến CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-007
+    title: Phân biệt lỗi kiểm tra lặp lại với kết quả không ổn định do môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-008
+    title: Tạo ví dụ tối thiểu và lưu dữ liệu tái hiện lỗi của pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-practice
+  title: Thực hành tổng hợp
+  childs:
+  - slug: integrated-practice-001
+    title: Tạo bộ trang HTML từ template và dữ liệu YAML hoặc JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-002
+    title: Xây dựng website tài liệu từ Markdown với mục lục và liên kết nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-003
+    title: Xuất bản trang nội dung CMS với bản xem trước và webhook dựng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-004
+    title: Chuẩn hóa dự án có sẵn bằng Emmet, Prettier và cấu hình dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-005
+    title: Thiết lập cổng kiểm tra HTML, liên kết và khả năng tiếp cận trên CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-006
+    title: Tạo và kiểm thử email HTML từ một bộ template dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-007
+    title: Thực hiện phát hành, kiểm tra sau triển khai và khôi phục phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

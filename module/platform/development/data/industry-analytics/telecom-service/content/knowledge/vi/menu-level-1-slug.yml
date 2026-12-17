@@ -1,0 +1,106 @@
+menu:
+  - title: "Trải nghiệm thuê bao"
+    slug: subscriber-experience
+    index: 0
+  - title: "Thuê bao và thiết bị"
+    slug: subscribers-and-devices
+    index: 1
+  - title: "Nguồn đo trải nghiệm"
+    slug: experience-measurement-sources
+    index: 2
+  - title: "Phiên và thời gian dùng"
+    slug: sessions-and-usage-time
+    index: 3
+  - title: "Chất lượng dấu vết"
+    slug: measurement-data-quality
+    index: 4
+  - title: "Phân phối chất lượng"
+    slug: service-quality-distributions
+    index: 5
+  - title: "Ba cách đặt trọng số"
+    slug: measurement-weighting-methods
+    index: 6
+  - title: "Độ lệch mẫu đo"
+    slug: measurement-sampling-bias
+    index: 7
+  - title: "Không đo được dịch vụ"
+    slug: unobserved-service-experience
+    index: 8
+  - title: "Khoảng suy giảm dịch vụ"
+    slug: service-degradation-intervals
+    index: 9
+  - title: "Thời gian tiếp xúc"
+    slug: degradation-exposure-time
+    index: 10
+  - title: "Vùng phục vụ thực tế"
+    slug: actual-service-areas
+    index: 11
+  - title: "Giờ cao điểm"
+    slug: peak-hour-quality
+    index: 12
+  - title: "Cơ cấu thiết bị"
+    slug: device-mix
+    index: 13
+  - title: "Truy cập và chuyển mạng"
+    slug: access-and-network-transitions
+    index: 14
+  - title: "Tốc độ dữ liệu"
+    slug: data-throughput
+    index: 15
+  - title: "Độ trễ và tác vụ"
+    slug: latency-and-task-experience
+    index: 16
+  - title: "Trải nghiệm cuộc gọi"
+    slug: voice-call-experience
+    index: 17
+  - title: "Đường truyền tại nhà"
+    slug: home-broadband-experience
+    index: 18
+  - title: "Gói cước và mức dùng"
+    slug: service-plans-and-usage
+    index: 19
+  - title: "Di chuyển và chuyển vùng"
+    slug: mobility-and-roaming
+    index: 20
+  - title: "Sự cố và khôi phục"
+    slug: outages-and-recovery
+    index: 21
+  - title: "Khiếu nại chất lượng"
+    slug: service-quality-complaints
+    index: 22
+  - title: "Chuẩn hóa so sánh"
+    slug: standardized-quality-comparisons
+    index: 23
+  - title: "Phân rã cải thiện"
+    slug: quality-improvement-decomposition
+    index: 24
+  - title: "Đối chứng nâng cấp"
+    slug: upgrade-control-comparisons
+    index: 25
+  - title: "Thí điểm chất lượng"
+    slug: service-quality-pilots
+    index: 26
+  - title: "Độ chắc chắn kết quả"
+    slug: quality-estimate-uncertainty
+    index: 27
+  - title: "Ưu tiên vùng phục vụ"
+    slug: service-area-prioritization
+    index: 28
+  - title: "Dữ liệu chưa đầy đủ"
+    slug: incomplete-experience-data
+    index: 29
+  - title: "Báo cáo trải nghiệm"
+    slug: subscriber-experience-reporting
+    index: 30
+  - title: "Giám sát sau cải thiện"
+    slug: post-improvement-monitoring
+    index: 31
+  - title: "Dự án xếp hạng vùng"
+    slug: service-area-ranking-project
+    index: 32
+  - title: "Dự án thời gian tiếp xúc"
+    slug: exposure-time-project
+    index: 33
+  - title: "Dự án sau khôi phục"
+    slug: post-recovery-evaluation-project
+    index: 34

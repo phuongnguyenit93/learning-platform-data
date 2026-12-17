@@ -1,0 +1,2902 @@
+menu:
+- slug: async-basics
+  title: Nền tảng bất đồng bộ
+  childs:
+  - slug: async-basics-001
+    title: Phân biệt thực thi đồng bộ, bất đồng bộ, chặn và không chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-basics-002
+    title: Phân biệt tính đồng thời, tính song song và khả năng đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-basics-003
+    title: Vai trò của JavaScript engine, môi trường chủ và API bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-basics-004
+    title: 'Vòng đời tác vụ: khởi tạo, chờ, hoàn tất, xử lý kết quả và giải phóng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-basics-005
+    title: Nhận diện thao tác CPU, thao tác I/O và thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-basics-006
+    title: Phân biệt giá trị có ngay, callback, Promise và nguồn dữ liệu nhiều giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-basics-007
+    title: Hiểu tính xác định và các yếu tố khiến thứ tự thực thi thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-basics-008
+    title: Đọc dòng thời gian để tách thời điểm bắt đầu, hoàn tất và quan sát kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: call-stack
+  title: Ngăn xếp thực thi
+  childs:
+  - slug: call-stack-001
+    title: Call stack, execution context và thứ tự gọi hàm lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-stack-002
+    title: Nguyên tắc run-to-completion của đoạn mã đang thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-stack-003
+    title: Phần đồng bộ trước khi đăng ký callback hoặc tạo Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-stack-004
+    title: Vòng đời biến, closure và dữ liệu được giữ qua ranh giới bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-stack-005
+    title: Giá trị được chụp tại thời điểm đăng ký và biến được đọc lúc callback chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-stack-006
+    title: Phân biệt lỗi ném ngay với lỗi xuất hiện sau khi call stack kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-stack-007
+    title: Nhận diện callback được gọi đồng bộ dù API mang hình thức bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-stack-008
+    title: Ảnh hưởng của công việc đồng bộ kéo dài đến timer, I/O và giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: web-event-loop
+  title: Vòng lặp sự kiện web
+  childs:
+  - slug: web-event-loop-001
+    title: Mối quan hệ giữa call stack, task queue, microtask queue và event loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-event-loop-002
+    title: Task, nguồn task và giới hạn của giả định tồn tại một hàng đợi toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-event-loop-003
+    title: Chu trình xử lý task và các thời điểm thực hiện microtask checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-event-loop-004
+    title: Thứ tự giữa mã đồng bộ, microtask và task được lên lịch sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-event-loop-005
+    title: Vai trò của sự kiện người dùng, timer, mạng và thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-event-loop-006
+    title: Cơ hội cập nhật giao diện và lý do trình duyệt không render sau mọi task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-event-loop-007
+    title: Event loop của cửa sổ và worker cùng ranh giới chia sẻ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-event-loop-008
+    title: Nhận diện thứ tự được bảo đảm và thứ tự phụ thuộc môi trường thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: microtasks
+  title: Hàng đợi microtask
+  childs:
+  - slug: microtasks-001
+    title: Đăng ký microtask bằng queueMicrotask và phản ứng của Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microtasks-002
+    title: Thứ tự FIFO trong cùng hàng đợi và microtask được thêm khi đang xả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microtasks-003
+    title: Đọc thứ tự microtask lồng nhau mà không nhầm với task mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microtasks-004
+    title: Phân biệt ném lỗi trong queueMicrotask với Promise bị reject
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microtasks-005
+    title: Microtask checkpoint và việc tiếp tục xử lý đến khi hàng đợi rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microtasks-006
+    title: Nguy cơ starvation khi liên tục bổ sung microtask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microtasks-007
+    title: Vì sao await Promise.resolve() nhường cho microtask nhưng chưa chắc cho timer hoặc trình duyệt vẽ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microtasks-008
+    title: MutationObserver và việc gộp thông báo thay đổi trong môi trường trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microtasks-009
+    title: Xây dựng bảng call stack, hàng đợi và đầu ra để dự đoán thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timers-and-ui-scheduling
+  title: Timer và lịch giao diện
+  childs:
+  - slug: timers-and-ui-scheduling-001
+    title: setTimeout và ý nghĩa độ trễ tối thiểu thay vì thời điểm chạy chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-ui-scheduling-002
+    title: Timer lồng nhau, tab nền và các nguyên nhân khiến callback bị trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-ui-scheduling-003
+    title: setInterval, công việc bất đồng bộ chồng lấn và vòng lặp setTimeout nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-ui-scheduling-004
+    title: Hủy timer bằng clearTimeout, clearInterval và dọn dẹp khi kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-ui-scheduling-005
+    title: requestAnimationFrame, cập nhật giao diện và đo thời gian bằng timestamp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-ui-scheduling-006
+    title: requestIdleCallback, giới hạn thời gian rảnh và phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-ui-scheduling-007
+    title: Chia nhỏ công việc để nhường lượt xử lý cho sự kiện và render
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-ui-scheduling-008
+    title: Chọn cơ chế lên lịch dựa trên môi trường, độ ưu tiên và khả năng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-ui-scheduling-009
+    title: Thiết kế đồng hồ và bộ lập lịch có thể thay thế khi kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: node-scheduling
+  title: Đối chiếu lịch chạy trên Node.js
+  childs:
+  - slug: node-scheduling-001
+    title: Đặt timers, pending callbacks, poll, check và close callbacks lên dòng thời gian của một lần chạy Node.js
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-scheduling-002
+    title: So sánh thời điểm xử lý I/O ở từng pha Node.js với cách trình duyệt chọn tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-scheduling-003
+    title: Dự đoán thứ tự process.nextTick và Promise microtask khi lặp lại việc xếp lịch gây đói I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-scheduling-004
+    title: Đối chiếu setTimeout và setImmediate khi cùng được đặt lịch từ một callback I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-scheduling-005
+    title: Tìm các thứ tự hợp lệ khi chuyển cùng đoạn mã từ callback I/O ra cấp cao nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-scheduling-006
+    title: Giải thích vì sao cùng đoạn mã xếp lịch cho kết quả khác nhau trong CommonJS và ES modules
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-scheduling-007
+    title: Kiểm tra giả định về thứ tự timer khi chạy ví dụ trên các phiên bản Node.js và libuv khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-scheduling-008
+    title: So sánh hai chương trình có cùng timer nhưng khác thời điểm thoát khi dùng ref và unref
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-scheduling-009
+    title: Dọn handle còn mở và đối chiếu với trường hợp chỉ còn Promise đang chờ khi tiến trình thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: callbacks-and-events
+  title: Callback và sự kiện
+  childs:
+  - slug: callbacks-and-events-001
+    title: Quy ước callback báo lỗi ở đối số đầu và callback hoàn tất một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callbacks-and-events-002
+    title: Callback lồng nhau, phạm vi xử lý lỗi và tách bước xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callbacks-and-events-003
+    title: Thiết kế API nhất quán về thời điểm gọi callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callbacks-and-events-004
+    title: Chuyển API callback sang Promise với bảo toàn this và nhiều kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callbacks-and-events-005
+    title: Bảo vệ bộ chuyển đổi trước callback gọi nhiều lần và lỗi ném đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callbacks-and-events-006
+    title: EventTarget và EventEmitter khi listener trả về Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callbacks-and-events-007
+    title: Xử lý lỗi từ listener bất đồng bộ mà nguồn sự kiện không chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callbacks-and-events-008
+    title: Chờ một sự kiện bằng Promise cùng xử lý lỗi, hủy và gỡ listener
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callbacks-and-events-009
+    title: Phân biệt nguồn sự kiện nhiều giá trị với một kết quả Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promise-lifecycle
+  title: Vòng đời Promise
+  childs:
+  - slug: promise-lifecycle-001
+    title: Các trạng thái pending, fulfilled, rejected và khái niệm settled
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-002
+    title: Phân biệt Promise đã resolved với Promise đã fulfilled
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-003
+    title: Executor chạy đồng bộ và tác động phụ xảy ra ngay khi tạo Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-004
+    title: resolve, reject và nguyên tắc chỉ quyết định kết quả một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-005
+    title: Tiếp nhận trạng thái Promise hoặc thenable qua resolve
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-006
+    title: Lỗi executor được chuyển thành rejection và giới hạn với callback chạy sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-007
+    title: Theo dấu Promise.resolve khi nhận thenable và Promise.reject khi lý do từ chối cũng là Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-008
+    title: Chuẩn hóa giá trị trả về và lỗi ném đồng bộ bằng Promise.try khi gọi một hàm chưa biết trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-009
+    title: So sánh thời điểm gọi hàm trong Promise.try và Promise.resolve().then
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-010
+    title: Dùng Promise.withResolvers để nối một sự kiện với tác vụ chờ và giới hạn nơi được phép hoàn tất tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-011
+    title: Promise là đối tượng biểu diễn kết quả, không tự hủy công việc nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-lifecycle-012
+    title: Tránh bọc Promise thừa và tránh executor khai báo async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promise-chains
+  title: Chuỗi Promise
+  childs:
+  - slug: promise-chains-001
+    title: then tạo Promise mới và cách giá trị trả về quyết định mắt xích kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-chains-002
+    title: Trả về Promise để nối công việc và truyền kết quả xuyên chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-chains-003
+    title: Truyền lỗi bằng throw, reject và Promise được trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-chains-004
+    title: catch, khôi phục giá trị và tiếp tục chuỗi sau lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-chains-005
+    title: finally khi giữ nguyên kết quả và khi tạo ra lỗi thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-chains-006
+    title: Phân biệt then với hai callback và then nối catch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-chains-007
+    title: Nhiều listener trên cùng Promise và sự độc lập của các nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-chains-008
+    title: Thiếu return, Promise bị bỏ quên và tác vụ tách khỏi chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-chains-009
+    title: Chọn cấu trúc chuỗi dễ đọc khi có nhánh điều kiện và dọn dẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promise-ordering
+  title: Thứ tự xử lý Promise
+  childs:
+  - slug: promise-ordering-001
+    title: Tách thứ tự chạy executor khỏi thứ tự chạy callback then
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-ordering-002
+    title: Đăng ký handler trước và sau khi Promise đã settled
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-ordering-003
+    title: Xếp hàng các phản ứng Promise và quan hệ với queueMicrotask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-ordering-004
+    title: Promise lồng nhau, thenable assimilation và các lượt xử lý phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-ordering-005
+    title: Thứ tự của chuỗi then so với nhiều nhánh trên cùng Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-ordering-006
+    title: Ảnh hưởng của handler trả về giá trị, Promise hoặc thenable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-ordering-007
+    title: Tương tác giữa catch, finally và các microtask được tạo bên trong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-ordering-008
+    title: Xác định thứ tự từng bước mà không dựa vào số lượt microtask phỏng đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-ordering-009
+    title: Tránh suy diễn thứ tự toàn cục từ các hoạt động I/O độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promise-combinators
+  title: Phối hợp nhiều Promise
+  childs:
+  - slug: promise-combinators-001
+    title: 'Promise.all: gom kết quả theo thứ tự đầu vào và reject sớm'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-combinators-002
+    title: 'Promise.allSettled: thu toàn bộ outcome và phân biệt từng trạng thái'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-combinators-003
+    title: 'Promise.race: lấy lần settled đầu tiên và xử lý nguồn còn chạy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-combinators-004
+    title: 'Promise.any: lấy lần fulfilled đầu tiên và đọc AggregateError'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-combinators-005
+    title: Hành vi với iterable rỗng, giá trị thường và thenable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-combinators-006
+    title: Phân biệt thứ tự hoàn tất với thứ tự phần tử trong kết quả tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-combinators-007
+    title: Lỗi khi duyệt iterable và khi chuẩn hóa từng phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-combinators-008
+    title: Vì sao fail-fast không tự hủy những công việc đã khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-combinators-009
+    title: Chọn toán tử theo yêu cầu thành công, thất bại và tiêu thụ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-functions
+  title: Hàm async
+  childs:
+  - slug: async-functions-001
+    title: Hàm async luôn trả về Promise và cách giá trị trả về được chuẩn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-functions-002
+    title: Phần thân chạy đồng bộ đến điểm await đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-functions-003
+    title: throw trong hàm async trở thành rejection của Promise trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-functions-004
+    title: Hàm async, phương thức async và cách bảo toàn this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-functions-005
+    title: Trả về Promise và ý nghĩa nhận trạng thái từ tác vụ con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-functions-006
+    title: return await trong try, catch, finally và theo dõi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-functions-007
+    title: Đặt ranh giới async tại lớp điều phối thay vì lan truyền tùy tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-functions-008
+    title: Phát hiện lời gọi async bị bỏ quên và Promise cần được trả về hoặc theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: await-and-coordination
+  title: Await và điều phối
+  childs:
+  - slug: await-and-coordination-001
+    title: await với giá trị thường, Promise và thenable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: await-and-coordination-002
+    title: Đếm các lượt tiếp tục qua microtask khi thêm await vào chuỗi hàm bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: await-and-coordination-003
+    title: Trình tự trước await, sau await và các công việc được đăng ký xen giữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: await-and-coordination-004
+    title: Khởi động nhiều tác vụ trước khi await để khai thác tính đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: await-and-coordination-005
+    title: So sánh vòng lặp tuần tự, xử lý theo lô và Promise.all
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: await-and-coordination-006
+    title: Vì sao forEach không chờ callback async và lựa chọn vòng lặp phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: await-and-coordination-007
+    title: Tránh await tuần tự các Promise đã khởi động khi có thể bỏ sót rejection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: await-and-coordination-008
+    title: Lỗi bị che bởi return hoặc throw trong finally
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: await-and-coordination-009
+    title: Nhận diện await trong vòng lặp là chủ đích hay điểm nghẽn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-errors
+  title: Lỗi bất đồng bộ
+  childs:
+  - slug: async-errors-001
+    title: Phân biệt lỗi đồng bộ, Promise rejection và lỗi qua sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-errors-002
+    title: Giới hạn của try/catch với callback chạy sau và Promise không được await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-errors-003
+    title: Phân loại lỗi nghiệp vụ, lỗi tạm thời, lỗi lập trình và yêu cầu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-errors-004
+    title: Chọn cách trả lỗi cho bên gọi khi một phần công việc thất bại hoặc phải dừng ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-errors-005
+    title: Giữ ngữ cảnh bằng Error.cause và gom lỗi bằng AggregateError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-errors-006
+    title: Xử lý unhandledrejection, rejectionhandled và chính sách của môi trường chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-errors-007
+    title: Gắn handler đúng lúc khi nhiều Promise có thể reject độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-errors-008
+    title: Tránh nuốt lỗi, báo cáo trùng lặp và tạo rejection mới trong handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-errors-009
+    title: Thiết kế ranh giới báo lỗi cho tác vụ chạy nền có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-lifetimes
+  title: Vòng đời tài nguyên
+  childs:
+  - slug: resource-lifetimes-001
+    title: Dọn dẹp timer, listener, reader và kết nối bằng try/finally
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-002
+    title: Xác định bên sở hữu tài nguyên và trách nhiệm kết thúc tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-003
+    title: Dọn dẹp khi thành công, lỗi, timeout hoặc hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-004
+    title: Dùng await using và Symbol.asyncDispose để chờ giải phóng tài nguyên trước khi rời phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-005
+    title: Kiểm thử thứ tự dọn dẹp ngược khi lỗi hoặc hủy làm luồng xử lý rời phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-006
+    title: Gom tài nguyên bằng AsyncDisposableStack và xác minh mọi thao tác giải phóng đều được chờ khi thu nhận thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-007
+    title: Thiết kế cleanup có thể gọi nhiều lần mà vẫn an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-008
+    title: Xử lý lỗi cleanup mà vẫn giữ được nguyên nhân thất bại ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-009
+    title: Theo dõi tác vụ đang chạy để chờ hoàn tất hoặc hủy theo nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-010
+    title: Ngăn cập nhật trạng thái sau khi thành phần hoặc phiên làm việc đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-011
+    title: Dừng tiếp nhận công việc mới và thực hiện graceful shutdown trong thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cancellation
+  title: Hủy tác vụ
+  childs:
+  - slug: cancellation-001
+    title: AbortController, AbortSignal và quyền phát yêu cầu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-002
+    title: Truyền signal từ lớp gọi xuống toàn bộ chuỗi công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-003
+    title: Kiểm tra signal đã hủy trước khi bắt đầu và tại các điểm chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-004
+    title: Đọc reason, sử dụng throwIfAborted và giữ nguyên nguyên nhân hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-005
+    title: Hủy hợp tác với tác vụ tự viết và giới hạn khi công việc không hỗ trợ signal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-006
+    title: Đăng ký listener hủy, xử lý đua hoàn tất và gỡ listener sau khi xong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-007
+    title: Kết hợp nhiều nguồn hủy bằng AbortSignal.any hoặc phương án tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-008
+    title: Phân biệt hủy tác vụ, ngừng chờ kết quả và bỏ qua kết quả đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-009
+    title: Hủy công việc đang chờ trong hàng đợi và báo hủy cho công việc đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-010
+    title: Thiết kế nhóm tác vụ có quan hệ cha con và chính sách hủy khi có lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timeouts-and-deadlines
+  title: Timeout và deadline
+  childs:
+  - slug: timeouts-and-deadlines-001
+    title: Phân biệt timeout cho thao tác, thời gian chờ hàng đợi và deadline toàn yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-002
+    title: Thiết lập timeout bằng AbortSignal.timeout khi môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-003
+    title: Dùng Promise.race để giới hạn thời gian chờ và hiểu công việc vẫn có thể tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-004
+    title: Truyền yêu cầu hủy xuống I/O và dọn timer trong finally
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-005
+    title: Đua giữa hoàn tất, timeout và hủy từ người gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-006
+    title: Tính ngân sách còn lại khi đi qua nhiều bước và nhiều lần retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-007
+    title: Sử dụng đồng hồ đơn điệu để đo khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-008
+    title: Phân biệt nguyên nhân timeout với hủy chủ động và lỗi tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-009
+    title: Kiểm thử ranh giới deadline mà không phụ thuộc độ trễ thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retries
+  title: Thử lại tác vụ
+  childs:
+  - slug: retries-001
+    title: Xác định lỗi có thể retry và điều kiện dừng ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-002
+    title: Giới hạn số lần thử, tổng thời gian và chi phí tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-003
+    title: Exponential backoff, jitter và nguy cơ nhiều client thử lại cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-004
+    title: Tôn trọng hướng dẫn chờ của dịch vụ khi áp dụng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-005
+    title: Tính idempotency và tránh lặp tác động phụ sau phản hồi thất lạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-006
+    title: Hủy trong thời gian chờ backoff và trong từng lần gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-007
+    title: Tạo Promise mới cho mỗi lần thử thay vì chờ lại Promise đã thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-008
+    title: Phối hợp retry với timeout, giới hạn đồng thời và giới hạn tốc độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retries-009
+    title: Trả thông tin lần thử cuối cùng và kiểm thử bằng bộ lập lịch kiểm soát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-models
+  title: Mô hình đồng thời
+  childs:
+  - slug: concurrency-models-001
+    title: Phân biệt tạo công việc, khởi động công việc và chờ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-models-002
+    title: Biểu diễn công việc bằng hàm tạo Promise để trì hoãn khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-models-003
+    title: Vì sao giới hạn trên các Promise đã tạo không giới hạn I/O đã chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-models-004
+    title: So sánh thực thi tuần tự, theo lô và pool liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-models-005
+    title: Chọn mức đồng thời theo đặc tính I/O, CPU và giới hạn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-models-006
+    title: Phân biệt giới hạn tác vụ đang chạy với giới hạn số lần gọi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-models-007
+    title: Đánh đổi giữa thông lượng, độ trễ, bộ nhớ và tính công bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-models-008
+    title: Xác định hành vi khi đầu vào rỗng, vô hạn hoặc lớn hơn khả năng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: queues-and-pools
+  title: Hàng đợi và pool
+  childs:
+  - slug: queues-and-pools-001
+    title: Xây dựng worker pool với hàng đợi và số tác vụ đang chạy được giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-pools-002
+    title: Khởi động tác vụ kế tiếp ngay khi một vị trí trong pool được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-pools-003
+    title: Gắn chỉ số đầu vào để lưu kết quả đúng vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-pools-004
+    title: Cho phép tiêu thụ kết quả theo thứ tự hoàn tất khi yêu cầu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-pools-005
+    title: Xử lý lỗi ném đồng bộ và Promise rejection trong cùng bộ điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-pools-006
+    title: Kiểm thử số việc còn chờ và đang chạy khi một worker gặp lỗi với từng chính sách dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-pools-007
+    title: Dừng cấp việc mới khi hủy và quyết định cách chờ tác vụ đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-pools-008
+    title: Giới hạn sức chứa hàng đợi và phản hồi khi hệ thống quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-pools-009
+    title: Kiểm tra bất biến về số tác vụ hoạt động, hoàn tất và được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-and-pools-010
+    title: Thiết kế trạng thái pause, resume, drain và shutdown khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: request-limits-and-batching
+  title: Giới hạn và gộp yêu cầu
+  childs:
+  - slug: request-limits-and-batching-001
+    title: Semaphore để giới hạn truy cập đồng thời vào tài nguyên dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-limits-and-batching-002
+    title: Giới hạn tốc độ theo cửa sổ thời gian và mô hình token bucket
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-limits-and-batching-003
+    title: Phân biệt throttle, debounce và giới hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-limits-and-batching-004
+    title: Thiết kế debounce có Promise, hủy, flush và chính sách cho nhiều người gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-limits-and-batching-005
+    title: Điều khiển lần gọi đầu, lần gọi cuối và đối số được giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-limits-and-batching-006
+    title: Gộp yêu cầu trùng đang chạy bằng single-flight
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-limits-and-batching-007
+    title: Phân biệt cache kết quả với chia sẻ Promise đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-limits-and-batching-008
+    title: Xóa mục đang chạy khi thành công hoặc lỗi mà không làm phát sinh rejection thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-limits-and-batching-009
+    title: Phối hợp limiter với retry để các lần thử cũng tuân thủ hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: out-of-order-results
+  title: Kết quả sai thứ tự
+  childs:
+  - slug: out-of-order-results-001
+    title: Phân biệt thứ tự khởi tạo, thứ tự hoàn tất và thứ tự áp dụng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: out-of-order-results-002
+    title: Tìm kiếm theo thao tác nhập nhanh và lỗi phản hồi cũ ghi đè phản hồi mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: out-of-order-results-003
+    title: Dùng mã yêu cầu hoặc số phiên bản để thực hiện latest-wins
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: out-of-order-results-004
+    title: Kết hợp hủy yêu cầu cũ với kiểm tra tính hợp lệ trước khi cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: out-of-order-results-005
+    title: Chụp tham số và ngữ cảnh cần thiết trước ranh giới await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: out-of-order-results-006
+    title: Giữ thứ tự đầu vào khi xử lý đồng thời danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: out-of-order-results-007
+    title: Sử dụng bộ đệm sắp thứ tự và giới hạn bộ nhớ cho kết quả đến lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: out-of-order-results-008
+    title: Phân biệt chính sách latest-wins, first-wins và xử lý đầy đủ mọi kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: out-of-order-results-009
+    title: Xử lý cập nhật lạc quan và rollback khi nhiều yêu cầu giao nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-state
+  title: Trạng thái dùng chung
+  childs:
+  - slug: shared-state-001
+    title: Race condition qua các điểm await dù JavaScript chạy một luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-002
+    title: Đọc, sửa, ghi trạng thái và nguy cơ lost update
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-003
+    title: Tuần tự hóa cập nhật bằng chuỗi Promise hoặc hàng đợi theo khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-004
+    title: Mutex bất đồng bộ, giải phóng bằng finally và xử lý người chờ bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-005
+    title: Tính công bằng, deadlock và giới hạn với khóa không hỗ trợ tái nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-006
+    title: Giảm vùng cần khóa và tránh chờ I/O khi đang giữ khóa không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-007
+    title: Dùng số phiên bản để phát hiện dữ liệu đã thay đổi trước khi ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-008
+    title: Phân biệt bảo vệ trạng thái trong một tiến trình với đồng bộ giữa nhiều tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-009
+    title: Kiểm thử tranh chấp bằng cách chủ động điều khiển thời điểm các Promise hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-iteration-protocol
+  title: Giao thức async iterator
+  childs:
+  - slug: async-iteration-protocol-001
+    title: Iterable, iterator, async iterable và async iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-iteration-protocol-002
+    title: Symbol.asyncIterator cùng hợp đồng next trả về Promise của IteratorResult
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-iteration-protocol-003
+    title: Ý nghĩa của value, done và trạng thái sau khi kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-iteration-protocol-004
+    title: for await...of với nguồn bất đồng bộ và iterable đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-iteration-protocol-005
+    title: Phân biệt chờ phần tử tiếp theo với khởi chạy nhiều phần tử đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-iteration-protocol-006
+    title: return, throw và cơ chế đóng iterator khi thoát vòng lặp sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-iteration-protocol-007
+    title: Hành vi khi next reject hoặc phần thân vòng lặp ném lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-iteration-protocol-008
+    title: Phân biệt nguồn dùng lại được với iterator chỉ tiêu thụ một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-iteration-protocol-009
+    title: Thiết kế nguồn pull để người tiêu thụ quyết định tốc độ yêu cầu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-generators
+  title: Async generator
+  childs:
+  - slug: async-generators-001
+    title: Khai báo async function* và kết hợp yield với await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-generators-002
+    title: Thứ tự khởi chạy thân generator và từng lần gọi next
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-generators-003
+    title: Truyền dữ liệu hai chiều qua next, yield, return và throw
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-generators-004
+    title: Dọn dẹp trong finally khi generator kết thúc hoặc bị đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-generators-005
+    title: Ủy quyền bằng yield* và phối hợp nguồn đồng bộ, bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-generators-006
+    title: Hàng đợi các lần gọi next và nguy cơ tích lũy yêu cầu không giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-generators-007
+    title: Truyền AbortSignal để hủy thao tác đang chờ trong generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-generators-008
+    title: Giới hạn của return khi generator vẫn đang await công việc chưa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-generators-009
+    title: Áp dụng async generator cho phân trang và nguồn dữ liệu đến từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-pipelines
+  title: Pipeline bất đồng bộ
+  childs:
+  - slug: async-pipelines-001
+    title: Xây dựng các bước map, filter và flatMap trên async iterable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-pipelines-002
+    title: Phân biệt pipeline tuần tự với map có giới hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-pipelines-003
+    title: Trả kết quả theo thứ tự đầu vào hoặc theo thứ tự hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-pipelines-004
+    title: Backpressure và giới hạn số phần tử được đọc trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-pipelines-005
+    title: Thiết kế buffer, batch và cửa sổ xử lý có sức chứa rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-pipelines-006
+    title: Dừng sau take, điều kiện kết thúc hoặc yêu cầu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-pipelines-007
+    title: Đóng iterator nguồn và dọn dẹp tác vụ đang chạy khi pipeline dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-pipelines-008
+    title: Truyền lỗi xuyên pipeline và lựa chọn phục hồi từng phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-pipelines-009
+    title: Tránh thu toàn bộ nguồn lớn hoặc vô hạn vào một mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: io-and-streams
+  title: I/O và luồng dữ liệu
+  childs:
+  - slug: io-and-streams-001
+    title: 'fetch: thời điểm nhận Response và thời điểm đọc xong response body'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-002
+    title: Xác định lỗi phát sinh khi chờ fetch, khi kiểm tra trạng thái HTTP và khi chờ giải mã body
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-003
+    title: Truyền AbortSignal cho fetch và xử lý hủy khi đang đọc body
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-004
+    title: ReadableStream, reader và vòng lặp đọc từng chunk
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-005
+    title: Khóa reader, releaseLock, cancel và trách nhiệm giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-006
+    title: pipeTo, pipeThrough và truyền lỗi hoặc hủy giữa các bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-007
+    title: Backpressure của stream và giới hạn bộ nhớ khi producer nhanh hơn consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-008
+    title: Tiêu thụ stream bằng async iteration khi môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-009
+    title: Đọc nguồn bất đồng bộ bằng Array.fromAsync và nhận diện chi phí khi gom toàn bộ kết quả vào mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-010
+    title: Node.js streams, pipeline và khác biệt với Web Streams
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-streams-011
+    title: Xử lý ranh giới chunk khi giải mã văn bản và phân tích dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-streams
+  title: Nguồn sự kiện liên tục
+  childs:
+  - slug: event-streams-001
+    title: Chuyển EventTarget hoặc EventEmitter thành async iterable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-streams-002
+    title: Thiết kế hàng đợi cho nguồn push khi người tiêu thụ chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-streams-003
+    title: 'Chính sách tràn bộ đệm: từ chối, bỏ cũ, bỏ mới hoặc giữ giá trị mới nhất'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-streams-004
+    title: Phân biệt cơ chế backpressure thực với việc bỏ dữ liệu ở phía nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-streams-005
+    title: Biểu diễn kết thúc, lỗi và hủy của nguồn sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-streams-006
+    title: Tháo listener và giải quyết người đang chờ khi iterator đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-streams-007
+    title: Kết hợp nhiều nguồn bằng merge hoặc ghép cặp theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-streams-008
+    title: Xử lý mất kết nối, nối lại và dữ liệu trùng trong nguồn mạng liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-streams-009
+    title: Giữ số thứ tự sự kiện để phát hiện mất dữ liệu hoặc đến sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpu-and-workers
+  title: CPU và worker
+  childs:
+  - slug: cpu-and-workers-001
+    title: Vì sao Promise và async/await không tự chuyển CPU sang luồng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-workers-002
+    title: Chia nhỏ tác vụ CPU và nhường quyền chạy bằng task phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-workers-003
+    title: Web Workers và worker_threads trong các môi trường tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-workers-004
+    title: Trao đổi thông điệp, structured clone và transferable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-workers-005
+    title: Gắn mã công việc để ghép phản hồi đúng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-workers-006
+    title: Worker pool, giới hạn đồng thời và sức chứa hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-workers-007
+    title: Hủy hợp tác, chấm dứt worker và xử lý công việc đang dang dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-workers-008
+    title: SharedArrayBuffer, Atomics và yêu cầu đồng bộ khi dùng bộ nhớ chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-workers-009
+    title: Cân nhắc chi phí truyền dữ liệu và khởi tạo worker trước khi song song hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: module-startup
+  title: Khởi tạo module
+  childs:
+  - slug: module-startup-001
+    title: Top-level await trong ES modules và quá trình đánh giá module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-startup-002
+    title: Ảnh hưởng của phụ thuộc có top-level await đến module nhập nó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-startup-003
+    title: Khởi tạo tài nguyên dùng chung bằng Promise được quản lý rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-startup-004
+    title: Phát hiện vòng phụ thuộc và trạng thái chờ không bao giờ được giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-startup-005
+    title: Dynamic import và xử lý lỗi tải hoặc đánh giá module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-startup-006
+    title: Tránh tác động phụ bất đồng bộ khó quan sát ngay khi import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-startup-007
+    title: Thiết kế khởi tạo lặp lại an toàn và phục hồi sau lần khởi tạo thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-startup-008
+    title: Tách bước start, ready và stop để kiểm soát vòng đời ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tracing-and-debugging
+  title: Quan sát và gỡ lỗi
+  childs:
+  - slug: tracing-and-debugging-001
+    title: Đọc async stack trace và lần theo nguồn tạo công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-debugging-002
+    title: Gắn mã tương quan để nối log trước và sau các điểm await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-debugging-003
+    title: Theo dấu mã yêu cầu qua await khi truyền tường minh và khi dùng AsyncLocalStorage của Node.js
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-debugging-004
+    title: Đo thời gian chờ hàng đợi, thời gian xử lý và độ trễ toàn yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-debugging-005
+    title: Theo dõi số tác vụ đang chạy, hàng đợi, timeout, hủy và retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-debugging-006
+    title: Nhận diện event loop lag, long task và microtask starvation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-debugging-007
+    title: Phân tích timeline, waterfall và nguyên nhân công việc nối tiếp ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-debugging-008
+    title: Tìm listener, timer và closure bị giữ sau khi tác vụ kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tracing-and-debugging-009
+    title: Tránh log dày làm thay đổi đáng kể thời gian thực thi đang quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-testing
+  title: Kiểm thử bất đồng bộ
+  childs:
+  - slug: async-testing-001
+    title: Trả về hoặc await tác vụ để bộ kiểm thử theo dõi đúng thời điểm hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-002
+    title: Kiểm thử fulfillment, rejection và lỗi ném trước khi trả Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-003
+    title: Dùng Promise.withResolvers để chủ động đảo thứ tự hoàn tất trong kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-004
+    title: Fake timer và sự khác biệt giữa tiến thời gian với xử lý microtask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-005
+    title: Chờ tín hiệu điều kiện rõ ràng thay cho sleep cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-006
+    title: Kiểm thử concurrency limit bằng số công việc đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-007
+    title: Kiểm thử hủy trước khi chạy, trong hàng đợi và giữa thao tác I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-008
+    title: Kiểm thử kết quả đến sai thứ tự và ngăn trạng thái cũ ghi đè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-009
+    title: Kiểm tra cleanup, rejection không được xử lý và tài nguyên còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-010
+    title: Tách kiểm thử logic khỏi kiểm thử tích hợp với event loop của môi trường thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-design
+  title: Hiệu năng và thiết kế
+  childs:
+  - slug: performance-and-design-001
+    title: Phát hiện chuỗi await gây waterfall và khởi động sớm công việc độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-design-002
+    title: Chọn kích thước lô và mức đồng thời bằng số đo tải thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-design-003
+    title: Kiểm soát bộ nhớ do hàng đợi, Promise, closure và kết quả được giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-design-004
+    title: Tránh đọc trước vô hạn và thiết kế phản hồi khi quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-design-005
+    title: Giảm công việc không cần thiết bằng gộp yêu cầu và hủy tác vụ lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-design-006
+    title: Phân biệt tối ưu độ trễ một yêu cầu với thông lượng toàn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-design-007
+    title: Thiết kế hợp đồng API về thứ tự, lỗi, hủy và quyền sở hữu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-design-008
+    title: Rà soát Promise bị bỏ quên, listener rò rỉ và timeout không dọn dẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-design-009
+    title: Đánh giá tính đơn giản của luồng điều phối trước khi thêm cơ chế song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practice-projects
+  title: Bài tập tổng hợp
+  childs:
+  - slug: practice-projects-001
+    title: Dự đoán đầu ra với mã đồng bộ, timer, Promise và queueMicrotask lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-002
+    title: Phân tích then, catch, finally và async/await trên cùng dòng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-003
+    title: So sánh thứ tự Node.js trong CommonJS, ES modules và callback I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-004
+    title: Xây dựng bộ xử lý danh sách có giới hạn đồng thời và giữ thứ tự kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-005
+    title: Kiểm thử tìm kiếm latest-wins bằng hai Promise hoàn tất ngược thứ tự, kể cả khi hủy thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-006
+    title: Viết hàm retry hỗ trợ deadline, backoff và AbortSignal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-007
+    title: Đo số phần tử đang chờ và xác nhận nguồn đóng khi dừng sớm pipeline async iterable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-008
+    title: Mô phỏng race condition qua await và sửa bằng tuần tự hóa theo khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-009
+    title: Thiết kế shutdown chờ tác vụ đang chạy trong một ngân sách thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-projects-010
+    title: Giải thích các trường hợp không có một thứ tự đầu ra duy nhất được bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

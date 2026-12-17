@@ -1,0 +1,28 @@
+references:
+  - title: "React Server Components — Tài liệu chính thức React"
+    url: "https://react.dev/reference/rsc/server-components"
+    description: "Giải thích cơ chế Server Components, cách chạy trên máy chủ và cách phối hợp với Client Components."
+
+  - title: "Directives ('use client' và 'use server') — React"
+    url: "https://react.dev/reference/rsc/directives"
+    description: "Tổng quan hai chỉ thị ranh giới `'use client'` và `'use server'` trong kiến trúc React Server Components."
+
+  - title: "Server Functions — Tài liệu chính thức React"
+    url: "https://react.dev/reference/rsc/server-functions"
+    description: "Hướng dẫn khai báo và gọi hàm phía máy chủ từ Client Components hoặc biểu mẫu với `'use server'`."
+
+  - title: "Suspense — Tài liệu chính thức React"
+    url: "https://react.dev/reference/react/Suspense"
+    description: "Cách đặt ranh giới Suspense để hiển thị giao diện chờ và hỗ trợ streaming từng phần."
+
+  - title: "Server React DOM APIs (react-dom/server) — React"
+    url: "https://react.dev/reference/react-dom/server"
+    description: "Danh mục API kết xuất cây React thành HTML hoặc luồng dữ liệu cho Node.js và Web Streams."
+
+  - title: "renderToPipeableStream — React"
+    url: "https://react.dev/reference/react-dom/server/renderToPipeableStream"
+    description: "Chi tiết API streaming SSR cho Node.js hỗ trợ Suspense, đẩy shell sớm và xử lý lỗi."
+
+  - title: "hydrateRoot — React"
+    url: "https://react.dev/reference/react-dom/client/hydrateRoot"
+    description: "Tài liệu API gắn React vào DOM đã kết xuất sẵn từ máy chủ và xử lý lỗi hydration."

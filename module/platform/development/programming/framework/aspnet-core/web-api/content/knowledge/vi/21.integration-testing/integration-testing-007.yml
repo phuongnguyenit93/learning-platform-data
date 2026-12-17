@@ -1,0 +1,4 @@
+menuLevel1: Kiểm thử tích hợp
+menuLevel2: Gửi cùng DTO vi phạm Data Annotations đến Minimal API có AddValidation và controller có [ApiController] để đối
+  chiếu mã HTTP và lỗi từng trường
+status: ""

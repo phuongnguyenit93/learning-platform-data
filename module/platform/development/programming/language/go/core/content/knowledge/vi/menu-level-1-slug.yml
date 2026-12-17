@@ -1,0 +1,91 @@
+menu:
+  - title: "Tổng quan Go"
+    slug: go-overview
+    index: 0
+  - title: "Toolchain"
+    slug: toolchain
+    index: 1
+  - title: "Module và workspace"
+    slug: modules-and-workspaces
+    index: 2
+  - title: "Package và khởi tạo"
+    slug: packages-and-initialization
+    index: 3
+  - title: "Cú pháp và định danh"
+    slug: syntax-and-identifiers
+    index: 4
+  - title: "Biến và phạm vi"
+    slug: variables-and-scope
+    index: 5
+  - title: "Hệ kiểu"
+    slug: type-system
+    index: 6
+  - title: "Số và hằng số"
+    slug: numbers-and-constants
+    index: 7
+  - title: "Chuỗi và Unicode"
+    slug: strings-and-unicode
+    index: 8
+  - title: "Mảng và slice"
+    slug: arrays-and-slices
+    index: 9
+  - title: "Map"
+    slug: maps
+    index: 10
+  - title: "Struct và con trỏ"
+    slug: structs-and-pointers
+    index: 11
+  - title: "Biểu thức và toán tử"
+    slug: expressions-and-operators
+    index: 12
+  - title: "Điều khiển luồng"
+    slug: control-flow
+    index: 13
+  - title: "Hàm và closure"
+    slug: functions-and-closures
+    index: 14
+  - title: "Defer và panic"
+    slug: defer-and-panic
+    index: 15
+  - title: "Phương thức"
+    slug: methods
+    index: 16
+  - title: "Interface"
+    slug: interfaces
+    index: 17
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 18
+  - title: "Generic cơ bản"
+    slug: generics-basics
+    index: 19
+  - title: "Constraint và type set"
+    slug: constraints-and-type-sets
+    index: 20
+  - title: "Thiết kế với generic"
+    slug: generic-design
+    index: 21
+  - title: "Iterator"
+    slug: iterators
+    index: 22
+  - title: "Goroutine"
+    slug: goroutines
+    index: 23
+  - title: "Channel và select"
+    slug: channels-and-select
+    index: 24
+  - title: "Bộ nhớ và đồng bộ"
+    slug: memory-and-synchronization
+    index: 25
+  - title: "Thư viện nền tảng"
+    slug: foundational-libraries
+    index: 26
+  - title: "Kiểm thử"
+    slug: testing
+    index: 27
+  - title: "Chẩn đoán và hiệu năng"
+    slug: diagnostics-and-performance
+    index: 28
+  - title: "Phiên bản và tương thích"
+    slug: versions-and-compatibility
+    index: 29

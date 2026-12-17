@@ -1,0 +1,37 @@
+roadmap:
+  - id: chuoi-thanh-toan
+    title: "Chuỗi thanh toán"
+    purpose: "Gắn các lần thử và dòng tiền với đơn gốc."
+    objectives:
+      - "Loại phản hồi trùng và xử lý kết quả muộn."
+      - "Nối khoản thu từng phần với khoản hoàn."
+  - id: hieu-suat-giao-dich
+    title: "Hiệu suất giao dịch"
+    purpose: "So sánh kết quả giữa các nhà xử lý."
+    objectives:
+      - "Đối chiếu tỷ lệ theo đơn và theo lần thử."
+      - "Chuẩn hóa cơ cấu phương thức và người bán."
+  - id: gia-tri-thu-lai
+    title: "Giá trị thử lại"
+    purpose: "Đánh giá lợi ích thực của lần thử bổ sung."
+    objectives:
+      - "So tỷ lệ phục hồi với nhóm không can thiệp."
+      - "Tính phí trên mỗi đơn tăng thêm."
+  - id: hieu-qua-nguoi-ban
+    title: "Hiệu quả người bán"
+    purpose: "Giải thích số tiền giữ lại sau các chi phí."
+    objectives:
+      - "Phân rã số thu, hoàn, phí và điều chỉnh."
+      - "So sánh biên đóng góp giữa các nhóm tương đương."
+  - id: doi-soat-chi-tra
+    title: "Đối soát chi trả"
+    purpose: "Kiểm tra số tiền và thời điểm người bán nhận được."
+    objectives:
+      - "Ghép nhiều dòng giao dịch vào một đợt chi."
+      - "Tách chênh lệch đang chờ khỏi sai lệch thực sự."
+  - id: danh-gia-thay-doi
+    title: "Đánh giá thay đổi"
+    purpose: "Chốt kết quả thử nghiệm sau khi dữ liệu đủ thời gian theo dõi."
+    objectives:
+      - "Đối chiếu chuyển đổi với giá trị ròng."
+      - "Kiểm tra độ nhạy khi kéo dài cửa sổ hoàn tiền."

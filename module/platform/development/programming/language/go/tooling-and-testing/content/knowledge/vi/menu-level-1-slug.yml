@@ -1,0 +1,85 @@
+menu:
+  - title: "Tổng quan công cụ"
+    slug: tooling-overview
+    index: 0
+  - title: "Cấu trúc dự án"
+    slug: project-structure
+    index: 1
+  - title: "Package"
+    slug: packages
+    index: 2
+  - title: "Go module"
+    slug: go-modules
+    index: 3
+  - title: "Toolchain"
+    slug: toolchain
+    index: 4
+  - title: "Quản lý phụ thuộc"
+    slug: dependency-management
+    index: 5
+  - title: "Proxy và module riêng"
+    slug: proxies-and-private-modules
+    index: 6
+  - title: "Vendor và cache"
+    slug: vendoring-and-caches
+    index: 7
+  - title: "Workspace"
+    slug: workspaces
+    index: 8
+  - title: "Build"
+    slug: building
+    index: 9
+  - title: "Chất lượng mã"
+    slug: code-quality
+    index: 10
+  - title: "Lệnh go test"
+    slug: go-test-command
+    index: 11
+  - title: "Unit test"
+    slug: unit-testing
+    index: 12
+  - title: "Thiết kế test"
+    slug: test-design
+    index: 13
+  - title: "Kiểm thử I/O"
+    slug: io-testing
+    index: 14
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 15
+  - title: "Kiểm thử đồng thời"
+    slug: concurrency-testing
+    index: 16
+  - title: "Coverage"
+    slug: test-coverage
+    index: 17
+  - title: "Fuzzing"
+    slug: fuzzing
+    index: 18
+  - title: "Benchmark"
+    slug: benchmarks
+    index: 19
+  - title: "Profiling"
+    slug: profiling
+    index: 20
+  - title: "Sinh mã và tài liệu"
+    slug: code-generation-and-documentation
+    index: 21
+  - title: "Tự động hóa cục bộ"
+    slug: local-automation
+    index: 22
+  - title: "Tích hợp liên tục"
+    slug: continuous-integration
+    index: 23
+  - title: "Bảo mật phụ thuộc"
+    slug: dependency-security
+    index: 24
+  - title: "Phát hành thư viện"
+    slug: library-releases
+    index: 25
+  - title: "Phát hành ứng dụng"
+    slug: application-releases
+    index: 26
+  - title: "Chẩn đoán sự cố"
+    slug: troubleshooting
+    index: 27

@@ -1,0 +1,124 @@
+menu:
+  - title: "Tổng quan tích hợp gốc"
+    slug: native-integration-overview
+    index: 0
+  - title: "Môi trường phát triển"
+    slug: development-environment
+    index: 1
+  - title: "Cấu trúc dự án gốc"
+    slug: native-project-structure
+    index: 2
+  - title: "Kiến trúc React Native"
+    slug: react-native-architecture
+    index: 3
+  - title: "Hợp đồng giao tiếp"
+    slug: interoperability-contracts
+    index: 4
+  - title: "Codegen"
+    slug: codegen
+    index: 5
+  - title: "TurboModules"
+    slug: turbomodules
+    index: 6
+  - title: "Tích hợp Android"
+    slug: android-integration
+    index: 7
+  - title: "Tích hợp iOS"
+    slug: ios-integration
+    index: 8
+  - title: "Expo Modules API"
+    slug: expo-modules-api
+    index: 9
+  - title: "Config plugin cho Expo"
+    slug: expo-config-plugins
+    index: 10
+  - title: "JSI và C++"
+    slug: jsi-and-cpp
+    index: 11
+  - title: "Giao diện gốc"
+    slug: native-ui-components
+    index: 12
+  - title: "Fabric Components"
+    slug: fabric-components
+    index: 13
+  - title: "Luồng và đồng bộ"
+    slug: threading-and-synchronization
+    index: 14
+  - title: "Sự kiện và dữ liệu"
+    slug: events-and-data
+    index: 15
+  - title: "Vòng đời ứng dụng"
+    slug: application-lifecycle
+    index: 16
+  - title: "Quyền và năng lực nền tảng"
+    slug: permissions-and-platform-capabilities
+    index: 17
+  - title: "API hệ thống"
+    slug: system-apis
+    index: 18
+  - title: "Tác vụ nền Android"
+    slug: android-background-tasks
+    index: 19
+  - title: "Tác vụ nền iOS"
+    slug: ios-background-tasks
+    index: 20
+  - title: "Thông báo"
+    slug: notifications
+    index: 21
+  - title: "Liên kết sâu"
+    slug: deep-linking
+    index: 22
+  - title: "Lưu trữ và dữ liệu gốc"
+    slug: native-storage-and-data
+    index: 23
+  - title: "Thư viện tích hợp"
+    slug: native-library-integration
+    index: 24
+  - title: "Thiết bị Bluetooth LE"
+    slug: bluetooth-le-devices
+    index: 25
+  - title: "Widget và Live Activity"
+    slug: widgets-and-live-activities
+    index: 26
+  - title: "Mua hàng trong ứng dụng"
+    slug: in-app-purchases
+    index: 27
+  - title: "Tích hợp vào ứng dụng có sẵn"
+    slug: existing-app-integration
+    index: 28
+  - title: "Chẩn đoán trên thiết bị"
+    slug: on-device-diagnostics
+    index: 29
+  - title: "Hiệu năng tích hợp"
+    slug: integration-performance
+    index: 30
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 31
+  - title: "Bản dựng Android"
+    slug: android-builds
+    index: 32
+  - title: "Bản dựng iOS"
+    slug: ios-builds
+    index: 33
+  - title: "Môi trường và CI"
+    slug: environments-and-ci
+    index: 34
+  - title: "Phát hành ứng dụng"
+    slug: app-release
+    index: 35
+  - title: "Cập nhật qua EAS Update"
+    slug: eas-update
+    index: 36
+  - title: "Theo dõi sau phát hành"
+    slug: post-release-monitoring
+    index: 37
+  - title: "Bảo trì mô-đun bridge cũ"
+    slug: legacy-bridge-maintenance
+    index: 38
+  - title: "Nâng cấp kiến trúc"
+    slug: architecture-upgrades
+    index: 39
+  - title: "Dự án thực hành"
+    slug: integration-projects
+    index: 40

@@ -1,0 +1,2423 @@
+menu:
+- slug: prevention-decisions
+  title: Quyết định phòng ngừa
+  childs:
+  - slug: prevention-decisions-001
+    title: Chuyển câu hỏi chất lượng cảnh báo thành quyết định rà soát trong giới hạn nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-decisions-002
+    title: Phân biệt cảnh báo rủi ro, quyết định xử lý và kết luận xác minh gian lận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-decisions-003
+    title: Chọn đơn vị sự kiện, hồ sơ và đối tượng cho từng thước đo sai quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-decisions-004
+    title: Đánh giá hiệu quả bằng tổn thất ròng, từ chối nhầm và công suất rà soát cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-decisions-005
+    title: Phân biệt phát hiện nhiều vụ với giảm tổn thất tăng thêm nhờ can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-decisions-006
+    title: Đặt cửa sổ theo dõi đủ kết quả trước khi so sánh các phương án phòng ngừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-decisions-007
+    title: Thiết kế chuỗi kiểm chứng từ thời điểm ra quyết định đến kết luận và dòng tiền tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-decisions-008
+    title: Giữ phạm vi phân tích hiệu quả phòng ngừa và chuyển phát triển mô hình sang chuyên đề riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synthetic-and-anonymized-records
+  title: Hồ sơ giả lập và ẩn danh
+  childs:
+  - slug: synthetic-and-anonymized-records-001
+    title: Thiết kế dữ liệu giả lập có thời điểm cảnh báo, chọn kiểm tra và xác nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-and-anonymized-records-002
+    title: Mô phỏng kết quả đến chậm và chỉ một phần hồ sơ được rà soát để kiểm chứng sai lệch ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-and-anonymized-records-003
+    title: Dùng mã thay thế để liên kết đối tượng, hồ sơ và sự kiện mà không đưa thông tin nhận dạng vào phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-and-anonymized-records-004
+    title: Giữ cấu trúc hồ sơ liên quan trong dữ liệu thử để đánh giá đúng mức đếm trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-and-anonymized-records-005
+    title: Phân biệt dữ liệu tổng hợp phục vụ báo cáo với dữ liệu mức hồ sơ cần quyền truy cập riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-and-anonymized-records-006
+    title: Giảm chi tiết ở nhóm ít hồ sơ để tránh suy ra danh tính hoặc kết luận riêng của một người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-and-anonymized-records-007
+    title: Kiểm tra dữ liệu giả lập có phản ánh giới hạn quan sát thay vì cho sẵn nhãn đầy đủ không thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-and-anonymized-records-008
+    title: Tách giả định mô phỏng với độ chính xác kết luận được xác nhận trong dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: alerts-and-cases
+  title: Cảnh báo và vụ việc
+  childs:
+  - slug: alerts-and-cases-001
+    title: Liên kết nhiều cảnh báo cùng sự kiện thành một hồ sơ rà soát có định danh ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-cases-002
+    title: Phân biệt một đối tượng có nhiều sự kiện với nhiều bản ghi trùng của cùng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-cases-003
+    title: Theo dõi hồ sơ bị gộp, tách và chuyển nhóm mà không tạo thêm vụ gian lận độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-cases-004
+    title: Gắn từng quyết định với sự kiện và phạm vi thực sự bị tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-cases-005
+    title: Xử lý cảnh báo phát sau khi sự kiện đã có quyết định phòng ngừa trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-cases-006
+    title: Liên kết kết quả xác minh với đúng các sự kiện được kết luận thay vì lan nhãn cho mọi hồ sơ liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-cases-007
+    title: Giữ quan hệ đối tượng theo thông tin đã có tại thời điểm quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-cases-008
+    title: Đối chiếu số cảnh báo, số hồ sơ và số quyết định để chọn mẫu số phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alerts-and-cases-009
+    title: Kiểm tra tổng tiền chịu ảnh hưởng không bị cộng nhiều lần qua các cảnh báo cùng vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: decision-timelines
+  title: Mốc thời gian quyết định
+  childs:
+  - slug: decision-timelines-001
+    title: Tách thời điểm xảy ra sự kiện, phát cảnh báo, chọn rà soát và thực hiện quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-timelines-002
+    title: Lưu thời điểm bắt đầu xác minh, kết luận ban đầu và kết luận cuối sau rà soát lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-timelines-003
+    title: Phân biệt ngày kết quả có hiệu lực với ngày hệ thống nhận thông tin xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-timelines-004
+    title: Dựng ảnh chụp hồ sơ chỉ từ dữ liệu đã biết tại ngày đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-timelines-005
+    title: Giữ phiên bản kết quả để tái lập chất lượng cảnh báo đã công bố trong quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-timelines-006
+    title: Xử lý kết quả xác minh nhập muộn mà không dùng nó như thông tin sẵn có tại lúc cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-timelines-007
+    title: Theo dõi chuỗi sửa quyết định và quyết định thực sự có hiệu lực cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-timelines-008
+    title: Đánh giá khoảng thời gian còn có thể can thiệp thay vì chỉ thời gian đến lúc kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-timelines-009
+    title: Kiểm tra thứ tự mốc bất hợp lý và sự kiện bị lệch múi giờ giữa các nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: verification-statuses
+  title: Trạng thái xác minh
+  childs:
+  - slug: verification-statuses-001
+    title: Tách xác nhận gian lận, xác minh hợp lệ, chưa đủ bằng chứng và chưa được kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-statuses-002
+    title: Phân biệt đóng hồ sơ vì hết thời hạn xử lý với xác nhận sự kiện là hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-statuses-003
+    title: Lưu nguồn chứng cứ và mức độ hoàn tất của kết luận theo quy ước nghiệp vụ được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-statuses-004
+    title: Không dùng quyết định từ chối hoặc mức điểm cao làm nhãn gian lận thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-statuses-005
+    title: Theo dõi khiếu nại và kết luận được sửa sau khi có thêm thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-statuses-006
+    title: Phân biệt không có tổn thất được ghi nhận với sự kiện đã được xác minh hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-statuses-007
+    title: Xử lý nhiều kết luận khác nhau cho các sự kiện trong cùng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-statuses-008
+    title: Lưu phiên bản định nghĩa kết quả khi tiêu chuẩn xác minh thay đổi giữa các kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-statuses-009
+    title: Đối chiếu tổng các trạng thái để không làm biến mất nhóm chưa có kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delayed-outcomes
+  title: Kết quả đến chậm
+  childs:
+  - slug: delayed-outcomes-001
+    title: Đo phân bố thời gian từ cảnh báo đến kết luận trên từng lứa hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-outcomes-002
+    title: Phân biệt chưa quan sát kết quả vì hồ sơ mới với chậm xử lý vượt thời gian thường lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-outcomes-003
+    title: Theo dõi tỷ lệ có kết luận theo số ngày kể từ quyết định hoặc kể từ giao rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-outcomes-004
+    title: Tách độ trễ phát hiện tổn thất với độ trễ xác minh và độ trễ cập nhật dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-outcomes-005
+    title: Kiểm tra vụ xác nhận gian lận và vụ xác minh hợp lệ có tốc độ hoàn tất khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-outcomes-006
+    title: Xử lý hồ sơ vẫn mở tại ngày chốt khi mô tả thời gian xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-outcomes-007
+    title: Đánh giá thay đổi nhịp kết luận làm tỷ lệ xác nhận ngắn hạn tăng hoặc giảm giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-outcomes-008
+    title: Theo dõi hồ sơ mở lại sau kết luận trong cửa sổ đủ dài để kết quả ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delayed-outcomes-009
+    title: Công bố mức hoàn thiện nhãn thay vì coi tỷ lệ hiện tại là tỷ lệ cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: maturity-matched-cohorts
+  title: Lứa đánh giá đồng tuổi
+  childs:
+  - slug: maturity-matched-cohorts-001
+    title: Chọn lứa theo ngày quyết định hoặc ngày giao kiểm tra phù hợp với câu hỏi hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-matched-cohorts-002
+    title: So sánh các lứa ở cùng số ngày chờ xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-matched-cohorts-003
+    title: Dựng bảng phát triển kết luận theo lứa và tuổi hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-matched-cohorts-004
+    title: Đánh dấu các ô chưa quan sát được thay vì điền bằng số không có gian lận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-matched-cohorts-005
+    title: Giữ mẫu lứa gốc dù hồ sơ được đóng, mở lại hoặc chuyển nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-matched-cohorts-006
+    title: Phân biệt tỷ lệ xác nhận trong nhóm đã có kết luận với tỷ lệ trên toàn lứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-matched-cohorts-007
+    title: Cắt cửa sổ tổn thất và thu hồi theo cùng thời gian theo dõi khi so sánh lứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-matched-cohorts-008
+    title: Đối chiếu tổng hồ sơ và các trạng thái tại mỗi tuổi với dữ liệu nguồn đã biết khi đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: review-selection-bias
+  title: Thiên lệch chọn kiểm tra
+  childs:
+  - slug: review-selection-bias-001
+    title: Dựng luồng từ toàn bộ hồ sơ đủ điều kiện đến nhóm được cảnh báo, được chọn và được kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-selection-bias-002
+    title: So sánh mức điểm, quy mô tiền và thời gian phát sinh giữa hồ sơ có và không được rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-selection-bias-003
+    title: Phân biệt sai lệch do chọn kiểm tra với sai lệch do một số vụ kiểm tra chưa có kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-selection-bias-004
+    title: Đánh giá tỷ lệ xác nhận tăng khi nhóm chỉ chọn những hồ sơ dễ kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-selection-bias-005
+    title: Theo dõi chính sách ưu tiên và năng lực từng ca làm thay đổi xác suất được kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-selection-bias-006
+    title: Kiểm tra dữ liệu ngoài vùng cảnh báo trước khi suy rộng về chất lượng toàn bộ tập quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-selection-bias-007
+    title: Nhận diện nhóm không bao giờ được kiểm tra và giới hạn ước lượng từ dữ liệu thường lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-selection-bias-008
+    title: Không suy ra tỷ lệ gian lận toàn hệ thống từ tỷ lệ trong cảnh báo đã có kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-selection-bias-009
+    title: Ghi rõ tập mà mỗi chỉ số thực sự đại diện được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: independent-validation-samples
+  title: Mẫu kiểm chứng độc lập
+  childs:
+  - slug: independent-validation-samples-001
+    title: Thiết kế mẫu rà soát độc lập trong phạm vi kiểm tra đã được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: independent-validation-samples-002
+    title: Chọn mẫu theo tầng điểm, nhóm quyết định và quy mô tiền để phủ các vùng thiếu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: independent-validation-samples-003
+    title: Lưu xác suất được lấy mẫu cùng cơ sở chọn từng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: independent-validation-samples-004
+    title: Tính trọng số khi các tầng được rà soát với tỷ lệ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: independent-validation-samples-005
+    title: Giữ quy trình quyết định hiện hành khi lấy mẫu kiểm chứng thay vì tự thay đổi mức bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: independent-validation-samples-006
+    title: Theo dõi hồ sơ được chọn nhưng không thể hoàn tất xác minh để tránh mẫu độc lập chỉ độc lập lúc đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: independent-validation-samples-007
+    title: Phân bổ ngân sách mẫu giữa độ chính xác tổng thể và nhóm cần kiểm tra riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: independent-validation-samples-008
+    title: Đối chiếu tỷ lệ xác nhận thường lệ với mẫu độc lập ở cùng tuổi hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: independent-validation-samples-009
+    title: Đánh giá mức bất định khi mẫu có ít vụ xác nhận nhưng giá trị tổn thất rất lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: weighted-estimation
+  title: Ước lượng có trọng số
+  childs:
+  - slug: weighted-estimation-001
+    title: Ước lượng tỷ lệ xác nhận bằng nghịch đảo xác suất được chọn kiểm tra khi điều kiện cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weighted-estimation-002
+    title: Tách xác suất được chọn với khả năng hoàn tất xác minh trong cửa sổ theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weighted-estimation-003
+    title: Kiểm tra độ phủ và giả định mọi nhóm cần suy rộng có xác suất quan sát dương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weighted-estimation-004
+    title: Đánh giá trọng số lớn làm tăng bất định và khiến vài hồ sơ chi phối kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weighted-estimation-005
+    title: So sánh kết quả gốc, có trọng số và kết quả từ mẫu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weighted-estimation-006
+    title: Phân tích độ nhạy khi cắt trọng số và công bố thiên lệch có thể phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weighted-estimation-007
+    title: Không sửa được lựa chọn dựa trên thông tin không được ghi nhận chỉ bằng trọng số quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weighted-estimation-008
+    title: Ước lượng sai số có tính nhiều cảnh báo cùng đối tượng hoặc cùng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weighted-estimation-009
+    title: Kiểm chứng ước lượng trên dữ liệu giả lập có biết tỷ lệ gốc và cơ chế chọn kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unresolved-outcomes-and-sensitivity
+  title: Chưa kết luận và độ nhạy
+  childs:
+  - slug: unresolved-outcomes-and-sensitivity-001
+    title: Lập cận thấp và cận cao của tỷ lệ gian lận khi một phần cảnh báo chưa có kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unresolved-outcomes-and-sensitivity-002
+    title: Phân biệt cận xác định từ dữ liệu với khoảng tin cậy do lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unresolved-outcomes-and-sensitivity-003
+    title: Xây giả định kết quả của hồ sơ chưa hoàn tất theo tuổi và nhóm quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unresolved-outcomes-and-sensitivity-004
+    title: Kiểm tra kịch bản hồ sơ khó có xác suất gian lận khác hồ sơ đã kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unresolved-outcomes-and-sensitivity-005
+    title: Lượng hóa ngưỡng giả định làm đảo chiều so sánh giữa hai chính sách cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unresolved-outcomes-and-sensitivity-006
+    title: Giữ trạng thái chưa rõ thay vì gán toàn bộ kết quả thiếu thành hợp lệ hoặc gian lận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unresolved-outcomes-and-sensitivity-007
+    title: Phân biệt điều chỉnh độ trễ với ngoại suy sang nhóm chưa bao giờ được xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unresolved-outcomes-and-sensitivity-008
+    title: Công bố phần kết luận ổn định và phần còn phụ thuộc mạnh vào giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unresolved-outcomes-and-sensitivity-009
+    title: Đặt điều kiện chưa đủ bằng chứng để xếp hạng hai phương án rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: alert-quality
+  title: Chất lượng cảnh báo
+  childs:
+  - slug: alert-quality-001
+    title: Tính độ chính xác cảnh báo trên tập có kết luận và nêu rõ giới hạn suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alert-quality-002
+    title: Ước lượng độ bao phủ vụ gian lận khi có mẫu kiểm chứng cả ngoài tập cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alert-quality-003
+    title: Phân biệt tỷ lệ cảnh báo nhầm với tỷ lệ từ chối nhầm trong toàn bộ sự kiện hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alert-quality-004
+    title: Đối chiếu chỉ số theo số vụ với chỉ số theo giá trị tổn thất chịu ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alert-quality-005
+    title: Tính chất lượng trên hồ sơ độc lập để tránh cảnh báo lặp làm tăng giả số vụ phát hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alert-quality-006
+    title: Đánh giá cảnh báo còn đủ sớm để hành động bên cạnh kết quả xác nhận cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alert-quality-007
+    title: So sánh chất lượng ở cùng ngân sách kiểm tra và cùng tuổi kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alert-quality-008
+    title: Kiểm tra tổng chỉ số bị thay đổi bởi tỷ trọng nhóm rủi ro trong tập được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: alert-quality-009
+    title: Trình bày số chưa kết luận ngay cạnh các ô quyết định đúng và sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: false-rejection-costs
+  title: Chi phí từ chối nhầm
+  childs:
+  - slug: false-rejection-costs-001
+    title: Xác định sự kiện hợp lệ bị từ chối theo kết luận có chứng cứ và cửa sổ theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: false-rejection-costs-002
+    title: Phân biệt từ chối ngay, chờ xác minh rồi được chấp nhận và yêu cầu bổ sung thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: false-rejection-costs-003
+    title: Đo số quyết định nhầm cùng số đối tượng hợp lệ chịu ảnh hưởng ít nhất một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: false-rejection-costs-004
+    title: Theo dõi chi phí hỗ trợ, khiếu nại và khắc phục gắn với quyết định nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: false-rejection-costs-005
+    title: Ước lượng đóng góp bị mất bằng kịch bản phù hợp thay vì coi toàn bộ giá trị yêu cầu là tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: false-rejection-costs-006
+    title: Liên kết lần thử lại để không tính nhiều lần tác động của cùng một nhu cầu hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: false-rejection-costs-007
+    title: Phân biệt tổn thất quan sát trực tiếp với ảnh hưởng dài hạn còn cần giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: false-rejection-costs-008
+    title: Đánh giá độ nhạy khi đơn giá chi phí từ chối nhầm khác nhau giữa các nhóm hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: false-rejection-costs-009
+    title: So sánh phương án có cùng tổn thất gian lận nhưng mức ảnh hưởng khách hợp lệ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: losses-and-recoveries
+  title: Tổn thất và thu hồi
+  childs:
+  - slug: losses-and-recoveries-001
+    title: Tách số tiền nghi vấn, tổn thất được xác nhận và tiền thực sự đã ghi nhận theo nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: losses-and-recoveries-002
+    title: Liên kết tổn thất với sự kiện và hồ sơ mà không cộng trùng qua nhiều nguồn báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: losses-and-recoveries-003
+    title: Theo dõi thu hồi thực nhận riêng với khoản dự kiến thu hoặc đang tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: losses-and-recoveries-004
+    title: Tính tổn thất ròng sau thu hồi theo cùng ngày đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: losses-and-recoveries-005
+    title: Đưa chi phí xử lý, xác minh và khắc phục vào phạm vi chi phí được công bố rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: losses-and-recoveries-006
+    title: Xử lý đảo tổn thất hoặc điều chỉnh kết quả khi hồ sơ được xác minh lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: losses-and-recoveries-007
+    title: Dựng đường tổn thất và thu hồi theo tuổi hồ sơ để so sánh các lứa đồng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: losses-and-recoveries-008
+    title: Phân biệt giảm tổn thất vì thu hồi tốt hơn với giảm vì phát sinh ít vụ hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: losses-and-recoveries-009
+    title: Đối chiếu tổng tổn thất, thu hồi và chi phí với nguồn tài chính được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prevention-value
+  title: Giá trị phòng ngừa
+  childs:
+  - slug: prevention-value-001
+    title: Phân biệt số tiền bị chặn với tổn thất thực sự có thể tránh nhờ quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-value-002
+    title: Xác định kết quả đối chứng cần biết để ước lượng lợi ích tăng thêm của rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-value-003
+    title: Đánh giá quyết định có xảy ra trước khi hậu quả còn có thể phòng ngừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-value-004
+    title: Tách lợi ích kiểm tra bổ sung khỏi tác dụng của biện pháp bảo vệ vốn đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-value-005
+    title: Không coi mọi hồ sơ xác nhận gian lận sau chặn là khoản mất chắc chắn nếu không chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-value-006
+    title: Đưa chi phí từ chối nhầm và thời gian xác minh vào giá trị ròng của phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-value-007
+    title: Phân tích độ nhạy của lợi ích khi xác suất phát sinh tổn thất đối chứng chưa biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-value-008
+    title: Giữ riêng kết quả đã quan sát và phần lợi ích chỉ ước lượng theo giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: score-and-rule-versions
+  title: Phiên bản điểm và quy tắc
+  childs:
+  - slug: score-and-rule-versions-001
+    title: Lưu điểm, phiên bản quy tắc và ngưỡng đã áp dụng tại thời điểm quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: score-and-rule-versions-002
+    title: Theo dõi nhiều quy tắc cùng phát cảnh báo mà không gán toàn bộ tổn thất cho từng quy tắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: score-and-rule-versions-003
+    title: So sánh tập hồ sơ giao nhau và phần cảnh báo tăng thêm của hai phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: score-and-rule-versions-004
+    title: Đánh giá phần điểm đã có sẵn trên cùng lứa kết quả mà không phát triển lại mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: score-and-rule-versions-005
+    title: Kiểm tra khả năng xếp hạng và độ hiệu chỉnh khi đầu vào là xác suất được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: score-and-rule-versions-006
+    title: Phân biệt điểm rủi ro cao với giá trị tăng thêm kỳ vọng khi dành công suất rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: score-and-rule-versions-007
+    title: Giữ phiên bản ngưỡng và hành động để giải thích thay đổi số cảnh báo theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: score-and-rule-versions-008
+    title: Tách thay đổi do phiên bản cảnh báo với thay đổi cơ cấu hồ sơ hoặc tốc độ xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: verification-quality
+  title: Chất lượng xác minh
+  childs:
+  - slug: verification-quality-001
+    title: Đo độ nhất quán giữa người xác minh trên hồ sơ được đánh giá độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-quality-002
+    title: Phân biệt bất đồng do thiếu chứng cứ với khác biệt áp dụng tiêu chí kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-quality-003
+    title: Theo dõi kết luận bị sửa sau khiếu nại hoặc kiểm tra chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-quality-004
+    title: Giữ người xác minh không biết điểm hoặc quyết định ban đầu khi thiết kế đánh giá độc lập phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-quality-005
+    title: Đánh giá chất lượng nhãn theo nguồn xác nhận và tuổi hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-quality-006
+    title: Phát hiện áp lực đóng nhanh làm tăng số kết luận hợp lệ chưa đủ căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-quality-007
+    title: Kiểm tra khác biệt giữa nhóm xác minh trước khi so sánh chất lượng cảnh báo nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-quality-008
+    title: Không coi đồng thuận giữa người rà soát là bảo đảm nhãn hoàn toàn đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-quality-009
+    title: Theo dõi chi phí chấm lại và sửa quyết định trong hiệu quả toàn quy trình rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: review-backlog-and-capacity
+  title: Tồn và công suất rà soát
+  childs:
+  - slug: review-backlog-and-capacity-001
+    title: Lập cân đối hồ sơ đầu ca, nhận mới, mở lại, chuyển đến và hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-backlog-and-capacity-002
+    title: Triệt tiêu chuyển nội bộ khi tổng hợp tồn toàn bộ lực lượng rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-backlog-and-capacity-003
+    title: Phân biệt hồ sơ tạm chờ chứng cứ với hồ sơ đã hoàn tất kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-backlog-and-capacity-004
+    title: Đo thời gian xử lý thực tế theo độ phức tạp thay vì coi mọi hồ sơ cần cùng công sức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-backlog-and-capacity-005
+    title: Nối lịch nhân lực với giờ thực sự có thể xác minh theo kỹ năng được phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-backlog-and-capacity-006
+    title: Theo dõi tuổi tồn và thời gian còn lại trước khi quyết định mất khả năng phòng ngừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-backlog-and-capacity-007
+    title: Xử lý một người rà soát nhiều hồ sơ chồng thời gian mà không cộng trùng giờ lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-backlog-and-capacity-008
+    title: Đối chiếu thông lượng tăng với chất lượng kết luận và số vụ phải mở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-backlog-and-capacity-009
+    title: Dự báo cuối ca từ tồn hiện tại, dòng cảnh báo và khối lượng công việc còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: review-capacity-allocation
+  title: Phân bổ công suất
+  childs:
+  - slug: review-capacity-allocation-001
+    title: So sánh ưu tiên theo điểm, theo giá trị rủi ro và theo giá trị rà soát tăng thêm trên dữ liệu giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-capacity-allocation-002
+    title: Đưa thời gian xử lý và hạn can thiệp vào giá trị kỳ vọng của một lượt kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-capacity-allocation-003
+    title: Tách hồ sơ cần chuyên môn riêng khỏi nhóm có thể chia sẻ nhân lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-capacity-allocation-004
+    title: Giữ một phần công suất cho mẫu kiểm chứng theo thiết kế đã được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-capacity-allocation-005
+    title: Đánh giá tổng tổn thất ròng và số quyết định nhầm dưới cùng giới hạn giờ làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-capacity-allocation-006
+    title: Kiểm tra ưu tiên vụ lớn có làm nhóm nhiều vụ nhỏ bị tồn quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-capacity-allocation-007
+    title: Mô phỏng vắng nhân sự hoặc lượng cảnh báo dồn theo ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-capacity-allocation-008
+    title: Đối chiếu thay đổi hàng chờ với số hồ sơ còn đủ thời gian để can thiệp hữu ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-capacity-allocation-009
+    title: Chọn tập đánh đổi giữa chi phí, chất lượng và thời gian thay vì tối đa số vụ xác nhận riêng lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: historical-policy-comparisons
+  title: So sánh chính sách lịch sử
+  childs:
+  - slug: historical-policy-comparisons-001
+    title: Dựng tập hồ sơ chung với thông tin đã biết trước khi từng chính sách đưa ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: historical-policy-comparisons-002
+    title: Tách đánh giá khả năng cảnh báo khỏi đánh giá hậu quả của hành động đã thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: historical-policy-comparisons-003
+    title: Kiểm tra nhóm hồ sơ nào có cơ hội nhận mỗi phương án trong dữ liệu lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: historical-policy-comparisons-004
+    title: Không suy ra hậu quả của việc chấp nhận từ hồ sơ chỉ từng bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: historical-policy-comparisons-005
+    title: Phân biệt trọng số chọn xác minh với trọng số phục vụ ước lượng chính sách đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: historical-policy-comparisons-006
+    title: Đánh giá giả định lựa chọn dựa trên biến quan sát trước khi dùng ước lượng có trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: historical-policy-comparisons-007
+    title: Giữ cùng tuổi kết quả, nguồn xác minh và cơ sở tổn thất khi so sánh chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: historical-policy-comparisons-008
+    title: Dùng mô phỏng với kết quả giả lập đã biết để kiểm tra phương pháp so sánh trước khi diễn giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: historical-policy-comparisons-009
+    title: Công bố vùng không có hỗ trợ dữ liệu thay vì ngoại suy một giá trị chính sách chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: temporal-validation
+  title: Kiểm chứng theo thời gian
+  childs:
+  - slug: temporal-validation-001
+    title: Chia lứa quyết định theo thời gian để tránh dùng kết luận tương lai trong đánh giá sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-validation-002
+    title: Giữ các cảnh báo cùng vụ và cùng đối tượng nhất quán khi chia tập kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-validation-003
+    title: Kiểm tra rò rỉ từ trạng thái khiếu nại, thu hồi và kết quả xác minh được cập nhật về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-validation-004
+    title: So sánh chất lượng tại cùng số hồ sơ rà soát và cùng số giờ nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-validation-005
+    title: Đánh giá bất định khi số vụ gian lận ít nhưng một vài tổn thất lớn chi phối tổng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-validation-006
+    title: Kiểm tra kết quả qua mùa vụ và thay đổi cơ cấu nguồn hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-validation-007
+    title: Đối chiếu bản đánh giá tại ngày chốt với bản sau khi kết quả đã phát triển thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-validation-008
+    title: Đặt điều kiện cần thêm mẫu hoặc cần chờ kết luận trước khi lựa chọn phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: review-change-evaluation
+  title: Đánh giá thay đổi rà soát
+  childs:
+  - slug: review-change-evaluation-001
+    title: Đặt giả thuyết cho thay đổi thứ tự rà soát hoặc bổ sung nguồn lực trong phạm vi được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-change-evaluation-002
+    title: Thiết kế kiểm chứng giữ các biện pháp phòng ngừa bắt buộc theo quy định được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-change-evaluation-003
+    title: Chọn đơn vị nhóm hoặc ca khi nhiều hồ sơ dùng chung hàng chờ và nhân lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-change-evaluation-004
+    title: Theo dõi phân công ban đầu cùng phương án thực sự áp dụng để phân tích đúng hiệu ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-change-evaluation-005
+    title: Đo tổn thất ròng, từ chối nhầm và giờ kiểm tra trên cùng cửa sổ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-change-evaluation-006
+    title: Kiểm tra tăng rà soát một nhóm có làm nhóm khác chờ lâu và giảm khả năng can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-change-evaluation-007
+    title: Tách cải thiện nhãn do kiểm tra kỹ hơn với cải thiện phòng ngừa thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-change-evaluation-008
+    title: Theo dõi kết luận đến muộn và khoản thu hồi trước khi công bố hiệu quả cuối cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-change-evaluation-009
+    title: Đặt tiêu chí dừng hoặc điều chỉnh thử nghiệm theo giới hạn tổn thất và công suất đã được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: group-disparities
+  title: Khác biệt giữa nhóm
+  childs:
+  - slug: group-disparities-001
+    title: So sánh tỷ lệ từ chối nhầm trên nhóm đã xác minh hợp lệ có cùng mức hoàn thiện kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-disparities-002
+    title: Chuẩn hóa cơ cấu quy mô sự kiện và nguồn hồ sơ khi đối chiếu chất lượng cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-disparities-003
+    title: Kiểm tra tỷ lệ xác nhận chung tăng do ưu tiên nhóm dễ kết luận dù chất lượng trong từng nhóm không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-disparities-004
+    title: Đánh giá nhóm ít được kiểm tra có thiếu bằng chứng để kết luận tỷ lệ gian lận thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-disparities-005
+    title: Theo dõi gánh nặng xác minh bổ sung và thời gian chờ của đối tượng hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-disparities-006
+    title: Ước lượng bất định và bảo vệ nhóm nhỏ trước khi công bố chênh lệch quyết định nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-disparities-007
+    title: Tách khác biệt dữ liệu, thời gian theo dõi và tiêu chuẩn kết luận trước khi diễn giải chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-disparities-008
+    title: Trình bày giới hạn khi đặc điểm cần so sánh không được thu thập hoặc không được phép sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: change-monitoring
+  title: Theo dõi thay đổi
+  childs:
+  - slug: change-monitoring-001
+    title: Theo dõi phân bố điểm, nguồn hồ sơ và khối lượng cảnh báo trước khi có nhãn hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-monitoring-002
+    title: Phân biệt tín hiệu sớm về dữ liệu với bằng chứng chất lượng xác nhận đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-monitoring-003
+    title: Kiểm tra biến động tỷ lệ có kết luận trước khi diễn giải biến động độ chính xác cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-monitoring-004
+    title: Tách tăng tổn thất do cơ cấu tiền lớn hơn với tăng tỷ lệ vụ được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-monitoring-005
+    title: Theo dõi tốc độ thu hồi thay đổi làm tổn thất ròng cùng tuổi khác trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-monitoring-006
+    title: Đối chiếu mẫu độc lập qua thời gian để kiểm tra điểm mù của rà soát thường lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-monitoring-007
+    title: Phát hiện thay đổi lược đồ hoặc liên kết hồ sơ làm số vụ tăng giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-monitoring-008
+    title: Thiết kế mốc rà soát lại khi phiên bản chính sách hoặc tiêu chuẩn xác minh thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-scenarios
+  title: Kịch bản nguồn lực
+  childs:
+  - slug: resource-scenarios-001
+    title: Mô phỏng dòng cảnh báo tăng trong khi số giờ xác minh không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-scenarios-002
+    title: Đánh giá xác minh chậm hơn làm tồn hồ sơ và bất định kết quả tăng như thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-scenarios-003
+    title: So sánh phương án tăng công suất với đổi thứ tự xử lý trên cùng tập hồ sơ giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-scenarios-004
+    title: Đưa chi phí từ chối nhầm và thu hồi thấp hơn vào kịch bản bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-scenarios-005
+    title: Kiểm tra khả năng kết luận khi một nguồn chứng cứ tạm thời không có dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-scenarios-006
+    title: Giữ phụ thuộc giữa các hồ sơ cùng vụ khi mô phỏng tổn thất lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-scenarios-007
+    title: Xác định mức chi phí hoặc thời lượng xử lý làm đảo chiều phương án phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-scenarios-008
+    title: Công bố khoảng kết quả cùng các giả định chưa được xác nhận thay vì một mức tiết kiệm chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reconciliation-and-reproducibility
+  title: Đối soát và tái lập
+  childs:
+  - slug: reconciliation-and-reproducibility-001
+    title: Đối chiếu luồng hồ sơ từ đủ điều kiện đến cảnh báo, kiểm tra và kết luận ở từng ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-reproducibility-002
+    title: Kiểm chứng một vụ có nhiều cảnh báo không làm tăng tổng số vụ hoặc tổng tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-reproducibility-003
+    title: Giữ tổng số trạng thái đã kết luận và chưa kết luận khớp tập lứa gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-reproducibility-004
+    title: Tái lập ước lượng có trọng số từ xác suất lấy mẫu và kết quả đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-reproducibility-005
+    title: Đối chiếu chi phí xử lý theo hồ sơ với tổng nguồn lực sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-reproducibility-006
+    title: Theo dõi kết quả sửa hồi tố tác động đến các báo cáo chất lượng và tổn thất đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-reproducibility-007
+    title: Lưu phiên bản định nghĩa sai quyết định, nguồn chứng cứ và phạm vi thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-reproducibility-008
+    title: Giữ phần chưa đối soát trong bảng ngoại lệ trước khi đưa ra khuyến nghị thay chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prevention-effectiveness-reporting
+  title: Báo cáo hiệu quả phòng ngừa
+  childs:
+  - slug: prevention-effectiveness-reporting-001
+    title: Thiết kế trang BI nối chất lượng cảnh báo, tuổi kết quả, tồn rà soát và tổn thất ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-effectiveness-reporting-002
+    title: Hiển thị tập có kết luận cùng tập còn chưa biết ngay cạnh tỷ lệ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-effectiveness-reporting-003
+    title: Tách kết quả thường lệ, mẫu độc lập và ước lượng có điều chỉnh chọn mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-effectiveness-reporting-004
+    title: Công bố số quyết định nhầm cùng chi phí ước lượng và khoảng giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-effectiveness-reporting-005
+    title: Đồng bộ ngày quyết định, cửa sổ theo dõi và đơn vị hồ sơ giữa các báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-effectiveness-reporting-006
+    title: Cho phép truy nguyên số tổng hợp về hồ sơ ẩn danh và nguồn kết luận trong phạm vi được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-effectiveness-reporting-007
+    title: Phân quyền kết quả xác minh và dữ liệu nhạy cảm theo vai trò công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prevention-effectiveness-reporting-008
+    title: Ghi nhận quyết định phân bổ công suất cùng mốc đánh giá lại khi kết quả phát triển thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: validation-cases
+  title: Tình huống đối chiếu
+  childs:
+  - slug: validation-cases-001
+    title: Đề bài 100 cảnh báo có 60 kết luận gồm 15 vụ xác nhận và 40 hồ sơ chưa có kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-002
+    title: Đề bài tỷ lệ xác nhận tăng vì chỉ các vụ dễ kết luận được hoàn tất trong ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-003
+    title: Đề bài cảnh báo lặp cùng một vụ làm số tiền phát hiện vượt tổng tổn thất nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-004
+    title: Đề bài hồ sơ đóng vì hết thời gian được tự gán hợp lệ trong bảng đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-005
+    title: Đề bài phương án có tỷ lệ cảnh báo đúng cao hơn nhưng cần nhiều giờ rà soát hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-006
+    title: Đề bài số tiền bị chặn được coi toàn bộ là tổn thất phòng ngừa dù thiếu kết quả đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-007
+    title: Đề bài tổn thất ròng giảm vì khoản thu hồi của lứa cũ được ghi nhận muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-008
+    title: Đề bài từ chối nhầm bị đếm nhiều lần do cùng khách hợp lệ thử lại sau quyết định đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-009
+    title: Đề bài trọng số chọn mẫu lớn khiến một hồ sơ quyết định toàn bộ chênh lệch chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: verification-delay-project
+  title: Dự án độ trễ xác minh
+  childs:
+  - slug: verification-delay-project-001
+    title: Đặt đề bài đo tỷ lệ xác nhận theo tuổi hồ sơ và độ lệch giữa mẫu thường lệ với mẫu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-delay-project-002
+    title: Chuẩn bị dữ liệu giả lập có quyết định, chọn kiểm tra, kết luận và các lần sửa kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-delay-project-003
+    title: Dựng lứa gốc cùng bảng phát triển kết luận ở các mốc thời gian đồng nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-delay-project-004
+    title: Tách chưa kiểm tra, đang xác minh, hợp lệ và gian lận có chứng cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-delay-project-005
+    title: Tính kết quả thường lệ và kết quả có trọng số theo thiết kế mẫu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-delay-project-006
+    title: Kiểm tra độ phủ chọn mẫu, bất định và ảnh hưởng của hồ sơ chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-delay-project-007
+    title: Dựng cận cùng kịch bản kết quả thiếu để xác định phần kết luận còn vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-delay-project-008
+    title: Bàn giao báo cáo chất lượng nhãn tái lập được cùng phạm vi suy rộng và nhu cầu kiểm chứng bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: review-allocation-project
+  title: Dự án phân bổ rà soát
+  childs:
+  - slug: review-allocation-project-001
+    title: Đặt đề bài đối chiếu hai phương án công suất bằng tổn thất ròng và chi phí từ chối nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-allocation-project-002
+    title: Chuẩn bị tập hồ sơ giả lập có khối lượng công việc, hạn can thiệp và kết quả theo dõi đủ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-allocation-project-003
+    title: Xây cơ sở tổn thất, thu hồi và chi phí tác động khách hợp lệ không ghi nhận trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-allocation-project-004
+    title: Mô phỏng hai quy tắc phân bổ dưới cùng dòng hồ sơ và cùng giờ nhân lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-allocation-project-005
+    title: Theo dõi tồn, thời gian chờ, số hồ sơ hoàn tất và chất lượng kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-allocation-project-006
+    title: Ước lượng lợi ích tăng thêm riêng với số tiền nghi vấn hoặc số tiền bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-allocation-project-007
+    title: Dựng cận cho tổng tổn thất ròng và chi phí quyết định nhầm từ hồ sơ chưa kết luận, kiểm tra độ nhạy theo thời lượng
+      rà soát và đơn giá quyết định nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-allocation-project-008
+    title: Đối chiếu phương án trên các lứa đồng tuổi với phạm vi hỗ trợ dữ liệu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-allocation-project-009
+    title: Báo ngưỡng tỷ lệ gian lận ở hồ sơ chưa kết luận làm đảo thứ hạng hai chính sách với cùng số giờ rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: review-allocation-project-010
+    title: Bàn giao đánh đổi và khuyến nghị có điều kiện cùng giới hạn suy luận hiệu quả phòng ngừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

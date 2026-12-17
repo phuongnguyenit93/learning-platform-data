@@ -1,0 +1,57 @@
+roadmap:
+  - id: ban-do-dich-vu
+    title: "Bản đồ dịch vụ"
+    purpose: "Phân biệt các đối tượng và trách nhiệm trong dịch vụ điện, nước."
+    objectives:
+      - "Phân biệt khách hàng, hợp đồng, điểm sử dụng, điểm đo và thiết bị đo."
+      - "Theo dõi quan hệ giữa các đối tượng theo thời gian hiệu lực."
+      - "Nhận diện khác biệt giữa điện năng và sản lượng nước."
+  - id: dang-ky-va-hop-dong
+    title: "Đăng ký và hợp đồng"
+    purpose: "Theo dõi việc cấp dịch vụ từ yêu cầu ban đầu đến chấm dứt hợp đồng."
+    objectives:
+      - "Xác định điều kiện khảo sát, đấu nối và bắt đầu cấp dịch vụ."
+      - "Chốt trách nhiệm thanh toán khi chuyển chủ thể hoặc chuyển địa điểm."
+      - "Phân biệt trạng thái hợp đồng với trạng thái cấp điện, cấp nước."
+  - id: thiet-bi-va-lap-dat
+    title: "Thiết bị và lắp đặt"
+    purpose: "Bảo toàn lịch sử đo đếm khi lắp, tháo, thay hoặc kiểm định thiết bị."
+    objectives:
+      - "Gắn công tơ điện hoặc đồng hồ nước với đúng điểm đo và thời gian lắp."
+      - "Ghi nhận chỉ số tháo, chỉ số lắp và hệ số đo đếm."
+      - "Xử lý thiết bị hỏng, quay vòng bộ số và sai thông tin lắp đặt."
+  - id: thu-thap-va-kiem-tra-chi-so
+    title: "Thu thập chỉ số"
+    purpose: "Lựa chọn dữ liệu đo đủ tin cậy để tính sản lượng."
+    objectives:
+      - "Đối chiếu chỉ số đầu kỳ, cuối kỳ, thời điểm đo và nguồn thu thập."
+      - "Phát hiện số đo thiếu, trùng, bất thường hoặc đến muộn."
+      - "Lưu riêng số đo thực, số tự khai và số ước tính cùng căn cứ phê duyệt."
+  - id: tinh-san-luong
+    title: "Tính sản lượng"
+    purpose: "Giải thích sản lượng bằng chuỗi số đo và các sự kiện trong kỳ."
+    objectives:
+      - "Tính điện năng kWh và lượng nước m³ theo đúng hệ số và đơn vị."
+      - "Tách đoạn khi thay thiết bị hoặc thay đổi trách nhiệm sử dụng."
+      - "Đối soát sản lượng ước tính với số thực mà không tính trùng."
+  - id: bieu-gia-co-hieu-luc
+    title: "Biểu giá có hiệu lực"
+    purpose: "Tính tiền có thể kiểm chứng khi chính sách giá thay đổi."
+    objectives:
+      - "Xác định nhóm giá, bậc giá, khung giờ và khoản thu áp dụng."
+      - "Tách kỳ theo ngày hiệu lực và ghi rõ cách phân bổ sản lượng."
+      - "Dùng biểu giá giả lập để kiểm tra số tiền và quy tắc làm tròn."
+  - id: hoa-don-va-dieu-chinh
+    title: "Hóa đơn và điều chỉnh"
+    purpose: "Theo dõi từ lập hóa đơn đến xử lý tiền chênh lệch có căn cứ."
+    objectives:
+      - "Phân biệt kỳ sử dụng, ngày lập hóa đơn và hạn thanh toán."
+      - "Tính lại khi nhận chỉ số thực sau khi đã phát hành hóa đơn ước tính."
+      - "Liên kết hóa đơn gốc, khoản điều chỉnh, thanh toán và công nợ."
+  - id: van-hanh-va-nghiem-thu
+    title: "Vận hành và nghiệm thu"
+    purpose: "Kiểm chứng trọn vòng đời dịch vụ bằng dữ liệu và ngoại lệ thực tế."
+    objectives:
+      - "Đối soát lệnh hiện trường, dữ liệu đo, hóa đơn và tiền thu."
+      - "Xử lý khiếu nại, sự cố cấp dịch vụ và các điều kiện tạm ngừng."
+      - "Nghiệm thu tình huống thay đồng hồ, đổi giá và điều chỉnh nhiều kỳ."

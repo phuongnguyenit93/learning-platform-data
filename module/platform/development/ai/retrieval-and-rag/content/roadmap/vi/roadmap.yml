@@ -1,0 +1,53 @@
+roadmap:
+  - id: cau-hoi-va-bang-chung
+    title: "Câu hỏi và bằng chứng"
+    purpose: "Chốt phạm vi hỏi đáp và cách kiểm tra kết quả."
+    objectives:
+      - "Phân biệt tìm kiếm tài liệu với RAG."
+      - "Chọn bộ tài liệu tiếng Việt được phép sử dụng."
+      - "Lập câu hỏi mẫu kèm bằng chứng chuẩn hoặc nhãn thiếu bằng chứng."
+  - id: tai-lieu-va-chia-doan
+    title: "Tài liệu và chia đoạn"
+    purpose: "Tạo các đoạn dễ tìm và truy ngược được về nguồn."
+    objectives:
+      - "Làm sạch văn bản tiếng Việt và kiểm tra lỗi OCR."
+      - "Chia đoạn theo cấu trúc và giữ tên tài liệu, trang, phiên bản."
+      - "Gắn quyền đọc cho từng đoạn theo tài liệu gốc."
+  - id: embedding-va-chi-muc
+    title: "Embedding và chỉ mục"
+    purpose: "Biểu diễn và lập chỉ mục tài liệu để truy xuất."
+    objectives:
+      - "Thử embedding phù hợp tiếng Việt trên bộ câu hỏi mẫu."
+      - "Lập chỉ mục vector và dùng tìm kiếm từ khóa làm đường cơ sở."
+      - "Cập nhật, xóa tài liệu và kiểm tra liên kết với các đoạn."
+  - id: tim-kiem-va-tai-xep-hang
+    title: "Tìm kiếm và tái xếp hạng"
+    purpose: "Chọn bằng chứng liên quan trong phạm vi người dùng được đọc."
+    objectives:
+      - "Kết hợp kết quả tìm kiếm từ khóa và vector."
+      - "Lọc theo quyền đọc trước khi đưa bằng chứng cho mô hình."
+      - "Tái xếp hạng và thử số đoạn trả về trên cùng bộ câu hỏi."
+      - "Dùng LlamaIndex để tạo công cụ trả về đoạn liên quan và vị trí nguồn cho tác tử."
+  - id: tra-loi-co-nguon
+    title: "Trả lời có nguồn"
+    purpose: "Sinh câu trả lời dựa trên bằng chứng đã chọn."
+    objectives:
+      - "Chọn ngữ cảnh vừa ngân sách token và tách tài liệu khỏi chỉ dẫn."
+      - "Gắn trích dẫn từng ý với đúng đoạn tài liệu hỗ trợ."
+      - "Báo thiếu bằng chứng hoặc hỏi lại khi chưa đủ dữ kiện."
+  - id: danh-gia-tach-biet
+    title: "Đánh giá tách biệt"
+    purpose: "Xác định lỗi nằm ở truy xuất, trích dẫn hay nội dung trả lời."
+    objectives:
+      - "Đo Recall@k và nDCG bằng bộ câu hỏi có nhãn liên quan."
+      - "Kiểm tra trích dẫn đúng nguồn và nguồn có hỗ trợ ý được dẫn."
+      - "Đo mức bám sát các đoạn đã truy xuất và đối chiếu câu trả lời với đáp án chuẩn."
+      - "Rà soát mẫu chấm tự động và thử câu hỏi thiếu bằng chứng."
+  - id: thuc-hanh-kiem-chung
+    title: "Thực hành kiểm chứng"
+    purpose: "Hoàn thành ví dụ hỏi đáp tiếng Việt có thể kiểm tra và chạy lại."
+    objectives:
+      - "Xây RAG từ sổ tay học viên giả lập với hai nhóm quyền đọc."
+      - "Đối chiếu từ khóa, vector và tìm kiếm kết hợp trên cùng dữ liệu."
+      - "Lưu đoạn truy xuất, trích dẫn, kết quả chấm và cấu hình để chạy lại."
+      - "Đo thông lượng, độ trễ và theo dõi chất lượng khi nguồn tài liệu thay đổi."

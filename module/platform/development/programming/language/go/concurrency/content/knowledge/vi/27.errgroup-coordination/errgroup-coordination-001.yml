@@ -1,0 +1,3 @@
+menuLevel1: Phối hợp errgroup
+menuLevel2: Thu lỗi đầu tiên và chờ cả nhóm bằng errgroup.Group
+status: ""

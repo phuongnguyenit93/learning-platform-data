@@ -1,0 +1,118 @@
+menu:
+  - title: "Tư duy phản ứng"
+    slug: reactive-programming-concepts
+    index: 0
+  - title: "Mô hình luồng dữ liệu"
+    slug: data-flow-modeling
+    index: 1
+  - title: "Observable"
+    slug: observables
+    index: 2
+  - title: "Nguồn và tạo luồng"
+    slug: stream-creation
+    index: 3
+  - title: "Subject và multicast"
+    slug: subjects-and-multicasting
+    index: 4
+  - title: "Biến đổi và lọc"
+    slug: transformation-and-filtering
+    index: 5
+  - title: "Kết hợp luồng"
+    slug: combining-streams
+    index: 6
+  - title: "Luồng bậc cao"
+    slug: higher-order-observables
+    index: 7
+  - title: "Thời gian và scheduler"
+    slug: timing-and-schedulers
+    index: 8
+  - title: "Lỗi và hoàn tất"
+    slug: errors-and-completion
+    index: 9
+  - title: "Vòng đời đăng ký"
+    slug: subscription-lifecycle
+    index: 10
+  - title: "Chia sẻ và cache"
+    slug: stream-sharing-and-caching
+    index: 11
+  - title: "RxJS trong Angular"
+    slug: rxjs-in-angular
+    index: 12
+  - title: "Signals"
+    slug: signal-fundamentals
+    index: 13
+  - title: "Giá trị dẫn xuất"
+    slug: computed-and-linked-signals
+    index: 14
+  - title: "Effect và side effect"
+    slug: signal-effects
+    index: 15
+  - title: "Signals và RxJS"
+    slug: signals-rxjs-interop
+    index: 16
+  - title: "Tải dữ liệu với Signals"
+    slug: signal-resources
+    index: 17
+  - title: "Trạng thái cục bộ"
+    slug: local-state
+    index: 18
+  - title: "Dịch vụ trạng thái"
+    slug: state-management-services
+    index: 19
+  - title: "HTTP phản ứng"
+    slug: reactive-http
+    index: 20
+  - title: "Biểu mẫu phản ứng"
+    slug: reactive-forms
+    index: 21
+  - title: "Router và sự kiện"
+    slug: router-events-and-state
+    index: 22
+  - title: "Thiết kế trạng thái"
+    slug: state-modeling
+    index: 23
+  - title: "NgRx Store"
+    slug: ngrx-store
+    index: 24
+  - title: "Action và reducer"
+    slug: actions-and-reducers
+    index: 25
+  - title: "Selector"
+    slug: selectors
+    index: 26
+  - title: "NgRx Effects"
+    slug: ngrx-effects
+    index: 27
+  - title: "Entity state"
+    slug: entity-state
+    index: 28
+  - title: "NgRx SignalStore"
+    slug: ngrx-signal-store
+    index: 29
+  - title: "NgRx ComponentStore"
+    slug: ngrx-component-store
+    index: 30
+  - title: "Nhất quán dữ liệu"
+    slug: data-consistency
+    index: 31
+  - title: "Kiểm thử RxJS"
+    slug: rxjs-testing
+    index: 32
+  - title: "Kiểm thử Signals"
+    slug: signal-testing
+    index: 33
+  - title: "Kiểm thử NgRx"
+    slug: ngrx-testing
+    index: 34
+  - title: "Hiệu năng và chẩn đoán"
+    slug: performance-and-diagnostics
+    index: 35
+  - title: "Mẫu và lỗi thường gặp"
+    slug: reactive-antipatterns
+    index: 36
+  - title: "Di trú và kiến trúc"
+    slug: state-architecture-and-migration
+    index: 37
+  - title: "Thực hành tổng hợp"
+    slug: reactive-data-flow-labs
+    index: 38

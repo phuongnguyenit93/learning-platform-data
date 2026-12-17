@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Theo dấu một yêu cầu qua nhiều lần liên hệ, chuyển tuyến, tạm dừng và mở lại. Đối chiếu tồn đầu ca với cuối ca ở cấp nhóm và toàn hệ thống. Đánh giá phương án phân ca bằng thời gian chờ, tỷ lệ bỏ hàng chờ và số vụ phải liên hệ lại. PROCESS_MINING phụ trách khám phá quy trình. Phân tích nội dung phản hồi thuộc PRODUCT_CUSTOMER_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "SERVICE_OPERATIONS_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích hàng chờ, năng lực xử lý và chất lượng hỗ trợ khách hàng theo ca, nhóm kỹ năng và kênh phục vụ."
+  }
+}

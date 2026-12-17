@@ -1,0 +1,3 @@
+menuLevel1: Dự án đăng ký khóa học với Vue
+menuLevel2: Gửi POST /enrollments với khóa chống trùng và dịch lỗi 422 theo trường bằng Vue I18n
+status: ""

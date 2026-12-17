@@ -1,0 +1,3 @@
+menuLevel1: Hàng đợi microtask
+menuLevel2: Vì sao await Promise.resolve() nhường cho microtask nhưng chưa chắc cho timer hoặc trình duyệt vẽ lại
+status: ""

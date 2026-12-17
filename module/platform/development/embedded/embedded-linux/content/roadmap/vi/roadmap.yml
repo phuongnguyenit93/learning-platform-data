@@ -1,0 +1,59 @@
+roadmap:
+  - id: bo-mach-va-moi-truong
+    title: "Bo mạch và môi trường"
+    purpose: "Xác định phần cứng đích và chuẩn bị quy trình phát triển từ máy chủ."
+    objectives:
+      - "Nhận diện SoC, RAM, bộ lưu trữ và các ngoại vi trên bo mạch."
+      - "Phân biệt máy phát triển, thiết bị đích, toolchain chéo và sysroot."
+      - "Thiết lập console nối tiếp và thu thập thông tin phiên bản hệ thống."
+  - id: chuoi-khoi-dong
+    title: "Chuỗi khởi động"
+    purpose: "Theo dõi các bước đưa hệ thống từ reset đến ứng dụng đầu tiên."
+    objectives:
+      - "Mô tả Boot ROM, các tầng nạp tùy bo mạch, bootloader, kernel và init."
+      - "Xác định ảnh kernel, device tree, tham số boot và root filesystem cần nạp."
+      - "Dùng log console để khoanh vùng giai đoạn khởi động bị lỗi."
+  - id: bsp-va-kernel
+    title: "BSP và kernel"
+    purpose: "Quản lý phần hỗ trợ bo mạch và cấu hình kernel theo phần cứng."
+    objectives:
+      - "Phân biệt vai trò BSP, bootloader, kernel và bản phân phối hệ thống."
+      - "Chọn cấu hình kernel cùng driver cần có để khởi động bo mạch."
+      - "Quản lý phiên bản mã nguồn, bản vá và cấu hình riêng của bo mạch."
+  - id: device-tree
+    title: "Device tree"
+    purpose: "Mô tả kết nối phần cứng theo binding mà kernel và driver hiểu được."
+    objectives:
+      - "Đọc quan hệ DTS, DTSI, DTB và các node thiết bị."
+      - "Liên hệ compatible, địa chỉ, ngắt, clock và pinctrl với thiết bị thật."
+      - "Kiểm tra mô tả bằng binding schema và phân biệt device tree với driver."
+  - id: tao-anh-he-thong
+    title: "Tạo ảnh hệ thống"
+    purpose: "Xây dựng tập thành phần nhất quán có thể triển khai lên thiết bị."
+    objectives:
+      - "So sánh quy trình Buildroot với Yocto/OpenEmbedded theo nhu cầu dự án."
+      - "Cấu hình toolchain, gói phần mềm, init và định dạng root filesystem."
+      - "Tích hợp tùy chỉnh vào cấu hình hoặc recipe để có thể dựng lại."
+      - "Nhận diện các sản phẩm đầu ra và quan hệ với sơ đồ phân vùng của bo mạch."
+  - id: driver-va-ngoai-vi
+    title: "Driver và ngoại vi"
+    purpose: "Đưa thiết bị phần cứng vào hoạt động thông qua các phân hệ Linux."
+    objectives:
+      - "Đối chiếu driver sẵn có, cấu hình kernel và mô tả phần cứng."
+      - "Giải thích ghép thiết bị với driver và quá trình probe."
+      - "Tích hợp module bằng kbuild với kernel cùng cấu hình tương ứng."
+      - "Kiểm tra ngoại vi qua log, thông tin thiết bị và giao diện không gian người dùng."
+  - id: ung-dung-khong-gian-nguoi-dung
+    title: "Ứng dụng người dùng"
+    purpose: "Triển khai phần mềm ứng dụng phù hợp với ảnh hệ thống đích."
+    objectives:
+      - "Biên dịch chéo ứng dụng bằng SDK và sysroot tương ứng."
+      - "Đóng gói chương trình, thư viện phụ thuộc và cấu hình vào ảnh."
+      - "Tích hợp dịch vụ với init, quyền truy cập thiết bị và cơ chế ghi log."
+  - id: trien-khai-va-kiem-chung
+    title: "Triển khai và kiểm chứng"
+    purpose: "Xác nhận hệ thống hoạt động trên bo mạch và có khả năng phục hồi."
+    objectives:
+      - "Triển khai đúng bộ ảnh và kiểm tra khởi động, lưu trữ, mạng cùng ngoại vi."
+      - "Phân biệt lỗi boot, driver, thư viện và ứng dụng bằng bằng chứng trên thiết bị."
+      - "Đánh giá tài nguyên, khởi động lại và đường khôi phục về ảnh đã kiểm chứng."

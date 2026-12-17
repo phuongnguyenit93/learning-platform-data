@@ -1,0 +1,3 @@
+menuLevel1: Tích hợp HTTP
+menuLevel2: Gọi API bên ngoài qua HTTP client được cung cấp bằng DI
+status: ""

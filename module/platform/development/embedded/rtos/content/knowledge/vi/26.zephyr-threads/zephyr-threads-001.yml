@@ -1,0 +1,3 @@
+menuLevel1: Luồng Zephyr
+menuLevel2: Tạo thread bằng K_THREAD_DEFINE hoặc k_thread_create với stack có vòng đời phù hợp
+status: ""

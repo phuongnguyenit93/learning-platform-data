@@ -1,0 +1,2566 @@
+menu:
+- slug: testing-mindset
+  title: Tư duy kiểm thử
+  childs:
+  - slug: testing-mindset-001
+    title: Mục tiêu kiểm thử và chi phí của hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-mindset-002
+    title: Chọn kiểm thử unit, integration, contract hoặc end-to-end theo phạm vi hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-mindset-003
+    title: Thiết kế test theo hành vi quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-mindset-004
+    title: Chọn trường hợp theo rủi ro và độ ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-mindset-005
+    title: Phân vùng tương đương và phân tích giá trị biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-mindset-006
+    title: Xác định oracle và kết quả mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-mindset-007
+    title: Tổ chức Arrange, Act, Assert cho một hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-mindset-008
+    title: TDD qua ví dụ hàm tính phí Python độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-project-setup
+  title: Tổ chức dự án
+  childs:
+  - slug: test-project-setup-001
+    title: Tạo môi trường ảo và nhóm phụ thuộc kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-project-setup-002
+    title: Bố trí src, tests và package import được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-project-setup-003
+    title: Cài gói ở chế độ editable khi phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-project-setup-004
+    title: Cấu hình pytest trong pyproject.toml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-project-setup-005
+    title: Đặt tên tệp, hàm và lớp để discovery ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-project-setup-006
+    title: Tổ chức thư mục và marker để chạy từng bộ test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-project-setup-007
+    title: Khóa phiên bản công cụ và tái lập môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-project-setup-008
+    title: Chạy test từ bản cài wheel để phát hiện lỗi đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pytest-fundamentals
+  title: pytest cơ bản
+  childs:
+  - slug: pytest-fundamentals-001
+    title: Viết test đầu tiên cho hàm và lớp Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-fundamentals-002
+    title: Chạy pytest qua python -m pytest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-fundamentals-003
+    title: Đọc kết quả collection và báo cáo pass, fail, error
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-fundamentals-004
+    title: Chọn test theo đường dẫn, node ID và biểu thức -k
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-fundamentals-005
+    title: Kiểm tra danh sách test bằng --collect-only
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-fundamentals-006
+    title: Dừng sớm với -x và --maxfail
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-fundamentals-007
+    title: Chạy lại ca lỗi bằng --lf và --ff
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-fundamentals-008
+    title: Phân biệt exit code thành công, lỗi test và lỗi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: assertions-and-diagnostics
+  title: Assertion và chẩn đoán
+  childs:
+  - slug: assertions-and-diagnostics-001
+    title: So sánh giá trị và cấu trúc dữ liệu bằng assert
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assertions-and-diagnostics-002
+    title: Kiểm tra số thực bằng pytest.approx
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assertions-and-diagnostics-003
+    title: Xác minh kiểu và nội dung ngoại lệ với pytest.raises
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assertions-and-diagnostics-004
+    title: Kiểm tra cảnh báo bằng pytest.warns
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assertions-and-diagnostics-005
+    title: Thu stdout và stderr bằng capsys hoặc capfd
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assertions-and-diagnostics-006
+    title: Kiểm tra bản ghi log với caplog
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assertions-and-diagnostics-007
+    title: Đọc traceback và tùy chỉnh mức chi tiết lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assertions-and-diagnostics-008
+    title: Dùng breakpoint và --pdb để điều tra ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parametrization-and-markers
+  title: Tham số và marker
+  childs:
+  - slug: parametrization-and-markers-001
+    title: Bao phủ nhiều đầu vào bằng pytest.mark.parametrize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametrization-and-markers-002
+    title: Đặt ID dễ đọc cho từng bộ tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametrization-and-markers-003
+    title: Kết hợp nhiều chiều tham số và kiểm soát số ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametrization-and-markers-004
+    title: Tham số hóa kết quả trả về và ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametrization-and-markers-005
+    title: Đánh dấu từng trường hợp bằng pytest.param
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametrization-and-markers-006
+    title: Khai báo marker riêng và bật strict markers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametrization-and-markers-007
+    title: Chọn nhóm bằng -m và điều kiện skipif
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parametrization-and-markers-008
+    title: Quản lý xfail strict và phát hiện XPASS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fixture-design
+  title: Thiết kế fixture
+  childs:
+  - slug: fixture-design-001
+    title: Tiêm phụ thuộc qua tham số fixture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-design-002
+    title: Tách fixture dữ liệu khỏi fixture tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-design-003
+    title: Chia sẻ fixture bằng conftest.py
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-design-004
+    title: Ghép fixture thành đồ thị phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-design-005
+    title: Tạo factory fixture cho nhiều đối tượng độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-design-006
+    title: Tham số hóa fixture bằng params
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-design-007
+    title: Dùng indirect để chuyển tham số sang fixture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-design-008
+    title: Giới hạn autouse và ghi rõ phụ thuộc ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fixture-lifecycle
+  title: Vòng đời fixture
+  childs:
+  - slug: fixture-lifecycle-001
+    title: Chọn scope function, class, module, package và session
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-lifecycle-002
+    title: Hiểu cache fixture và thứ tự setup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-lifecycle-003
+    title: Tránh ScopeMismatch giữa các phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-lifecycle-004
+    title: Dọn tài nguyên bằng yield và thứ tự teardown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-lifecycle-005
+    title: Bảo đảm cleanup khi setup thất bại một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-lifecycle-006
+    title: Dùng addfinalizer khi tài nguyên cần đăng ký dọn sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-lifecycle-007
+    title: Gom tài nguyên động bằng context manager và ExitStack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-lifecycle-008
+    title: Phân tích rò rỉ trạng thái từ fixture dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixture-lifecycle-009
+    title: Thiết kế cleanup có thể chạy lặp lại an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unittest
+  title: unittest
+  childs:
+  - slug: unittest-001
+    title: Xây TestCase với các phương thức assert
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unittest-002
+    title: Dùng setUp, tearDown và addCleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unittest-003
+    title: Quản lý tài nguyên lớp bằng setUpClass và addClassCleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unittest-004
+    title: Tách nhiều trường hợp bằng subTest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unittest-005
+    title: Chạy discovery và gom TestSuite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unittest-006
+    title: Dùng skip và expectedFailure đúng mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unittest-007
+    title: Kiểm thử coroutine với IsolatedAsyncioTestCase
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unittest-008
+    title: Chạy bộ unittest qua pytest và chuyển đổi dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-doubles
+  title: Test double
+  childs:
+  - slug: test-doubles-001
+    title: Phân biệt dummy, stub, fake, spy và mock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-doubles-002
+    title: Chọn kiểm tra trạng thái hay tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-doubles-003
+    title: Thiết kế điểm tiêm phụ thuộc bằng hàm và đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-doubles-004
+    title: Viết fake repository trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-doubles-005
+    title: Tạo stub cổng thanh toán với kết quả định sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-doubles-006
+    title: Dùng spy để quan sát lời gọi mà vẫn chạy mã thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-doubles-007
+    title: Kiểm tra tính tương thích giữa fake và triển khai thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-doubles-008
+    title: Nhận diện mock quá mức và liên kết với chi tiết nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mocking-and-patching
+  title: Mock và patch
+  childs:
+  - slug: mocking-and-patching-001
+    title: Cấu hình Mock, MagicMock và sentinel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mocking-and-patching-002
+    title: Giới hạn giao diện bằng spec, spec_set và autospec
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mocking-and-patching-003
+    title: Thiết lập return_value và chuỗi side_effect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mocking-and-patching-004
+    title: Xác minh call_args, call_count và thứ tự gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mocking-and-patching-005
+    title: Patch tại namespace nơi đối tượng được tra cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mocking-and-patching-006
+    title: Phối hợp patch decorator, context manager và patch.object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mocking-and-patching-007
+    title: Thay biến môi trường và thuộc tính bằng monkeypatch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mocking-and-patching-008
+    title: Giả lập context manager và thao tác mở tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mocking-and-patching-009
+    title: Dùng AsyncMock và kiểm tra các lần await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-data
+  title: Dữ liệu kiểm thử
+  childs:
+  - slug: test-data-001
+    title: Thiết kế bộ dữ liệu tối thiểu thể hiện ý nghĩa test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-data-002
+    title: Tạo builder và factory với giá trị mặc định rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-data-003
+    title: Bao phủ None, rỗng, Unicode và dữ liệu sai kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-data-004
+    title: Tách dữ liệu mẫu khỏi trạng thái dùng chung có thể sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-data-005
+    title: Kiểm tra JSON, CSV và dữ liệu tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-data-006
+    title: Quản lý golden file và duyệt thay đổi có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-data-007
+    title: Ẩn danh dữ liệu mẫu và loại bỏ thông tin định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-data-008
+    title: Tạo dữ liệu lớn có giới hạn để kiểm tra hành vi biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-and-randomness
+  title: Thời gian và ngẫu nhiên
+  childs:
+  - slug: time-and-randomness-001
+    title: Tiêm clock cho quy tắc hết hạn và lịch chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-randomness-002
+    title: Phân biệt wall clock với monotonic clock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-randomness-003
+    title: Kiểm thử múi giờ, ngày nhuận và chuyển giờ mùa hè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-randomness-004
+    title: Thay sleep bằng cơ chế chờ có thể điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-randomness-005
+    title: Kiểm tra retry và backoff mà không chờ thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-randomness-006
+    title: Tiêm bộ sinh số ngẫu nhiên và quản lý seed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-randomness-007
+    title: Kiểm soát UUID và token trong dữ liệu mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-randomness-008
+    title: Tái hiện lỗi do thời gian và ngẫu nhiên không đồng nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-cli
+  title: Tệp và CLI
+  childs:
+  - slug: files-and-cli-001
+    title: Tạo cây thư mục độc lập bằng tmp_path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-cli-002
+    title: Kiểm tra pathlib, đường dẫn tương đối và working directory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-cli-003
+    title: Bao phủ encoding, newline và tệp nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-cli-004
+    title: Mô phỏng lỗi đọc ghi và bảo đảm đóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-cli-005
+    title: Kiểm thử argparse ở mức hàm xử lý lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-cli-006
+    title: Chạy CLI bằng subprocess với timeout và exit code
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-cli-007
+    title: Xác minh stdout, stderr và thông điệp trợ giúp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-cli-008
+    title: Truyền biến môi trường và stdin cho tiến trình con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-cli-009
+    title: Kiểm tra lệnh làm thay đổi tệp mà không chạm dữ liệu thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hypothesis-fundamentals
+  title: Hypothesis cơ bản
+  childs:
+  - slug: hypothesis-fundamentals-001
+    title: Chuyển ví dụ đơn lẻ thành thuộc tính có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-fundamentals-002
+    title: Kết hợp given với strategies cho kiểu dữ liệu cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-fundamentals-003
+    title: Sinh list, tuple, dictionary và cấu trúc lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-fundamentals-004
+    title: Giới hạn miền dữ liệu theo quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-fundamentals-005
+    title: Xây chiến lược bằng map, flatmap và composite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-fundamentals-006
+    title: Chọn filter hoặc assume và tránh loại bỏ quá nhiều mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-fundamentals-007
+    title: Kiểm tra round-trip, tính bất biến và tính lũy đẳng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-fundamentals-008
+    title: Kết hợp example với dữ liệu do Hypothesis sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-hypothesis
+  title: Hypothesis nâng cao
+  childs:
+  - slug: advanced-hypothesis-001
+    title: Hiểu shrinking và đọc phản ví dụ tối giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-002
+    title: Thiết kế strategy hỗ trợ thu nhỏ hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-003
+    title: Lưu example database và chạy lại lỗi đã phát hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-004
+    title: Tái hiện lỗi bằng seed hoặc reproduce_failure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-005
+    title: Điều chỉnh max_examples, deadline và health check
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-006
+    title: Cô lập trạng thái giữa các ví dụ và giới hạn fixture scope
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-007
+    title: Kiểm thử state machine với RuleBasedStateMachine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-008
+    title: Dùng mô hình tham chiếu để kiểm tra chuỗi thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pytest-asyncio
+  title: pytest-asyncio
+  childs:
+  - slug: pytest-asyncio-001
+    title: Kiểm thử async def bằng marker asyncio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-asyncio-002
+    title: Chọn strict mode và auto mode theo bộ test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-asyncio-003
+    title: Khai báo async fixture với pytest_asyncio.fixture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-asyncio-004
+    title: Phối hợp fixture scope với event loop scope
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-asyncio-005
+    title: Kiểm tra ngoại lệ từ coroutine và task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-asyncio-006
+    title: Đồng bộ nhiều task bằng Event và Queue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-asyncio-007
+    title: Kiểm thử timeout và cancellation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-asyncio-008
+    title: Bảo đảm đóng async generator và async context manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pytest-asyncio-009
+    title: Phát hiện task còn sống và tài nguyên chưa được await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: anyio-and-concurrency
+  title: AnyIO và đồng thời
+  childs:
+  - slug: anyio-and-concurrency-001
+    title: Kích hoạt plugin AnyIO với marker anyio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-concurrency-002
+    title: Tham số hóa backend asyncio và Trio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-concurrency-003
+    title: Thiết kế async fixture theo anyio_backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-concurrency-004
+    title: Tránh xung đột auto mode với pytest-asyncio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-concurrency-005
+    title: Kiểm thử task group và lan truyền lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-concurrency-006
+    title: Xác minh cancel scope và hạn chót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-concurrency-007
+    title: Khởi chạy dịch vụ thử bằng cơ chế báo sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-concurrency-008
+    title: Kiểm tra race condition bằng điểm đồng bộ xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: database-testing
+  title: Cơ sở dữ liệu
+  childs:
+  - slug: database-testing-001
+    title: Phân tách unit test repository và integration test SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-002
+    title: Thiết kế schema và dữ liệu seed cho môi trường thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-003
+    title: Cô lập từng ca bằng transaction và rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-004
+    title: Dùng savepoint khi mã được kiểm thử gọi commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-005
+    title: Chọn truncate hoặc tạo lại database cho test cần commit thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-006
+    title: Kiểm tra constraint, khóa ngoại và tính nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-007
+    title: Bao phủ migration và tương thích schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-008
+    title: Nhận diện khác biệt giữa SQLite và hệ quản trị triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-testing-009
+    title: Kiểm thử đồng thời, khóa và transaction isolation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testcontainers
+  title: Testcontainers
+  childs:
+  - slug: testcontainers-001
+    title: Chọn container thật thay cho dịch vụ giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testcontainers-002
+    title: Kiểm tra điều kiện Docker và quyền chạy trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testcontainers-003
+    title: Khởi tạo PostgreSQL bằng fixture Testcontainers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testcontainers-004
+    title: Chờ dịch vụ sẵn sàng bằng điều kiện có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testcontainers-005
+    title: Lấy connection URL và dùng cổng được cấp động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testcontainers-006
+    title: Quản lý scope container và reset dữ liệu từng ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testcontainers-007
+    title: Cố định image và thu log khi khởi động thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testcontainers-008
+    title: Dọn container và cân nhắc chi phí tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-and-service-testing
+  title: HTTP và dịch vụ
+  childs:
+  - slug: http-and-service-testing-001
+    title: Kiểm thử HTTP client Python qua giao diện được tiêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-service-testing-002
+    title: Dùng HTTPX MockTransport cho phản hồi có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-service-testing-003
+    title: Xác minh method, URL, header và request body
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-service-testing-004
+    title: Bao phủ timeout, lỗi kết nối và phản hồi sai định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-service-testing-005
+    title: Kiểm tra retry, rate limit và tính idempotent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-service-testing-006
+    title: Dựng service double trên cổng cục bộ khi cần giao thức thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-service-testing-007
+    title: Phân biệt test qua WSGI, ASGI transport và máy chủ thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-service-testing-008
+    title: Kiểm thử thông điệp hàng đợi bằng fake producer và consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-contract-testing
+  title: Hợp đồng dịch vụ
+  childs:
+  - slug: service-contract-testing-001
+    title: Phân biệt service double với kiểm thử hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-contract-testing-002
+    title: Xác định hợp đồng request, response và mã lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-contract-testing-003
+    title: Kiểm tra schema mà không ràng buộc dữ liệu biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-contract-testing-004
+    title: Thiết kế consumer-driven contract bằng Pact Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-contract-testing-005
+    title: Chuẩn bị provider state và dữ liệu xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-contract-testing-006
+    title: Phát hiện thay đổi phá vỡ tương thích hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-contract-testing-007
+    title: Đối chiếu service double với hành vi provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-contract-testing-008
+    title: Phân phối và xác minh hợp đồng trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playwright-with-pytest
+  title: Playwright với pytest
+  childs:
+  - slug: playwright-with-pytest-001
+    title: Cài pytest-playwright và bộ trình duyệt cần dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-with-pytest-002
+    title: Viết hành trình đầu tiên với fixture page
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-with-pytest-003
+    title: Chọn fixture browser, context và page theo mức cô lập cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-with-pytest-004
+    title: Kiểm chứng cookie và trạng thái đăng nhập không rò rỉ giữa các test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-with-pytest-005
+    title: Cấu hình base URL, viewport, locale và timezone
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-with-pytest-006
+    title: Quản lý vòng đời ứng dụng web phục vụ test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-with-pytest-007
+    title: Chạy headed, headless và chọn trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-with-pytest-008
+    title: Kết hợp fixture nghiệp vụ với page và context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playwright-locators-and-interactions
+  title: Locator và tương tác
+  childs:
+  - slug: playwright-locators-and-interactions-001
+    title: Chọn get_by_role, label và test ID ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-locators-and-interactions-002
+    title: Kiểm tra locator xác định đúng phần tử khi trùng tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-locators-and-interactions-003
+    title: Dựa vào auto-waiting và actionability để test ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-locators-and-interactions-004
+    title: Dùng expect với assertion tự thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-locators-and-interactions-005
+    title: Điền form và kiểm tra validation phía giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-locators-and-interactions-006
+    title: Xác minh trạng thái checkbox, radio và select sau tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-locators-and-interactions-007
+    title: Xác minh kết quả upload và tệp download theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-locators-and-interactions-008
+    title: Kiểm tra hành vi trong dialog, iframe và trang bật ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-locators-and-interactions-009
+    title: Kiểm chứng luồng bàn phím và trạng thái focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playwright-state-and-network
+  title: Trạng thái và mạng
+  childs:
+  - slug: playwright-state-and-network-001
+    title: Chuẩn bị phiên đăng nhập bằng storage_state
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-state-and-network-002
+    title: Tách trạng thái nhiều người dùng bằng nhiều context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-state-and-network-003
+    title: Dọn dữ liệu backend độc lập với cookie trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-state-and-network-004
+    title: Mock phản hồi API bằng route.fulfill
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-state-and-network-005
+    title: Sửa request và chủ động gây lỗi mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-state-and-network-006
+    title: Chờ request hoặc response gắn với thao tác cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-state-and-network-007
+    title: Dùng HAR có kiểm soát và loại bỏ dữ liệu bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-state-and-network-008
+    title: Xử lý service worker khi chặn và theo dõi mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-state-and-network-009
+    title: Chuẩn bị dữ liệu qua APIRequestContext của Playwright
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playwright-tracing-and-diagnostics
+  title: Trace và chẩn đoán
+  childs:
+  - slug: playwright-tracing-and-diagnostics-001
+    title: Thu screenshot và video khi hành trình thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-tracing-and-diagnostics-002
+    title: Bật trace theo chính sách lỗi và chi phí lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-tracing-and-diagnostics-003
+    title: Đọc timeline, DOM snapshot và network trong Trace Viewer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-tracing-and-diagnostics-004
+    title: Kết hợp console log, page error và log ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-tracing-and-diagnostics-005
+    title: Dùng Inspector và codegen để điều tra locator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-tracing-and-diagnostics-006
+    title: Lọc token, cookie và dữ liệu cá nhân trước khi chia sẻ artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-tracing-and-diagnostics-007
+    title: Giới hạn quyền truy cập và thời hạn lưu trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playwright-tracing-and-diagnostics-008
+    title: Phân biệt lỗi sản phẩm, dữ liệu và môi trường trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: selenium-webdriver
+  title: Selenium WebDriver
+  childs:
+  - slug: selenium-webdriver-001
+    title: Khởi tạo WebDriver và quản lý driver bằng Selenium Manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selenium-webdriver-002
+    title: Chọn browser options và chế độ headless
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selenium-webdriver-003
+    title: Tạo fixture driver với quit trong teardown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selenium-webdriver-004
+    title: Chọn phần tử bằng By và bộ chọn bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selenium-webdriver-005
+    title: Dùng WebDriverWait với expected conditions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selenium-webdriver-006
+    title: Tránh trộn implicit wait với explicit wait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selenium-webdriver-007
+    title: Kiểm tra kết quả điền form, chọn Select và upload tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selenium-webdriver-008
+    title: Xử lý stale element bằng truy vấn lại đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selenium-webdriver-009
+    title: Thu screenshot và log trước khi đóng phiên lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-selenium
+  title: Selenium nâng cao
+  childs:
+  - slug: advanced-selenium-001
+    title: Tách Page Object và component dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-selenium-002
+    title: Giữ assertion nghiệp vụ rõ ràng trong test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-selenium-003
+    title: Đồng bộ thao tác với trạng thái trang thay vì sleep
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-selenium-004
+    title: Xác minh hành vi qua frame, cửa sổ và alert
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-selenium-005
+    title: Thiết kế fixture cho ma trận browser và driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-selenium-006
+    title: Chạy Remote WebDriver trên Selenium Grid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-selenium-007
+    title: Cô lập session và tài khoản khi chạy Grid song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-selenium-008
+    title: Chọn Playwright hoặc Selenium theo yêu cầu dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parallel-test-execution
+  title: Chạy song song
+  childs:
+  - slug: parallel-test-execution-001
+    title: Phân phối test bằng pytest-xdist và -n
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-test-execution-002
+    title: Chọn chiến lược load, loadscope và loadgroup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-test-execution-003
+    title: Phân biệt session fixture của từng worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-test-execution-004
+    title: Tạo tên database, thư mục và tài khoản theo worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-test-execution-005
+    title: Cấp cổng động và tránh xung đột tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-test-execution-006
+    title: Phối hợp tài nguyên đắt tiền bằng khóa có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-test-execution-007
+    title: Giới hạn worker theo CPU, bộ nhớ và dịch vụ ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-test-execution-008
+    title: Đối chiếu kết quả chạy nối tiếp với chạy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: code-coverage
+  title: Coverage
+  childs:
+  - slug: code-coverage-001
+    title: Đo line coverage bằng Coverage.py và pytest-cov
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-coverage-002
+    title: Bật branch coverage và đọc nhánh chưa đi qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-coverage-003
+    title: Chọn source, omit và exclude có lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-coverage-004
+    title: Xuất báo cáo terminal, HTML, XML và JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-coverage-005
+    title: Thiết lập ngưỡng fail-under theo mức rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-coverage-006
+    title: Thu coverage cho subprocess và mã bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-coverage-007
+    title: Hợp nhất dữ liệu từ worker và ma trận môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-coverage-008
+    title: Phân tích khoảng trống coverage thay vì chỉ tăng tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-suite-quality
+  title: Chất lượng bộ test
+  childs:
+  - slug: test-suite-quality-001
+    title: Đánh giá sức phát hiện lỗi của assertion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-suite-quality-002
+    title: Viết regression test từ lỗi đã tái hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-suite-quality-003
+    title: Thử mutation testing để tìm test không nhạy với lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-suite-quality-004
+    title: Refactor helper mà vẫn giữ test dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-suite-quality-005
+    title: Loại bỏ assertion thừa và phụ thuộc cấu trúc nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-suite-quality-006
+    title: Review test theo tính độc lập và thông điệp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-suite-quality-007
+    title: Đánh giá snapshot khi giao diện và dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-suite-quality-008
+    title: Phân bổ test giữa các lớp để tối ưu phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flaky-tests
+  title: Flaky test
+  childs:
+  - slug: flaky-tests-001
+    title: Nhận diện flaky test qua lịch sử và điều kiện chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-tests-002
+    title: Tái hiện lỗi với seed và lệnh chạy đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-tests-003
+    title: Tìm phụ thuộc thứ tự và trạng thái toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-tests-004
+    title: Điều tra tranh chấp tài nguyên và race condition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-tests-005
+    title: Thay chờ thời gian bằng điều kiện quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-tests-006
+    title: Dùng rerun để chẩn đoán và ghi nhận tỷ lệ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-tests-007
+    title: Quarantine có người phụ trách và hạn xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-tests-008
+    title: Xác minh bản sửa qua nhiều lần chạy có mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-ci-pipelines
+  title: CI kiểm thử
+  childs:
+  - slug: test-ci-pipelines-001
+    title: Thiết kế pipeline từ unit nhanh đến end-to-end
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-ci-pipelines-002
+    title: Thiết lập GitHub Actions cho dự án Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-ci-pipelines-003
+    title: Chạy ma trận Python, hệ điều hành và dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-ci-pipelines-004
+    title: Dùng tox hoặc nox để thống nhất lệnh local và CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-ci-pipelines-005
+    title: Cache dependency có khóa và kiểm soát sai lệch môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-ci-pipelines-006
+    title: Khởi tạo database, container và ứng dụng trong job
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-ci-pipelines-007
+    title: Cài browser dependency và chạy ma trận trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-ci-pipelines-008
+    title: Xuất JUnit, coverage và artifact lỗi đã lọc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-ci-pipelines-009
+    title: Chia shard, đặt timeout và cấu hình điều kiện chặn merge
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-testing-project
+  title: Dự án tổng hợp
+  childs:
+  - slug: inventory-testing-project-001
+    title: Xác định chiến lược test cho ứng dụng quản lý kho Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-testing-project-002
+    title: Kiểm thử quy tắc tồn kho bằng unit test và tham số hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-testing-project-003
+    title: Dùng Hypothesis kiểm tra tính bảo toàn số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-testing-project-004
+    title: Xây fixture PostgreSQL và test transaction bằng Testcontainers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-testing-project-005
+    title: Kiểm thử đồng bộ nhà cung cấp với HTTP client bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-testing-project-006
+    title: Xác minh hợp đồng dịch vụ và lỗi nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-testing-project-007
+    title: Kiểm thử CLI nhập dữ liệu và hành trình form trên trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-testing-project-008
+    title: Tích hợp coverage, chạy song song và ma trận CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-testing-project-009
+    title: Điều tra một flaky test và lập báo cáo chất lượng bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

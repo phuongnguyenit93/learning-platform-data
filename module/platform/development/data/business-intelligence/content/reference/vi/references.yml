@@ -1,0 +1,25 @@
+references:
+- title: Microsoft Learn — What is Power Query?
+  url: https://learn.microsoft.com/en-us/power-query/power-query-what-is-power-query
+  description: Giới thiệu kết nối, chuẩn bị và biến đổi dữ liệu bằng các bước truy vấn có thể lặp lại trong Excel và Power BI.
+- title: Microsoft Learn — Understand star schema and the importance for Power BI
+  url: https://learn.microsoft.com/en-us/power-bi/guidance/star-schema
+  description: Hướng dẫn bảng sự kiện, bảng chiều, mức chi tiết, quan hệ và phép đo trong mô hình dữ liệu BI.
+- title: Microsoft Learn — Learn DAX basics in Power BI Desktop
+  url: https://learn.microsoft.com/en-us/power-bi/transform-model/desktop-quickstart-learn-dax-basics
+  description: Tài liệu nền tảng về công thức, hàm và ngữ cảnh để xây dựng phép tính trong mô hình Power BI.
+- title: Microsoft Support — Create a PivotTable to analyze worksheet data
+  url: https://support.microsoft.com/en-us/excel/get-started/create-a-pivottable-to-analyze-worksheet-data
+  description: Hướng dẫn chuẩn bị bảng nguồn, tạo PivotTable, lựa chọn cách tổng hợp và cập nhật kết quả trong Excel.
+- title: Tableau — Best Practices for Effective Dashboards
+  url: https://help.tableau.com/current/pro/desktop/en-us/dashboards_best_practices.htm
+  description: Hướng dẫn xác định mục đích, đối tượng, bố cục và tương tác khi thiết kế bảng điều khiển.
+- title: Google Cloud — Introduction to LookML
+  url: https://docs.cloud.google.com/looker/docs/what-is-lookml
+  description: Giới thiệu mô hình ngữ nghĩa trong Looker, cách định nghĩa chiều, phép đo, quan hệ và quy tắc tính dùng lại.
+- title: Google Cloud — LookML test
+  url: https://docs.cloud.google.com/looker/docs/reference/param-model-test
+  description: Tài liệu kiểm thử logic mô hình bằng truy vấn và điều kiện xác nhận, gồm ví dụ kiểm tra khóa duy nhất.
+- title: Microsoft Learn — Data refresh in Power BI
+  url: https://learn.microsoft.com/en-us/power-bi/connect-data/refresh-data
+  description: Giải thích các chế độ truy cập dữ liệu, quá trình cập nhật và các phụ thuộc cần quản lý để báo cáo có dữ liệu mới.

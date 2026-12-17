@@ -1,0 +1,57 @@
+roadmap:
+  - id: danh-muc
+    title: "Sản phẩm và biến thể"
+    purpose: "Xác định chính xác mặt hàng khách có thể mua ở từng kênh."
+    objectives:
+      - "Phân biệt sản phẩm, biến thể, mã SKU và đơn vị bán."
+      - "Xác định điều kiện hiển thị, chọn mua và ngừng bán."
+      - "Giữ lại thông tin cần thiết để giải thích đơn cũ khi danh mục thay đổi."
+  - id: gia-va-uu-dai
+    title: "Giá và ưu đãi"
+    purpose: "Giải thích số tiền phải trả từ bảng giá và điều kiện khuyến mãi."
+    objectives:
+      - "Chọn giá theo thời gian, kênh bán và nhóm khách."
+      - "Kiểm tra ngưỡng, hạn mức và khả năng kết hợp các ưu đãi."
+      - "Phân bổ giảm giá xuống từng dòng và kiểm tra phần chênh do làm tròn."
+  - id: gio-hang
+    title: "Giỏ hàng và chốt giá"
+    purpose: "Xác định điều gì cần kiểm tra lại trước khi khách xác nhận mua."
+    objectives:
+      - "Đối chiếu giỏ hàng trước và sau khi đổi số lượng hoặc địa chỉ nhận."
+      - "Tính lại tiền hàng, giảm giá, phí giao và tổng phải trả."
+      - "Xác định thay đổi nào cần khách xác nhận lại khi giá hoặc ưu đãi hết hiệu lực."
+  - id: giu-hang
+    title: "Tồn bán được và giữ chỗ"
+    purpose: "Xác định số lượng có thể cam kết cho khách tại từng thời điểm."
+    objectives:
+      - "Phân biệt hàng tại kho, hàng đã giữ và lượng còn có thể bán."
+      - "So sánh kết quả khi hai khách cùng đặt sản phẩm cuối theo chính sách giữ hàng."
+      - "Kiểm tra hoàn lại số lượng giữ chỗ khi hết hạn, hủy hoặc giảm số lượng."
+  - id: dat-hang
+    title: "Đặt hàng và thanh toán"
+    purpose: "Theo dõi từ lần xác nhận mua đến đơn đủ điều kiện xử lý."
+    objectives:
+      - "Phân biệt lần gửi lại yêu cầu với một giao dịch mua mới."
+      - "Xác định trạng thái đơn khi kết quả thanh toán chưa rõ hoặc đến sau khi hết hạn giữ hàng."
+      - "Kiểm tra mỗi đơn hợp lệ chỉ sử dụng số lượng hàng và lượt ưu đãi đã cam kết."
+  - id: thuc-hien-don
+    title: "Giao hàng và hủy đơn"
+    purpose: "Xác định nghĩa vụ còn lại của người bán theo từng dòng hàng."
+    objectives:
+      - "Theo dõi số lượng đã giao, đã hủy và còn phải giao khi đơn tách thành nhiều kiện."
+      - "Xác định phần có thể hủy sau khi một số dòng đã bàn giao cho vận chuyển."
+      - "Đối chiếu tác động của giao thiếu lên phí, ưu đãi và quyền lợi của khách."
+  - id: doi-tra
+    title: "Đổi trả và hoàn tiền"
+    purpose: "Xác định số tiền và quyền lợi cần hoàn lại cho khách."
+    objectives:
+      - "Đối chiếu yêu cầu trả hàng với số lượng thực nhận và điều kiện đổi trả."
+      - "Tính phần được hoàn theo giá đã trả, ưu đãi phân bổ và các lần hoàn trước."
+      - "Tách quyết định hoàn tiền khỏi quyết định đưa hàng trả về tồn bán được."
+  - id: kiem-chung-don-hang
+    title: "Thực hành xuyên suốt"
+    purpose: "Nghiệm thu đơn nhiều dòng từ lúc tranh mua đến khi trả một phần."
+    objectives:
+      - "Lập bảng đối chiếu số lượng, tiền và ưu đãi sau từng sự kiện."
+      - "Mô phỏng gửi lại yêu cầu đặt hàng và nhận kết quả thanh toán muộn."
+      - "Giải thích kết quả cuối cho khách và chỉ ra căn cứ xử lý phần còn lệch."

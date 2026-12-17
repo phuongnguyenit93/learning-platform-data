@@ -1,0 +1,57 @@
+roadmap:
+  - id: don-kien-van-don
+    title: "Đơn, kiện và vận đơn"
+    purpose: "Nhận diện đối tượng cần theo dõi từ lúc tiếp nhận đến lúc giao."
+    objectives:
+      - "Liên kết mã đơn, kiện, vận đơn và lần giao trên một lô hàng tách kiện."
+      - "Phân biệt cam kết dịch vụ với mốc xử lý thực tế."
+      - "Xác định người chịu trách nhiệm và chứng từ tại từng điểm bàn giao."
+  - id: xu-ly-tai-kho
+    title: "Nhập kho và đóng kiện"
+    purpose: "Đối chiếu hàng thực nhận, tồn kho và số lượng được phép xuất."
+    objectives:
+      - "Xử lý chênh lệch giữa phiếu nhập và số lượng kiểm đếm."
+      - "Theo dõi hàng từ vị trí lưu trữ qua lấy hàng, đóng gói và in nhãn."
+      - "Đối chiếu từng dòng hàng với kiện đã đóng khi một đơn xuất từ nhiều kho."
+  - id: trung-chuyen
+    title: "Xuất kho và trung chuyển"
+    purpose: "Xác định kiện nào đã rời kho và bên nào đã nhận trách nhiệm."
+    objectives:
+      - "Đối chiếu bảng kê chuyến, mã niêm phong và lần quét tại hai đầu chặng."
+      - "Xác định nơi cần tra soát khi thừa kiện, thiếu kiện hoặc đi sai tuyến."
+      - "Đánh giá ảnh hưởng của việc lỡ chuyến đến thời gian giao cam kết."
+  - id: giao-nhan
+    title: "Giao hàng và bằng chứng"
+    purpose: "Xác định kết quả từng lần giao và phần nghĩa vụ còn lại."
+    objectives:
+      - "Phân biệt giao thành công, nhận một phần, từ chối và hẹn giao lại."
+      - "Gắn bằng chứng nhận hàng với đúng kiện, số lượng và lần giao."
+      - "Xác định trạng thái của đơn khi các kiện có kết quả khác nhau."
+  - id: su-kien-thuc-te
+    title: "Dữ liệu hiện trường"
+    purpose: "Tái dựng diễn biến vận chuyển khi thông tin về hệ thống không đúng thứ tự."
+    objectives:
+      - "So sánh thời điểm quét với thời điểm hệ thống nhận bản ghi."
+      - "Phân biệt một lần quét gửi lại với hai lần giao thực tế."
+      - "Kiểm chứng trạng thái sau khi thiết bị kết nối lại và tải dữ liệu còn thiếu."
+  - id: thu-ho
+    title: "Thu hộ và đối soát COD"
+    purpose: "Tách tiền phải thu, đã thu và đã chuyển cho người bán."
+    objectives:
+      - "Tính số tiền cần thu khi khách chỉ nhận một phần theo thỏa thuận."
+      - "Đối chiếu biên nhận, bảng kê nộp tiền và số tiền người bán thực nhận."
+      - "Xử lý khoản ghi trùng, thiếu tiền hoặc lệch kỳ đối soát."
+  - id: chuyen-hoan
+    title: "Chuyển hoàn và khiếu nại"
+    purpose: "Theo dõi hàng quay về và trách nhiệm khi có tổn thất."
+    objectives:
+      - "Phân biệt từ chối lúc giao với trả hàng sau khi đã nhận."
+      - "Đối chiếu tình trạng kiện hoàn với biên bản nhận lại và kết quả nhập kho."
+      - "Lập hồ sơ tra soát hàng hỏng hoặc thất lạc từ lần bàn giao gần nhất."
+  - id: nghiem-thu-van-hanh
+    title: "Nghiệm thu hành trình"
+    purpose: "Khép kín một đơn nhiều kiện bằng chứng từ hàng hóa và tiền thu hộ."
+    objectives:
+      - "Dựng lại đơn tách từ hai kho, giao nhiều lần và chuyển hoàn một phần."
+      - "Kiểm tra tổng hàng đã nhận, đã hoàn và còn phải xử lý so với số lượng xuất."
+      - "Chốt từng ngoại lệ theo bằng chứng, người chịu trách nhiệm và thời hạn giải quyết."

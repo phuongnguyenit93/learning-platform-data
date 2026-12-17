@@ -1,0 +1,109 @@
+menu:
+  - title: "Quyết định dịch vụ"
+    slug: service-decision-framework
+    index: 0
+  - title: "Đơn kiện và lần giao"
+    slug: orders-parcels-and-delivery-attempts
+    index: 1
+  - title: "Mạng điểm và lịch"
+    slug: logistics-network-and-schedules
+    index: 2
+  - title: "Dòng quét hành trình"
+    slug: parcel-scan-history
+    index: 3
+  - title: "Ghép kiện với chuyến"
+    slug: parcel-to-trip-matching
+    index: 4
+  - title: "Chất lượng dấu vết"
+    slug: shipment-trace-quality
+    index: 5
+  - title: "Đúng hẹn và giao đủ"
+    slug: on-time-in-full-delivery
+    index: 6
+  - title: "Kiện chưa kết thúc"
+    slug: unfinished-shipments
+    index: 7
+  - title: "Thời gian từng công đoạn"
+    slug: process-stage-durations
+    index: 8
+  - title: "Trễ truyền và trễ mới"
+    slug: inherited-and-new-delays
+    index: 9
+  - title: "Chờ và lỡ chuyến"
+    slug: waiting-and-missed-departures
+    index: 10
+  - title: "Xử lý điểm trung chuyển"
+    slug: hub-processing
+    index: 11
+  - title: "Gom tách và đổi tuyến"
+    slug: consolidation-and-rerouting
+    index: 12
+  - title: "Sử dụng tải"
+    slug: capacity-utilization
+    index: 13
+  - title: "Giờ chốt nhận hàng"
+    slug: shipment-acceptance-cutoffs
+    index: 14
+  - title: "Mô phỏng lịch chuyến"
+    slug: trip-schedule-simulation
+    index: 15
+  - title: "Dồn tải giữa chuyến"
+    slug: load-shifting-between-trips
+    index: 16
+  - title: "Nguồn lực và ùn tắc"
+    slug: resources-and-congestion
+    index: 17
+  - title: "Chặng cuối theo tuyến"
+    slug: last-mile-route-performance
+    index: 18
+  - title: "Điểm dừng và lần đến"
+    slug: stops-and-delivery-visits
+    index: 19
+  - title: "Thất bại lần đầu"
+    slug: first-attempt-failures
+    index: 20
+  - title: "Chi phí giao lại"
+    slug: redelivery-costs
+    index: 21
+  - title: "Lịch hẹn người nhận"
+    slug: recipient-delivery-appointments
+    index: 22
+  - title: "Địa bàn và cơ cấu tải"
+    slug: territory-and-load-mix
+    index: 23
+  - title: "Chi phí phục vụ"
+    slug: cost-to-serve
+    index: 24
+  - title: "Hoàn hàng về kho"
+    slug: return-to-origin
+    index: 25
+  - title: "Đối tác và cam kết"
+    slug: carriers-and-service-commitments
+    index: 26
+  - title: "Sự cố và phục hồi"
+    slug: disruptions-and-recovery
+    index: 27
+  - title: "Thử nghiệm vận hành"
+    slug: operational-experiments
+    index: 28
+  - title: "So sánh tuyến công bằng"
+    slug: fair-route-comparisons
+    index: 29
+  - title: "Dữ liệu hạn chế"
+    slug: limited-tracking-data
+    index: 30
+  - title: "Quyết định lịch và tuyến"
+    slug: schedule-and-route-decisions
+    index: 31
+  - title: "Báo cáo và giám sát"
+    slug: logistics-monitoring
+    index: 32
+  - title: "Dự án hành trình và nguồn trễ"
+    slug: shipment-delay-attribution-project
+    index: 33
+  - title: "Dự án đổi giờ chốt"
+    slug: cutoff-change-project
+    index: 34
+  - title: "Dự án chi phí giao lại"
+    slug: redelivery-cost-project
+    index: 35

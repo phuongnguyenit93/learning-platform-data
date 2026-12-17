@@ -1,0 +1,16 @@
+references:
+- title: Microsoft Learn — What is .NET MAUI?
+  url: https://learn.microsoft.com/en-us/dotnet/maui/what-is-maui
+  description: Giới thiệu ứng dụng C# và XAML dùng chung trên Android, iOS, macOS, Windows cùng khả năng tích hợp nền tảng.
+- title: Microsoft Learn — .NET MAUI app lifecycle
+  url: https://learn.microsoft.com/en-us/dotnet/maui/fundamentals/app-lifecycle
+  description: Các sự kiện vòng đời trên từng nền tảng và cách ứng dụng phản hồi.
+- title: Microsoft Learn — .NET MAUI deployment and testing
+  url: https://learn.microsoft.com/en-us/dotnet/maui/deployment/
+  description: Kiểm thử, chuẩn bị gói ứng dụng và phân phối cho thiết bị đích.
+- title: Microsoft Learn — Local databases in .NET MAUI
+  url: https://learn.microsoft.com/en-us/dotnet/maui/data-cloud/database-sqlite
+  description: Tổ chức truy cập SQLite bất đồng bộ và lưu bản ghi trên thiết bị cho luồng làm việc ngoại tuyến.
+- title: Microsoft Learn — Permissions in .NET MAUI
+  url: https://learn.microsoft.com/en-us/dotnet/maui/platform-integration/appmodel/permissions
+  description: Kiểm tra trạng thái quyền theo nền tảng và xử lý yêu cầu cấp quyền trong ứng dụng.

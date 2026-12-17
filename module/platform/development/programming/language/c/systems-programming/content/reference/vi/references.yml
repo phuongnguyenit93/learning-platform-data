@@ -1,0 +1,16 @@
+references:
+- title: Linux man-pages — read(2)
+  url: https://man7.org/linux/man-pages/man2/read.2.html
+  description: Quy ước đọc theo descriptor, trả về ngắn và xử lý lỗi.
+- title: Linux man-pages — fork(2)
+  url: https://man7.org/linux/man-pages/man2/fork.2.html
+  description: Trạng thái tiến trình và tài nguyên được thừa kế khi tạo tiến trình con.
+- title: Linux man-pages — pthreads(7)
+  url: https://man7.org/linux/man-pages/man7/pthreads.7.html
+  description: Giao diện luồng POSIX, các thuộc tính dùng chung và khác biệt trên Linux.
+- title: Linux man-pages — poll(2)
+  url: https://man7.org/linux/man-pages/man2/poll.2.html
+  description: Theo dõi nhiều descriptor, phân biệt dữ liệu sẵn sàng, hết thời hạn và đầu kênh đã đóng.
+- title: Linux man-pages — pread(2) and pwrite(2)
+  url: https://man7.org/linux/man-pages/man2/pread.2.html
+  description: Đọc hoặc ghi tại vị trí chỉ định mà không làm thay đổi vị trí dùng chung của tệp.

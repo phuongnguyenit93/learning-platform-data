@@ -1,0 +1,2937 @@
+menu:
+- slug: service-decision-framework
+  title: Quyết định dịch vụ
+  childs:
+  - slug: service-decision-framework-001
+    title: Chuyển mục tiêu giao đúng hẹn thành quyết định về lịch chuyến, xử lý điểm và năng lực chặng cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-decision-framework-002
+    title: Nối kết quả của đơn nhiều kiện với hành trình từng kiện và các lần đến giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-decision-framework-003
+    title: Tách trễ phát sinh tại điểm hiện tại khỏi phần trễ đã truyền từ chặng trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-decision-framework-004
+    title: Đặt đánh đổi giữa đúng hẹn, tải sử dụng và chi phí phục vụ trong cùng một khung đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-decision-framework-005
+    title: Chọn đơn vị đơn, kiện, chặng, chuyến và điểm dừng theo câu hỏi cần quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-decision-framework-006
+    title: Phân biệt cải thiện một công đoạn với cải thiện thời gian hoàn tất toàn đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-decision-framework-007
+    title: Chốt kỳ quan sát đủ dài để gồm giao lại, hoàn hàng và chi phí đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-decision-framework-008
+    title: Xác định bằng chứng cần có trước khi đổi giờ chốt, dồn chuyến hoặc tổ chức giao cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: orders-parcels-and-delivery-attempts
+  title: Đơn kiện và lần giao
+  childs:
+  - slug: orders-parcels-and-delivery-attempts-001
+    title: Dựng quan hệ một đơn với nhiều kiện và một kiện với nhiều chặng vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-parcels-and-delivery-attempts-002
+    title: Tách một điểm dừng phục vụ nhiều kiện khỏi nhiều lần đến giao riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-parcels-and-delivery-attempts-003
+    title: Giữ lịch sử tách, gom và đóng gói lại khi mã theo dõi kiện thay đổi giữa hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-parcels-and-delivery-attempts-004
+    title: Nối kiện thay thế và kiện hoàn để không coi mọi mã mới là nhu cầu giao mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-parcels-and-delivery-attempts-005
+    title: Phân biệt hủy trước nhận vận chuyển với thất bại sau khi kiện đã vào mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-parcels-and-delivery-attempts-006
+    title: Theo dõi số kiện kỳ vọng của đơn tại ngày cam kết để xác định giao đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-parcels-and-delivery-attempts-007
+    title: Xử lý nhiều đơn cùng người nhận được phục vụ trong một lần dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-parcels-and-delivery-attempts-008
+    title: Giữ số thứ tự lần giao theo kiện và theo lần đến thực tế để tính đúng giao lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: orders-parcels-and-delivery-attempts-009
+    title: Đối chiếu số đơn, kiện và lần giao qua các cấp tổng hợp mà không cộng nhầm đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-network-and-schedules
+  title: Mạng điểm và lịch
+  childs:
+  - slug: logistics-network-and-schedules-001
+    title: Chuẩn hóa điểm nhận, điểm trung chuyển, điểm phát và các tuyến nối có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-network-and-schedules-002
+    title: Giữ lịch sử mở đóng điểm và đổi mã khi phân tích thời gian qua mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-network-and-schedules-003
+    title: Tách lịch chuyến dự kiến, lịch đã điều chỉnh và chuyến thực sự được khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-network-and-schedules-004
+    title: Gắn giờ nhận cuối, giờ xếp hàng và giờ rời điểm với từng chuyến trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-network-and-schedules-005
+    title: Xử lý lịch qua đêm, ngày nghỉ và múi giờ trên hành trình nhiều địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-network-and-schedules-006
+    title: Phân biệt một tuyến dịch vụ với từng chuyến xe thực tế chạy trên tuyến đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-network-and-schedules-007
+    title: Giữ thông tin sức chở, loại xe và điều kiện nhận hàng của từng chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-network-and-schedules-008
+    title: Lưu phiên bản lịch tại ngày quyết định để không dùng lịch sửa sau giải thích trễ quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parcel-scan-history
+  title: Dòng quét hành trình
+  childs:
+  - slug: parcel-scan-history-001
+    title: Nối lần quét nhận, phân loại, xếp chuyến, đến điểm và bàn giao vào hành trình kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-scan-history-002
+    title: Tách thời điểm quét thực tế với thời điểm thiết bị gửi dữ liệu về hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-scan-history-003
+    title: Loại sự kiện gửi lại mà vẫn giữ lần quét mới ở cùng điểm sau khi kiện quay về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-scan-history-004
+    title: Xử lý quét sai thứ tự và giao dịch lùi giờ mà không tự tạo hành trình không thể xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-scan-history-005
+    title: Phân biệt quét từng kiện với trạng thái suy ra từ bao, lồng hoặc đơn vị gom hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-scan-history-006
+    title: Giữ nguồn bằng chứng cho điểm đến và thời điểm giao thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-scan-history-007
+    title: Theo dõi thay đổi trạng thái sau khi đã báo giao hoặc hoàn tất để nhận diện sửa kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-scan-history-008
+    title: Dựng ảnh hành trình tại từng thời điểm quan sát cho phân tích cảnh báo sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-scan-history-009
+    title: Dùng SQL kiểm tra kiện không xuất hiện đồng thời trên các chặng vật lý xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parcel-to-trip-matching
+  title: Ghép kiện với chuyến
+  childs:
+  - slug: parcel-to-trip-matching-001
+    title: Ghép lần quét kiện với chuyến theo lịch và chuyến thực tế đã chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-to-trip-matching-002
+    title: Ưu tiên bảng kê xếp hàng và mã chuyến trước khi ghép theo khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-to-trip-matching-003
+    title: Nối kiện qua đơn vị gom khi không có mã chuyến trực tiếp trên từng lần quét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-to-trip-matching-004
+    title: Xử lý kiện có mặt trong bảng kê nhưng không có bằng chứng đã lên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-to-trip-matching-005
+    title: Phân biệt chuyến dự kiến bị lỡ với chuyến sau thực sự chở kiện đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-to-trip-matching-006
+    title: Giải quyết nhiều chuyến ứng viên cùng tuyến mà không gán tùy ý cho chuyến gần giờ nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-to-trip-matching-007
+    title: Theo dõi kiện bị chuyển xe hoặc đổi điểm trung chuyển trong lúc vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-to-trip-matching-008
+    title: Đặt mức tin cậy cho liên kết khi thiếu quét lên hoặc xuống chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-to-trip-matching-009
+    title: Kiểm tra tổng khối lượng và số kiện ghép với sức chở cùng bảng kê thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parcel-to-trip-matching-010
+    title: Giữ phần chưa ghép riêng để thiếu dấu vết không tự biến thành thời gian chờ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shipment-trace-quality
+  title: Chất lượng dấu vết
+  childs:
+  - slug: shipment-trace-quality-001
+    title: Đo độ phủ lần quét theo công đoạn và theo giá trị dịch vụ của kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-trace-quality-002
+    title: Tách không di chuyển thật với không có tín hiệu do thiết bị hoặc điểm gửi dữ liệu chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-trace-quality-003
+    title: Phát hiện thời gian âm, tốc độ di chuyển phi lý và lần quét ở điểm không thuộc hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-trace-quality-004
+    title: Đối chiếu trạng thái giao thành công với thời điểm, vị trí và bằng chứng phát có sai số được biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-trace-quality-005
+    title: Nhận diện thay đổi cách quét làm công đoạn có vẻ nhanh hơn nhưng hành trình không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-trace-quality-006
+    title: Kiểm tra dữ liệu thiếu có tập trung ở tuyến xa, ca đêm hoặc đối tác hiệu quả thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-trace-quality-007
+    title: Đánh giá độ nhạy phân rã trễ khi chỉ biết khoảng thời gian thay vì mốc chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-trace-quality-008
+    title: Lập bảng ngoại lệ dấu vết trước khi dùng dữ liệu xếp hạng điểm và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: on-time-in-full-delivery
+  title: Đúng hẹn và giao đủ
+  childs:
+  - slug: on-time-in-full-delivery-001
+    title: Giữ ngày hẹn ban đầu và các lần khách chấp nhận đổi hẹn thành hai góc nhìn riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-time-in-full-delivery-002
+    title: Tính đúng hẹn theo kiện và theo đơn chỉ hoàn tất khi đủ mọi kiện cần giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-time-in-full-delivery-003
+    title: Phân biệt giao thành công lần đầu với giao thành công cuối cùng sau nhiều lần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-time-in-full-delivery-004
+    title: Chốt mẫu số từ kiện được nhận vận chuyển để hàng khó giao không biến mất khỏi báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-time-in-full-delivery-005
+    title: Tách đúng hẹn tới điểm phát với đúng hẹn tới người nhận cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-time-in-full-delivery-006
+    title: Đánh giá giao đủ nhưng sai điều kiện, hư hỏng hoặc thiếu bằng chứng theo tiêu chí đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-time-in-full-delivery-007
+    title: Tổng hợp mức phục vụ theo số đơn, số kiện và trọng số dịch vụ có thể đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-time-in-full-delivery-008
+    title: Giữ phần giao sau hạn trong kết quả dù khách đồng ý nhận cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-time-in-full-delivery-009
+    title: Tự kiểm tra đơn ba kiện khi một kiện phải giao lại và đến sau ngày hẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-time-in-full-delivery-010
+    title: Đối chiếu chỉ tiêu công bố với trải nghiệm của đơn nhiều kiện và nhóm giao xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unfinished-shipments
+  title: Kiện chưa kết thúc
+  childs:
+  - slug: unfinished-shipments-001
+    title: Lập đoàn hệ theo ngày nhận kiện để so thời gian giao ở cùng tuổi quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unfinished-shipments-002
+    title: Giữ kiện chưa giao trong phân tích để thời gian hoàn tất không đẹp giả vì chỉ tính kiện đã xong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unfinished-shipments-003
+    title: Tách tồn đang đi đúng lịch với tồn đã quá hẹn hoặc đã lâu không có chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unfinished-shipments-004
+    title: Đo tuổi tồn từ mốc đáng ra cần chuyển tiếp thay vì chỉ từ ngày nhận ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unfinished-shipments-005
+    title: Theo dõi xác nhận giao đến muộn và tác động tới tỷ lệ đúng hẹn của các kỳ gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unfinished-shipments-006
+    title: Đánh giá sai số thời điểm đến dự kiến theo tuổi hành trình và điểm đang giữ kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unfinished-shipments-007
+    title: Phân biệt chưa có kết quả với thất lạc đã được xác nhận trong báo cáo chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unfinished-shipments-008
+    title: Đối chiếu ảnh kết quả tại ngày chốt với hành trình đã trưởng thành sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-stage-durations
+  title: Thời gian từng công đoạn
+  childs:
+  - slug: process-stage-durations-001
+    title: Tách thời gian nhận hàng, chờ xử lý, xử lý, chờ chuyến và vận chuyển giữa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stage-durations-002
+    title: Chọn cặp sự kiện bắt đầu kết thúc nhất quán cho mỗi khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stage-durations-003
+    title: Đọc phân vị và đuôi thời gian lưu tại điểm thay vì chỉ thời gian bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stage-durations-004
+    title: Đánh giá các công đoạn song song để không cộng thời lượng vượt thời gian hành trình thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stage-durations-005
+    title: So thời gian theo ca, ngày trong tuần và loại kiện trên cùng cơ cấu phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stage-durations-006
+    title: Tách thời gian bắt buộc chờ lịch chuyến với thời gian xử lý vượt mức cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stage-durations-007
+    title: Đặt khoảng thời gian khi thiếu một lần quét thay vì điền mốc giả chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stage-durations-008
+    title: Đối chiếu tổng khoảng thời gian với đầu cuối hành trình để tìm phần chưa được giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inherited-and-new-delays
+  title: Trễ truyền và trễ mới
+  childs:
+  - slug: inherited-and-new-delays-001
+    title: Đo độ lệch lúc đến và lúc rời từng điểm so với lịch tham chiếu đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inherited-and-new-delays-002
+    title: Tách phần đến muộn từ chặng trước khỏi phần xử lý tại điểm hiện tại vượt chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inherited-and-new-delays-003
+    title: Giữ phần trễ được hấp thụ nhờ thời gian đệm thay vì quy toàn bộ chênh lệch cho điểm sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inherited-and-new-delays-004
+    title: Phân biệt xử lý chậm với chờ chuyến do kiện tới sau giờ chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inherited-and-new-delays-005
+    title: Đánh giá một điểm rời đúng lịch dù đã nhận kiện trễ bằng khả năng phục hồi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inherited-and-new-delays-006
+    title: Theo dõi chuỗi lỡ kết nối khiến trễ nhỏ ban đầu thành trễ giao lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inherited-and-new-delays-007
+    title: Xử lý kiện đổi tuyến để độ lệch lịch không bị tính bằng một kế hoạch không còn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inherited-and-new-delays-008
+    title: Phân bổ nguồn trễ trên hành trình mà không cộng cùng một giờ trễ ở nhiều chặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inherited-and-new-delays-009
+    title: Đối chiếu phân rã nguồn trễ với trễ tới người nhận và phần đệm còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inherited-and-new-delays-010
+    title: Giới hạn kết luận trách nhiệm khi thời điểm bàn giao hoặc chuẩn xử lý không đủ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: waiting-and-missed-departures
+  title: Chờ và lỡ chuyến
+  childs:
+  - slug: waiting-and-missed-departures-001
+    title: Xác định kiện lỡ chuyến vì tới sau giờ chốt nhận hoặc chưa hoàn tất phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-missed-departures-002
+    title: Tách kiện đủ điều kiện nhưng không được xếp do hết tải với kiện chưa sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-missed-departures-003
+    title: Đo thời gian chờ tới chuyến khả thi tiếp theo thay vì mặc định một ngày trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-missed-departures-004
+    title: Đánh giá lỡ chuyến cuối ngày và cuối tuần khi không có lịch thay thế gần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-missed-departures-005
+    title: Phân biệt lỗi ghép chuyến với lỡ chuyến thực qua bảng kê và quét bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-missed-departures-006
+    title: Xác định lượng kiện sát giờ chốt để đo vùng có khả năng cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-missed-departures-007
+    title: Đo ảnh hưởng lỡ kết nối tới đúng hẹn cuối cùng sau khi tính thời gian đệm còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-missed-departures-008
+    title: So tỷ lệ lỡ chuyến giữa điểm sau điều chỉnh giờ đến và cơ cấu chặng trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-missed-departures-009
+    title: Ưu tiên can thiệp theo số đơn có thể tránh trễ và chi phí thay đổi lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hub-processing
+  title: Xử lý điểm trung chuyển
+  childs:
+  - slug: hub-processing-001
+    title: Nối lượng kiện đến, đã xử lý và tồn chờ theo ca để dựng cân bằng tại điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-processing-002
+    title: Tách năng suất phân loại với tốc độ nhận dữ liệu quét của thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-processing-003
+    title: Đo thời gian chờ theo lô đến và mức dồn hàng trong khoảng ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-processing-004
+    title: Đánh giá ưu tiên kiện gần hạn có làm tăng thời gian lưu của nhóm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-processing-005
+    title: Phân tích kiện sai hướng, phải phân loại lại và vòng quay lại cùng điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-processing-006
+    title: Giữ trọng lượng, kích thước và loại xử lý khi so năng suất giữa ca hoặc điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-processing-007
+    title: Đối chiếu tăng nhân lực hoặc thêm cửa nhận với trễ kết nối thực giảm được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-processing-008
+    title: Chọn điểm nghẽn theo ảnh hưởng hành trình cuối thay vì chỉ công đoạn có thời gian dài nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: consolidation-and-rerouting
+  title: Gom tách và đổi tuyến
+  childs:
+  - slug: consolidation-and-rerouting-001
+    title: Theo dõi kiện qua bao, lồng và lô vận chuyển mà không nhân bản số kiện vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consolidation-and-rerouting-002
+    title: Đo thời gian chờ đủ lô so với lợi ích sử dụng tải khi gom hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consolidation-and-rerouting-003
+    title: Phân tích đơn nhiều kiện bị tách chuyến làm tăng thời gian giao đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consolidation-and-rerouting-004
+    title: Tách đường đi theo kế hoạch với đường vòng do thiếu tải hoặc sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consolidation-and-rerouting-005
+    title: Đánh giá bỏ một điểm trung chuyển theo thời gian giao và chi phí toàn hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consolidation-and-rerouting-006
+    title: Theo dõi kiện bị phân sai tuyến và thời gian khắc phục sau khi phát hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consolidation-and-rerouting-007
+    title: Giữ giới hạn tương thích hàng khi so phương án gom nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consolidation-and-rerouting-008
+    title: Đối chiếu lợi ích gom ở chặng trước với nguy cơ lỡ giờ phát tại chặng cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capacity-utilization
+  title: Sử dụng tải
+  childs:
+  - slug: capacity-utilization-001
+    title: Tính hệ số sử dụng theo trọng lượng, thể tích và vị trí xếp khi có nhiều giới hạn sức chở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-002
+    title: Phân biệt tải đã nhận kế hoạch với tải thực tế trên từng chặng chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-003
+    title: Đo tải theo quãng đường khi hàng được thêm hoặc dỡ ở nhiều điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-004
+    title: Tách hành trình có tải, chạy rỗng và quay đầu trong chi phí chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-005
+    title: Đánh giá tải bình quân cao nhưng còn kiện bị bỏ lại do không tương thích kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-006
+    title: Theo dõi dồn tải theo giờ và chiều tuyến thay vì chỉ tổng công suất ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-007
+    title: Giữ xe thay thế và sức chở thực dùng khi lịch sử loại xe không khớp kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-008
+    title: Đối chiếu tăng hệ số tải với thời gian chờ gom cùng mức phục vụ giảm đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-009
+    title: Chọn dư địa tăng tải theo ràng buộc chặt nhất và mức bất định lượng kiện đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shipment-acceptance-cutoffs
+  title: Giờ chốt nhận hàng
+  childs:
+  - slug: shipment-acceptance-cutoffs-001
+    title: Dựng đường kiện sẵn sàng theo thời gian để xem lượng nằm trước và sau giờ chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-cutoffs-002
+    title: Tách giờ ngừng nhận từ khách với giờ chốt xếp chuyến tại điểm trung chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-cutoffs-003
+    title: Đánh giá lùi giờ chốt khi chuyến vẫn phải rời đúng giờ và còn thời gian xếp thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-cutoffs-004
+    title: So đổi giờ chốt ở một điểm với điều chỉnh chuyến nối phía sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-cutoffs-005
+    title: Giữ khả năng xử lý, cửa nhận và sức chở khi tính số kiện có thể nhận thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-cutoffs-006
+    title: Đo lợi ích tránh lỡ chuyến bằng số đơn giao đủ đúng hẹn thay vì chỉ số kiện lên chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-cutoffs-007
+    title: Đánh giá nhận muộn có dồn tải và tăng giao lại ở chặng cuối ngày sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-cutoffs-008
+    title: Tách tác động thay đổi lịch với thay đổi nhịp khách gửi sau khi biết giờ chốt mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-acceptance-cutoffs-009
+    title: Chốt phạm vi thí điểm cùng điều kiện dừng khi lợi ích tránh trễ không bù chi phí phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trip-schedule-simulation
+  title: Mô phỏng lịch chuyến
+  childs:
+  - slug: trip-schedule-simulation-001
+    title: Tái hiện cùng luồng kiện đến để so lịch hiện tại với phương án đổi giờ chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-schedule-simulation-002
+    title: Khởi tạo kiện đang chờ, chuyến đang đi và công suất còn lại tại đầu kỳ mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-schedule-simulation-003
+    title: Xếp kiện chỉ khi đã đến, xử lý xong và đáp ứng điều kiện của chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-schedule-simulation-004
+    title: Giữ đồng thời giới hạn tải, thời gian xếp và năng lực xử lý tại điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-schedule-simulation-005
+    title: Mô phỏng kiện lỡ chuyến và được chuyển sang chuyến khả thi tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-schedule-simulation-006
+    title: Theo dõi truyền trễ qua các kết nối thay vì chỉ thay thời gian ở điểm can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-schedule-simulation-007
+    title: Ngăn phương án sử dụng thông tin kiện tương lai mà lúc điều hành chưa thể biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-schedule-simulation-008
+    title: Đối chiếu mô phỏng lịch hiện tại với số kiện đi được, tồn chờ và đúng hẹn thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-schedule-simulation-009
+    title: Chạy kịch bản lượng đến, thời gian xử lý và sức chở bất lợi trên cùng điều kiện so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trip-schedule-simulation-010
+    title: Báo khoảng số kiện tránh lỡ chuyến cùng chi phí và lượng tồn bị chuyển sang nơi khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: load-shifting-between-trips
+  title: Dồn tải giữa chuyến
+  childs:
+  - slug: load-shifting-between-trips-001
+    title: Đánh giá gộp chuyến ít tải theo chi phí tiết kiệm và thời gian chờ tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-shifting-between-trips-002
+    title: Chọn kiện chuyển chuyến khi thứ tự ưu tiên phụ thuộc hạn giao cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-shifting-between-trips-003
+    title: Giữ thời gian nối chuyến để không chuyển tải sang phương án trông rẻ nhưng không giao kịp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-shifting-between-trips-004
+    title: Đánh giá thêm chuyến tăng cường tại giờ dồn hàng thay vì tăng tải cả ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-shifting-between-trips-005
+    title: Tách chi phí cố định tránh được với chi phí vẫn còn sau khi hủy một chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-shifting-between-trips-006
+    title: Mô phỏng tải hai chiều khi điều chỉnh chuyến đi làm thay đổi lượt về rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-shifting-between-trips-007
+    title: Theo dõi năng lực phía nhận để tải được dồn không tạo hàng chờ ở điểm kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-shifting-between-trips-008
+    title: So phương án bằng chi phí toàn luồng và số đơn trễ thay vì chi phí riêng chuyến bị đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resources-and-congestion
+  title: Nguồn lực và ùn tắc
+  childs:
+  - slug: resources-and-congestion-001
+    title: Đo hàng chờ theo khoảng thời gian ngắn để công suất bình quân không che quá tải cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-congestion-002
+    title: Tách thiếu nguồn lực thường xuyên khỏi ùn tắc do nhiều chuyến đến cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-congestion-003
+    title: Đánh giá chuyển ca và thêm giờ theo lượng kiện qua kịp giờ chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-congestion-004
+    title: Giữ kỹ năng xử lý và loại kiện khi so năng suất lao động giữa các ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-congestion-005
+    title: Đo thời gian chờ cửa nhận và phương tiện nằm chờ theo lịch đến thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-congestion-006
+    title: Kiểm tra tăng công suất một công đoạn có đẩy ùn tắc sang công đoạn tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-congestion-007
+    title: Mô phỏng giãn lịch đến để giảm dồn hàng mà không làm mất kết nối cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-congestion-008
+    title: Chọn can thiệp theo phần trễ hành trình giảm được trên mỗi chi phí tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: last-mile-route-performance
+  title: Chặng cuối theo tuyến
+  childs:
+  - slug: last-mile-route-performance-001
+    title: Dựng tuyến phát thực tế từ nhiệm vụ được giao và các điểm dừng đã thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-route-performance-002
+    title: Tách quãng đường tới vùng giao, giữa các điểm và quay về để giải thích chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-route-performance-003
+    title: Đo mật độ điểm giao được phân công thay vì chỉ mật độ các điểm đã giao thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-route-performance-004
+    title: Giữ thời gian phục vụ tại điểm bên cạnh thời gian di chuyển giữa các điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-route-performance-005
+    title: Đánh giá thứ tự ghé thực tế với lịch hẹn và hạn giao của các kiện trên xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-route-performance-006
+    title: Tách tuyến có lấy hàng kết hợp với tuyến chỉ phát khi so năng suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-route-performance-007
+    title: Đo kiện và đơn hoàn tất trên giờ làm có tính cả chờ và quay về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-route-performance-008
+    title: Nhận diện tuyến ít cự ly nhưng tốn thời gian vì chung cư, kiểm soát ra vào hoặc người nhận chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: last-mile-route-performance-009
+    title: Đối chiếu hiệu quả tuyến với đúng hẹn của toàn đơn nhiều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stops-and-delivery-visits
+  title: Điểm dừng và lần đến
+  childs:
+  - slug: stops-and-delivery-visits-001
+    title: Gom nhiều kiện cùng địa chỉ và lần ghé thành một điểm dừng có bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stops-and-delivery-visits-002
+    title: Phân biệt đến lại cùng ngày với nhiều sự kiện quét trong một lần đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stops-and-delivery-visits-003
+    title: Tách điểm dừng có nhiều người nhận trong cùng tòa nhà khỏi một đơn giao duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stops-and-delivery-visits-004
+    title: Đo thời gian tiếp cận, chờ người nhận và bàn giao theo loại điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stops-and-delivery-visits-005
+    title: Xử lý sai tọa độ và địa chỉ đổi giữa hành trình khi tính cự ly cùng mật độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stops-and-delivery-visits-006
+    title: Theo dõi kiện không được đưa ra tuyến khác với kiện đã đến nhưng không giao được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stops-and-delivery-visits-007
+    title: Đánh giá một lần dừng giao thành công một số kiện và phải mang phần còn lại về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stops-and-delivery-visits-008
+    title: Đối chiếu tổng lần đến thực tế với tổng lần giao theo kiện để tránh tính thừa chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stops-and-delivery-visits-009
+    title: Giữ mức tin cậy điểm dừng khi chỉ có tín hiệu vị trí thưa và nhật ký quét không đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: first-attempt-failures
+  title: Thất bại lần đầu
+  childs:
+  - slug: first-attempt-failures-001
+    title: Chốt tập kiện đủ điều kiện giao lần đầu và tách kiện chưa từng được đưa đi phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-attempt-failures-002
+    title: Chuẩn hóa nguyên nhân không liên hệ được, sai địa chỉ, từ chối nhận và thiếu điều kiện bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-attempt-failures-003
+    title: Tách lỗi chuẩn bị từ người gửi với nguyên nhân phát sinh tại tuyến cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-attempt-failures-004
+    title: Kiểm tra mã nguyên nhân được nhập sau khi thất bại có nhất quán với dấu vết thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-attempt-failures-005
+    title: So tỷ lệ thành công lần đầu trên cùng cơ cấu địa bàn, giờ giao và loại kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-attempt-failures-006
+    title: Đánh giá kiện đến điểm phát quá muộn làm giảm khả năng phục vụ trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-attempt-failures-007
+    title: Theo dõi kết quả cuối của nhóm thất bại lần đầu thay vì coi mọi kiện đều sẽ giao lại thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-attempt-failures-008
+    title: Đo phần thất bại có thể tránh bằng xác nhận lịch hẹn hoặc làm rõ địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-attempt-failures-009
+    title: Ưu tiên cải tiến theo số đơn có thể hoàn tất thêm và chi phí giao lại giảm được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: redelivery-costs
+  title: Chi phí giao lại
+  childs:
+  - slug: redelivery-costs-001
+    title: Nối mọi lần giao lại về kiện, đơn và nguyên nhân thất bại ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-costs-002
+    title: Tách chi phí tăng thêm của lần đến lại với phần chi phí tuyến vốn vẫn phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-costs-003
+    title: Phân bổ chi phí điểm dừng chung cho nhiều kiện mà tổng phân bổ không vượt chi phí thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-costs-004
+    title: Đo phí đối tác, thời gian, cự ly và xử lý quay về trong toàn vòng giao lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-costs-005
+    title: Phân biệt một kiện giao lại làm phát sinh chuyến riêng với kiện ghép vào tuyến sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-costs-006
+    title: Đánh giá giao lại cùng ngày và ngày sau theo chi phí cùng khả năng thành công cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-costs-007
+    title: Giữ chi phí đã bỏ ra cho kiện cuối cùng hoàn về thay vì chỉ tính các kiện giao được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-costs-008
+    title: Tính chi phí trên đơn hoàn tất sau khi chuẩn hóa số kiện và số lần đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-costs-009
+    title: Đối chiếu chi phí ghi ở kỳ sau về đúng đoàn hệ kiện ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-costs-010
+    title: Kiểm tra giảm số lần thử có thật sự tiết kiệm khi làm tăng hoàn hàng và mất mức phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recipient-delivery-appointments
+  title: Lịch hẹn người nhận
+  childs:
+  - slug: recipient-delivery-appointments-001
+    title: Nối thời gian khách có thể nhận với cửa sổ giao được cam kết và lịch tuyến thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipient-delivery-appointments-002
+    title: Tách đổi hẹn chủ động của khách với đổi hẹn sau khi nhà vận chuyển đã không giao kịp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipient-delivery-appointments-003
+    title: Đo giao trong cửa sổ hẹn thay vì chỉ giao trong cùng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipient-delivery-appointments-004
+    title: Đánh giá liên hệ trước giao theo số lần đến tránh được và thời gian phục vụ tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipient-delivery-appointments-005
+    title: So hiệu quả đề nghị khung giờ mới khi khả năng sẵn sàng của người nhận khác nhau từ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipient-delivery-appointments-006
+    title: Giữ các lần khách phản hồi và không phản hồi trong cùng mẫu đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipient-delivery-appointments-007
+    title: Kiểm tra gom lịch hẹn có tăng quãng đường hoặc bỏ trễ các kiện không hẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recipient-delivery-appointments-008
+    title: Đối chiếu cải thiện giao lần đầu với chi phí toàn tuyến và trải nghiệm nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: territory-and-load-mix
+  title: Địa bàn và cơ cấu tải
+  childs:
+  - slug: territory-and-load-mix-001
+    title: Chuẩn hóa mật độ điểm giao, cự ly và lượng tải trước khi so chi phí tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territory-and-load-mix-002
+    title: Tách nội đô, vùng thưa và khu khó tiếp cận theo đặc điểm phục vụ quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territory-and-load-mix-003
+    title: Giữ trọng lượng, thể tích và số kiện mỗi đơn khi so đơn giá giao cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territory-and-load-mix-004
+    title: So cùng loại xe và ràng buộc tiếp cận để tải thấp không bị diễn giải thành vận hành kém
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territory-and-load-mix-005
+    title: Phân biệt cự ly tuyến thực với khoảng cách thẳng dùng mô tả địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territory-and-load-mix-006
+    title: Tách khác biệt thời gian giao thông, thời tiết và giờ hoạt động người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territory-and-load-mix-007
+    title: Đo phần chênh lệch chi phí còn lại sau chuẩn hóa với khoảng bất định phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territory-and-load-mix-008
+    title: Giữ nhóm không có địa bàn tương đồng riêng thay vì ngoại suy thứ hạng quá xa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: territory-and-load-mix-009
+    title: Đối chiếu kết quả đã chuẩn hóa với chi phí thật để giải thích cả cơ cấu và hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cost-to-serve
+  title: Chi phí phục vụ
+  childs:
+  - slug: cost-to-serve-001
+    title: Nối chi phí lấy hàng, trung chuyển, vận chuyển và phát về hành trình kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-to-serve-002
+    title: Tách phí theo chuyến, theo điểm dừng, theo kiện và theo trọng lượng tính cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-to-serve-003
+    title: Phân bổ nhiên liệu, nhân công và chi phí dùng chung bằng quy tắc bảo toàn tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-to-serve-004
+    title: Giữ chi phí chạy rỗng và chờ bốc dỡ trong hiệu quả toàn chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-to-serve-005
+    title: Đối chiếu phí phụ trội, giao lại và hoàn hàng với bảng kê cùng hóa đơn đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-to-serve-006
+    title: Xử lý hóa đơn đến muộn bằng chi phí tạm tính có phiên bản và đối chiếu khi chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-to-serve-007
+    title: Phân biệt chi phí biến đổi tránh được với phân bổ cố định khi so phương án thay lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-to-serve-008
+    title: Tính chi phí trên đơn giao đủ đúng hẹn bên cạnh chi phí trên kiện xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-to-serve-009
+    title: Kiểm tra độ nhạy xếp hạng khi thay quy tắc chia chi phí chặng và điểm chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: return-to-origin
+  title: Hoàn hàng về kho
+  childs:
+  - slug: return-to-origin-001
+    title: Nối kiện hoàn với hành trình giao gốc và lần quyết định chuyển sang hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-origin-002
+    title: Tách chờ xác nhận hoàn với thời gian vận chuyển thực từ điểm phát về nơi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-origin-003
+    title: Đo vòng đời từ nhận vận chuyển tới kết thúc hoàn thay vì dừng tại lần giao thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-origin-004
+    title: Giữ nguyên nhân khởi đầu để chi phí hoàn không bị gán hết cho điểm cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-origin-005
+    title: Phân bổ chi phí gom hoàn khi nhiều kiện dùng chung chuyến quay về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-origin-006
+    title: Theo dõi kiện quay lại giao sau khi đã tạo luồng hoàn để không đếm hai hành trình độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-origin-007
+    title: Đối chiếu số kiện hoàn phát đi, đang trên đường và được kho nhận xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-to-origin-008
+    title: So chính sách giao lại thêm một lần với hoàn sớm theo chi phí và mức phục vụ toàn vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: carriers-and-service-commitments
+  title: Đối tác và cam kết
+  childs:
+  - slug: carriers-and-service-commitments-001
+    title: Giữ điểm bàn giao trách nhiệm và dấu vết nhận giữa các nhà vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carriers-and-service-commitments-002
+    title: So đối tác trên cùng địa bàn, cơ cấu kiện và mức dịch vụ được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carriers-and-service-commitments-003
+    title: Tách thời gian đối tác đang giữ kiện khỏi trễ được truyền tới lúc bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carriers-and-service-commitments-004
+    title: Đo giao đúng hẹn theo cam kết gốc bên cạnh mốc do đối tác cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carriers-and-service-commitments-005
+    title: Đối chiếu báo cáo giao, giao lại và hoàn của đối tác với dấu vết độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carriers-and-service-commitments-006
+    title: Gắn phụ phí, bồi thường và điều chỉnh được xác nhận với đúng nhóm kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carriers-and-service-commitments-007
+    title: Đánh giá chuyển đối tác bằng chi phí toàn hành trình và khả năng nối tiếp mạng hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carriers-and-service-commitments-008
+    title: Báo khoảng thứ hạng khi đối tác ít tuyến hoặc chỉ phục vụ nhóm kiện đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: disruptions-and-recovery
+  title: Sự cố và phục hồi
+  childs:
+  - slug: disruptions-and-recovery-001
+    title: Đo số kiện và đơn bị ảnh hưởng khi điểm trung chuyển hoặc chặng vận tải bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruptions-and-recovery-002
+    title: Tách trễ do sự cố với tồn chờ đã có từ trước và biến động tải cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruptions-and-recovery-003
+    title: Theo dõi trễ lan tới các điểm sau khi điểm xảy ra sự cố đã hoạt động trở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruptions-and-recovery-004
+    title: Đánh giá chuyển tuyến và chuyến tăng cường theo số đơn tránh trễ cùng chi phí thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruptions-and-recovery-005
+    title: Giữ giới hạn năng lực nơi nhận để kế hoạch phục hồi không chỉ chuyển ùn tắc sang điểm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruptions-and-recovery-006
+    title: Ưu tiên tồn kiện theo hạn cuối và khả năng hoàn tất toàn đơn thay vì tuổi tồn đơn thuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruptions-and-recovery-007
+    title: Đối chiếu kế hoạch giải phóng tồn với luồng kiện mới tiếp tục đổ vào mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruptions-and-recovery-008
+    title: Kiểm tra thời điểm dịch vụ thực ổn định lại bằng kết quả giao cuối và chi phí giao lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operational-experiments
+  title: Thử nghiệm vận hành
+  childs:
+  - slug: operational-experiments-001
+    title: Chọn chỉ tiêu chính là đơn giao đủ đúng hẹn hoặc chi phí phục vụ toàn hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-experiments-002
+    title: Thiết kế thí điểm đổi giờ chốt theo cụm luồng có thể quan sát kết nối phía sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-experiments-003
+    title: Phân nhóm tuyến giao cuối theo mật độ, cự ly và cơ cấu tải trước khi thử chính sách mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-experiments-004
+    title: Kiểm tra nhiễm chéo khi hai nhóm dùng chung công suất điểm hoặc cùng một chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-experiments-005
+    title: Chọn thời gian thử đủ bao phủ giao lại, hoàn và nhịp tải trong tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-experiments-006
+    title: Chốt điều kiện bảo vệ về tải, tồn chờ, giờ làm và mức phục vụ các nhóm không được ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-experiments-007
+    title: Theo dõi lịch và phương án thực thi để tách tác động đề xuất với mức tuân thủ vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-experiments-008
+    title: Đánh giá kết quả theo nhóm được giao ban đầu dù kiện bị đổi tuyến trong quá trình chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-experiments-009
+    title: Đối chiếu lợi ích thực với khoảng mô phỏng trước khi mở rộng sang toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fair-route-comparisons
+  title: So sánh tuyến công bằng
+  childs:
+  - slug: fair-route-comparisons-001
+    title: Chọn tuyến đối chứng bằng điều kiện trước can thiệp thay vì số điểm giao thành công sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fair-route-comparisons-002
+    title: Chuẩn hóa cơ cấu địa bàn và số kiện mỗi đơn khi so chi phí giao lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fair-route-comparisons-003
+    title: Kiểm tra xu hướng trước thay lịch nếu dùng chênh lệch trong chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fair-route-comparisons-004
+    title: Tách ảnh hưởng mùa vụ, thời tiết và thay đổi giá nhiên liệu khỏi cải thiện vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fair-route-comparisons-005
+    title: Giữ phụ thuộc giữa các kiện cùng đơn, tuyến và ngày khi tính khoảng chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fair-route-comparisons-006
+    title: Tránh điều chỉnh mất tác động chính sách bằng biến tải hoặc thời gian đã bị can thiệp làm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fair-route-comparisons-007
+    title: Đánh giá độ nhạy khi nguyên nhân thất bại được ghi thiếu hoặc khác nhau giữa tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fair-route-comparisons-008
+    title: Xác định trường hợp chỉ đủ mô tả chênh lệch và cần thí điểm trước khi đổi phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: limited-tracking-data
+  title: Dữ liệu hạn chế
+  childs:
+  - slug: limited-tracking-data-001
+    title: Đặt khoảng thời gian lưu khi thiếu quét vào hoặc quét ra khỏi điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-tracking-data-002
+    title: Ước lượng phạm vi trễ có thể thuộc từng chặng khi không xác định duy nhất chuyến thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-tracking-data-003
+    title: Giữ kiện chưa đủ thông tin số kiện của đơn ngoài chỉ tiêu giao đủ có độ chắc chắn cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-tracking-data-004
+    title: Báo mức bất định cự ly và điểm dừng khi tín hiệu vị trí thưa hoặc không liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-tracking-data-005
+    title: Phân tích độ nhạy chi phí khi hóa đơn tổng hợp không tách lần giao lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-tracking-data-006
+    title: Không coi thiếu bằng chứng giao là giao thất bại chắc chắn khi nguồn có độ trễ xác nhận dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-tracking-data-007
+    title: Giới hạn so sánh sau thay đổi thiết bị quét, mã điểm hoặc quy tắc ghi trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-tracking-data-008
+    title: Ưu tiên bổ sung dữ liệu theo khả năng làm thay đổi quyết định giờ chốt hoặc tổ chức chặng cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: schedule-and-route-decisions
+  title: Quyết định lịch và tuyến
+  childs:
+  - slug: schedule-and-route-decisions-001
+    title: So giữ nguyên, dời giờ chốt và thêm chuyến trên cùng luồng kiện cùng kỳ đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-and-route-decisions-002
+    title: Chọn tần suất chuyến theo chi phí tăng thêm và rủi ro lỡ kết nối toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-and-route-decisions-003
+    title: Đánh giá gom điểm xử lý theo lợi ích sử dụng tải và thời gian đường vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-and-route-decisions-004
+    title: Phân bổ năng lực tăng cường vào nơi giảm được nhiều đơn trễ sau khi tính tác động lan truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-and-route-decisions-005
+    title: Chọn thay đổi giao cuối theo chi phí trên đơn hoàn tất và khả năng tránh lần đến lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-and-route-decisions-006
+    title: Giữ ràng buộc sức chở, lịch làm và khả năng tiếp nhận của các điểm trong phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-and-route-decisions-007
+    title: So phương án dưới kịch bản tải cao, giao thông chậm và tỷ lệ thất bại tăng đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-and-route-decisions-008
+    title: Trình bày khoảng lợi ích cùng phạm vi đã kiểm chứng để triển khai từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-monitoring
+  title: Báo cáo và giám sát
+  childs:
+  - slug: logistics-monitoring-001
+    title: Lập bảng từ đơn và kiện qua chặng, điểm trung chuyển tới kết quả giao cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-monitoring-002
+    title: Hiển thị đúng hẹn theo đơn cạnh theo kiện với số lần giao và mẫu số rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-monitoring-003
+    title: Thiết kế trang BI truy nguồn trễ tại điểm và phần trễ mang từ chặng trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-monitoring-004
+    title: Đặt tải sử dụng cạnh tồn chờ và lỡ chuyến để không tối ưu công suất bằng cách trì hoãn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-monitoring-005
+    title: Báo chi phí giao lại theo nguyên nhân ban đầu và mức chuẩn hóa địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-monitoring-006
+    title: Công bố ngày chốt cùng phần hành trình chưa kết thúc và chi phí còn tạm tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-monitoring-007
+    title: Cảnh báo kết nối có nguy cơ lỡ bằng thời gian còn lại và năng lực xử lý thực có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-monitoring-008
+    title: Lưu lịch chuyến, giờ chốt và phiên bản quy tắc ghép để tái lập quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-monitoring-009
+    title: Đối chiếu sau triển khai và đặt ngưỡng quay lại phương án cũ khi lợi ích dịch vụ không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shipment-delay-attribution-project
+  title: Dự án hành trình và nguồn trễ
+  childs:
+  - slug: shipment-delay-attribution-project-001
+    title: Chuẩn bị quan hệ đơn và kiện, hẹn giao gốc, lịch chuyến dự kiến cùng thực tế, lần quét trung chuyển và từng lần
+      đến giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-delay-attribution-project-002
+    title: Xuất hành trình từng kiện có liên kết chuyến cùng mức tin cậy rồi đối soát số kiện gốc qua các lần gom, tách và
+      đổi mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-delay-attribution-project-003
+    title: Kiểm chứng mẫu số bằng bộ đơn ba kiện có hai kiện đúng hẹn lần đầu và một kiện phải giao lại sau hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-delay-attribution-project-004
+    title: Đối chiếu đúng hẹn theo kiện, giao đủ đúng hẹn theo đơn và số lần đến giao với phép tính độc lập từ lịch sử từng
+      kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-delay-attribution-project-005
+    title: Phân rã trễ mang từ chặng trước, trễ xử lý mới tại điểm và thời gian đệm hấp thụ để không cộng cùng một giờ trễ
+      nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-delay-attribution-project-006
+    title: Xuất bảng nguồn trễ theo điểm cùng chặng rồi đối chiếu tổng phân rã với thời điểm giao đủ cho người nhận cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-delay-attribution-project-007
+    title: Kiểm tra độ nhạy khi thiếu quét hoặc có nhiều chuyến ứng viên bằng mẫu hành trình được xác minh độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipment-delay-attribution-project-008
+    title: Bàn giao bảng hành trình có thể truy vết, nguồn trễ và giới hạn kết luận khi dấu vết chưa đủ để xác định trách
+      nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cutoff-change-project
+  title: Dự án đổi giờ chốt
+  childs:
+  - slug: cutoff-change-project-001
+    title: Chuẩn bị cùng luồng kiện đến, thời gian xử lý, tồn chờ đầu kỳ, lịch chuyến cùng giới hạn sức chở và tiếp nhận của
+      các điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutoff-change-project-002
+    title: Tái hiện lịch hiện tại làm đối chứng rồi đối chiếu số kiện lên chuyến, lượng chờ và đúng hẹn thực trước khi thử
+      giờ chốt mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutoff-change-project-003
+    title: Lập phương án dời giờ chốt trên cùng luồng kiện và thông tin có tại mỗi thời điểm để không hưởng lợi từ biết trước
+      nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutoff-change-project-004
+    title: Chỉ xếp kiện đã sẵn sàng và kiểm tra đồng thời trọng lượng, thể tích, thời gian xếp cùng năng lực xử lý của chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutoff-change-project-005
+    title: Theo dõi kiện lỡ kết nối sang chuyến khả thi sau rồi truyền ảnh hưởng qua điểm nhận tới lần giao cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutoff-change-project-006
+    title: Xuất số kiện tránh lỡ chuyến, số đơn giao đủ đúng hẹn tăng thêm, chi phí và tồn chờ ở từng chặng cho cả hai lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutoff-change-project-007
+    title: Đối chiếu chênh lệch ghép cặp dưới các kịch bản tải đến, thời gian xử lý và sức chở để báo khoảng lợi ích cùng
+      rủi ro dồn trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutoff-change-project-008
+    title: Thiết kế thí điểm đổi giờ chốt theo cụm luồng có đối chứng và kiểm tra nhiễm chéo khi dùng chung chuyến hoặc công
+      suất điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cutoff-change-project-009
+    title: Bàn giao lịch đề xuất cùng kiểm tra khả thi và kế hoạch đối chiếu kết quả thực với mô phỏng theo cả kiện lẫn đơn
+      sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: redelivery-cost-project
+  title: Dự án chi phí giao lại
+  childs:
+  - slug: redelivery-cost-project-001
+    title: Chuẩn bị nhiệm vụ tuyến, điểm dừng, cự ly, tải được giao, số kiện mỗi đơn, nguyên nhân thất bại và chi phí đến
+      hết vòng giao hoặc hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-cost-project-002
+    title: Dựng bảng đơn, kiện và lần đến thực tế để một điểm dừng phục vụ nhiều kiện không bị tính thành nhiều chuyến giao
+      lại độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-cost-project-003
+    title: Phân bổ chi phí giao lại về đơn cùng nguyên nhân ban đầu và tách phần tăng thêm khỏi chi phí tuyến vốn vẫn phải
+      trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-cost-project-004
+    title: Chuẩn hóa mật độ điểm giao, cự ly, tải và số kiện mỗi đơn từ điều kiện phân công ban đầu rồi so hai tuyến trên
+      cùng cơ cấu tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-cost-project-005
+    title: Đối chiếu chi phí gốc với chi phí đã chuẩn hóa và kiểm tra tổng phân bổ khớp hóa đơn kể cả khoản ghi nhận ở kỳ
+      sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-cost-project-006
+    title: So giao thêm một lần với hoàn sớm bằng kết quả toàn vòng, lượng giao đủ và chi phí hoàn thay vì chỉ chi phí một
+      lượt phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-cost-project-007
+    title: Thí điểm xác nhận lịch hẹn hoặc tổ chức tuyến mới với nhóm đối chứng có cơ cấu ban đầu tương đồng và thời gian
+      theo dõi đủ giao lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-cost-project-008
+    title: Xuất chênh lệch chi phí cùng mức phục vụ theo kiện và theo đơn sau khi tính phần chưa kết thúc cùng khoảng bất
+      định theo tuyến ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redelivery-cost-project-009
+    title: Bàn giao hồ sơ cải thiện giao cuối gồm phương án thay thế, mức tiết kiệm sau chi phí thực thi và điều kiện giám
+      sát hoặc quay lại cách làm cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

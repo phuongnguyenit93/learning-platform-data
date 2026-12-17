@@ -1,0 +1,3 @@
+menuLevel1: GUI desktop
+menuLevel2: Đóng gói GUI bằng PyInstaller với Tcl/Tk hoặc Qt plugin, tài nguyên kèm theo và smoke test trên máy sạch
+status: WRITTEN

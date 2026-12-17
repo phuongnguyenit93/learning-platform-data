@@ -1,0 +1,3 @@
+menuLevel1: Luồng Zephyr
+menuLevel2: Đặt deadline bằng k_thread_deadline_set và quan sát thứ tự chạy khi ưu tiên tĩnh khác nhau
+status: ""

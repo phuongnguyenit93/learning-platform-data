@@ -1,0 +1,34 @@
+references:
+- title: Next.js — Layouts and Pages
+  url: https://nextjs.org/docs/app/getting-started/layouts-and-pages
+  description: Hướng dẫn App Router, quy ước page, layout, route lồng nhau, tham số động và liên kết giữa các trang.
+- title: Next.js — Server and Client Components
+  url: https://nextjs.org/docs/app/getting-started/server-and-client-components
+  description: Giải thích vai trò và cách kết hợp thành phần máy chủ, trình duyệt cùng ranh giới dữ liệu và tương tác.
+- title: Next.js — Fetching Data
+  url: https://nextjs.org/docs/app/getting-started/fetching-data
+  description: Hướng dẫn lấy dữ liệu, tải song song, streaming và hiển thị trạng thái chờ trong App Router.
+- title: Next.js — Mutating Data
+  url: https://nextjs.org/docs/app/getting-started/mutating-data
+  description: Tài liệu thay đổi dữ liệu bằng Server Functions và Server Actions, trạng thái thao tác và phản hồi giao diện.
+- title: 'Next.js — Route Handlers: route.js'
+  url: https://nextjs.org/docs/app/api-reference/file-conventions/route
+  description: Tra cứu quy ước Route Handlers, phương thức HTTP, request, response, cookie, header và dữ liệu đầu vào.
+- title: Next.js — Caching
+  url: https://nextjs.org/docs/app/getting-started/caching
+  description: Giải thích cache với Cache Components, phạm vi lưu kết quả và liên kết tới mô hình cache trước đó khi cấu hình khác.
+- title: Next.js — Revalidating
+  url: https://nextjs.org/docs/app/getting-started/revalidating
+  description: Hướng dẫn cập nhật cache theo thời gian hoặc theo yêu cầu, sử dụng thời hạn, tag và đường dẫn.
+- title: Next.js — Authentication
+  url: https://nextjs.org/docs/app/guides/authentication
+  description: Hướng dẫn xác thực, quản lý phiên, kiểm tra quyền và bảo vệ dữ liệu trong ứng dụng dùng App Router.
+- title: Next.js — Metadata and OG images
+  url: https://nextjs.org/docs/app/getting-started/metadata-and-og-images
+  description: Tài liệu metadata tĩnh, metadata theo dữ liệu và quy ước tệp cho biểu tượng cùng ảnh chia sẻ.
+- title: Next.js — Testing
+  url: https://nextjs.org/docs/app/guides/testing
+  description: Giới thiệu các loại kiểm thử, công cụ phổ biến và lưu ý khi kiểm thử Server Components bất đồng bộ.
+- title: Next.js — Deploying
+  url: https://nextjs.org/docs/app/getting-started/deploying
+  description: So sánh triển khai bằng Node.js, Docker, xuất tĩnh hoặc adapter theo khả năng hỗ trợ tính năng.

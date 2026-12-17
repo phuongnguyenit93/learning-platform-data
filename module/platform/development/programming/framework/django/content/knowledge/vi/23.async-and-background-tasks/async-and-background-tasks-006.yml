@@ -1,0 +1,3 @@
+menuLevel1: Bất đồng bộ và tác vụ nền
+menuLevel2: Đặt transaction.atomic trong một hàm đồng bộ rồi gọi qua sync_to_async khi xử lý từ async view
+status: ""

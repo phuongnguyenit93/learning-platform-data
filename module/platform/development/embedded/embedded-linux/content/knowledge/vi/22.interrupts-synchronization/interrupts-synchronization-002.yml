@@ -1,0 +1,3 @@
+menuLevel1: Ngắt và đồng bộ
+menuLevel2: Chọn hard IRQ handler hay threaded IRQ cho tác vụ cần truy cập bus có thể ngủ
+status: ""

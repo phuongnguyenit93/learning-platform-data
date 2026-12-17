@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ quảng cáo số. Phân biệt yêu cầu quảng cáo, lượt thắng đấu giá, lượt hiển thị đủ điều kiện tính phí và chuyển đổi được ghi nhận. Dùng nhật ký sự kiện và báo cáo chiến dịch để kiểm chứng giới hạn ngân sách, tần suất hiển thị, sự kiện trùng, chuyển đổi đến muộn và chênh lệch giữa các bên. Nêu rõ mô hình tính phí và quy tắc phân bổ đóng góp cho từng kênh."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_ADVERTISING"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích quảng cáo số từ đặt mục tiêu chiến dịch, phân bổ ngân sách và đấu giá vị trí hiển thị đến phân phối quảng cáo, ghi nhận lượt xem, lượt nhấp, chuyển đổi và đối soát chi phí."
+  }
+}

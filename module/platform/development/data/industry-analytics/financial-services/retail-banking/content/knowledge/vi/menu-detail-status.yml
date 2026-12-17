@@ -1,0 +1,3014 @@
+menu:
+- slug: decision-framework
+  title: Khung quyết định
+  childs:
+  - slug: decision-framework-001
+    title: Chuyển mục tiêu huy động thành câu hỏi về tiền mới, độ ổn định và chi phí giữ nguồn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-002
+    title: Chọn phạm vi tiền gửi bán lẻ và lập cầu nối với tổng tiền gửi toàn ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-003
+    title: Phân biệt tăng số tài khoản, tăng số khách và tăng số tiền thực giữ được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-004
+    title: Đặt đơn vị phân tích khách hàng, tài khoản và ngày cho từng quyết định nguồn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-005
+    title: Tách tăng trưởng tiền bên ngoài khỏi dịch chuyển giữa sản phẩm và đơn vị kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-006
+    title: Nối số dư, dòng tiền, lịch đáo hạn và chi phí để đánh giá chất lượng tăng trưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-007
+    title: Chọn kỳ quan sát đủ dài để không coi tiền ghé qua ngắn ngày là nguồn vốn bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-008
+    title: Chốt bằng chứng cần có trước khi đề xuất giữ khách, đổi ưu đãi hoặc chuyển nguồn lực theo kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-account-relationships
+  title: Quan hệ khách hàng
+  childs:
+  - slug: customer-account-relationships-001
+    title: Nối mã khách qua hệ thống tiền gửi và kênh giao dịch khi một người có nhiều định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-account-relationships-002
+    title: Giữ lịch sử gộp và tách hồ sơ để không dùng danh tính tương lai sửa ngầm kết quả quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-account-relationships-003
+    title: Dựng quan hệ khách hàng và tài khoản có ngày bắt đầu cùng ngày kết thúc hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-account-relationships-004
+    title: Phân biệt chủ sở hữu, người được ủy quyền và người đại diện khi quy số dư về khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-account-relationships-005
+    title: Tách chuyển quyền quản lý hồ sơ khỏi thay đổi người thực sự đứng tên tiền gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-account-relationships-006
+    title: Xử lý tài khoản đã đóng nhưng vẫn có giao dịch điều chỉnh hoặc khoản tiền đang chờ tất toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-account-relationships-007
+    title: Giữ nhóm chưa xác định chủ tài khoản để không làm biến mất số tiền khỏi tổng khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-account-relationships-008
+    title: Phân biệt khách mới với ngân hàng và khách cũ được cấp thêm mã ở một hệ thống khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: joint-accounts
+  title: Tài khoản chung
+  childs:
+  - slug: joint-accounts-001
+    title: Phân bổ số dư tài khoản đồng sở hữu theo một quy ước đếm có thể đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joint-accounts-002
+    title: So sánh chia đều và trọng số được xác nhận khi chỉ tiêu cần cộng từ khách lên ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joint-accounts-003
+    title: Kiểm tra tổng trọng số chủ sở hữu bằng một tại từng tài khoản và ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joint-accounts-004
+    title: Cập nhật số dư quy thuộc khi thêm, bớt hoặc thay đổi vai trò chủ tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joint-accounts-005
+    title: Tách chỉ tiêu toàn bộ số dư khách có liên hệ khỏi chỉ tiêu sở hữu có tính cộng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joint-accounts-006
+    title: Không gán tiền cho người được ủy quyền chỉ vì người đó thực hiện phần lớn giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joint-accounts-007
+    title: Xử lý vai trò thiếu ngày hiệu lực và các khoảng lịch sử có nhiều phiên bản chồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joint-accounts-008
+    title: Đo mức tăng khách có tiền bị tính thừa khi một số dư được ghi đủ cho nhiều đồng chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joint-accounts-009
+    title: Giữ quy tắc phân bổ nhất quán khi tài khoản chung tham gia luân chuyển và tái tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joint-accounts-010
+    title: Đối chiếu kết quả theo khách và theo tài khoản dưới các quy ước đồng sở hữu khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: daily-balances
+  title: Số dư ngày
+  childs:
+  - slug: daily-balances-001
+    title: Chọn số dư sổ cái và số dư khả dụng theo câu hỏi phân tích thay vì trộn hai khái niệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-balances-002
+    title: Dựng lịch số dư hằng ngày trong khoảng tài khoản thực sự tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-balances-003
+    title: Điền ngày không giao dịch bằng số dư hợp lệ gần nhất mà không kéo qua ngày đóng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-balances-004
+    title: Tách ngày nghỉ không phát sinh thay đổi với ngày thiếu ảnh chụp do lỗi nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-balances-005
+    title: Xử lý thời điểm chốt ngày và giao dịch ghi sổ muộn khi nhiều hệ thống đóng sổ khác giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-balances-006
+    title: Tính số dư bình quân theo ngày lịch và theo số ngày quan sát với mẫu số công bố rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-balances-007
+    title: So sánh số dư cuối tháng với số dư bình quân để nhận diện tăng trưởng chỉ xuất hiện ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-balances-008
+    title: Phân biệt tiền bị phong tỏa và số tiền có thể rút khi đánh giá hành vi nguồn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-balances-009
+    title: Lưu phiên bản số dư sau điều chỉnh để tái lập báo cáo tại ngày đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transaction-flows
+  title: Dòng giao dịch
+  childs:
+  - slug: transaction-flows-001
+    title: Chuẩn hóa chiều tiền vào và tiền ra từ bút toán ghi nợ, ghi có của tài khoản tiền gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-flows-002
+    title: Nối mã giao dịch, tham chiếu thanh toán và bút toán đối ứng để không đếm nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-flows-003
+    title: Tách tiền khách chuyển, lãi ghi có, phí và điều chỉnh kế toán trong biến động số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-flows-004
+    title: Ghép giao dịch đảo và hoàn tiền với giao dịch gốc trước khi tính dòng tiền mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-flows-005
+    title: Phân biệt ngày khách khởi tạo, ngày hiệu lực và ngày ghi sổ khi đo dòng tiền theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-flows-006
+    title: Xử lý giao dịch chờ và tài khoản trung gian để tiền chưa hoàn tất không xuất hiện hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-flows-007
+    title: Giữ quan hệ một giao dịch với nhiều bút toán khi thanh toán được chia nhỏ hoặc gộp lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-flows-008
+    title: Nhận diện giao dịch trùng do nhận lại dữ liệu mà không loại nhầm những khoản chuyển giống nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-flows-009
+    title: Dùng SQL kiểm tra cân bằng dòng tiền theo tài khoản, ngày và tiền tệ trước khi phân nhóm khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bank-level-reconciliation
+  title: Đối soát ngân hàng
+  childs:
+  - slug: bank-level-reconciliation-001
+    title: Đối chiếu số dư đầu cộng tiền vào trừ tiền ra với số dư cuối từng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-level-reconciliation-002
+    title: Lập cầu nối biến động số dư từ giao dịch khách, lãi, phí, tỷ giá và điều chỉnh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-level-reconciliation-003
+    title: Kiểm tra tổng tiền quy thuộc khách bằng tổng tài khoản sau phân bổ đồng sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-level-reconciliation-004
+    title: Đối chiếu tổng tiền gửi bán lẻ với sổ ngân hàng qua phạm vi sản phẩm và nhóm khách loại trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-level-reconciliation-005
+    title: Tách chênh lệch thời điểm đóng sổ khỏi chênh lệch thiếu tài khoản hoặc thiếu giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-level-reconciliation-006
+    title: Kiểm tra luân chuyển nội bộ có tổng bằng không ở cấp ngân hàng sau khi ghép đủ hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-level-reconciliation-007
+    title: Đối chiếu tổng theo kênh và chi nhánh với toàn ngân hàng mà không cộng trùng khách đa kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-level-reconciliation-008
+    title: Phát hiện đổi chủ, đổi mã và đổi đơn vị quản lý bị ghi nhầm thành tiền vào hoặc tiền ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-level-reconciliation-009
+    title: Lần theo một chênh lệch lớn từ báo cáo khách hàng tới giao dịch và số dư nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-level-reconciliation-010
+    title: Lập bảng ngoại lệ còn mở và mức ảnh hưởng trước khi dùng tăng trưởng để đánh giá kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: new-money
+  title: Tiền mới
+  childs:
+  - slug: new-money-001
+    title: Định nghĩa tiền mới từ ngoài ngân hàng khác với tiền mới vào một khách hoặc một sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-money-002
+    title: Phân loại dòng vào theo đối tác bên ngoài, tiền mặt và chuyển từ tài khoản cùng ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-money-003
+    title: Ghép hai phía chuyển nội bộ khi mã đối ứng không có trực tiếp trên giao dịch khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-money-004
+    title: Tách tiền gốc mới khỏi lãi nhập gốc và tiền đáo hạn chuyển sang sổ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-money-005
+    title: Đo dòng tiền bên ngoài gộp và ròng để không thưởng tăng trưởng cho tiền quay vòng nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-money-006
+    title: Nhận diện tiền ra rồi quay lại qua ngân hàng khác trong cửa sổ đo tiền mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-money-007
+    title: Phân biệt nguồn tiền khách mang đến với tiền phát sinh từ giao dịch nội bộ của chính ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-money-008
+    title: Xử lý tiền mặt thiếu thông tin nguồn bằng nhóm chưa xác định thay vì suy đoán chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-money-009
+    title: Đo mức tiền mới bị tính thừa khi mọi khoản tăng số dư đều được ghi nhận là huy động mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-money-010
+    title: Kiểm tra độ nhạy của chỉ tiêu tiền mới theo ngày gốc và cửa sổ nhìn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: internal-fund-transfers
+  title: Luân chuyển nội bộ
+  childs:
+  - slug: internal-fund-transfers-001
+    title: Tách chuyển giữa tài khoản cùng chủ với chuyển giữa hai khách trong cùng ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-fund-transfers-002
+    title: Giữ nguyên tổng ngân hàng khi tiền chuyển từ tài khoản thanh toán sang tiền gửi có kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-fund-transfers-003
+    title: Phân biệt chi nhánh nhận tiền nội bộ với chi nhánh thực sự thu hút nguồn tiền bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-fund-transfers-004
+    title: Xử lý chuỗi chuyển qua nhiều tài khoản trung gian trước khi hình thành khoản gửi cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-fund-transfers-005
+    title: Nhận diện giao dịch chia nhỏ hoặc gộp nhiều nguồn khi không thể ghép theo số tiền bằng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-fund-transfers-006
+    title: Phân tích dịch chuyển giữa các đồng chủ mà không biến thay đổi quyền quy thuộc thành tiền mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-fund-transfers-007
+    title: Đo thay thế giữa sản phẩm khi ưu đãi mới kéo tiền khỏi sản phẩm sẵn có của ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-fund-transfers-008
+    title: Tách thay đổi mã sản phẩm hàng loạt khỏi hành vi chuyển tiền tự nguyện của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internal-fund-transfers-009
+    title: Đối chiếu lợi ích cấp sản phẩm với mức tăng ròng toàn ngân hàng trước khi mở rộng chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: foreign-currency-conversion
+  title: Ngoại tệ và quy đổi
+  childs:
+  - slug: foreign-currency-conversion-001
+    title: Giữ số dư nguyên tệ cùng giá trị quy đổi để tách dòng tiền thật khỏi biến động tỷ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-conversion-002
+    title: Tính tăng trưởng theo tỷ giá cố định khi so sánh các kỳ có cơ cấu ngoại tệ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-conversion-003
+    title: Ghép hai phía đổi tiền trong cùng ngân hàng để không ghi nhận nhầm nguồn vốn bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-conversion-004
+    title: Tách lãi ghi có và chênh lệch quy đổi khỏi phần gốc được giữ sau đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-conversion-005
+    title: Đánh giá mức tập trung theo từng tiền tệ khi tổng quy đổi che khuất rủi ro một nguồn lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-conversion-006
+    title: Theo dấu tái tục đổi loại tiền với quy ước quy đổi nhất quán ở ngày đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-conversion-007
+    title: Xử lý giao dịch đổi tiền và ghi sổ khác ngày làm xuất hiện dòng ròng tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-currency-conversion-008
+    title: Đối chiếu đóng góp tăng trưởng từ thay đổi số lượng tiền và thay đổi giá trị quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: acquisition-and-service-channels
+  title: Kênh thu hút và phục vụ
+  childs:
+  - slug: acquisition-and-service-channels-001
+    title: Phân biệt kênh mở quan hệ, kênh tạo khoản gửi và kênh thực hiện giao dịch sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acquisition-and-service-channels-002
+    title: Gắn tiền gửi mở trên ứng dụng nhưng được tư vấn tại quầy theo quy tắc có thể kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acquisition-and-service-channels-003
+    title: Tách chuyển người quản lý khách khỏi tăng trưởng nguồn tiền do nhóm bán hàng tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acquisition-and-service-channels-004
+    title: Phân bổ khách đa kênh để các chỉ tiêu cộng được vẫn khớp tổng ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acquisition-and-service-channels-005
+    title: Đo nguồn tiền bên ngoài theo kênh nhận giao dịch thay vì chỉ theo nơi đang quản lý tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acquisition-and-service-channels-006
+    title: Nhận diện khách chuyển từ quầy sang số khi số dư toàn ngân hàng không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acquisition-and-service-channels-007
+    title: Giữ lịch sử chi nhánh và kênh quản lý tại ngày đo để không viết lại thành tích quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acquisition-and-service-channels-008
+    title: Đối chiếu báo cáo tăng trưởng theo kênh với dòng tiền thực chuyển từ bên ngoài vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: intramonth-balance-dynamics
+  title: Biến động trong tháng
+  childs:
+  - slug: intramonth-balance-dynamics-001
+    title: Dựng đường số dư ngày để phân biệt tiền neo ổn định và tiền chỉ lưu lại ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intramonth-balance-dynamics-002
+    title: Đo tác động ngày nhận lương, thanh toán định kỳ và ngày lễ lên số dư khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intramonth-balance-dynamics-003
+    title: So sánh đỉnh cuối tháng với mức thấp nhất và số dư bình quân trong cùng tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intramonth-balance-dynamics-004
+    title: Tách chu kỳ thanh toán tự nhiên khỏi tín hiệu khách sắp rút toàn bộ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intramonth-balance-dynamics-005
+    title: Đánh giá tiền vào lớn rồi ra nhanh bằng thời gian lưu và phần còn lại sau giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intramonth-balance-dynamics-006
+    title: Đo độ biến động tương đối khi khách có số dư rất nhỏ hoặc thường xuyên bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intramonth-balance-dynamics-007
+    title: Phát hiện dồn tiền ngày chốt có làm tăng chỉ tiêu báo cáo mà không tăng nguồn tiền bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intramonth-balance-dynamics-008
+    title: Căn chỉnh chu kỳ tuần và tháng khi so sánh nhóm khách có lịch dòng tiền khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-growth-quality
+  title: Chất lượng tăng trưởng
+  childs:
+  - slug: deposit-growth-quality-001
+    title: Phân rã tăng trưởng thành khách mới, khách cũ tăng tiền, khách giảm tiền và khách rời đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-quality-002
+    title: Tách tăng trưởng do nhiều khách nhỏ khỏi tăng trưởng phụ thuộc một vài khoản gửi lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-quality-003
+    title: Đo phần tăng số dư cuối kỳ còn tồn tại trong số dư bình quân các tuần tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-quality-004
+    title: So sánh tăng tiền gửi có kỳ hạn với mất số dư thanh toán để thấy tăng trưởng ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-quality-005
+    title: Đánh giá tăng trưởng sau trừ lãi nhập gốc, tỷ giá và chuyển nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-quality-006
+    title: Phân biệt mở mới nhiều sổ từ cùng một khoản gốc với thu hút thêm nguồn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-quality-007
+    title: Đo tăng trưởng hữu cơ trên tập khách cố định bên cạnh tăng trưởng toàn bộ danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-quality-008
+    title: Chọn thước đo tăng trưởng phù hợp khi ngân hàng ưu tiên ổn định nguồn hay tăng quy mô nhanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: funding-segmentation
+  title: Phân khúc nguồn vốn
+  childs:
+  - slug: funding-segmentation-001
+    title: Phân nhóm khách theo mức tiền, kỳ hạn và nhịp sử dụng thay vì chỉ theo sản phẩm đang giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-segmentation-002
+    title: Tách khách giữ tiền giao dịch khỏi khách chủ yếu tìm mức sinh lời theo từng đợt gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-segmentation-003
+    title: Dùng lịch sử số dư tại thời điểm phân nhóm để tránh nhìn trước hành vi giữ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-segmentation-004
+    title: Đánh giá mức đóng góp nguồn vốn của nhóm nhận lương bằng tiền bình quân thực giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-segmentation-005
+    title: Giữ phân nhóm ổn định khi số dư tạm thời vượt ngưỡng do một giao dịch lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-segmentation-006
+    title: Phân biệt số khách đông và số tiền lớn khi xếp ưu tiên chăm sóc nguồn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-segmentation-007
+    title: Đo dịch chuyển phân khúc có tính đến tài khoản chung và thay đổi hồ sơ khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-segmentation-008
+    title: Kiểm tra kết luận theo phân khúc khi thay ngưỡng số dư và thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-concentration
+  title: Mức tập trung
+  childs:
+  - slug: deposit-concentration-001
+    title: Tính tỷ trọng nguồn tiền của nhóm khách lớn nhất bằng số dư ngày có thể cộng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-concentration-002
+    title: So sánh mức tập trung theo khách, tài khoản và nhóm quan hệ để thấy sai khác do chia sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-concentration-003
+    title: Đo mức tập trung bình quân và mức cao nhất thay vì chỉ chụp ngày cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-concentration-004
+    title: Dùng chỉ số tập trung và phần đóng góp của từng khách để giải thích thay đổi rủi ro nguồn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-concentration-005
+    title: Giữ giả định nhóm quan hệ riêng với quyền sở hữu khi không có bằng chứng cùng chủ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-concentration-006
+    title: Đánh giá tài khoản gom tiền có nhiều người hưởng lợi nhưng chỉ một chủ tài khoản quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-concentration-007
+    title: Phân tích tập trung chéo theo kênh, kỳ hạn, vùng và tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-concentration-008
+    title: Mô phỏng khách lớn rút tiền cùng lúc khi các nguồn có thể chịu chung một cú sốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-concentration-009
+    title: Đối chiếu tăng trưởng huy động với mức tăng phụ thuộc vào khách lớn và cụm đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-term-structure
+  title: Cơ cấu kỳ hạn
+  childs:
+  - slug: deposit-term-structure-001
+    title: Phân biệt kỳ hạn hợp đồng ban đầu với số ngày còn lại tới đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-term-structure-002
+    title: Xây dải kỳ hạn còn lại từ lịch từng khoản thay vì chỉ tổng theo nhãn sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-term-structure-003
+    title: Tách tiền không kỳ hạn có hành vi ổn định khỏi tiền có kỳ hạn thường rút trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-term-structure-004
+    title: Đo dịch chuyển kỳ hạn khi khách tách một khoản dài thành nhiều khoản ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-term-structure-005
+    title: Phân biệt kéo dài kỳ hạn trên giấy với tăng thời gian ngân hàng thực giữ được tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-term-structure-006
+    title: Tính cơ cấu kỳ hạn theo tiền gốc và theo toàn bộ số dư sau lãi nhập gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-term-structure-007
+    title: Đánh giá dồn nguồn vào một dải kỳ hạn có tạo đỉnh đáo hạn trong tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-term-structure-008
+    title: So sánh cơ cấu kỳ hạn theo kênh và nhóm khách sau điều chỉnh mức tiền gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: maturity-calendar
+  title: Lịch đáo hạn
+  childs:
+  - slug: maturity-calendar-001
+    title: Dựng lịch đáo hạn từng ngày từ hợp đồng và các lần thay đổi được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-calendar-002
+    title: Giữ ngày đáo hạn dự kiến tại thời điểm lập kế hoạch để không nhìn trước kết quả tất toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-calendar-003
+    title: Tách gốc đến hạn, lãi dự kiến và tiền có thể được tái tục theo các cấu phần riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-calendar-004
+    title: Xử lý ngày nghỉ và ngày thực nhận tiền khi so sánh các đợt đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-calendar-005
+    title: Đo mức dồn đáo hạn theo khách lớn, chi nhánh, kênh và tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-calendar-006
+    title: Theo dõi rút trước và thay đổi hợp đồng làm dịch chuyển lịch nguồn ra dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-calendar-007
+    title: Lập cửa sổ chăm sóc trước đáo hạn mà không đếm nhiều lần một khách có nhiều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-calendar-008
+    title: Đối chiếu lịch dự kiến với gốc thực đáo hạn để tìm thiếu hợp đồng và sai ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rollover-chains
+  title: Chuỗi tái tục
+  childs:
+  - slug: rollover-chains-001
+    title: Nối khoản đáo hạn với khoản tái tục khi mã hợp đồng và tài khoản nhận tiền thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollover-chains-002
+    title: Nhận diện tái tục tự động không tạo giao dịch chuyển tiền rõ trên tài khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollover-chains-003
+    title: Theo dõi một khoản gốc tách thành nhiều sổ có kỳ hạn và ngày mở khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollover-chains-004
+    title: Nối nhiều khoản đáo hạn được gộp thành một khoản gửi mới mà không đếm lặp gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollover-chains-005
+    title: Tách phần gốc tái tục khỏi lãi nhập gốc và tiền khách bổ sung thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollover-chains-006
+    title: Ghép tái tục qua tài khoản trung gian khi tiền nằm chờ trước khi mở khoản mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollover-chains-007
+    title: Ưu tiên tham chiếu hợp đồng và giao dịch trước khi dùng ghép theo số tiền cùng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollover-chains-008
+    title: Gán mức tin cậy cho liên kết khi có nhiều khoản đáo hạn và nhiều khoản mở mới cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollover-chains-009
+    title: Ngăn vòng lặp và cộng lặp gốc khi theo dõi nhiều lần tái tục trong một chuỗi dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollover-chains-010
+    title: Đối chiếu tổng gốc đầu chuỗi với gốc còn lại, tiền ra ngoài và phần chưa xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: principal-tracing
+  title: Theo dấu tiền gốc
+  childs:
+  - slug: principal-tracing-001
+    title: Xây luồng tiền gốc qua các tài khoản và sản phẩm với giới hạn bảo toàn số tiền ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: principal-tracing-002
+    title: Phân biệt liên kết giao dịch quan sát được với giả định phân bổ khi các nguồn tiền hòa chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: principal-tracing-003
+    title: So sánh quy tắc theo tỷ lệ và theo thứ tự vào khi không thể xác định chính xác tiền nào được rút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: principal-tracing-004
+    title: Giữ phần gốc còn ở tài khoản thanh toán sau đáo hạn trong phép đo giữ tiền toàn ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: principal-tracing-005
+    title: Không ghi nhận tiền bên ngoài nộp thêm là phần gốc cũ đã được giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: principal-tracing-006
+    title: Xử lý chuyển gốc qua tài khoản chung hoặc sang khách khác trong cùng ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: principal-tracing-007
+    title: Tách giữ tiền ở ngân hàng khỏi giữ quan hệ với chủ khoản gửi ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: principal-tracing-008
+    title: Đặt khoảng phần gốc còn lại khi dữ liệu không đủ phân biệt các nguồn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: principal-tracing-009
+    title: Kiểm tra độ nhạy của kết quả theo cửa sổ nối và quy tắc chia tiền hòa chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: principal-tracing-010
+    title: Đối soát từng luồng và tổng ngân hàng để phần gốc không tự tăng qua các lần chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-maturity-retention
+  title: Giữ tiền sau đáo hạn
+  childs:
+  - slug: post-maturity-retention-001
+    title: Phân biệt tỷ lệ tái tục có kỳ hạn với tỷ lệ gốc còn nằm ở bất kỳ tài khoản nào trong ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-maturity-retention-002
+    title: Đo phần gốc còn lại sau một, bảy, ba mươi và chín mươi ngày bằng cùng một quy tắc theo dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-maturity-retention-003
+    title: So sánh tỷ lệ giữ theo số khách, số khoản và số tiền gốc đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-maturity-retention-004
+    title: Tách số tiền còn tại ngày đo khỏi số tiền được giữ liên tục trong cả cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-maturity-retention-005
+    title: Theo dõi phần gốc rời ngân hàng rồi quay lại thay vì coi toàn bộ khoảng là giữ liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-maturity-retention-006
+    title: Xử lý khoản đáo hạn cuối kỳ chưa đủ ngày quan sát để không làm tỷ lệ giữ tiền giảm giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-maturity-retention-007
+    title: Đánh giá thay đổi kết quả khi kéo dài cửa sổ theo dõi sau đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-maturity-retention-008
+    title: Phân tích giữ tiền theo kỳ hạn cũ, mức tiền và kênh khi một khách có nhiều khoản trong cùng đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-maturity-retention-009
+    title: Tự kiểm tra một khoản gốc được chia thành tái tục, giữ ở tài khoản thanh toán và rút ra ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-maturity-retention-010
+    title: Đối chiếu phần gốc còn lại của các nhóm đáo hạn với số dư toàn khách và toàn ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: early-withdrawal-and-attrition
+  title: Rút trước và rời bỏ
+  childs:
+  - slug: early-withdrawal-and-attrition-001
+    title: Tách tất toán một khoản khỏi rời ngân hàng khi khách vẫn giữ tiền ở tài khoản khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-withdrawal-and-attrition-002
+    title: Định nghĩa rời bỏ theo ngưỡng số dư và thời gian vắng tiền thay vì chỉ ngày đóng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-withdrawal-and-attrition-003
+    title: Phân biệt rút một phần, rút trước toàn bộ và rút đúng hạn trong các đoàn hệ nguồn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-withdrawal-and-attrition-004
+    title: Giữ khoản rút sớm trong mẫu đánh giá thay vì chỉ quan sát những khoản sống tới đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-withdrawal-and-attrition-005
+    title: Đo dòng tiền ra bên ngoài sau khi loại chuyển sản phẩm và chuyển người quản lý khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-withdrawal-and-attrition-006
+    title: Xử lý khách quay lại sau một khoảng số dư bằng không mà không đếm thành hai người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-withdrawal-and-attrition-007
+    title: Nhận diện giảm tiền bất thường trên nền chu kỳ thanh toán quen thuộc của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-withdrawal-and-attrition-008
+    title: Tách hành vi rút tiền quan sát được khỏi suy đoán nguyên nhân khi chưa có dữ liệu xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-cohorts
+  title: Đoàn hệ tiền gửi
+  childs:
+  - slug: deposit-cohorts-001
+    title: Lập đoàn hệ theo lần đầu có tiền thực thay vì lần đầu mở tài khoản rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-cohorts-002
+    title: Theo dõi đoàn hệ đáo hạn theo tuần gốc để so sánh giữ tiền trong cùng tuổi quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-cohorts-003
+    title: Cố định nhóm khách và khoản gốc khi tính đường suy giảm để người mới không bù phần đã rời đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-cohorts-004
+    title: Đo giá trị tiền bình quân theo tuổi quan hệ bên cạnh số khách còn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-cohorts-005
+    title: Xử lý một khách có nhiều lần đáo hạn mà không coi các quan sát hoàn toàn độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-cohorts-006
+    title: Căn chỉnh lịch lãi suất và mùa vụ khi so sánh đoàn hệ mở ở các thời điểm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-cohorts-007
+    title: Tách tăng do nộp thêm khỏi giữ phần gốc của đoàn hệ ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-cohorts-008
+    title: Đối chiếu kết quả khách mới theo kênh sau điều chỉnh khác biệt quy mô khoản gửi ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: funding-stability
+  title: Độ ổn định nguồn tiền
+  childs:
+  - slug: funding-stability-001
+    title: Đo phần số dư thường xuyên tồn tại bằng phân vị và số ngày duy trì trên ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-stability-002
+    title: Phân biệt nguồn tiền giao dịch ổn định với khoản lớn đến ngẫu nhiên rồi rút nhanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-stability-003
+    title: Đánh giá độ bền số dư sau khi trừ lãi nhập gốc và biến động quy đổi ngoại tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-stability-004
+    title: Giữ phụ thuộc giữa khách có lịch nhận lương hoặc thanh toán cùng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-stability-005
+    title: So sánh hành vi rút của nhóm tiền nhỏ phân tán và nhóm tiền lớn nhạy với lãi suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-stability-006
+    title: Kiểm tra độ ổn định trong các giai đoạn căng thẳng thay vì chỉ dùng lịch sử bình thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-stability-007
+    title: Đặt khoảng nguồn tiền có thể còn lại theo kỳ hạn quan sát mà không gán nhãn chắc chắn cho từng khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-stability-008
+    title: Đối chiếu nhận định nguồn tiền bền vững với dòng ra và mức giữ gốc thực tế ngoài mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: funding-costs
+  title: Chi phí nguồn vốn
+  childs:
+  - slug: funding-costs-001
+    title: Tiếp nhận chi phí lãi từ hệ nghiệp vụ và đối chiếu với số dư ngày cùng phạm vi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-costs-002
+    title: Tính chi phí vốn bình quân theo số tiền và số ngày thay vì lấy trung bình mức lãi niêm yết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-costs-003
+    title: Tách lãi dồn tích, lãi đã chi và lãi nhập gốc khi đánh giá chi phí theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-costs-004
+    title: Phân bổ thưởng, quà và phí phục vụ vào chi phí thu hút cùng duy trì nguồn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-costs-005
+    title: So sánh chi phí trên tiền cuối kỳ với chi phí trên số dư bình quân thực giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-costs-006
+    title: Đánh giá chi phí biên của phần tiền mới khi ưu đãi cũng được trả cho số tiền vốn đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-costs-007
+    title: Dùng đầu vào định giá vốn nội bộ nhất quán khi so sánh giá trị nguồn tiền giữa kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-costs-008
+    title: Tách khác biệt cơ cấu kỳ hạn khỏi hiệu quả phục vụ khi so chi phí giữa các kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-costs-009
+    title: Kiểm tra độ nhạy khi phân bổ chi phí chung có thể thay đổi thứ hạng kênh huy động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interest-rate-response
+  title: Phản ứng lãi suất
+  childs:
+  - slug: interest-rate-response-001
+    title: Đo thay đổi tiền bên ngoài sau điều chỉnh lãi suất thay vì chỉ mức tăng sản phẩm được tăng lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-rate-response-002
+    title: Tách tiền chuyển từ kỳ hạn khác và tiền mới vào toàn ngân hàng khi một mức lãi hấp dẫn hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-rate-response-003
+    title: Nhận diện lựa chọn ngược khi nhóm được chào lãi cao vốn là nhóm có nguy cơ rút tiền lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-rate-response-004
+    title: Điều chỉnh mùa vụ đáo hạn và biến động lãi thị trường khi so sánh trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-rate-response-005
+    title: Ước lượng khác biệt phản ứng theo mức tiền và hành vi lịch sử với khoảng bất định phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-rate-response-006
+    title: Tính chi phí tăng lãi trên toàn số tiền được hưởng thay vì chỉ trên phần tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-rate-response-007
+    title: Đánh giá kéo dài kỳ hạn có bù được chi phí khi khách vẫn có hành vi rút sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-rate-response-008
+    title: Kiểm tra giới hạn suy rộng khi thay đổi lãi suất vượt phạm vi từng quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-rate-response-009
+    title: Chọn mức ưu đãi theo tiền giữ tăng thêm và chi phí biên dưới nhiều kịch bản phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-retention-incentives
+  title: Ưu đãi giữ tiền
+  childs:
+  - slug: deposit-retention-incentives-001
+    title: Xác định tiền gốc có nguy cơ rời đi trước khi chọn nhóm nhận đề nghị tái tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-incentives-002
+    title: Phân biệt khách giữ tiền nhờ ưu đãi với khách vốn sẽ tiếp tục gửi không cần can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-incentives-003
+    title: Đo thay thế nội bộ khi ưu đãi giữ được một khoản nhưng làm giảm tiền ở sản phẩm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-incentives-004
+    title: Tính chi phí ưu đãi theo toàn bộ khách được hưởng và số tiền thực giữ tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-incentives-005
+    title: So sánh giữ nguyên kỳ hạn, chia kỳ hạn và giữ tiền thanh toán theo mục tiêu nguồn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-incentives-006
+    title: Đánh giá chương trình khi khách nhận ưu đãi rồi rút sau đúng cửa sổ tính thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-incentives-007
+    title: Đặt giới hạn liên hệ trùng khi một khách có nhiều khoản đáo hạn gần nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-incentives-008
+    title: Chọn danh sách chăm sóc theo lợi ích kỳ vọng tăng thêm thay vì chỉ theo nguy cơ rút tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: channel-economics
+  title: Kinh tế theo kênh
+  childs:
+  - slug: channel-economics-001
+    title: So sánh tiền mới ròng và tiền bình quân còn lại của quầy, ứng dụng và nhóm quản lý quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-economics-002
+    title: Tách chi phí thu hút ban đầu khỏi chi phí giao dịch cùng chăm sóc trong thời gian giữ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-economics-003
+    title: Đánh giá chuyển sang kênh số khi số dư giữ nguyên nhưng chi phí phục vụ thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-economics-004
+    title: Điều chỉnh mức tiền và cơ cấu kỳ hạn trước khi xếp hạng chi phí nguồn vốn theo kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-economics-005
+    title: Ghi nhận hỗ trợ chéo giữa các kênh mà không nhân đôi số tiền được ghi công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-economics-006
+    title: So sánh giá trị khách đa kênh bằng tổng quan hệ thay vì cộng giá trị riêng từng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-economics-007
+    title: Đánh giá mở rộng điểm phục vụ khi nguồn tiền chủ yếu bị chuyển từ điểm gần đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-economics-008
+    title: Phân bổ nguồn lực kênh theo tiền giữ tăng thêm sau chi phí và giới hạn phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-retention-experiments
+  title: Thử nghiệm giữ tiền
+  childs:
+  - slug: deposit-retention-experiments-001
+    title: Chọn tác động cần đo là tiền mới, phần gốc giữ lại hay chi phí giảm được sau đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-experiments-002
+    title: Ngẫu nhiên hóa theo khách để các khoản cùng người không nhận đề nghị mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-experiments-003
+    title: Phân tầng theo số tiền, kỳ hạn và thời điểm đáo hạn trước khi chia nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-experiments-004
+    title: Chọn cỡ thử nghiệm khi vài khoản rất lớn chi phối biến động tổng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-experiments-005
+    title: Chốt cửa sổ đo đủ dài để thấy rút trễ sau ưu đãi và tránh kết luận từ tái tục ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-experiments-006
+    title: Kiểm tra nhiễm chéo khi nhân viên chăm sóc hoặc các đồng chủ chia sẻ cùng một đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-experiments-007
+    title: Đo kết quả theo nhóm được phân ban đầu dù khách không nhận hoặc không dùng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-experiments-008
+    title: Báo khoảng tiền giữ tăng thêm và chi phí tương ứng thay vì chỉ tỷ lệ đồng ý tái tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-retention-experiments-009
+    title: Đặt điều kiện mở rộng dựa trên lợi ích ròng cùng giới hạn trải nghiệm khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: controlled-comparisons
+  title: So sánh có đối chứng
+  childs:
+  - slug: controlled-comparisons-001
+    title: Chọn nhóm so sánh bằng hành vi trước can thiệp thay vì số dư sau khi đã nhận ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-002
+    title: Kiểm tra xu hướng tiền và lịch đáo hạn trước khi dùng chênh lệch trong chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-003
+    title: Xử lý triển khai ưu đãi lần lượt theo chi nhánh khi lãi thị trường cũng thay đổi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-004
+    title: Nhận diện hồi quy về trung bình khi chăm sóc đúng nhóm vừa có một lần giảm số dư lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-005
+    title: Tách thay đổi cơ cấu khách khỏi thay đổi thực sự về khả năng giữ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-006
+    title: Đánh giá độ nhạy với các yếu tố chọn khách chưa quan sát như thỏa thuận riêng của nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-007
+    title: Giữ phụ thuộc giữa nhiều khoản của cùng khách khi ước lượng khoảng chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-008
+    title: Xác định trường hợp chỉ đủ mô tả mối liên hệ và cần thử nghiệm trước khi tăng ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: withdrawal-scenarios
+  title: Kịch bản rút tiền
+  childs:
+  - slug: withdrawal-scenarios-001
+    title: Xây kịch bản dòng ra theo số tiền còn lại thực có thay vì cộng toàn bộ doanh số đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-scenarios-002
+    title: Tách rút theo lịch, rút trước và chuyển sang tài khoản khác trong cùng ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-scenarios-003
+    title: Giữ tương quan rút tiền của các khách chịu chung nguồn thu hoặc cùng một cú sốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-scenarios-004
+    title: Mô phỏng một vài khách lớn rút đồng thời để đo đóng góp của mức tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-scenarios-005
+    title: Đánh giá dồn đáo hạn cùng ngày khi khả năng tái tục giảm dưới các mức giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-scenarios-006
+    title: Giữ từng tiền tệ và thời điểm dòng ra để tổng quy đổi không che mất thiếu hụt cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-scenarios-007
+    title: Đặt khoảng rút tiền khi hành vi trong căng thẳng không có đủ lịch sử quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-scenarios-008
+    title: Đối chiếu kịch bản với những đợt dòng ra đã xảy ra và giải thích phần không được bao phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-scenarios-009
+    title: Chuyển kết quả kịch bản thành ưu tiên giữ nguồn tiền với chi phí cùng giới hạn can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: funding-plans
+  title: Kế hoạch nguồn tiền
+  childs:
+  - slug: funding-plans-001
+    title: Nối số dư hiện tại, gốc đến hạn và các kịch bản giữ tiền vào kế hoạch dòng nguồn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-plans-002
+    title: Tách phần nguồn đã cam kết với phần tiền mới còn phụ thuộc hành vi khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-plans-003
+    title: Tránh cộng lặp một khoản tái tục nhiều lần khi lập tổng nguồn huy động trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-plans-004
+    title: Lập phương án cơ sở, thuận lợi và bất lợi bằng giả định rõ về dòng vào cùng dòng ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-plans-005
+    title: Đánh giá bổ sung nhiều khách nhỏ so với giữ một khoản lớn theo chi phí và mức tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-plans-006
+    title: Đặt mục tiêu theo kênh có thể cộng về toàn ngân hàng sau khi loại luân chuyển nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-plans-007
+    title: So sánh phương án tăng lãi, tăng chăm sóc và giữ nguyên bằng tiền bình quân tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-plans-008
+    title: Cập nhật kế hoạch khi dòng tiền thực khác dự kiến mà vẫn giữ dấu vết giả định ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-limitations
+  title: Dữ liệu hạn chế
+  childs:
+  - slug: data-limitations-001
+    title: Tái dựng khoảng số dư khi thiếu ảnh chụp ngày và giao dịch chưa đủ để xác định chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-limitations-002
+    title: Đặt cận tiền mới khi thiếu thông tin tài khoản đối ứng để phân biệt bên ngoài và nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-limitations-003
+    title: Xử lý lịch sử chủ tài khoản thiếu hiệu lực bằng nhiều quy ước có kiểm tra độ nhạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-limitations-004
+    title: Báo phần gốc chưa nối được khi chuỗi tái tục có nhiều nguồn hòa chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-limitations-005
+    title: Không suy ra khách đã rời bỏ chỉ vì mất liên kết định danh hoặc chuyển hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-limitations-006
+    title: Chọn cách tổng hợp khi vài khoản lớn làm tỷ lệ giữ tiền của phân khúc không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-limitations-007
+    title: Giới hạn so sánh sau thay đổi hệ thống làm mất tính tương đương của lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-limitations-008
+    title: Ưu tiên bổ sung dữ liệu theo khả năng làm thay đổi quyết định giữ nguồn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: decision-reporting
+  title: Báo cáo quyết định
+  childs:
+  - slug: decision-reporting-001
+    title: Lập bảng nguồn vốn gồm số dư bình quân, tiền mới ròng, mức tập trung và chi phí giữ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-002
+    title: Hiển thị tăng trưởng cuối kỳ bên cạnh biến động hằng ngày để thấy tiền chỉ xuất hiện lúc chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-003
+    title: Đặt tái tục có kỳ hạn và giữ gốc toàn ngân hàng cạnh nhau với mẫu số rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-004
+    title: Trình bày đường giữ tiền sau đáo hạn có đánh dấu những đoàn hệ chưa đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-005
+    title: Thiết kế trang BI truy từ tổng ngân hàng xuống khách và chuỗi khoản gửi đã đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-006
+    title: Công bố quy ước tài khoản chung để người đọc hiểu chỉ tiêu nào có thể cộng qua khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-007
+    title: Giải thích tăng trưởng theo kênh bằng cầu nối tiền ngoài vào, dịch chuyển nội bộ và yếu tố khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-008
+    title: So sánh phương án giữ tiền theo lợi ích ròng, khoảng bất định và phạm vi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-reporting-009
+    title: Lưu ngày chốt cùng phiên bản số dư, vai trò chủ tài khoản và quy tắc nối tiền gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: monitoring-and-actions
+  title: Giám sát và hành động
+  childs:
+  - slug: monitoring-and-actions-001
+    title: Theo dõi sai lệch số dư và giao dịch cập nhật muộn trước khi phát cảnh báo dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-actions-002
+    title: Cảnh báo thay đổi mức tập trung và lịch đáo hạn thay vì chỉ cảnh báo số dư giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-actions-003
+    title: Kiểm tra tiền rút sau cửa sổ ưu đãi để phát hiện lợi ích giữ tiền chỉ mang tính tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-actions-004
+    title: Theo dõi tiền mới thực hiện so với mục tiêu kênh sau khi đã loại dịch chuyển nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-actions-005
+    title: Phân loại phản hồi từ nhân viên về liên hệ, đề nghị và lý do khách không tiếp tục gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-actions-006
+    title: Đối chiếu tiền giữ thực với khoảng dự kiến sau khi đủ ngày quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-actions-007
+    title: Cập nhật quy tắc theo dấu khi sản phẩm hoặc luồng giao dịch thay đổi nhưng giữ khả năng so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: monitoring-and-actions-008
+    title: Đặt điều kiện tạm dừng ưu đãi khi chi phí tăng mà tiền giữ tăng thêm không còn đủ bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: measurement-governance
+  title: Quản trị phép đo
+  childs:
+  - slug: measurement-governance-001
+    title: Thống nhất hợp đồng chỉ tiêu tiền mới, tái tục và giữ tiền giữa các đơn vị sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-002
+    title: Giữ danh mục giao dịch nội bộ và phiên bản quy tắc phân loại có ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-003
+    title: Kiểm tra mẫu nối tiền gốc theo mức tin cậy để ước lượng tỷ lệ ghép sai và bỏ sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-004
+    title: Theo dõi thay đổi chỉ tiêu do sửa dữ liệu khác với thay đổi hành vi khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-005
+    title: Giới hạn dữ liệu định danh trong báo cáo vận hành theo nhu cầu truy vết cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-006
+    title: Thiết kế bộ tình huống nhỏ kiểm tra đồng sở hữu, đảo giao dịch, chia gốc và đổi tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-007
+    title: Chốt cách xử lý số chưa xác định để tổng báo cáo luôn bao gồm toàn bộ phạm vi tiền gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-governance-008
+    title: Tái lập một quyết định quá khứ bằng dữ liệu và giả định thực có tại ngày ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-growth-project
+  title: Dự án tăng trưởng tiền gửi
+  childs:
+  - slug: deposit-growth-project-001
+    title: Chuẩn bị số dư ngày, giao dịch hai phía, lịch sử chủ tài khoản và vai trò kênh cùng dữ liệu lãi, phí và tỷ giá
+      đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-project-002
+    title: Xuất bảng số dư quy thuộc khách hằng ngày có trọng số đồng sở hữu rồi kiểm tra tổng trọng số và quy tắc tại mỗi
+      ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-project-003
+    title: Dựng cầu nối tồn đầu, dòng vào, dòng ra và tồn cuối theo tài khoản rồi đối chiếu tổng khách với phạm vi tiền gửi
+      toàn ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-project-004
+    title: Ghép luân chuyển nội bộ giữa khách, sản phẩm và kênh để đo tiền bên ngoài vào cùng dòng ròng sau khử đếm trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-project-005
+    title: Đối chiếu tăng trưởng tiền gửi theo kênh với dòng tiền bên ngoài và tách phần tăng chỉ do chuyển kênh hoặc đổi
+      nơi quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-project-006
+    title: Phân rã biến động số dư thành dòng khách, lãi nhập gốc, phí, tỷ giá và điều chỉnh rồi kiểm tra tổng các phần bằng
+      chênh lệch thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-project-007
+    title: So số dư cuối kỳ với bình quân ngày và thử nhiều quy ước tài khoản chung để báo phần tăng trưởng không bền hoặc
+      không thể cộng theo khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-growth-project-008
+    title: Bàn giao bảng tăng trưởng có đối soát từ tài khoản tới ngân hàng, tiền mới theo kênh và danh sách chênh lệch chưa
+      giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: maturity-and-concentration-project
+  title: Dự án gốc đáo hạn và tập trung
+  childs:
+  - slug: maturity-and-concentration-project-001
+    title: Chuẩn bị hợp đồng đáo hạn, giao dịch chuyển tiền, lịch sử sở hữu và số dư ngày đủ kéo dài ít nhất 30 ngày sau từng
+      khoản gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-and-concentration-project-002
+    title: Dựng chuỗi tiền gốc qua các lần tách, gộp và tái tục nhiều tài khoản cùng kỳ hạn với mức tin cậy liên kết được
+      lưu rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-and-concentration-project-003
+    title: Kiểm tra bảo toàn gốc đầu chuỗi qua phần còn lại, phần rời ngân hàng và phần chưa xác định mà không cộng lãi hoặc
+      tiền nộp mới vào gốc cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-and-concentration-project-004
+    title: Xuất tỷ lệ tái tục có kỳ hạn và tỷ lệ gốc còn trong toàn ngân hàng sau 30 ngày theo nhóm kỳ hạn trên các khoản
+      đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-and-concentration-project-005
+    title: Kiểm chứng hai tỷ lệ bằng bộ dữ liệu tính tay có gốc 100 triệu chia thành 60 triệu tái tục, 25 triệu ở tài khoản
+      thanh toán và 15 triệu ra ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-and-concentration-project-006
+    title: Đối chiếu tỷ lệ giữ theo số khách, số khoản và số tiền rồi so giữ tại ngày đo với giữ liên tục trong cửa sổ theo
+      dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-and-concentration-project-007
+    title: Lập bảng tập trung từ số dư có thể cộng được theo khách cùng nhóm quan hệ và đối chiếu với cách đếm theo tài khoản
+      có chia sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-and-concentration-project-008
+    title: Mô phỏng khách lớn rút đồng thời trên số gốc còn thực có rồi đối chiếu dòng ra theo ngày và tiền tệ với những đợt
+      lịch sử đã xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-and-concentration-project-009
+    title: Thử các cửa sổ sau đáo hạn cùng quy tắc phân bổ tiền hòa chung để báo khoảng giữ gốc và các kết luận tập trung
+      bị đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maturity-and-concentration-project-010
+    title: Bàn giao đường giữ gốc, bảng tập trung và kịch bản dòng ra có cầu nối về tổng khách cùng toàn ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: funding-retention-incentives-project
+  title: Dự án ưu đãi giữ nguồn vốn
+  childs:
+  - slug: funding-retention-incentives-project-001
+    title: Chuẩn bị đoàn hệ đáo hạn, dòng tiền ngoài, chi phí theo kênh, đầu vào định giá vốn nội bộ và bảng phân nhóm ưu
+      đãi có thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-retention-incentives-project-002
+    title: Xuất chi phí duy trì nguồn tiền trên số dư bình quân và so các kênh trên cùng cơ cấu khách, mức tiền cùng kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-retention-incentives-project-003
+    title: Thiết kế thử nghiệm ưu đãi tái tục theo khách với nhóm đối chứng không nhận ưu đãi bổ sung và kiểm soát nhiễm chéo
+      qua đồng sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-retention-incentives-project-004
+    title: Chốt chỉ tiêu giữ gốc toàn ngân hàng cùng cửa sổ theo dõi trước khi mở kết quả để tái tục ban đầu không thay thế
+      tiền thực còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-retention-incentives-project-005
+    title: Ước lượng số dư giữ lại tăng thêm theo phân nhóm ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-retention-incentives-project-006
+    title: Quy đổi số dư tăng thêm bằng giá vốn nội bộ rồi so với toàn bộ chi phí ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-retention-incentives-project-007
+    title: Theo dõi rút tiền sau cửa sổ nhận thưởng và chuyển sản phẩm để kiểm tra lợi ích có chỉ là giữ tạm hoặc dịch chuyển
+      nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-retention-incentives-project-008
+    title: So giữ nguyên và mở rộng ưu đãi dưới các kịch bản chi phí, phản ứng cùng dòng ra của khách lớn để báo khoảng lợi
+      ích và mức tập trung còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funding-retention-incentives-project-009
+    title: Bàn giao hồ sơ quyết định giữ nguồn vốn gồm phương án thay thế, giới hạn bằng chứng và kế hoạch đối chiếu kết quả
+      thực sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

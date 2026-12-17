@@ -1,0 +1,112 @@
+menu:
+  - title: "Bài toán khai thác"
+    slug: yield-decisions
+    index: 0
+  - title: "Cơ hội và lượt gọi"
+    slug: ad-opportunities-and-demand-calls
+    index: 1
+  - title: "Dấu vết phân phối"
+    slug: delivery-event-traces
+    index: 2
+  - title: "Phễu hiển thị"
+    slug: impression-funnel
+    index: 3
+  - title: "Doanh thu trên nguồn cung"
+    slug: revenue-per-inventory-opportunity
+    index: 4
+  - title: "Đo lường hiển thị"
+    slug: impression-measurement
+    index: 5
+  - title: "Độ trễ mất lượt"
+    slug: latency-and-impression-loss
+    index: 6
+  - title: "Chất lượng vị trí"
+    slug: ad-slot-quality
+    index: 7
+  - title: "Cơ cấu nguồn cung"
+    slug: inventory-mix
+    index: 8
+  - title: "Phản hồi nguồn cầu"
+    slug: demand-source-responses
+    index: 9
+  - title: "Tín hiệu đấu giá"
+    slug: auction-signals
+    index: 10
+  - title: "Giá sàn và lấp đầy"
+    slug: floor-prices-and-fill-rate
+    index: 11
+  - title: "Khai thác đa nguồn"
+    slug: multi-source-monetization
+    index: 12
+  - title: "Doanh thu ròng nguồn cầu"
+    slug: demand-source-net-revenue
+    index: 13
+  - title: "Cam kết phân phối"
+    slug: delivery-commitments
+    index: 14
+  - title: "Nhịp giao cam kết"
+    slug: guaranteed-delivery-pacing
+    index: 15
+  - title: "Năng lực phân phối"
+    slug: delivery-capacity
+    index: 16
+  - title: "Chi phí cơ hội"
+    slug: opportunity-cost
+    index: 17
+  - title: "Bù thiếu và điều chỉnh"
+    slug: makegoods-and-adjustments
+    index: 18
+  - title: "Video và cụm quảng cáo"
+    slug: video-and-ad-pods
+    index: 19
+  - title: "Mật độ và làm mới"
+    slug: ad-density-and-refresh
+    index: 20
+  - title: "Người xem và định danh"
+    slug: audiences-and-identity
+    index: 21
+  - title: "Đối soát hai phía"
+    slug: buyer-seller-reconciliation
+    index: 22
+  - title: "Lượt được chấp nhận"
+    slug: billable-impressions
+    index: 23
+  - title: "Doanh thu đến muộn"
+    slug: delayed-revenue-adjustments
+    index: 24
+  - title: "Phân rã hiệu suất"
+    slug: yield-decomposition
+    index: 25
+  - title: "Thử nghiệm khai thác"
+    slug: yield-experiments
+    index: 26
+  - title: "Mô phỏng phân bổ"
+    slug: allocation-simulation
+    index: 27
+  - title: "Tối ưu khai thác"
+    slug: yield-optimization
+    index: 28
+  - title: "Sự cố và mùa vụ"
+    slug: incidents-and-seasonality
+    index: 29
+  - title: "Dữ liệu hạn chế"
+    slug: limited-data
+    index: 30
+  - title: "Điều hành doanh thu"
+    slug: revenue-operations
+    index: 31
+  - title: "Dự án hiệu suất nguồn cung"
+    slug: inventory-yield-project
+    index: 32
+  - title: "Dự án phân bổ có cam kết"
+    slug: committed-inventory-allocation-project
+    index: 33
+  - title: "Dự án nguồn cầu mới"
+    slug: new-demand-source-project
+    index: 34
+  - title: "Dự án chênh lệch hai phía"
+    slug: buyer-seller-discrepancy-project
+    index: 35
+  - title: "Dự án giá sàn và mật độ"
+    slug: floor-price-and-ad-density-project
+    index: 36

@@ -1,0 +1,31 @@
+roadmap:
+  - id: vi-tri-va-toa-do
+    title: "Vị trí và tọa độ"
+    purpose: "Đánh giá độ tin cậy của dữ liệu địa lý."
+    objectives:
+      - "Kiểm tra thứ tự tọa độ và hệ quy chiếu."
+      - "Ước lượng ảnh hưởng của địa chỉ thiếu chính xác."
+  - id: diem-va-vung
+    title: "Điểm và vùng"
+    purpose: "Gắn đối tượng với địa bàn theo quy tắc nhất quán."
+    objectives:
+      - "Xử lý điểm trên biên và vùng chồng lấn."
+      - "Đối chiếu số đối tượng trước và sau phép nối."
+  - id: bien-dong-dia-gioi
+    title: "Biến động địa giới"
+    purpose: "Quy dữ liệu lịch sử về cùng hệ ranh giới."
+    objectives:
+      - "So trọng số diện tích với trọng số dân số."
+      - "Kiểm tra bảo toàn tổng sau phân bổ."
+  - id: mang-duong-va-tiep-can
+    title: "Mạng đường và tiếp cận"
+    purpose: "Đo khả năng đến được một điểm dịch vụ."
+    objectives:
+      - "So bán kính thẳng với thời gian đi lại."
+      - "Loại trùng dân số trong nhiều vùng phục vụ."
+  - id: cum-va-do-nhay
+    title: "Cụm và độ nhạy"
+    purpose: "Xác định mẫu hình không gian đáng tin cậy."
+    objectives:
+      - "Kiểm tra tự tương quan theo cách xác định lân cận."
+      - "Đánh giá thay đổi kết luận khi gộp vùng hoặc đổi ngưỡng."

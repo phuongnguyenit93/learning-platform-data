@@ -1,0 +1,7 @@
+# Dịch vụ web và dữ liệu với Rust
+
+Xây dựng dịch vụ web bằng Rust là kết nối hợp đồng HTTP, logic nghiệp vụ và trạng thái dữ liệu thành một hệ thống nhất quán. Mô-đun này dành cho người đã nắm Rust nền tảng, xử lý lỗi và bất đồng bộ, muốn xây dựng API có thể kiểm thử và vận hành. Nội dung bắt đầu từ mạng và ngữ nghĩa HTTP, rồi đi qua thiết kế request, response, xử lý dữ liệu, giao dịch và phát triển schema.
+
+[Axum](https://docs.rs/axum/latest/axum/) và SQLx được dùng làm ví dụ để cụ thể hóa route, handler, trạng thái dùng chung, truy vấn và giao dịch. Người học tập tách lớp HTTP khỏi nghiệp vụ, dùng Serde cho dữ liệu trao đổi và đặt ranh giới giao dịch theo bất biến cần bảo vệ. Với SQLx, [query macro](https://docs.rs/sqlx/latest/sqlx/macro.query.html) kiểm tra truy vấn dựa trên schema của cơ sở dữ liệu hoặc metadata đã chuẩn bị. Những kiểm tra đó cần đi cùng kiểm thử hành vi thực tế. Mức cô lập, xung đột đồng thời và tính idempotent cũng cần được cân nhắc khi thiết kế luồng ghi và retry.
+
+Kết quả hướng tới là một dịch vụ có hợp đồng API rõ ràng, migration được kiểm chứng và kiểm thử tích hợp qua HTTP cùng cơ sở dữ liệu. Việc nâng cấp cần xét cả schema đang có và các phiên bản ứng dụng còn hoạt động. Khi vận hành, người học tập quan sát lỗi và độ trễ theo request, kiểm soát connection pool, kích thước dữ liệu, timeout và tải đồng thời. Quy trình dừng có chủ đích giúp ngừng nhận việc mới và xử lý phần công việc còn lại theo thời hạn đã định.

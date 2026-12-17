@@ -1,0 +1,59 @@
+roadmap:
+  - id: khoi-tao-va-pham-vi
+    title: "Khởi tạo và phạm vi"
+    purpose: "Thống nhất lý do thực hiện, giới hạn và tiêu chí thành công của dự án."
+    objectives:
+      - "Xác định mục tiêu, lợi ích kỳ vọng và các bên liên quan."
+      - "Làm rõ sản phẩm bàn giao, phạm vi bao gồm và loại trừ."
+      - "Thống nhất tiêu chí nghiệm thu, giả định và ràng buộc."
+      - "Xác định người bảo trợ, trách nhiệm và thẩm quyền quyết định."
+  - id: lap-ke-hoach-tien-do
+    title: "Lập kế hoạch tiến độ"
+    purpose: "Biến phạm vi thành kế hoạch công việc có trình tự và mốc kiểm soát."
+    objectives:
+      - "Phân rã công việc và ước lượng thời lượng thực hiện."
+      - "Xác định quan hệ phụ thuộc, đường găng và mốc bàn giao."
+      - "Chọn cách triển khai phù hợp và phê duyệt kế hoạch tiến độ làm cơ sở theo dõi."
+  - id: ngan-sach-va-nguon-luc
+    title: "Ngân sách và nguồn lực"
+    purpose: "Bảo đảm kế hoạch phù hợp với kinh phí và năng lực thực hiện."
+    objectives:
+      - "Ước lượng chi phí, lập ngân sách và khoản dự phòng có căn cứ."
+      - "Phân bổ nhân sự, năng lực chuyên môn và phương tiện theo công việc."
+      - "Giải quyết xung đột nguồn lực và đánh giá tác động đến tiến độ."
+  - id: dieu-phoi-thuc-hien
+    title: "Điều phối thực hiện"
+    purpose: "Giúp các bên phối hợp để tạo ra kết quả đạt yêu cầu chất lượng."
+    objectives:
+      - "Giao trách nhiệm, đầu mối phối hợp và thời hạn rõ ràng."
+      - "Thiết lập nhịp trao đổi, báo cáo và cơ chế chuyển cấp xử lý."
+      - "Theo dõi cam kết và kiểm tra chất lượng sản phẩm trong quá trình thực hiện."
+  - id: quan-ly-nha-cung-cap
+    title: "Quản lý nhà cung cấp"
+    purpose: "Kiểm soát phần việc thuê ngoài và sự phụ thuộc vào đối tác."
+    objectives:
+      - "Xác định nhu cầu thuê ngoài và tiêu chí đánh giá nhà cung cấp."
+      - "Làm rõ phạm vi, mốc giao hàng, tiêu chí chấp nhận và trách nhiệm trong thỏa thuận."
+      - "Theo dõi hiệu quả thực hiện, chi phí và xử lý sai lệch với đối tác."
+  - id: rui-ro-va-van-de
+    title: "Rủi ro và vấn đề"
+    purpose: "Chủ động xử lý bất định và các trở ngại ảnh hưởng đến mục tiêu dự án."
+    objectives:
+      - "Phân biệt rủi ro chưa xảy ra với vấn đề đang cần giải quyết."
+      - "Đánh giá xác suất, tác động và ưu tiên cả nguy cơ lẫn cơ hội."
+      - "Giao người phụ trách, kế hoạch ứng phó và ngưỡng chuyển cấp xử lý."
+  - id: theo-doi-va-thay-doi
+    title: "Theo dõi và thay đổi"
+    purpose: "Dùng thông tin thực tế để điều chỉnh dự án trong phạm vi được chấp thuận."
+    objectives:
+      - "So sánh tiến độ, chi phí thực tế với kế hoạch và dự báo kết quả hoàn thành."
+      - "Đánh giá yêu cầu thay đổi về phạm vi, thời gian, chi phí, chất lượng và rủi ro."
+      - "Trình phê duyệt, ghi quyết định và cập nhật kế hoạch cùng các bên liên quan."
+  - id: nghiem-thu-va-ban-giao
+    title: "Nghiệm thu và bàn giao"
+    purpose: "Xác nhận kết quả và chuyển trách nhiệm sử dụng, vận hành sau dự án."
+    objectives:
+      - "Thu thập bằng chứng đáp ứng tiêu chí và xác nhận nghiệm thu."
+      - "Bàn giao tài liệu, đào tạo, đầu mối hỗ trợ và các việc còn tồn đọng."
+      - "Hoàn tất nghĩa vụ với nhà cung cấp và chốt chi phí dự án."
+      - "Tổng kết bài học và xác định người tiếp tục theo dõi lợi ích."

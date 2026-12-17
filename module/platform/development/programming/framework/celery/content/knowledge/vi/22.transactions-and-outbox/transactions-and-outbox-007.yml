@@ -1,0 +1,3 @@
+menuLevel1: Giao dịch và outbox
+menuLevel2: Kết hợp outbox với consumer idempotent và bảng inbox khi cần
+status: ""

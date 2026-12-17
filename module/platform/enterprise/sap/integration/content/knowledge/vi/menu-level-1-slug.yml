@@ -1,0 +1,121 @@
+menu:
+  - title: "Phạm vi tích hợp"
+    slug: integration-scope
+    index: 0
+  - title: "Hợp đồng dữ liệu"
+    slug: data-contracts
+    index: 1
+  - title: "Mô hình trao đổi"
+    slug: message-exchange-patterns
+    index: 2
+  - title: "Danh mục giao diện"
+    slug: interface-catalog
+    index: 3
+  - title: "Kết nối S/4HANA"
+    slug: s4hana-connectivity
+    index: 4
+  - title: "Danh tính và bảo mật"
+    slug: identity-and-security
+    index: 5
+  - title: "RFC và BAPI"
+    slug: rfc-and-bapi
+    index: 6
+  - title: "ALE và IDoc"
+    slug: ale-and-idoc
+    index: 7
+  - title: "SOAP và tệp"
+    slug: soap-and-file-exchange
+    index: 8
+  - title: "Chuyển đổi PI/PO"
+    slug: pi-po-migration
+    index: 9
+  - title: "Khởi tạo iFlow"
+    slug: iflow-setup
+    index: 10
+  - title: "Adapter và kết nối"
+    slug: adapters-and-connections
+    index: 11
+  - title: "Định tuyến thông điệp"
+    slug: message-routing
+    index: 12
+  - title: "Biến đổi dữ liệu"
+    slug: data-transformation
+    index: 13
+  - title: "Ánh xạ nghiệp vụ"
+    slug: business-data-mapping
+    index: 14
+  - title: "Groovy có kiểm soát"
+    slug: groovy-scripting
+    index: 15
+  - title: "Ngoại lệ trong iFlow"
+    slug: iflow-exception-handling
+    index: 16
+  - title: "Tạo API proxy"
+    slug: api-proxies
+    index: 17
+  - title: "Chính sách API"
+    slug: api-policies
+    index: 18
+  - title: "Vòng đời API"
+    slug: api-lifecycle
+    index: 19
+  - title: "Quản lý đối tác"
+    slug: trading-partner-management
+    index: 20
+  - title: "Hợp đồng EDI"
+    slug: edi-message-specifications
+    index: 21
+  - title: "Kênh B2B"
+    slug: b2b-channels
+    index: 22
+  - title: "Đơn hàng đối tác"
+    slug: inbound-partner-orders
+    index: 23
+  - title: "Hóa đơn mua vào"
+    slug: inbound-supplier-invoices
+    index: 24
+  - title: "Hợp đồng sự kiện"
+    slug: event-contracts
+    index: 25
+  - title: "Topic và hàng đợi"
+    slug: event-mesh-topics-and-queues
+    index: 26
+  - title: "Tiêu thụ sự kiện"
+    slug: event-consumption
+    index: 27
+  - title: "Chống ghi nhận trùng"
+    slug: idempotency-and-deduplication
+    index: 28
+  - title: "Phục hồi giao dịch"
+    slug: transaction-recovery
+    index: 29
+  - title: "Đối soát chứng từ"
+    slug: document-reconciliation
+    index: 30
+  - title: "Kiểm thử hợp đồng"
+    slug: contract-testing
+    index: 31
+  - title: "Kiểm thử khả năng phục hồi"
+    slug: resilience-testing
+    index: 32
+  - title: "Tải và độ trễ"
+    slug: load-and-latency
+    index: 33
+  - title: "Phát hành iFlow"
+    slug: iflow-releases
+    index: 34
+  - title: "Quan sát vận hành"
+    slug: integration-observability
+    index: 35
+  - title: "Ứng cứu sự cố"
+    slug: incident-response
+    index: 36
+  - title: "Quản lý thay đổi"
+    slug: interface-change-management
+    index: 37
+  - title: "Dự án đối tác"
+    slug: partner-integration-project
+    index: 38
+  - title: "Bàn giao vận hành"
+    slug: integration-handover
+    index: 39

@@ -1,0 +1,57 @@
+roadmap:
+  - id: ban-do-nghiep-vu-bat-dong-san
+    title: "Bản đồ nghiệp vụ"
+    purpose: "Hiểu các chủ thể và đối tượng trong vòng đời kinh doanh bất động sản."
+    objectives:
+      - "Phân biệt tài sản, tin đăng, giữ chỗ, khoản cọc và hợp đồng."
+      - "Nhận diện khác biệt giữa bán, cho thuê và quản lý khai thác."
+      - "Xác định phạm vi của chính sách theo dự án, giao dịch và thời điểm."
+  - id: danh-muc-va-quy-san-pham
+    title: "Danh mục và quỹ sản phẩm"
+    purpose: "Mô tả chính xác dự án, căn và diện tích có thể giao dịch."
+    objectives:
+      - "Tổ chức dự án, tòa, tầng, căn và phần diện tích cho thuê."
+      - "Tách trạng thái vật lý, pháp lý và khả dụng thương mại."
+      - "Theo dõi nguồn đo diện tích, hồ sơ và thay đổi danh mục."
+  - id: tiep-thi-va-giu-cho
+    title: "Tiếp thị và giữ chỗ"
+    purpose: "Kết nối tin đăng và nhu cầu khách hàng với quỹ sản phẩm thực."
+    objectives:
+      - "Quản lý tin đăng, lịch xem và quyền phân phối sản phẩm."
+      - "Xác định thời hạn giữ chỗ, điều kiện gia hạn và giải phóng căn."
+      - "Kiểm chứng hai nhân viên cùng yêu cầu giữ một căn."
+  - id: dat-coc-va-hop-dong
+    title: "Đặt cọc và hợp đồng"
+    purpose: "Liên kết cam kết giao dịch với điều khoản và chứng từ có thể truy vết."
+    objectives:
+      - "Phân biệt nghĩa vụ đặt cọc với ghi nhận tiền thực nhận."
+      - "Mô tả ký kết, phụ lục, chuyển nhượng và chấm dứt hợp đồng."
+      - "Kiểm chứng hết hạn cọc theo điều khoản giả lập có phạm vi rõ ràng."
+  - id: lich-thanh-toan-va-cong-no
+    title: "Thanh toán và công nợ"
+    purpose: "Theo dõi nghĩa vụ đến hạn và phân bổ tiền theo từng giao dịch."
+    objectives:
+      - "Lập đợt thu theo ngày, tiến độ và điều kiện hợp đồng."
+      - "Đối chiếu tiền thu, hoàn tiền, bù trừ và số dư."
+      - "Kiểm chứng đổi tiến độ thanh toán khi đã có khoản thu."
+  - id: ban-giao-va-hau-mai
+    title: "Bàn giao và hậu mãi"
+    purpose: "Theo dõi chuyển giao thực tế cùng các nghĩa vụ còn tồn tại."
+    objectives:
+      - "Xác định điều kiện bàn giao và danh mục hạng mục cam kết."
+      - "Ghi nhận thiếu hạng mục, tái kiểm tra và xác nhận khắc phục."
+      - "Liên kết bàn giao với quyết toán, hồ sơ sở hữu và bảo hành."
+  - id: khai-thac-va-gia-han-thue
+    title: "Khai thác và gia hạn thuê"
+    purpose: "Quản lý quyền sử dụng diện tích theo thời gian và điều khoản thuê."
+    objectives:
+      - "Phân biệt thời gian thuê, thi công nội thất và thời gian tính tiền."
+      - "Kiểm chứng trùng thời gian thuê, mở rộng và thu hẹp diện tích."
+      - "Xử lý điều chỉnh giá, gia hạn, trả mặt bằng và quyết toán cọc thuê."
+  - id: kiem-chung-va-van-hanh
+    title: "Kiểm chứng vận hành"
+    purpose: "Đánh giá tính nhất quán của toàn bộ chuỗi giao dịch bằng dữ liệu thực hành."
+    objectives:
+      - "Đối soát quỹ căn, hợp đồng, công nợ và biên bản bàn giao."
+      - "Thiết kế tình huống nghiệm thu có ngoại lệ và kết quả mong đợi."
+      - "Đánh giá chất lượng dữ liệu, dấu vết thay đổi và báo cáo kinh doanh."

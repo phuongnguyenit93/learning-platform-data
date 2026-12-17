@@ -1,0 +1,3015 @@
+menu:
+- slug: causal-estimands
+  title: Tác động cần ước lượng
+  childs:
+  - slug: causal-estimands-001
+    title: Chuyển quyết định triển khai thành tác động có đối tượng, phương án so sánh và kỳ hạn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-estimands-002
+    title: Phân biệt tác động của phân bổ, tác động của tiếp xúc và tác động của toàn chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-estimands-003
+    title: Chọn đơn vị nhận can thiệp, đơn vị phân bổ và đơn vị ghi nhận kết quả khi chúng không trùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-estimands-004
+    title: Xác định phiên bản can thiệp khi mức độ và cách thực hiện thay đổi giữa nhóm hoặc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-estimands-005
+    title: Tách tác động trực tiếp, lan truyền và tổng tác động dưới một mức độ triển khai cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-estimands-006
+    title: Phân biệt tác động ngắn hạn với kết quả sau khi người dùng và thị trường đã thích nghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-estimands-007
+    title: Chốt quần thể đích và trọng số để người, cụm và giá trị kinh tế không bị trộn thành một mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-estimands-008
+    title: Xác định điều kiện nhận diện còn thiếu trước khi lựa chọn thiết kế thử nghiệm hoặc nghiên cứu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timing-and-audit-trails
+  title: Thời điểm và dấu vết
+  childs:
+  - slug: timing-and-audit-trails-001
+    title: Dựng bảng phân bổ, đủ điều kiện, lần đầu tiếp xúc và kết quả có phiên bản theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-audit-trails-002
+    title: Giữ thời điểm được giao chính sách riêng với thời điểm hệ thống thực sự bật can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-audit-trails-003
+    title: Nối người dùng, cụm và mạng liên hệ bằng ánh xạ có hiệu lực tại thời điểm phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-audit-trails-004
+    title: Phân biệt đặc điểm trước can thiệp với biến được can thiệp làm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-audit-trails-005
+    title: Xử lý thay đổi định danh và di chuyển cụm mà không viết lại phân bổ ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-audit-trails-006
+    title: Giữ độ trễ kết quả và phiên bản số thực tế để hai nhóm có cùng tuổi quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-audit-trails-007
+    title: Dùng SQL kiểm tra một đối tượng không nhận các trạng thái phân bổ xung đột trong cùng thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-audit-trails-008
+    title: Lưu lịch triển khai dự kiến và thực tế để phát hiện thay đổi thời điểm sau khi đã xem kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-audit-trails-009
+    title: Đối chiếu tổng đối tượng phân bổ, tiếp xúc, có kết quả và mất quan sát bằng một cầu nối đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feasible-design-selection
+  title: Chọn thiết kế khả thi
+  childs:
+  - slug: feasible-design-selection-001
+    title: Chọn ngẫu nhiên hóa theo người, cụm hoặc khung giờ từ cơ chế tương tác thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-design-selection-002
+    title: So phân bổ song song với luân phiên khi không thể tách hai nhóm khỏi cùng nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-design-selection-003
+    title: Chọn triển khai theo đợt có ngẫu nhiên hóa thứ tự khi mọi đơn vị cuối cùng đều phải nhận can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-design-selection-004
+    title: Phân biệt triển khai theo đợt được thiết kế ngẫu nhiên với triển khai quan sát theo lựa chọn kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-design-selection-005
+    title: Đánh giá thiết kế khi can thiệp không thể đảo ngược hoặc có tác động kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-design-selection-006
+    title: Xác định phần đối chứng có thể bị ảnh hưởng trước khi tính lực kiểm định và chi phí thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-design-selection-007
+    title: So giá trị học được với chi phí cơ hội của giữ nhóm đối chứng trong kỳ hạn quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feasible-design-selection-008
+    title: Chốt trường hợp phải thu hẹp câu hỏi vì không có đơn vị hoặc khoảng thời gian đủ độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cluster-randomization
+  title: Phân bổ theo cụm
+  childs:
+  - slug: cluster-randomization-001
+    title: Dựng cụm từ quan hệ tương tác trước can thiệp thay vì từ kết quả sau phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-randomization-002
+    title: Chọn ranh giới cụm để giảm lan truyền nhưng vẫn giữ đủ đơn vị phân bổ độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-randomization-003
+    title: Ghép cặp và phân tầng cụm theo quy mô, kết quả nền cùng xu hướng trước thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-randomization-004
+    title: Đánh giá phân bổ có ràng buộc cân bằng và giữ đúng tập phân bổ hợp lệ để suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-randomization-005
+    title: Tách mục tiêu bình quân theo người với bình quân theo cụm khi kích thước cụm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-randomization-006
+    title: Xử lý kích thước cụm có liên quan kết quả để trọng số không làm đổi tác động cần ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-randomization-007
+    title: Giữ quy tắc cho người vào mới, rời cụm và chuyển cụm trong suốt thời gian thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-randomization-008
+    title: Đánh giá cụm ít đơn vị nhưng rất lớn khi không thể coi số người là cỡ mẫu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-randomization-009
+    title: Kiểm tra trao đổi nguồn lực giữa cụm làm suy yếu độ tương phản can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-specific-power
+  title: Lực kiểm định theo thiết kế
+  childs:
+  - slug: design-specific-power-001
+    title: Ước lượng tương quan trong cụm và biến động kích thước cụm từ giai đoạn trước thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-specific-power-002
+    title: Mô phỏng lực kiểm định cho tác động trực tiếp cùng lan truyền thay vì dùng công thức độc lập theo người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-specific-power-003
+    title: Chọn số cụm và thời gian chạy khi tăng số lượt quan sát không thay thế được thiếu đơn vị phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-specific-power-004
+    title: Giữ tự tương quan theo thời gian khi tính lực kiểm định cho thử nghiệm luân phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-specific-power-005
+    title: Đưa thời gian nghỉ và phần dữ liệu bị loại sau đổi trạng thái vào cỡ mẫu thực dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-specific-power-006
+    title: Đánh giá độ nhạy lực kiểm định với mất quan sát, không tuân thủ và mức tiếp xúc yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-specific-power-007
+    title: Chốt tác động tối thiểu có ý nghĩa kinh doanh và khác 0 trước khi đánh giá lực kiểm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-specific-power-008
+    title: So phân bổ nguồn lực giữa thêm cụm, tăng độ tương phản và kéo dài quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-specific-power-009
+    title: Lặp phân bổ A/A không chèn tác động để ước lượng tỷ lệ dương tính giả theo thiết kế cụm hoặc luân phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-specific-power-010
+    title: Mô phỏng dữ liệu có chèn tác động tối thiểu khác 0 với cấu trúc cụm và tác động kéo dài để ước lượng lực kiểm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: network-interference
+  title: Lan truyền trong mạng
+  childs:
+  - slug: network-interference-001
+    title: Mô tả kết quả theo trạng thái của đối tượng và mức can thiệp trong các đối tượng có liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-interference-002
+    title: Chọn định nghĩa tiếp xúc mạng từ liên hệ trước can thiệp và cơ chế ảnh hưởng có thể giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-interference-003
+    title: Tách nhóm không được can thiệp nhưng có hàng xóm được can thiệp khỏi đối chứng không tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-interference-004
+    title: Đánh giá giả định tương tác chỉ nằm trong cụm khi vẫn có cạnh nối qua ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-interference-005
+    title: Đo thay đổi mạng liên hệ do chính can thiệp gây ra mà không điều chỉnh mất một phần tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-interference-006
+    title: Chọn mức độ bão hòa can thiệp để nhận diện trực tiếp và lan truyền bằng phân bổ hai giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-interference-007
+    title: Giữ xác suất tiếp xúc của từng loại đối tượng khi tính trọng số ước lượng tác động mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-interference-008
+    title: Đánh giá sai lệch khi một số cấu hình tiếp xúc có xác suất quá nhỏ để so sánh đáng tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-interference-009
+    title: Giới hạn suy rộng từ tác động ở một tỷ lệ triển khai sang chính sách bật cho toàn bộ mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: two-sided-market-experiments
+  title: Thử nghiệm trên sàn hai phía
+  childs:
+  - slug: two-sided-market-experiments-001
+    title: Xác định đường lan truyền từ đối tượng được can thiệp tới phía còn lại qua nguồn lực dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-market-experiments-002
+    title: Tách tác động toàn thị trường với dịch chuyển kết quả giữa các nhánh thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-market-experiments-003
+    title: Chọn đơn vị phân bổ theo thị trường hoặc theo hai phía từ cơ chế cạnh tranh và ghép nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-market-experiments-004
+    title: So độ lệch ước lượng giữa thiết kế phân bổ một phía và hai phía trên dữ liệu có tác động đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-market-experiments-005
+    title: Giữ trạng thái cung cầu trước thử khi mô phỏng để không nhầm khác biệt thị trường với tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-market-experiments-006
+    title: Đánh giá tác động kéo dài khi người dùng và nguồn cung cần thời gian thích nghi sau đổi trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-market-experiments-007
+    title: So sai số và độ bao phủ khoảng tác động của thử nghiệm luân phiên khi thay khoảng nghỉ giữa hai trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-market-experiments-008
+    title: Đối chiếu lực kiểm định và tỷ lệ dương tính giả theo từng thiết kế trên cùng luồng sự kiện mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-block-switchbacks
+  title: Luân phiên theo khung giờ
+  childs:
+  - slug: time-block-switchbacks-001
+    title: Chọn chiều dài khối thời gian từ nhịp tác động, tự tương quan và thời gian điều chỉnh vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-block-switchbacks-002
+    title: Ngẫu nhiên hóa chuỗi trạng thái trong các tầng giờ, ngày và thị trường tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-block-switchbacks-003
+    title: Giữ cân bằng thứ tự xuất hiện để một trạng thái không luôn rơi vào giờ nhu cầu cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-block-switchbacks-004
+    title: Phân biệt đơn vị phân bổ là khối thời gian với đơn vị kết quả là giao dịch trong khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-block-switchbacks-005
+    title: Đánh giá nhiều thị trường luân phiên độc lập khi cú sốc thời gian có thể tác động chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-block-switchbacks-006
+    title: Xử lý đối tượng bắt đầu ở một trạng thái và hoàn tất khi trạng thái đã đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-block-switchbacks-007
+    title: Giữ lịch ngẫu nhiên hóa gốc khi vận hành đổi giờ bật hoặc bỏ qua một khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-block-switchbacks-008
+    title: Chọn phương pháp suy luận theo đúng lịch phân bổ thay vì coi từng giao dịch là độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-block-switchbacks-009
+    title: Đối chiếu thiết kế có và không phân tầng thời gian bằng mô phỏng trên luồng nhu cầu thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: carryover-effects
+  title: Tác động còn kéo dài
+  childs:
+  - slug: carryover-effects-001
+    title: Tách tác động tức thời với phần còn sót từ trạng thái thử nghiệm trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carryover-effects-002
+    title: Ước lượng thời gian đạt trạng thái ổn định bằng dấu vết trước sau các lần đổi chế độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carryover-effects-003
+    title: Chọn khoảng nghỉ giữa hai trạng thái và tính phần dữ liệu không còn được dùng ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carryover-effects-004
+    title: Đánh giá độ nhạy kết quả khi tăng giảm khoảng loại bỏ sau thời điểm chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carryover-effects-005
+    title: Mô hình hóa tác động trễ khi loại toàn bộ khoảng chuyển làm mất quá nhiều thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carryover-effects-006
+    title: Phân biệt chu kỳ nhu cầu tự nhiên với dấu vết tồn dư của can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carryover-effects-007
+    title: Giữ tác động của thứ tự và số lần tiếp xúc khi người dùng học hoặc thay đổi hành vi lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carryover-effects-008
+    title: Xác định trường hợp không thể dùng luân phiên vì trạng thái trước không được rửa trôi hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: carryover-effects-009
+    title: Báo tác động trong khối đã ổn định riêng với tác động toàn thời gian vận hành chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: overlapping-interventions
+  title: Can thiệp chồng lấn
+  childs:
+  - slug: overlapping-interventions-001
+    title: Lập bản đồ các thử nghiệm đồng thời theo đối tượng, cụm, thời gian và nguồn lực dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overlapping-interventions-002
+    title: Thiết kế các nhánh nhân tố để nhận diện tác động riêng và phần tương tác giữa hai can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overlapping-interventions-003
+    title: Phân biệt độc lập trong phân bổ với không có tương tác trên kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overlapping-interventions-004
+    title: Giữ đủ lực kiểm định cho tương tác thay vì chỉ dựa vào mức mẫu cần cho tác động chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overlapping-interventions-005
+    title: Đánh giá tác động trung bình trên cơ cấu can thiệp khác đang tồn tại trong thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overlapping-interventions-006
+    title: Chọn loại trừ đồng thời khi can thiệp không tương thích hoặc làm thay đổi điều kiện tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overlapping-interventions-007
+    title: Xử lý một người tham gia nhiều nhánh qua nhiều thiết bị mà không phá lịch phân bổ gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overlapping-interventions-008
+    title: Đối chiếu kết quả bật từng can thiệp với bật cả hai trước khi đề xuất triển khai chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overlapping-interventions-009
+    title: Giới hạn suy rộng khi tác động được đo trong hệ sinh thái thử nghiệm khác cấu hình vận hành sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: assignment-validation
+  title: Kiểm tra phân bổ thực
+  childs:
+  - slug: assignment-validation-001
+    title: Kiểm tra lệch tỷ lệ phân bổ theo cụm và khung thời gian đúng với cơ chế ngẫu nhiên hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assignment-validation-002
+    title: Tách phân bổ sai với khác biệt tiếp xúc hợp lệ sau khi đã phân nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assignment-validation-003
+    title: Lần theo mất ghi nhận, đổi định danh và bộ lọc đầu vào khi hai nhánh có số lượng bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assignment-validation-004
+    title: Giữ kiểm tra cân bằng trước can thiệp như chẩn đoán quy trình thay vì tiêu chí chọn kết quả được báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assignment-validation-005
+    title: Kiểm tra trạng thái được phục vụ có khớp nhánh phân bổ tại thời điểm cần tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assignment-validation-006
+    title: Đánh giá nhóm đủ điều kiện kích hoạt mà không điều kiện hóa trên hành vi do can thiệp gây ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assignment-validation-007
+    title: Nối nhật ký triển khai với lịch thử để nhận diện khối bị bỏ, bật chậm hoặc chạy sai cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assignment-validation-008
+    title: Chốt khi nào phải dừng sửa lỗi và bắt đầu lại thay vì hiệu chỉnh phân bổ sau khi thấy kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exposure-and-noncompliance
+  title: Tiếp xúc và không tuân thủ
+  childs:
+  - slug: exposure-and-noncompliance-001
+    title: Giữ tác động theo phân bổ ban đầu khi một phần đối tượng không nhận can thiệp thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-and-noncompliance-002
+    title: Phân biệt ước lượng theo phân bổ với so sánh người tự chọn có và không tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-and-noncompliance-003
+    title: Đo mức tiếp xúc và chuyển nhánh nhưng không loại người không tuân thủ khỏi kết quả chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-and-noncompliance-004
+    title: Dùng phân bổ ngẫu nhiên làm biến công cụ chỉ khi điều kiện nhận diện tác động tuân thủ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-and-noncompliance-005
+    title: Kiểm tra giả định loại trừ, chiều tuân thủ và sức mạnh ảnh hưởng của phân bổ lên tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-and-noncompliance-006
+    title: Giới hạn diễn giải tác động trên nhóm tuân thủ khi có lan truyền giữa đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-and-noncompliance-007
+    title: Đánh giá tác động của quyền được sử dụng khác với tác động của cường độ sử dụng tự chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-and-noncompliance-008
+    title: Đặt khoảng tác động khi không thể bảo vệ các giả định cần để chuyển từ phân bổ sang tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exposure-and-noncompliance-009
+    title: Báo tỷ lệ tuân thủ và phạm vi quần thể của từng ước lượng cạnh kết quả tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metrics-and-precision
+  title: Chỉ tiêu và độ chính xác
+  childs:
+  - slug: metrics-and-precision-001
+    title: Chọn chỉ tiêu tỷ số với tử số và mẫu số chịu can thiệp khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-precision-002
+    title: Phân biệt bình quân tỷ lệ theo người với tỷ số tổng trong tác động cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-precision-003
+    title: Giảm phương sai bằng dữ liệu trước thử nghiệm mà không điều chỉnh biến trung gian sau can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-precision-004
+    title: Đánh giá CUPED và điều chỉnh hiệp biến theo đúng cấp phân bổ và cửa sổ có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-precision-005
+    title: Giữ mô hình điều chỉnh hoặc học chéo không để kết quả cùng đối tượng rò vào phần hiệu chỉnh của nó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-precision-006
+    title: Xử lý chỉ tiêu lệch mạnh và ngoại lệ bằng quy tắc chốt trước khi mở nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-precision-007
+    title: Đo độ chính xác tăng được cùng rủi ro thay đổi ý nghĩa chỉ tiêu khi cắt ngọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-precision-008
+    title: Đối chiếu kết quả đã điều chỉnh với ước lượng theo thiết kế không điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-precision-009
+    title: Theo dõi đủ lâu các chỉ tiêu bảo vệ có kết quả ghi nhận muộn khi chỉ tiêu chính có thể tốt lên do đánh đổi chất
+      lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-based-inference
+  title: Suy luận theo thiết kế
+  childs:
+  - slug: design-based-inference-001
+    title: Tính sai số chuẩn theo đơn vị phân bổ khi kết quả được quan sát ở cấp nhỏ hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-inference-002
+    title: Đánh giá phương pháp vững theo cụm khi số cụm ít hoặc kích thước rất mất cân bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-inference-003
+    title: Dùng suy luận ngẫu nhiên hóa với phép hoán vị tôn trọng tầng, cặp và ràng buộc phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-inference-004
+    title: Giữ lịch luân phiên và khoảng nghỉ khi tạo phân phối kiểm định cho thử nghiệm theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-inference-005
+    title: Chọn cách lấy mẫu lại theo cụm hoặc theo khối từ cấu trúc phụ thuộc của thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-inference-006
+    title: Tách kiểm định giả thuyết sắc nét với khoảng tác động trung bình có giả định bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-inference-007
+    title: Kiểm tra độ bao phủ khoảng ước lượng bằng mô phỏng dưới nhiều cấu trúc lan truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-inference-008
+    title: Giữ khoảng bất định lớn khi thiết kế có ít đơn vị độc lập dù số giao dịch rất cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: early-stopping-and-multiple-outcomes
+  title: Dừng sớm và nhiều kết quả
+  childs:
+  - slug: early-stopping-and-multiple-outcomes-001
+    title: Thiết kế lịch xem kết quả cùng quy tắc dừng khi thử nghiệm theo cụm hoặc theo khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-stopping-and-multiple-outcomes-002
+    title: Đánh giá việc nhìn nhiều lần có tôn trọng mức sai lầm đã cam kết hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-stopping-and-multiple-outcomes-003
+    title: Chọn họ chỉ tiêu và phân khúc cần kiểm soát khi có nhiều mục tiêu được kiểm tra đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-stopping-and-multiple-outcomes-004
+    title: Phân biệt phát hiện thăm dò tương tác với kết luận xác nhận đã được chốt trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-stopping-and-multiple-outcomes-005
+    title: Giữ kết quả đến muộn của những đối tượng đã nhận can thiệp khi quyết định dừng được đưa ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-stopping-and-multiple-outcomes-006
+    title: Đánh giá dừng vì không hiệu quả khác với bằng chứng tương đương hoặc không gây hại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-stopping-and-multiple-outcomes-007
+    title: Đặt ngưỡng lợi ích thực tế cùng điều kiện bảo vệ để số liệu có ý nghĩa quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-stopping-and-multiple-outcomes-008
+    title: Kiểm chứng quy tắc dừng bằng mô phỏng toàn bộ quá trình xem và lựa chọn kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: target-trial-emulation
+  title: Mô phỏng thử nghiệm đích
+  childs:
+  - slug: target-trial-emulation-001
+    title: Đặc tả quần thể đủ điều kiện, thời điểm bắt đầu và hai chiến lược cần so từ dữ liệu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-trial-emulation-002
+    title: Căn chỉnh thời điểm đủ điều kiện, bắt đầu can thiệp và bắt đầu theo dõi để tránh thời gian bất tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-trial-emulation-003
+    title: Phân biệt người mới nhận can thiệp với người đã dùng từ trước khi cửa sổ quan sát bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-trial-emulation-004
+    title: Giữ đối chứng có cơ hội được nhận can thiệp trong cùng thời điểm và điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-trial-emulation-005
+    title: Chọn tác động trên người được điều trị, toàn quần thể hoặc vùng có chồng lấn phù hợp mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-trial-emulation-006
+    title: Đặt cửa sổ cho phép bắt đầu can thiệp mà không nhìn trước kết quả để phân loại nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-trial-emulation-007
+    title: Mô tả cơ chế chọn thời điểm áp dụng để chỉ rõ yếu tố gây nhiễu có thể quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-trial-emulation-008
+    title: Chốt giả định nhận diện trước khi chọn mô hình ước lượng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: confounding-and-overlap
+  title: Nhiễu và vùng chồng lấn
+  childs:
+  - slug: confounding-and-overlap-001
+    title: Chọn tập biến trước can thiệp từ cơ chế gây nhiễu thay vì chỉ khả năng dự báo kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confounding-and-overlap-002
+    title: Tránh điều chỉnh biến trung gian, biến va chạm và thông tin phát sinh sau khi đã nhận can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confounding-and-overlap-003
+    title: Kiểm tra chồng lấn xác suất nhận can thiệp theo nhóm và thời điểm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confounding-and-overlap-004
+    title: Xác định quần thể còn có thể so sau giới hạn vùng chồng lấn và công bố tác động đích đã đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confounding-and-overlap-005
+    title: Đánh giá trọng số quá lớn cùng số mẫu hiệu dụng thay vì chỉ tổng số bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confounding-and-overlap-006
+    title: Kiểm tra cân bằng phân phối, tương tác và xu hướng trước can thiệp sau ghép hoặc đặt trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confounding-and-overlap-007
+    title: Tách thiếu chồng lấn thực với mô hình xác suất chọn can thiệp bị đặc tả sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confounding-and-overlap-008
+    title: Giới hạn kết luận khi quyết định triển khai phụ thuộc yếu tố không được ghi trong dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: covariate-adjusted-estimation
+  title: Ước lượng có điều chỉnh
+  childs:
+  - slug: covariate-adjusted-estimation-001
+    title: So ghép cặp và đặt trọng số theo tác động đích thay vì dùng một quy tắc cho mọi quần thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: covariate-adjusted-estimation-002
+    title: Chọn mô hình kết quả và mô hình nhận can thiệp chỉ bằng dữ liệu phù hợp thời điểm quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: covariate-adjusted-estimation-003
+    title: Dùng ước lượng vững kép với điều kiện nhận diện rõ và không coi hai mô hình yếu là được bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: covariate-adjusted-estimation-004
+    title: Giữ học chéo theo cụm hoặc theo thời gian khi đối tượng có phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: covariate-adjusted-estimation-005
+    title: Đánh giá cắt trọng số theo đánh đổi ổn định phương sai và thay đổi sai lệch cùng quần thể đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: covariate-adjusted-estimation-006
+    title: Xử lý thiếu biến trước can thiệp mà không dùng kết quả tương lai để lấp thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: covariate-adjusted-estimation-007
+    title: Đối chiếu các phương pháp hợp lý trên cùng tác động đích và tập quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: covariate-adjusted-estimation-008
+    title: Phân tích độ nhạy với nhiễu chưa đo thay vì xem cân bằng biến quan sát là bằng chứng đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: staggered-adoption
+  title: Triển khai lệch thời điểm
+  childs:
+  - slug: staggered-adoption-001
+    title: Dựng nhóm theo đợt bắt đầu áp dụng và thời gian tương đối kể từ can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-002
+    title: Chọn nhóm chưa triển khai hoặc chưa bao giờ triển khai làm đối chứng hợp lệ tại từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-003
+    title: Loại so sánh dùng nhóm đã chịu tác động làm đối chứng khi tác động thay đổi theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-004
+    title: Giữ cửa sổ dự báo trước can thiệp khi đối tượng có thể phản ứng trước ngày chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-005
+    title: Ước lượng tác động theo nhóm và kỳ rồi tổng hợp bằng trọng số gắn với câu hỏi quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-006
+    title: Đánh giá mô hình hiệu ứng cố định hai chiều khi tác động khác nhau giữa đợt và thời gian tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-007
+    title: Xử lý đợt cuối không còn nhóm chưa triển khai phù hợp để so ở chân trời dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-008
+    title: Tách lựa chọn thời điểm áp dụng do kết quả đang đổi với điều kiện xu hướng song song có thể bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-009
+    title: Giữ cấu trúc dữ liệu không cân bằng và nhóm mới vào khỏi việc âm thầm đổi quần thể so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-010
+    title: Tự kiểm tra chênh lệch kép hai kỳ và chỉ rõ những giả định không thể kiểm chứng từ hai mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dynamic-treatment-effects
+  title: Tác động theo thời gian
+  childs:
+  - slug: dynamic-treatment-effects-001
+    title: Xây nghiên cứu sự kiện bằng tác động theo nhóm áp dụng và thời gian tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-treatment-effects-002
+    title: Giữ cùng tập đợt khi so đường tác động ngắn và dài để tránh thay đổi cơ cấu ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-treatment-effects-003
+    title: Phân biệt tác động thực tăng dần với kết quả tổng hợp do nhóm tham gia thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-treatment-effects-004
+    title: Chọn kỳ tham chiếu và dải thời gian trước sau mà không tìm cửa sổ tạo kết quả đẹp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-treatment-effects-005
+    title: Đánh giá khoảng đồng thời cho cả đường tác động thay vì chỉ nhiều khoảng riêng lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-treatment-effects-006
+    title: Tách phản ứng trước can thiệp, tác động ban đầu và giai đoạn thích nghi lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-treatment-effects-007
+    title: Xử lý ghép các kỳ xa thành một nhóm khi tác động trong nhóm có thể không đồng nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-treatment-effects-008
+    title: Đối chiếu đường động với hiệu quả tích lũy theo kỳ hạn quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-treatment-effects-009
+    title: Báo phạm vi chân trời chưa có đối chứng hoặc chưa đủ thời gian để kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pretrends-and-identification
+  title: Xu hướng trước và giả định
+  childs:
+  - slug: pretrends-and-identification-001
+    title: Kiểm tra xu hướng trước can thiệp theo từng đợt thay vì chỉ một đường bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pretrends-and-identification-002
+    title: Phân biệt không bác bỏ khác biệt xu hướng với bằng chứng đủ mạnh về xu hướng song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pretrends-and-identification-003
+    title: Đánh giá lực kiểm định của phép kiểm tra xu hướng trước can thiệp để thấy mức vi phạm có thể bị bỏ sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pretrends-and-identification-004
+    title: Chọn biến điều kiện trước can thiệp khi xu hướng chỉ hợp lý trong những nhóm tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pretrends-and-identification-005
+    title: Kiểm tra cú sốc cùng thời điểm chỉ xảy ra ở nhóm triển khai và thay đổi cơ cấu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pretrends-and-identification-006
+    title: Đặt giới hạn mức lệch xu hướng sau can thiệp để tạo khoảng tác động có phân tích độ nhạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pretrends-and-identification-007
+    title: Đánh giá độ bền kết luận khi thay tập đối chứng, kỳ tham chiếu và độ dài giai đoạn trước can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pretrends-and-identification-008
+    title: Không chọn mẫu chỉ vì vượt kiểm tra xu hướng rồi coi toàn bộ bất định lựa chọn đã biến mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-varying-treatments
+  title: Can thiệp thay đổi theo kỳ
+  childs:
+  - slug: time-varying-treatments-001
+    title: Phân biệt áp dụng một lần không đảo ngược với bật tắt hoặc thay đổi cường độ nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-treatments-002
+    title: Xác định lịch sử tiếp xúc cần để mô tả tác động khi kết quả phụ thuộc các kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-treatments-003
+    title: Nhận diện yếu tố gây nhiễu theo thời gian đồng thời bị can thiệp trước làm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-treatments-004
+    title: Đánh giá mô hình cấu trúc biên và trọng số theo lịch sử dưới các giả định nhận diện cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-treatments-005
+    title: Kiểm tra tính dương và độ ổn định trọng số khi chuỗi chiến lược có xác suất rất thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-treatments-006
+    title: So tác động của tiếp tục, dừng và đổi chính sách bằng các chiến lược được đặc tả rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-treatments-007
+    title: Giữ tác động còn kéo dài khi đối tượng rời trạng thái can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-varying-treatments-008
+    title: Giới hạn áp dụng phương pháp triển khai một lần khi dữ liệu thật có nhiều lần đổi trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: donor-pool-selection
+  title: Chọn tập vùng đối chứng
+  childs:
+  - slug: donor-pool-selection-001
+    title: Xây tập vùng đối chứng ứng viên không chịu can thiệp hoặc lan truyền trong toàn kỳ so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: donor-pool-selection-002
+    title: Chọn vùng theo cơ chế kết quả và dữ liệu trước can thiệp thay vì mức tác động sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: donor-pool-selection-003
+    title: Giữ khả năng tổ hợp các vùng tái hiện mức và xu hướng của vùng được triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: donor-pool-selection-004
+    title: Kiểm tra các vùng đối chứng có thể tổ hợp để tái hiện vùng can thiệp mà không cần trọng số âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: donor-pool-selection-005
+    title: Tách vùng có cú sốc riêng hoặc thay đổi đo lường làm suy yếu vai trò đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: donor-pool-selection-006
+    title: Chọn giai đoạn trước can thiệp đủ dài để quan sát mùa vụ và các biến động chung giữa vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: donor-pool-selection-007
+    title: Kiểm tra trao đổi người dùng và dòng nguồn lực có làm vùng đối chứng chịu tác động gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: donor-pool-selection-008
+    title: Công bố lý do loại từng vùng trước khi xem tác động ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synthetic-control-fitting
+  title: Khớp đối chứng tổng hợp
+  childs:
+  - slug: synthetic-control-fitting-001
+    title: Ước lượng trọng số các vùng đối chứng từ kết quả và đặc điểm trong giai đoạn trước can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-fitting-002
+    title: Chia giai đoạn trước can thiệp thành phần chọn cấu hình và phần kiểm chứng khả năng dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-fitting-003
+    title: Giữ ràng buộc trọng số và cách xử lý hằng số phù hợp với giả định so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-fitting-004
+    title: Đánh giá khớp quá mức khi có nhiều vùng đối chứng ứng viên nhưng ít mốc quan sát trước triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-fitting-005
+    title: So đối chứng tổng hợp, phương án tăng cường và chênh lệch kép tổng hợp trên cùng câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-fitting-006
+    title: Kiểm tra trọng số quá tập trung và độ phụ thuộc vào một vùng có hành vi đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-fitting-007
+    title: Tách sai số khớp trước can thiệp với chênh lệch sau can thiệp để không quy mọi sai khác cho tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-fitting-008
+    title: Đối chiếu đường tổng hợp với một mốc đối chứng đơn giản đủ hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-fitting-009
+    title: Giới hạn kết luận khi không phương án nào tái hiện được kết quả trước can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synthetic-control-uncertainty
+  title: Bất định của đối chứng
+  childs:
+  - slug: synthetic-control-uncertainty-001
+    title: Chạy giả dược theo vùng bằng cùng quy trình lựa chọn và khớp như vùng can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-uncertainty-002
+    title: Đặt ngày triển khai giả trong giai đoạn trước can thiệp để đo chênh lệch xuất hiện khi chưa có tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-uncertainty-003
+    title: So tỷ số sai số sau và trước can thiệp khi độ khớp ban đầu giữa các vùng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-uncertainty-004
+    title: Chốt ngưỡng sai số khớp trước can thiệp để loại vùng giả dược không đủ tương đồng trước khi xếp hạng tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-uncertainty-005
+    title: Diễn giải hạng giả dược với giới hạn khi số vùng ít hoặc giả định hoán đổi không hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-uncertainty-006
+    title: Lần lượt loại từng vùng đối chứng để đo mức phụ thuộc kết quả vào một vùng cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-uncertainty-007
+    title: Kiểm tra độ nhạy với cửa sổ trước can thiệp, biến dự báo và các tập vùng đối chứng hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-uncertainty-008
+    title: Tách khoảng bất định do nhiễu kết quả với bất định từ lựa chọn mô hình đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-uncertainty-009
+    title: Đối chiếu tác động tổng hợp với bằng chứng độc lập về cơ chế và thời điểm tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: placebos-and-sensitivity
+  title: Giả dược và độ nhạy
+  childs:
+  - slug: placebos-and-sensitivity-001
+    title: Chọn kết quả kiểm chứng âm không có đường tác động hợp lý từ can thiệp đang nghiên cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: placebos-and-sensitivity-002
+    title: Dùng tiếp xúc giả để phát hiện tương quan do cách chọn đối tượng hoặc cách ghi nhận dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: placebos-and-sensitivity-003
+    title: Giữ giả dược không bị phản ứng trước hoặc lan truyền để phép kiểm tra có ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: placebos-and-sensitivity-004
+    title: Đặt mức nhiễu chưa đo cần có để làm đổi dấu hoặc mất ý nghĩa kinh doanh của tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: placebos-and-sensitivity-005
+    title: So nhiều giả định hợp lý về lan truyền và thời điểm bắt đầu tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: placebos-and-sensitivity-006
+    title: Đánh giá độ nhạy với quy tắc loại ngoại lệ và xử lý thiếu thay vì chỉ một tập dữ liệu sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: placebos-and-sensitivity-007
+    title: Phân biệt kết quả vượt các phép kiểm tra với chứng minh mọi giả định nhận diện đều đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: placebos-and-sensitivity-008
+    title: Lưu toàn bộ cấu hình đã thử để báo cáo không chỉ chọn những kiểm tra ủng hộ kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regression-discontinuity
+  title: Ngưỡng áp dụng chính sách
+  childs:
+  - slug: regression-discontinuity-001
+    title: Xác định cơ chế cấp can thiệp theo ngưỡng và mức tuân thủ quanh điểm cắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-discontinuity-002
+    title: Đánh giá thao túng biến phân bổ và tính liên tục của đặc điểm trước ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-discontinuity-003
+    title: Chọn băng thông và đặc tả cục bộ bằng quy tắc không tìm điểm cho tác động lớn nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-discontinuity-004
+    title: Phân biệt tác động được cấp quyền và tác động tuân thủ khi quy tắc ngưỡng không được thực hiện hoàn toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-discontinuity-005
+    title: Kiểm tra điểm cắt giả, kết quả trước can thiệp và độ nhạy băng thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-discontinuity-006
+    title: Xử lý biến phân bổ rời rạc và số giá trị gần ngưỡng quá ít để suy luận cục bộ đáng tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-discontinuity-007
+    title: Giới hạn kết luận ở nhóm gần ngưỡng thay vì suy rộng tự động ra toàn quần thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-discontinuity-008
+    title: Đánh giá lan truyền qua ngưỡng khi người hai phía vẫn dùng chung nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observational-instrumental-variables
+  title: Biến công cụ ngoài thử nghiệm
+  childs:
+  - slug: observational-instrumental-variables-001
+    title: Xác định nguồn biến thiên công cụ từ cơ chế thể chế hoặc vận hành có thể giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observational-instrumental-variables-002
+    title: Kiểm tra công cụ có ảnh hưởng đủ mạnh tới tiếp xúc trên quần thể cần nghiên cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observational-instrumental-variables-003
+    title: Phân tích các đường ảnh hưởng trực tiếp khiến giả định loại trừ khó bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observational-instrumental-variables-004
+    title: Đánh giá giả định công cụ không đồng biến với yếu tố quyết định kết quả chưa được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observational-instrumental-variables-005
+    title: Giữ diễn giải cục bộ theo nhóm có tiếp xúc thay đổi bởi công cụ thay vì toàn bộ người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observational-instrumental-variables-006
+    title: Chọn suy luận phù hợp khi công cụ yếu và khoảng tác động có thể rất rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observational-instrumental-variables-007
+    title: Phân biệt nhiều công cụ cùng gộp kết quả với một tác động đích đồng nhất đã được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observational-instrumental-variables-008
+    title: Kiểm tra độ nhạy khi có vi phạm nhỏ giả định loại trừ hoặc có lan truyền giữa đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attrition-and-censoring
+  title: Mất quan sát và kiểm duyệt
+  childs:
+  - slug: attrition-and-censoring-001
+    title: Đo mất kết quả theo nhánh và theo lịch sử trước can thiệp để tìm thiếu dữ liệu có chọn lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attrition-and-censoring-002
+    title: Phân biệt đối tượng không có hoạt động với đối tượng không còn được đo sau can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attrition-and-censoring-003
+    title: Giữ các trường hợp chưa đủ thời gian theo dõi cùng mốc kiểm duyệt khi các nhóm bắt đầu can thiệp khác ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attrition-and-censoring-004
+    title: Đánh giá trọng số kiểm duyệt dưới giả định thiếu có điều kiện được nêu rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attrition-and-censoring-005
+    title: Đặt cận tác động khi kết quả mất quan sát có thể khác phần đã đo theo cách không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attrition-and-censoring-006
+    title: Kiểm tra can thiệp thay đổi cách đo kết quả khiến chỉ tiêu biến động dù hành vi thực không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attrition-and-censoring-007
+    title: Giữ người rời hệ thống trong câu hỏi chính khi rời đi có thể là hậu quả của can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attrition-and-censoring-008
+    title: So kết luận theo các giả định thiếu dữ liệu hợp lý trước quyết định triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: treatment-effect-heterogeneity
+  title: Khác biệt tác động
+  childs:
+  - slug: treatment-effect-heterogeneity-001
+    title: Chọn nhóm khác biệt bằng thuộc tính trước can thiệp thay vì kết quả hoặc mức dùng do can thiệp tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effect-heterogeneity-002
+    title: Ước lượng tương tác trực tiếp thay vì kết luận khác nhau vì một nhóm có ý nghĩa và nhóm kia không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effect-heterogeneity-003
+    title: Giữ lực kiểm định và điều chỉnh nhiều phép so khi phân tích nhiều nhóm nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effect-heterogeneity-004
+    title: Dùng chia tập và học chéo khi tìm cấu trúc tác động khác biệt từ nhiều đặc trưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effect-heterogeneity-005
+    title: Đánh giá độ ổn định nhóm hưởng lợi trên dữ liệu ngoài phần đã dùng khám phá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effect-heterogeneity-006
+    title: Tách khác biệt tác động thật với khác biệt mức tiếp xúc hoặc thiếu dữ liệu giữa nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effect-heterogeneity-007
+    title: Đánh giá chính sách nhắm nhóm bằng lợi ích ngoài mẫu thay vì độ khớp ước lượng tác động cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treatment-effect-heterogeneity-008
+    title: Giữ khoảng bất định và tác động bất lợi khi đề xuất chỉ triển khai cho một số nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: causal-transportability
+  title: Suy rộng sau nghiên cứu
+  childs:
+  - slug: causal-transportability-001
+    title: Đối chiếu quần thể nghiên cứu với quần thể triển khai theo yếu tố làm thay đổi tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-transportability-002
+    title: Đặt trọng số suy rộng khi có vùng chồng lấn đủ giữa mẫu và dân số đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-transportability-003
+    title: Tách thiếu đại diện về đặc điểm với thay đổi cơ chế hoặc phiên bản can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-transportability-004
+    title: Đánh giá tăng tỷ lệ triển khai làm thay đổi cân bằng thị trường và mức lan truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-transportability-005
+    title: Giữ khác biệt tuân thủ và năng lực vận hành khi chuyển từ thí điểm sang quy mô lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-transportability-006
+    title: Phân biệt tác động trên nhóm được điều trị với tác động mong muốn ở quần thể mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-transportability-007
+    title: Chọn thí điểm bổ sung khi thị trường hoặc nhóm khách đích nằm ngoài phạm vi bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-transportability-008
+    title: Báo các giả định chuyển giao chưa kiểm chứng cùng điều kiện cần theo dõi sau mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: effects-to-decisions
+  title: Từ tác động tới quyết định
+  childs:
+  - slug: effects-to-decisions-001
+    title: Chuyển tác động theo đơn vị sang lợi ích toàn quy mô với trọng số và kỳ hạn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effects-to-decisions-002
+    title: Trừ chi phí can thiệp, tác dụng phụ và phần lợi ích chỉ là dịch chuyển giữa đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effects-to-decisions-003
+    title: So phương án triển khai theo lợi ích ròng cùng rủi ro dưới khoảng tác động hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effects-to-decisions-004
+    title: Đánh giá ngưỡng chấp nhận khi chi phí quyết định sai hai chiều không đối xứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effects-to-decisions-005
+    title: Tách không đủ bằng chứng để mở rộng với bằng chứng phải dừng vì gây hại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effects-to-decisions-006
+    title: Đặt giá trị học thêm cạnh chi phí kéo dài thử nghiệm hoặc giữ đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effects-to-decisions-007
+    title: Giữ quyết định từng bước khi tác động ở quy mô hiện tại chưa nhận diện được tác động bật toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effects-to-decisions-008
+    title: Chốt điều kiện mở rộng, theo dõi và quay lại phương án cũ bằng kết quả có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: method-validation
+  title: Kiểm chứng phương pháp
+  childs:
+  - slug: method-validation-001
+    title: Mô phỏng dữ liệu có tác động thật đã biết để kiểm tra sai lệch và độ bao phủ của quy trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-validation-002
+    title: Giữ cơ chế phân bổ, lan truyền và độ trễ giống bài toán thay vì chỉ tạo mẫu độc lập đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-validation-003
+    title: Kiểm tra ước lượng triển khai theo đợt dưới tác động khác nhau giữa nhóm và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-validation-004
+    title: Đánh giá đối chứng tổng hợp khi vùng can thiệp có cú sốc riêng hoặc không thể được các vùng đối chứng tái hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-validation-005
+    title: Tính khoảng dao động của tỷ lệ dương tính giả với số lượt mô phỏng hữu hạn để xác định sai lệch cần điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-validation-006
+    title: Mô phỏng các mức tác động khác 0 đã biết để đo lực kiểm định và độ bao phủ theo thiết kế cụm hoặc luân phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-validation-007
+    title: Đối chiếu phương pháp mới với ước lượng theo thiết kế hoặc dữ liệu ngẫu nhiên hóa có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-validation-008
+    title: Kiểm tra toàn bộ chuỗi chọn mẫu, chọn tham số và chọn kết quả để thấy sai lệch do lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: method-validation-009
+    title: Giữ bộ tình huống biên về không tuân thủ, mất kết quả và lan truyền để kiểm tra khả năng tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: evidence-dossiers
+  title: Hồ sơ bằng chứng
+  childs:
+  - slug: evidence-dossiers-001
+    title: Lập hồ sơ tác động đích, thiết kế, thời điểm và giả định nhận diện trước khi công bố kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-dossiers-002
+    title: Thiết kế bảng đối chiếu phân bổ, tiếp xúc, kết quả và phần bị thiếu theo từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-dossiers-003
+    title: Trình bày giai đoạn trước, đường tác động và giả dược với cùng thang đo và phạm vi thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-dossiers-004
+    title: Báo tập cấu hình độ nhạy cùng các giả định yếu thay vì chỉ ước lượng được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-dossiers-005
+    title: Giữ kết quả xác nhận riêng với phát hiện thăm dò và những lần đổi kế hoạch phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-dossiers-006
+    title: Thiết kế trang BI truy từ tác động tổng tới cụm, đợt triển khai và phiên bản dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-dossiers-007
+    title: Lưu lịch ngẫu nhiên hóa, cấu hình ước lượng và phiên bản số thực tế để tái lập đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-dossiers-008
+    title: Đối chiếu bằng chứng sau mở rộng với kết quả nghiên cứu ban đầu và điều kiện suy rộng đã nêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cluster-spillover-project
+  title: Dự án cụm có lan truyền
+  childs:
+  - slug: cluster-spillover-project-001
+    title: Dựng đầu vào dự án từ mạng liên hệ, kết quả trước can thiệp và lịch sử thành viên của từng cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-spillover-project-002
+    title: Lập kế hoạch phân bổ theo cụm với tác động đích trực tiếp, gián tiếp và tổng tác động được xác định trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-spillover-project-003
+    title: Đối chiếu tỷ lệ dương tính giả từ A/A với lực kiểm định khi chèn tác động tối thiểu khác 0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-spillover-project-004
+    title: Xuất bảng tác động có khoảng ước lượng rồi kiểm tra sai lệch và độ bao phủ bằng các lần mô phỏng biết tác động
+      thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-spillover-project-005
+    title: Đánh giá hai can thiệp chồng lấn bằng nhánh nhân tố và đối chiếu phần tương tác với tác động được chèn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-spillover-project-006
+    title: Lập bảng phân bổ, tiếp xúc và mất kết quả để đối chiếu tác động theo phân bổ với tác động trên nhóm tuân thủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-spillover-project-007
+    title: Kiểm chứng nhóm hưởng lợi trên tập ngoài mẫu và báo tác động bất lợi cùng chi phí của chính sách nhắm nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cluster-spillover-project-008
+    title: Bàn giao hồ sơ thiết kế, kết quả mô phỏng và giới hạn suy rộng khi tỷ lệ triển khai trong mạng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: two-sided-switchback-project
+  title: Dự án luân phiên hai phía
+  childs:
+  - slug: two-sided-switchback-project-001
+    title: Dựng luồng sự kiện hai phía với thời điểm đến, dùng chung nguồn lực và tác động thật được cài đặt để kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-switchback-project-002
+    title: Tạo lịch luân phiên theo thị trường và khung giờ có cân bằng trạng thái cung cầu trước can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-switchback-project-003
+    title: Lập các phương án khoảng nghỉ từ cơ chế tác động còn kéo dài và giữ cùng luồng sự kiện cho mọi phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-switchback-project-004
+    title: Chạy A/A lặp lại theo lịch luân phiên để đối chiếu tỷ lệ dương tính giả với mức đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-switchback-project-005
+    title: Chèn tác động tối thiểu khác 0 để so lực kiểm định sau khi trừ thời gian nghỉ và phần dữ liệu bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-switchback-project-006
+    title: Xuất bảng độ lệch, sai số bình phương trung bình và độ bao phủ khoảng tác động theo từng độ dài khoảng nghỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-switchback-project-007
+    title: Đối chiếu suy luận theo lịch ngẫu nhiên hóa với cách coi giao dịch độc lập để đo mức sai lệch độ chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-switchback-project-008
+    title: Kiểm tra độ nhạy khi tác động kéo dài, tải và mức lan truyền giữa hai phía cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-switchback-project-009
+    title: Bàn giao khuyến nghị thiết kế khối thời gian và khoảng nghỉ kèm điều kiện không thể dùng luân phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: staggered-adoption-project
+  title: Dự án triển khai theo đợt
+  childs:
+  - slug: staggered-adoption-project-001
+    title: Dựng bảng quan sát theo đơn vị và kỳ từ ngày áp dụng, kết quả cùng đặc điểm trước can thiệp có phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-project-002
+    title: Lập giao thức nghiên cứu với thời điểm bắt đầu, tác động đích và nhóm chưa triển khai hợp lệ tại từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-project-003
+    title: Mô phỏng tác động khác nhau theo đợt và thời gian để đối chiếu sai lệch khi dùng nhóm đã triển khai làm đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-project-004
+    title: Xuất tác động theo nhóm và kỳ cùng đường nghiên cứu sự kiện có khoảng đồng thời và trọng số tổng hợp rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-project-005
+    title: Đối chiếu xu hướng trước can thiệp, thời điểm giả và kết quả kiểm chứng âm để chỉ ra giả định còn yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-project-006
+    title: So kết quả khi xét phản ứng sớm, độ trễ ghi nhận kết quả và thay đổi tập đối chứng theo chân trời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-project-007
+    title: Lập phân tích độ nhạy với lệch xu hướng, nhiễu chưa đo và phần kết quả mất quan sát có chọn lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-project-008
+    title: Đối chiếu tác động triển khai theo đợt với ước lượng từ đối chứng tổng hợp cho cùng kỳ hạn và quần thể đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: staggered-adoption-project-009
+    title: Bàn giao hồ sơ kết luận có thể bảo vệ, giới hạn nhận diện và điều kiện cần nghiên cứu bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synthetic-control-project
+  title: Dự án đối chứng tổng hợp
+  childs:
+  - slug: synthetic-control-project-001
+    title: Chuẩn bị đầu vào gồm vùng can thiệp, các vùng đối chứng ứng viên và chuỗi kết quả đủ dài trước triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-project-002
+    title: Chốt tiêu chí chọn vùng cùng ngưỡng sai số khớp trước can thiệp trước khi xem chênh lệch sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-project-003
+    title: Ước lượng trọng số trên một phần giai đoạn trước can thiệp và đối chiếu dự báo trên phần giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-project-004
+    title: Xuất đường phản thực, chênh lệch theo kỳ và tác động tích lũy kèm chất lượng khớp trước can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-project-005
+    title: Đối chiếu kết quả thật với ngày triển khai giả và vùng giả dược bằng cùng một quy trình ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-project-006
+    title: Lần lượt loại vùng đối chứng và thay cửa sổ trước can thiệp để kiểm tra độ phụ thuộc của kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-project-007
+    title: Đặt kịch bản lan truyền và cú sốc riêng để đo mức vi phạm giả định đủ làm thay đổi kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synthetic-control-project-008
+    title: Bàn giao bảng độ nhạy, phần bằng chứng không thống nhất và hồ sơ quyết định ghi rõ giả định còn yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

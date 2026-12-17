@@ -1,0 +1,3 @@
+menuLevel1: Props
+menuLevel2: Tránh sao chép props thành state khi không có nhu cầu độc lập
+status: ""

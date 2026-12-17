@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Dùng lịch sử từng cơ hội tại ngày chốt dự báo, phiên bản chỉ tiêu và tỷ lệ chia doanh số. Đối chiếu giá trị đầu kỳ với cuối kỳ khi cơ hội đổi chủ, dời ngày chốt, tách hoặc mở lại. So sánh năng suất sau khi điều chỉnh địa bàn và thời gian làm quen của nhân viên mới. DATA_ANALYTICS đã có tỷ lệ thắng và thời gian chốt. Quy trình báo giá thuộc ERP_BUSINESS_PROCESSES."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "SALES_PERFORMANCE_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích biến động cơ hội bán hàng, độ tin cậy của dự báo doanh số và mức đạt chỉ tiêu theo địa bàn, đội ngũ và thâm niên."
+  }
+}

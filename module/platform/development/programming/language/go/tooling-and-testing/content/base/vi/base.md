@@ -1,0 +1,7 @@
+# Công cụ và kiểm thử dự án Go
+
+Module này dành cho người đã nắm cú pháp Go và muốn tổ chức dự án để phát triển, kiểm thử và phát hành có quy trình. Nội dung kết nối module, package, workspace và quản lý phụ thuộc với go test, kiểm thử tích hợp, fuzzing, benchmark và tích hợp liên tục. Bạn sẽ hiểu cách các công cụ phối hợp từ máy phát triển đến môi trường CI và bản phát hành cho người sử dụng.
+
+Tư duy trọng tâm là làm cho hành vi có thể kiểm chứng và lỗi có thể tái hiện. Kiểm thử cần có đầu vào, kết quả mong đợi và vòng đời tài nguyên rõ ràng. Kiểm thử đồng thời cần cơ chế đồng bộ phù hợp. Fuzzing giúp tìm thêm đầu vào biên, coverage gợi ý phần mã chưa được thực thi, còn benchmark cung cấp dữ liệu về thời gian và cấp phát trong điều kiện đo xác định. Kết thúc module, bạn có thể xây dựng bộ kiểm thử cho package, quản lý phụ thuộc và workspace, đưa các kiểm tra vào CI, đồng thời chuẩn bị phiên bản module hoặc chương trình để phát hành.
+
+Cần đối chiếu API với phiên bản Go của dự án. B.Loop có từ Go 1.24 theo [tài liệu testing](https://pkg.go.dev/testing). Với kiểm thử mã đồng thời, testing/synctest xuất hiện dưới dạng thử nghiệm ở Go 1.24 và trở thành API chính thức từ Go 1.25, có khác biệt so với bản thử nghiệm như mô tả trong [ghi chú Go 1.25](https://go.dev/doc/go1.25). Hiểu môi trường cô lập và đồng hồ giả của synctest giúp bạn chọn tình huống áp dụng đúng, kết hợp với race detector và kiểm thử tích hợp khi cần.

@@ -1,0 +1,57 @@
+roadmap:
+  - id: thiet-ke-cong-cu-cli
+    title: "Thiết kế công cụ CLI"
+    purpose: "Chuyển tác vụ vận hành thành giao diện dòng lệnh có hành vi rõ ràng."
+    objectives:
+      - "Xác định tác vụ, đối tượng tác động và kết quả mong đợi."
+      - "Quy định tham số, cấu hình, trợ giúp, đầu ra và mã thoát."
+      - "Chọn Bash, PowerShell hoặc Python phù hợp với môi trường."
+  - id: kiem-tra-moi-truong
+    title: "Kiểm tra môi trường"
+    purpose: "Phát hiện điều kiện thiếu trước khi công cụ thay đổi hệ thống."
+    objectives:
+      - "Kiểm tra hệ điều hành, trình thông dịch, phụ thuộc và quyền thực thi."
+      - "Xác thực đầu vào, đường dẫn, kết nối và phạm vi máy đích."
+      - "Dừng sớm với thông báo lỗi giúp người vận hành xử lý."
+  - id: to-chuc-script-van-hanh
+    title: "Tổ chức script vận hành"
+    purpose: "Xây dựng các bước thực thi dễ kiểm tra trên Linux và Windows."
+    objectives:
+      - "Tách kiểm tra, đọc trạng thái, thay đổi và báo cáo thành các hàm."
+      - "Xử lý trích dẫn tham số, mã thoát, ngoại lệ và dọn tài nguyên."
+      - "Ghi log có ngữ cảnh, che thông tin bí mật và giới hạn thời gian chạy."
+  - id: chay-lap-an-toan
+    title: "Chạy lặp an toàn"
+    purpose: "Giữ hệ thống nhất quán khi chạy lại hoặc tiếp tục tác vụ bị gián đoạn."
+    objectives:
+      - "So sánh trạng thái hiện tại với trạng thái đích trước khi thay đổi."
+      - "Thiết kế chế độ xem trước và ngăn các lần chạy xung đột."
+      - "Giới hạn thử lại cho lỗi tạm thời và tránh lặp tác dụng phụ."
+  - id: kiem-thu-va-dong-goi
+    title: "Kiểm thử và đóng gói"
+    purpose: "Tạo gói công cụ có thể cài đặt và kiểm chứng trong môi trường sạch."
+    objectives:
+      - "Kiểm thử ca thành công, lỗi, chạy lại và khác biệt Linux với Windows."
+      - "Khai báo phụ thuộc và kiểm tra cài đặt, cập nhật, gỡ bỏ."
+      - "Đóng gói script hoặc CLI cùng hướng dẫn và cấu hình mẫu."
+  - id: phat-hanh-cong-cu
+    title: "Phát hành công cụ"
+    purpose: "Phân phối phiên bản công cụ có thể truy vết và sử dụng lại."
+    objectives:
+      - "Gắn phiên bản, ghi thay đổi và công bố phạm vi tương thích."
+      - "Tự động kiểm tra, tạo gói phát hành và xác minh tính toàn vẹn."
+      - "Hướng dẫn nâng cấp và lưu gói phiên bản trước để khôi phục."
+  - id: cap-nhat-theo-dot
+    title: "Cập nhật theo đợt"
+    purpose: "Giới hạn phạm vi ảnh hưởng khi thực hiện thay đổi trên nhiều máy."
+    objectives:
+      - "Chọn nhóm máy thử nghiệm và kích thước từng đợt."
+      - "Giới hạn song song và xác minh sức khỏe trước khi mở rộng."
+      - "Đặt ngưỡng lỗi, điều kiện tạm dừng và báo cáo tiến độ từng máy."
+  - id: xac-minh-va-khoi-phuc
+    title: "Xác minh và khôi phục"
+    purpose: "Chứng minh kết quả vận hành và đưa hệ thống về trạng thái phù hợp khi lỗi."
+    objectives:
+      - "Đối chiếu trạng thái thực tế và kiểm tra chức năng sau thay đổi."
+      - "Chuẩn bị bản sao lưu, điều kiện hoàn tác và giới hạn khôi phục."
+      - "Diễn tập lỗi giữa chừng, khôi phục và xác minh lại dịch vụ."

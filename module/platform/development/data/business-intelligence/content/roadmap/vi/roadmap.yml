@@ -1,0 +1,67 @@
+roadmap:
+  - id: nhu-cau-va-chi-so
+    title: "Nhu cầu và chỉ số"
+    purpose: "Thống nhất quyết định cần hỗ trợ và điều kiện nghiệm thu báo cáo."
+    objectives:
+      - "Xác định người xem, câu hỏi, kỳ chốt và tần suất cập nhật."
+      - "Chốt công thức, mức chi tiết, phạm vi lọc và chủ sở hữu từng chỉ số."
+      - "Chọn nguồn chuẩn và quy tắc xử lý đơn hủy, hoàn tiền hoặc dữ liệu muộn."
+  - id: chuan-bi-du-lieu
+    title: "Chuẩn bị dữ liệu"
+    purpose: "Kết hợp nhiều nguồn theo quy trình có thể chạy lại."
+    objectives:
+      - "Kiểm tra quyền, kiểu dữ liệu, khóa, độ mới và tổng của từng nguồn."
+      - "Dùng SQL hoặc Power Query để nối bảng, gộp tệp tháng và tách dòng lỗi."
+      - "Dùng hàm M khi cần tái sử dụng quy tắc và kiểm thử khi tệp đổi cấu trúc."
+  - id: bang-tinh-phan-tich
+    title: "Bảng tính phân tích"
+    purpose: "Tạo báo cáo đầu tiên và một bảng đối chứng độc lập."
+    objectives:
+      - "Chọn Excel hoặc Google Sheets để tra cứu, kiểm tra khóa và tổng hợp dữ liệu."
+      - "Dựng báo cáo Excel bằng mảng động và PivotTable, thêm Power Pivot khi cần nhiều bảng."
+      - "Kiểm tra công thức và xác nhận tổng khi thêm dữ liệu kỳ mới."
+      - "Với Sheets, học Apps Script nâng cao khi cần chạy theo lịch và khôi phục sau lỗi."
+  - id: mo-hinh-va-phep-tinh
+    title: "Mô hình và phép tính"
+    purpose: "Bảo đảm chỉ số giữ đúng ý nghĩa khi người xem đổi bộ lọc."
+    objectives:
+      - "Xây dựng mô hình sao và kiểm tra khóa, quan hệ, hướng lọc và vai trò ngày."
+      - "Với Power BI, kiểm chứng measure DAX, tỷ trọng, tổng cộng và so sánh theo kỳ."
+      - "Với Tableau, kiểm tra LOD và phép tính bảng theo thứ tự lọc."
+      - "Với Looker, xây dựng Explore bằng LookML và đối soát phép nối với SQL."
+  - id: bao-cao-va-bang-dieu-khien
+    title: "Thiết kế dashboard"
+    purpose: "Chọn một nền tảng và thiết kế báo cáo theo tác vụ của người xem."
+    objectives:
+      - "Chọn Power BI, Tableau, Looker hoặc Data Studio theo nguồn và cách chia sẻ."
+      - "Dựng trang tổng quan, bộ lọc và đường đi đến giao dịch cần điều tra."
+      - "Hiển thị kỳ so sánh, đơn vị, độ mới và kiểm tra khả năng tiếp cận."
+  - id: kiem-chung-so-lieu
+    title: "Kiểm chứng số liệu"
+    purpose: "Tìm và giải thích chênh lệch giữa nguồn, mô hình và báo cáo."
+    objectives:
+      - "Đối chiếu với hai chương Mẫu truy vấn và Thực hành tổng hợp của DATABASE_SQL."
+      - "Kiểm tra số dòng, khóa trùng, mẫu số và tổng sau khi nối hoặc phối dữ liệu."
+      - "Thử kỳ chưa chốt, hoàn tiền khác tháng và bộ lọc nhiều lựa chọn."
+  - id: cong-bo-va-phan-quyen
+    title: "Công bố và phân quyền"
+    purpose: "Đưa báo cáo đã nghiệm thu tới đúng nhóm người dùng."
+    objectives:
+      - "Chọn cách xuất bản và kiểm tra quyền xem, chia sẻ và xuất dữ liệu."
+      - "Thử tài khoản đại diện trong và ngoài phạm vi dữ liệu được cấp."
+      - "Bàn giao định nghĩa chỉ số, nguồn, hướng dẫn đọc và đầu mối hỗ trợ."
+  - id: cap-nhat-va-cai-tien
+    title: "Cập nhật và hiệu năng"
+    purpose: "Duy trì báo cáo đúng hạn và phát hiện suy giảm hiệu năng."
+    objectives:
+      - "Thiết lập lịch cập nhật, kiểm tra kết nối và cảnh báo nguồn đến muộn."
+      - "Đo thời gian tải, xác định điểm nghẽn và đối chiếu sau khi tối ưu."
+      - "Diễn tập nạp bù khi cập nhật lỗi và xác nhận không ghi trùng dữ liệu."
+  - id: du-an-bi
+    title: "Dự án BI"
+    purpose: "Bàn giao một báo cáo có thể vận hành và kiểm chứng độc lập."
+    objectives:
+      - "Dựng bảng đối chứng theo tháng từ giao dịch mẫu và các dòng lỗi."
+      - "Chọn dự án Power BI về tiền thuần, Tableau về SLA, Looker về doanh thu hoặc Data Studio về ROAS."
+      - "Nộp dashboard, kết quả đối soát, kiểm thử quyền và hướng dẫn làm mới."
+      - "Dùng dự án tiền thuần của DATA_ANALYTICS nếu muốn thực hành liên module."

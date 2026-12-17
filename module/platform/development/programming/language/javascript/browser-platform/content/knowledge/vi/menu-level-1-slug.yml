@@ -1,0 +1,121 @@
+menu:
+  - title: "Nền tảng trình duyệt"
+    slug: browser-basics
+    index: 0
+  - title: "Cấu trúc DOM"
+    slug: dom-tree
+    index: 1
+  - title: "Truy vấn DOM"
+    slug: dom-queries
+    index: 2
+  - title: "Cập nhật DOM"
+    slug: dom-updates
+    index: 3
+  - title: "Kiểu dáng và bố cục"
+    slug: styles-and-layout
+    index: 4
+  - title: "Vòng đời và quan sát"
+    slug: lifecycle-and-observers
+    index: 5
+  - title: "Hệ thống sự kiện"
+    slug: event-model
+    index: 6
+  - title: "Tương tác đầu vào"
+    slug: input-events
+    index: 7
+  - title: "Biểu mẫu"
+    slug: forms
+    index: 8
+  - title: "Xác thực biểu mẫu"
+    slug: form-validation
+    index: 9
+  - title: "Khả năng tiếp cận"
+    slug: accessibility
+    index: 10
+  - title: "Web Components"
+    slug: web-components
+    index: 11
+  - title: "Shadow DOM"
+    slug: shadow-dom
+    index: 12
+  - title: "Lập lịch bất đồng bộ"
+    slug: async-scheduling
+    index: 13
+  - title: "URL và điều hướng"
+    slug: urls-and-navigation
+    index: 14
+  - title: "Fetch API"
+    slug: fetch-api
+    index: 15
+  - title: "Tích hợp API"
+    slug: api-integration
+    index: 16
+  - title: "Kết nối thời gian thực"
+    slug: realtime-connections
+    index: 17
+  - title: "Tệp và luồng dữ liệu"
+    slug: files-and-streams
+    index: 18
+  - title: "Lưu trữ cục bộ"
+    slug: local-storage
+    index: 19
+  - title: "IndexedDB"
+    slug: indexeddb
+    index: 20
+  - title: "Cache API"
+    slug: cache-api
+    index: 21
+  - title: "Service Workers"
+    slug: service-workers
+    index: 22
+  - title: "Ứng dụng ngoại tuyến"
+    slug: offline-apps
+    index: 23
+  - title: "Web Workers"
+    slug: web-workers
+    index: 24
+  - title: "Tích hợp WebAssembly"
+    slug: webassembly
+    index: 25
+  - title: "Giao tiếp nhiều ngữ cảnh"
+    slug: cross-context-messaging
+    index: 26
+  - title: "API tương tác bổ trợ"
+    slug: interaction-apis
+    index: 27
+  - title: "Âm thanh và đồ họa"
+    slug: audio-and-graphics
+    index: 28
+  - title: "Bảo mật trình duyệt"
+    slug: browser-security
+    index: 29
+  - title: "Web Crypto và tính toàn vẹn"
+    slug: web-crypto-and-integrity
+    index: 30
+  - title: "Hiệu năng giao diện"
+    slug: ui-performance
+    index: 31
+  - title: "Đo hiệu năng tương tác"
+    slug: interaction-metrics
+    index: 32
+  - title: "Gỡ lỗi trình duyệt"
+    slug: browser-debugging
+    index: 33
+  - title: "Kiểm thử DOM"
+    slug: dom-testing
+    index: 34
+  - title: "Kiểm thử trình duyệt"
+    slug: browser-testing
+    index: 35
+  - title: "Kiến trúc ứng dụng"
+    slug: app-architecture
+    index: 36
+  - title: "Luồng cập nhật trạng thái"
+    slug: state-updates
+    index: 37
+  - title: "Tương thích và triển khai"
+    slug: compatibility-and-deployment
+    index: 38
+  - title: "Bài tập tổng hợp"
+    slug: practice-projects
+    index: 39

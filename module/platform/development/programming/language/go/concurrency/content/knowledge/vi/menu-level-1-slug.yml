@@ -1,0 +1,109 @@
+menu:
+  - title: "Tư duy đồng thời"
+    slug: concurrency-mindset
+    index: 0
+  - title: "Vòng đời goroutine"
+    slug: goroutine-lifecycle
+    index: 1
+  - title: "Chờ nhóm tác vụ"
+    slug: wait-groups
+    index: 2
+  - title: "Kênh trao đổi"
+    slug: channels
+    index: 3
+  - title: "Trạng thái channel"
+    slug: channel-states
+    index: 4
+  - title: "Quyền sở hữu channel"
+    slug: channel-ownership
+    index: 5
+  - title: "Điều phối với select"
+    slug: select-coordination
+    index: 6
+  - title: "Thứ tự bộ nhớ"
+    slug: memory-ordering
+    index: 7
+  - title: "Đồng bộ qua channel"
+    slug: channel-synchronization
+    index: 8
+  - title: "Bảo vệ bằng khóa"
+    slug: locking
+    index: 9
+  - title: "Đồng bộ trạng thái"
+    slug: state-synchronization
+    index: 10
+  - title: "Bản đồ dùng chung"
+    slug: shared-maps
+    index: 11
+  - title: "Thao tác atomic"
+    slug: atomic-operations
+    index: 12
+  - title: "Truy tìm data race"
+    slug: data-race-detection
+    index: 13
+  - title: "Gỡ bế tắc"
+    slug: deadlock-resolution
+    index: 14
+  - title: "Thu hồi goroutine"
+    slug: goroutine-cleanup
+    index: 15
+  - title: "Truyền context"
+    slug: context-propagation
+    index: 16
+  - title: "Nguyên nhân hủy"
+    slug: cancellation-causes
+    index: 17
+  - title: "Timer một lần"
+    slug: one-shot-timers
+    index: 18
+  - title: "Ngữ nghĩa timer"
+    slug: timer-semantics
+    index: 19
+  - title: "Công việc định kỳ"
+    slug: periodic-tasks
+    index: 20
+  - title: "Ghép pipeline"
+    slug: pipelines
+    index: 21
+  - title: "Chia và hợp nhất"
+    slug: fan-out-and-fan-in
+    index: 22
+  - title: "Điều tiết dữ liệu"
+    slug: backpressure
+    index: 23
+  - title: "Nhóm worker"
+    slug: worker-pools
+    index: 24
+  - title: "Giới hạn tác vụ"
+    slug: concurrency-limits
+    index: 25
+  - title: "Phối hợp errgroup"
+    slug: errgroup-coordination
+    index: 26
+  - title: "Gộp việc trùng"
+    slug: duplicate-work-suppression
+    index: 27
+  - title: "Hạn mức tiếp nhận"
+    slug: rate-limiting
+    index: 28
+  - title: "Dừng có hạn chót"
+    slug: shutdown-with-deadlines
+    index: 29
+  - title: "Kiểm thử đồng thời"
+    slug: concurrency-testing
+    index: 30
+  - title: "Thời gian ảo"
+    slug: virtual-time
+    index: 31
+  - title: "Dự án băm thư mục"
+    slug: directory-hashing-project
+    index: 32
+  - title: "Kiểm chứng bộ băm"
+    slug: hasher-validation
+    index: 33
+  - title: "Dự án giám sát HTTP"
+    slug: http-monitoring-project
+    index: 34
+  - title: "Kiểm chứng bộ giám sát"
+    slug: monitor-validation
+    index: 35

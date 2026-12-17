@@ -1,0 +1,2566 @@
+menu:
+- slug: design-exercise-workflow
+  title: Cách làm bài thiết kế
+  childs:
+  - slug: design-exercise-workflow-001
+    title: Chuyển đề bài mở thành mục tiêu, phạm vi và sản phẩm đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercise-workflow-002
+    title: Phân chia buổi thiết kế thành làm rõ, ước lượng, kiến trúc và đào sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercise-workflow-003
+    title: Xác định người dùng, hành trình chính và các thao tác quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercise-workflow-004
+    title: Ghi rõ giả định thay vì coi thông tin chưa có là yêu cầu cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercise-workflow-005
+    title: Thiết kế phiên bản đơn giản có thể hoạt động trước khi mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercise-workflow-006
+    title: Lập danh sách quyết định cần giải thích và câu hỏi còn bỏ ngỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercise-workflow-007
+    title: Trình bày sơ đồ và luồng xử lý để người khác có thể phản biện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercise-workflow-008
+    title: Xây dựng tiêu chí đánh giá một phương án thiết kế hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: clarifying-requirements
+  title: Làm rõ yêu cầu
+  childs:
+  - slug: clarifying-requirements-001
+    title: Phân biệt yêu cầu chức năng với yêu cầu về chất lượng hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clarifying-requirements-002
+    title: Xác định thao tác bắt buộc, tùy chọn và phần nằm ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clarifying-requirements-003
+    title: 'Chọn đơn vị quy mô: người dùng, kết nối, sự kiện hoặc tài nguyên'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clarifying-requirements-004
+    title: Định nghĩa độ trễ, thông lượng và mức sẵn sàng theo hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clarifying-requirements-005
+    title: Xác định yêu cầu nhất quán, thứ tự và độ mới của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clarifying-requirements-006
+    title: Thảo luận quyền riêng tư, quyền truy cập và thời gian lưu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clarifying-requirements-007
+    title: Xác định phạm vi địa lý, thiết bị và điều kiện kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clarifying-requirements-008
+    title: Viết tiêu chí chấp nhận cùng các tình huống thất bại quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: load-estimation
+  title: Ước lượng tải
+  childs:
+  - slug: load-estimation-001
+    title: Ước lượng người dùng hoạt động và số thao tác mỗi người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-estimation-002
+    title: Tính QPS trung bình, QPS đỉnh và hệ số bùng phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-estimation-003
+    title: Tách lưu lượng đọc, ghi, kết nối dài và tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-estimation-004
+    title: Ước lượng kích thước bản ghi, tăng trưởng và thời gian lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-estimation-005
+    title: Tính dung lượng với replica, chỉ mục, metadata và dữ liệu tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-estimation-006
+    title: Ước lượng băng thông vào ra và lượng dữ liệu qua từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-estimation-007
+    title: Ước lượng số kết nối đồng thời từ tốc độ đến và thời gian tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-estimation-008
+    title: Đánh giá tập dữ liệu nóng, kích thước cache và tỷ lệ hit cần đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-estimation-009
+    title: Kiểm tra đơn vị, bậc độ lớn và độ nhạy của kết quả với giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-contracts
+  title: Hợp đồng API
+  childs:
+  - slug: api-contracts-001
+    title: Thiết kế API theo thao tác và tài nguyên của bài toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-002
+    title: Xác định request, response và các trường bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-003
+    title: Phân trang bằng offset hoặc cursor theo yêu cầu nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-004
+    title: Thiết kế mã lỗi, timeout và hành vi khi thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-005
+    title: Idempotency key và ngăn tạo hiệu ứng trùng khi gửi lại yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-006
+    title: Phiên bản API và thay đổi hợp đồng tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-007
+    title: Phân biệt API đồng bộ với giao tiếp sự kiện hoặc kết nối thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-008
+    title: Xác định quyền truy cập, hạn mức và giới hạn kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-009
+    title: Kiểm tra API bằng các luồng thành công, lỗi và truy cập cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-modeling
+  title: Mô hình dữ liệu
+  childs:
+  - slug: data-modeling-001
+    title: Xác định thực thể, quan hệ và các bất biến nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-002
+    title: Thiết kế dữ liệu bắt đầu từ mẫu truy cập cần phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-003
+    title: Chọn khóa chính, khóa duy nhất và định danh phân tán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-004
+    title: Lựa chọn mô hình quan hệ, key-value, document hoặc cấu trúc chuyên biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-005
+    title: Xây dựng chỉ mục từ truy vấn và cân nhắc chi phí ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-006
+    title: Chuẩn hóa, phi chuẩn hóa và quy tắc đồng bộ bản sao dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-007
+    title: Thiết kế dữ liệu theo thời gian, TTL, lưu trữ lạnh và xóa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-008
+    title: Kiểm soát cạnh tranh cập nhật và ranh giới giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-009
+    title: Phân biệt nguồn dữ liệu gốc với cache, chỉ mục và projection có thể tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: architecture-and-core-flows
+  title: Kiến trúc và luồng chính
+  childs:
+  - slug: architecture-and-core-flows-001
+    title: Vẽ kiến trúc mức cao và trách nhiệm của từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-core-flows-002
+    title: Theo dấu một yêu cầu đọc qua các tầng của hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-core-flows-003
+    title: Theo dấu một yêu cầu ghi và các tác dụng phụ tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-core-flows-004
+    title: Tách đường xử lý quan trọng khỏi công việc có thể làm sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-core-flows-005
+    title: Xác định ranh giới dịch vụ từ nghiệp vụ và nhu cầu mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-core-flows-006
+    title: Chọn monolith hoặc dịch vụ phân tách dựa trên ràng buộc cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-core-flows-007
+    title: Quy định nơi quản lý trạng thái và cách định tuyến tới trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-core-flows-008
+    title: Đánh dấu điểm nghẽn, điểm lỗi đơn và dữ liệu cần phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: caching-and-content-delivery
+  title: Cache và phân phối dữ liệu
+  childs:
+  - slug: caching-and-content-delivery-001
+    title: Chọn vị trí cache theo đường đọc và mức độ trễ mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-content-delivery-002
+    title: Thiết kế cache key, TTL và quy tắc vô hiệu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-content-delivery-003
+    title: Cache-aside, write-through và làm mới theo nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-content-delivery-004
+    title: Xử lý cache miss, cache stampede và khóa nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-content-delivery-005
+    title: Negative caching và ảnh hưởng tới dữ liệu vừa được tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-content-delivery-006
+    title: CDN, nội dung tĩnh và các đối tượng có thể dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-content-delivery-007
+    title: Đánh giá bộ nhớ cache từ tập dữ liệu nóng và tỷ lệ hit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-content-delivery-008
+    title: Mô tả hành vi khi cache mất dữ liệu hoặc không khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partitioning-and-replication
+  title: Phân vùng và nhân bản
+  childs:
+  - slug: partitioning-and-replication-001
+    title: Chọn partition key theo tải, dữ liệu và phạm vi truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-and-replication-002
+    title: Hash partition, range partition và phân vùng theo thực thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-and-replication-003
+    title: Nhận diện hot partition, hot user và dữ liệu lệch phân bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-and-replication-004
+    title: Replica đọc, leader ghi và độ trễ đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-and-replication-005
+    title: Truy vấn xuyên shard và cách giảm nhu cầu phân tán giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-and-replication-006
+    title: Thay đổi số shard, tái cân bằng và dịch chuyển dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-and-replication-007
+    title: Phân vùng theo địa lý và giới hạn của mở rộng đa vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-and-replication-008
+    title: Đánh giá lại partition key khi mẫu truy cập thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: events-and-background-jobs
+  title: Sự kiện và tác vụ nền
+  childs:
+  - slug: events-and-background-jobs-001
+    title: Lựa chọn queue hoặc log sự kiện theo nhu cầu tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-background-jobs-002
+    title: Thiết kế hợp đồng sự kiện và khóa phân vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-background-jobs-003
+    title: At-most-once, at-least-once và phạm vi của bảo đảm xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-background-jobs-004
+    title: Idempotent consumer, deduplication và sự kiện được gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-background-jobs-005
+    title: Thứ tự trong một partition và giới hạn thứ tự toàn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-background-jobs-006
+    title: Backpressure, giới hạn hàng đợi và chính sách loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-background-jobs-007
+    title: Retry, dead-letter queue và xử lý thông điệp gây lỗi lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-background-jobs-008
+    title: Outbox, CDC và tránh ghi dữ liệu thành công nhưng mất sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-background-jobs-009
+    title: Replay sự kiện và tái tạo projection mà không lặp tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reliability
+  title: Độ tin cậy
+  childs:
+  - slug: reliability-001
+    title: Xác định SLI, SLO và ngân sách lỗi cho hành trình chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-002
+    title: Timeout, retry có backoff và tránh khuếch đại tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-003
+    title: Circuit breaker, bulkhead và cô lập thành phần lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-004
+    title: Graceful degradation và ưu tiên chức năng khi thiếu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-005
+    title: Chuyển đổi dự phòng và xử lý dữ liệu chưa đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-006
+    title: Backup, phục hồi và mục tiêu RPO, RTO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-007
+    title: Thiết kế health check theo khả năng phục vụ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-008
+    title: Kiểm tra mất mạng, quá tải, tiến trình chết và lỗi phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: consistency-and-concurrency
+  title: Nhất quán và cạnh tranh
+  childs:
+  - slug: consistency-and-concurrency-001
+    title: Chọn mức nhất quán từ bất biến nghiệp vụ cần bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consistency-and-concurrency-002
+    title: Read-your-writes, dữ liệu cũ và kỳ vọng của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consistency-and-concurrency-003
+    title: Optimistic concurrency, phiên bản bản ghi và compare-and-set
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consistency-and-concurrency-004
+    title: Khóa, lease và vấn đề hết hạn khi chủ sở hữu vẫn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consistency-and-concurrency-005
+    title: Giao dịch nhiều bước, saga và hành động bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consistency-and-concurrency-006
+    title: Trùng lặp, đảo thứ tự và sự kiện đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consistency-and-concurrency-007
+    title: Phân biệt thứ tự nhân quả với thứ tự thời gian trên đồng hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: consistency-and-concurrency-008
+    title: Thiết kế đối soát và sửa lệch khi đồng bộ thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cost-and-capacity
+  title: Chi phí và năng lực
+  childs:
+  - slug: cost-and-capacity-001
+    title: Liên hệ QPS, dung lượng và băng thông với các nhóm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-and-capacity-002
+    title: Ước lượng năng lực một instance từ benchmark đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-and-capacity-003
+    title: Dự phòng dung lượng cho đỉnh tải, lỗi máy và tăng trưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-and-capacity-004
+    title: Tách chi phí cố định khỏi chi phí tăng theo người dùng hoặc sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-and-capacity-005
+    title: Đánh giá trade-off giữa cache, tính toán và lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-and-capacity-006
+    title: Giảm lưu lượng qua vùng và dữ liệu ra ngoài hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-and-capacity-007
+    title: Đơn giản hóa kiến trúc khi quy mô nhỏ hoặc ngân sách hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-and-capacity-008
+    title: Xác định ngưỡng số liệu để quyết định nâng cấp hoặc thay đổi thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observability-and-validation
+  title: Quan sát và kiểm chứng
+  childs:
+  - slug: observability-and-validation-001
+    title: Chọn metric cho lưu lượng, lỗi, độ trễ và mức bão hòa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-validation-002
+    title: Tracing luồng yêu cầu và liên kết với log, sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-validation-003
+    title: Thiết kế load test theo tỷ lệ đọc ghi và dữ liệu lệch thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-validation-004
+    title: Đo độ trễ theo phân vị thay vì chỉ dùng trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-validation-005
+    title: Kiểm tra độ đúng của bất biến trong tải cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-validation-006
+    title: Thử lỗi có kiểm soát và xác nhận cơ chế phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-validation-007
+    title: So sánh kết quả đo với ước lượng và cập nhật giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-validation-008
+    title: Viết tiêu chí nghiệm thu kiến trúc cùng giới hạn còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: url-shortener
+  title: Rút gọn URL
+  childs:
+  - slug: url-shortener-001
+    title: Làm rõ tạo liên kết, chuyển hướng, hết hạn và tùy chọn liên kết riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: url-shortener-002
+    title: Ước lượng số liên kết mới, tỷ lệ chuyển hướng và tập khóa nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: url-shortener-003
+    title: Thiết kế API tạo, đọc, xóa và thống kê liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: url-shortener-004
+    title: Mô hình ánh xạ mã ngắn, URL gốc, chủ sở hữu và thời gian hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: url-shortener-005
+    title: So sánh mã ngẫu nhiên, mã từ ID và cách xử lý va chạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: url-shortener-006
+    title: Thiết kế đường chuyển hướng với cache và cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: url-shortener-007
+    title: Lựa chọn mã chuyển hướng HTTP theo yêu cầu cập nhật và caching
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: url-shortener-008
+    title: Ngăn đoán mã, spam, liên kết độc hại và lạm dụng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: url-shortener-009
+    title: Thu thập click bất đồng bộ và xử lý thống kê trùng hoặc đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: url-shortener-010
+    title: Mở rộng từ một vùng đến nhiều vùng và kiểm soát chi phí lưu liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: messaging-system
+  title: Hệ thống nhắn tin
+  childs:
+  - slug: messaging-system-001
+    title: Phân biệt chat một một, chat nhóm và phạm vi tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-002
+    title: Ước lượng người dùng đồng thời, tin nhắn và số kết nối dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-003
+    title: Thiết kế API hội thoại, gửi tin, lịch sử và đồng bộ thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-004
+    title: Quản lý kết nối thời gian thực và định tuyến tới thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-005
+    title: Mô hình hội thoại, thành viên, tin nhắn và vị trí đã đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-006
+    title: Quy định thời điểm xác nhận gửi, lưu bền vững, giao và đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-007
+    title: Định danh tin nhắn, thứ tự trong hội thoại và chống gửi trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-008
+    title: Đồng bộ khi mất mạng, kết nối lại và đăng nhập nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-009
+    title: Phân phối tin nhóm và giới hạn nhóm có thành viên rất lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-010
+    title: Thiết kế hiện diện, trạng thái đang nhập và thời hạn dữ liệu tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: messaging-system-011
+    title: Phân vùng lịch sử, lưu media và kiểm soát quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: news-feed
+  title: Bảng tin
+  childs:
+  - slug: news-feed-001
+    title: Làm rõ bảng tin theo thời gian, theo xếp hạng và mức độ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-002
+    title: Ước lượng bài đăng, quan hệ theo dõi và lượt đọc bảng tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-003
+    title: Thiết kế API đăng bài, theo dõi, đọc feed và phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-004
+    title: Mô hình bài đăng, social graph và feed entry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-005
+    title: Fan-out khi ghi, fan-out khi đọc và kiến trúc kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-006
+    title: Xử lý tài khoản có rất nhiều người theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-007
+    title: Tạo ứng viên, xếp hạng và tách luồng phục vụ khỏi luồng huấn luyện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-008
+    title: Cache feed, cursor và tránh bỏ sót hoặc lặp bài khi có cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-009
+    title: Xóa bài, đổi quyền riêng tư và lan truyền thay đổi tới feed đã tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-010
+    title: Backfill khi theo dõi mới và phục hồi feed từ nguồn dữ liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: news-feed-011
+    title: Điều chỉnh chiến lược khi tỷ lệ đọc ghi hoặc ngân sách thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ride-hailing
+  title: Gọi xe
+  childs:
+  - slug: ride-hailing-001
+    title: Làm rõ hành trình tìm xe, báo giá, nhận chuyến và kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-002
+    title: Ước lượng tài xế hoạt động, cập nhật vị trí và yêu cầu đặt xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-003
+    title: Thiết kế API vị trí, đặt chuyến, chấp nhận và cập nhật trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-004
+    title: Mô hình tài xế, hành khách, chuyến đi và các chuyển trạng thái hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-005
+    title: Lập chỉ mục không gian cho tìm tài xế trong vùng lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-006
+    title: Điều tiết tần suất vị trí, dữ liệu cũ và mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-007
+    title: Thuật toán ghép chuyến, phạm vi tìm kiếm và thứ tự gửi đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-008
+    title: Ngăn một tài xế nhận hai chuyến và xử lý chấp nhận đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-009
+    title: Ước lượng thời gian đón, giá dự kiến và thời hạn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-010
+    title: Hủy chuyến, hết hạn đề nghị và bù cho trạng thái dở dang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-011
+    title: Phân vùng theo thành phố, khu vực và chuyển ranh giới địa lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ride-hailing-012
+    title: Xử lý giờ cao điểm, vùng nóng và bảo vệ dữ liệu vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: notification-service
+  title: Dịch vụ thông báo
+  childs:
+  - slug: notification-service-001
+    title: Làm rõ kênh email, SMS, push và yêu cầu giao thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notification-service-002
+    title: Ước lượng lượng gửi theo sự kiện, chiến dịch và giờ cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notification-service-003
+    title: Thiết kế API gửi, template, tùy chọn nhận và trạng thái giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notification-service-004
+    title: Mô hình thông báo, người nhận, kênh và lần thử gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notification-service-005
+    title: Tách tạo thông báo khỏi worker tích hợp nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notification-service-006
+    title: Deduplication, idempotency và xác nhận giao từ hệ thống ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notification-service-007
+    title: Lập lịch, ưu tiên, rate limit và tránh gửi quá mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notification-service-008
+    title: Retry, chuyển nhà cung cấp và xử lý lỗi không thể thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notification-service-009
+    title: Kiểm soát chi phí theo kênh, số lần thử và yêu cầu hủy đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-storage-and-sync
+  title: Lưu trữ và đồng bộ tệp
+  childs:
+  - slug: file-storage-and-sync-001
+    title: Làm rõ tải lên, tải xuống, chia sẻ và đồng bộ nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-storage-and-sync-002
+    title: Ước lượng kích thước tệp, số phiên bản và băng thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-storage-and-sync-003
+    title: Thiết kế API metadata, upload session và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-storage-and-sync-004
+    title: Tách metadata khỏi nội dung nhị phân trong object storage
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-storage-and-sync-005
+    title: Upload theo phần, tiếp tục khi gián đoạn và xác nhận hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-storage-and-sync-006
+    title: Checksum, deduplication và giới hạn của việc chia sẻ nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-storage-and-sync-007
+    title: Versioning, thay đổi đồng thời và giải quyết xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-storage-and-sync-008
+    title: Đồng bộ chênh lệch, thông báo thay đổi và thiết bị ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-storage-and-sync-009
+    title: Xóa mềm, thời gian lưu và thu gom các phần dữ liệu không còn được dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-storage-and-sync-010
+    title: CDN, liên kết tải có thời hạn và chính sách chi phí lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-service
+  title: Tìm kiếm
+  childs:
+  - slug: search-service-001
+    title: Làm rõ tìm kiếm từ khóa, lọc, gợi ý và mức độ cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-service-002
+    title: Ước lượng tài liệu, tốc độ cập nhật và truy vấn đỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-service-003
+    title: Thiết kế API truy vấn, phân trang và kết quả rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-service-004
+    title: Mô hình tài liệu tìm kiếm và chỉ mục đảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-service-005
+    title: Luồng index từ dữ liệu gốc qua sự kiện hoặc CDC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-service-006
+    title: Phân vùng chỉ mục, replica và xử lý truy vấn phân tán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-service-007
+    title: Xếp hạng, token hóa, bộ lọc và giới hạn phạm vi bài toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-service-008
+    title: Độ trễ cập nhật, xóa tài liệu và sửa dữ liệu chỉ mục bị lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-service-009
+    title: Reindex, thay đổi schema và chuyển đổi phiên bản chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-service-010
+    title: Cache truy vấn và kiểm soát chi phí cho truy vấn tốn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rate-limiting
+  title: Giới hạn tốc độ
+  childs:
+  - slug: rate-limiting-001
+    title: Làm rõ đối tượng bị giới hạn và đơn vị chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-002
+    title: Ước lượng số khóa giới hạn và lượng kiểm tra mỗi giây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-003
+    title: So sánh fixed window, sliding window, token bucket và leaky bucket
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-004
+    title: Thiết kế API hoặc middleware kiểm tra hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-005
+    title: Thực thi cập nhật bộ đếm nguyên tử và đặt thời hạn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-006
+    title: Giới hạn cục bộ, toàn cụm và mức sai lệch có thể chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-007
+    title: Phân vùng theo tenant, người dùng, địa chỉ hoặc API key
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-008
+    title: Ứng xử fail-open, fail-closed và bảo vệ khi kho trạng thái lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-009
+    title: Trả thông tin thử lại và tránh đồng bộ bùng phát từ client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-limiting-010
+    title: Điều chỉnh chính sách theo chi phí thao tác và mức độ ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reservations-and-inventory
+  title: Đặt chỗ và tồn kho
+  childs:
+  - slug: reservations-and-inventory-001
+    title: Làm rõ đặt trước, giữ chỗ, xác nhận và thời gian hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservations-and-inventory-002
+    title: Ước lượng tải bình thường và sự kiện mở bán đột biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservations-and-inventory-003
+    title: Thiết kế API kiểm tra khả dụng, giữ chỗ và xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservations-and-inventory-004
+    title: Mô hình nguồn hàng, reservation và trạng thái đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservations-and-inventory-005
+    title: Bảo vệ bất biến không bán vượt bằng cập nhật có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservations-and-inventory-006
+    title: Lease giữ chỗ và cuộc đua giữa hết hạn với xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservations-and-inventory-007
+    title: Idempotency khi người dùng hoặc cổng ngoài thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservations-and-inventory-008
+    title: Hàng đợi chờ, điều tiết tải và xử lý điểm nóng một sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservations-and-inventory-009
+    title: Đối soát dữ liệu và phục hồi giao dịch bị dở dang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservations-and-inventory-010
+    title: Đánh đổi công bằng, độ trễ và tỷ lệ chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: media-processing
+  title: Xử lý media
+  childs:
+  - slug: media-processing-001
+    title: Làm rõ tải lên, xử lý, phát lại và các mức chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-processing-002
+    title: Ước lượng dung lượng gốc, bản chuyển mã và băng thông phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-processing-003
+    title: Thiết kế API upload, trạng thái xử lý và truy cập nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-processing-004
+    title: Tách object storage, metadata và pipeline xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-processing-005
+    title: Phân chia công việc, retry và tránh xử lý trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-processing-006
+    title: Chuyển mã, tạo thumbnail và quản lý nhiều biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-processing-007
+    title: Phát theo đoạn, CDN và kiểm soát nội dung nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-processing-008
+    title: Ưu tiên công việc, giới hạn tài nguyên và thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-processing-009
+    title: Xóa nội dung, kiểm soát quyền truy cập và dọn các bản phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: media-processing-010
+    title: Giảm chi phí qua lưu trữ theo tầng và xử lý theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: job-scheduling
+  title: Lập lịch công việc
+  childs:
+  - slug: job-scheduling-001
+    title: Làm rõ chạy một lần, chạy định kỳ và độ chính xác thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-scheduling-002
+    title: Ước lượng số lịch, số lần kích hoạt và tác vụ đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-scheduling-003
+    title: Thiết kế API tạo, sửa, hủy lịch và xem trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-scheduling-004
+    title: Mô hình lịch, lần thực thi, lease và lịch sử kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-scheduling-005
+    title: Tìm công việc đến hạn bằng phân vùng thời gian hoặc cấu trúc ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-scheduling-006
+    title: Phân phối worker và ngăn nhiều worker cùng nhận một lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-scheduling-007
+    title: Retry, chạy bù và chính sách khi một lịch bị trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-scheduling-008
+    title: Xử lý múi giờ, thay đổi giờ theo mùa và thời gian hệ thống lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-scheduling-009
+    title: Phục hồi sau khi scheduler dừng và tránh kích hoạt bùng phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-scheduling-010
+    title: Giới hạn đồng thời và cách ly công việc của nhiều tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-ingestion-and-analytics
+  title: Thu thập và phân tích sự kiện
+  childs:
+  - slug: event-ingestion-and-analytics-001
+    title: Làm rõ dữ liệu sự kiện, độ trễ báo cáo và phạm vi truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-ingestion-and-analytics-002
+    title: Ước lượng tốc độ nạp, kích thước batch và thời gian lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-ingestion-and-analytics-003
+    title: Thiết kế API nhận sự kiện và schema có phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-ingestion-and-analytics-004
+    title: Buffer, log bền vững và xử lý backpressure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-ingestion-and-analytics-005
+    title: Khóa phân vùng, sự kiện trùng và sự kiện đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-ingestion-and-analytics-006
+    title: Xử lý theo lô hoặc theo luồng và tính toán cửa sổ thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-ingestion-and-analytics-007
+    title: Lưu dữ liệu thô, dữ liệu tổng hợp và nhu cầu truy vấn phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-ingestion-and-analytics-008
+    title: Đối chiếu kết quả, backfill và tính lại khi logic thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-ingestion-and-analytics-009
+    title: Sampling, nén và giảm độ chi tiết để đáp ứng ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-ingestion-and-analytics-010
+    title: Bảo vệ dữ liệu nhạy cảm và chính sách xóa trong các tầng lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scaling-scenarios
+  title: Thay đổi quy mô
+  childs:
+  - slug: scaling-scenarios-001
+    title: Điều chỉnh phương án khi số người dùng tăng gấp nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scaling-scenarios-002
+    title: Ứng phó khi lưu lượng đọc tăng nhưng lưu lượng ghi ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scaling-scenarios-003
+    title: Ứng phó khi tỷ lệ ghi, kích thước dữ liệu hoặc số kết nối tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scaling-scenarios-004
+    title: Thay đổi từ một vùng triển khai sang nhiều vùng địa lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scaling-scenarios-005
+    title: Giải quyết một thực thể nóng thay vì chỉ thêm máy toàn cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scaling-scenarios-006
+    title: Chuyển từ cơ sở dữ liệu đơn sang phân vùng từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scaling-scenarios-007
+    title: Đánh giá lại kiến trúc khi yêu cầu nhất quán hoặc độ mới tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scaling-scenarios-008
+    title: Giảm thành phần khi sản phẩm thu hẹp hoặc đội vận hành nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scaling-scenarios-009
+    title: Xác định tín hiệu đo lường cho từng bước chuyển kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: adapting-to-budget-changes
+  title: Thay đổi ngân sách
+  childs:
+  - slug: adapting-to-budget-changes-001
+    title: Tìm thành phần có chi phí tăng nhanh theo quy mô sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapting-to-budget-changes-002
+    title: Cắt giảm chi phí mà vẫn bảo vệ các bất biến bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapting-to-budget-changes-003
+    title: Điều chỉnh độ mới, độ phân giải và thời gian lưu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapting-to-budget-changes-004
+    title: Cân đối bản sao dữ liệu với khả năng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapting-to-budget-changes-005
+    title: Giảm fan-out, chuyển xử lý nền và sử dụng tính toán theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapting-to-budget-changes-006
+    title: Đánh giá dịch vụ quản lý sẵn so với tự vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapting-to-budget-changes-007
+    title: Tối ưu băng thông, dữ liệu qua vùng và chi phí egress
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapting-to-budget-changes-008
+    title: Trình bày tác động lên trải nghiệm và rủi ro của mỗi phương án cắt giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapting-to-budget-changes-009
+    title: Kiểm tra lại mô hình chi phí sau khi mẫu sử dụng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: architecture-migration
+  title: Di chuyển kiến trúc
+  childs:
+  - slug: architecture-migration-001
+    title: Thiết kế lộ trình thay đổi từng bước có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-migration-002
+    title: Backfill dữ liệu và theo dõi tiến độ đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-migration-003
+    title: Dual write, nguồn sự thật và nguy cơ dữ liệu lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-migration-004
+    title: Shadow read, so sánh kết quả và xác nhận tính tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-migration-005
+    title: Chuyển lưu lượng dần bằng cờ hoặc nhóm người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-migration-006
+    title: Migration schema tương thích giữa phiên bản ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-migration-007
+    title: Quay lui lưu lượng và điều kiện dữ liệu cho phép quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-migration-008
+    title: Dọn thành phần cũ sau khi xác minh không còn phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-migration-009
+    title: Ghi nhận tiêu chí hoàn thành thay vì kéo dài hai kiến trúc vô thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: defending-design-decisions
+  title: Bảo vệ lựa chọn kiến trúc
+  childs:
+  - slug: defending-design-decisions-001
+    title: Nêu quyết định cùng yêu cầu hoặc số liệu dẫn tới quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defending-design-decisions-002
+    title: So sánh các lựa chọn bằng độ trễ, nhất quán, chi phí và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defending-design-decisions-003
+    title: Giải thích điều kiện khiến một lựa chọn hiện tại không còn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defending-design-decisions-004
+    title: Tách dữ kiện, giả định và kết quả cần thực nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defending-design-decisions-005
+    title: Thảo luận phương án đơn giản hơn và phần đánh đổi chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defending-design-decisions-006
+    title: Đáp lại phản biện bằng bất biến, luồng dữ liệu và kịch bản lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defending-design-decisions-007
+    title: Viết bản ghi quyết định với hệ quả tích cực và hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defending-design-decisions-008
+    title: Nhận diện phần chưa chắc chắn và đề xuất cách kiểm chứng cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mock-interviews-and-self-assessment
+  title: Mô phỏng và tự đánh giá
+  childs:
+  - slug: mock-interviews-and-self-assessment-001
+    title: Thực hành đề giới hạn thời gian và phân bổ thời lượng hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-interviews-and-self-assessment-002
+    title: Giải lại cùng đề với quy mô, ngân sách hoặc yêu cầu khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-interviews-and-self-assessment-003
+    title: Đổi vai người thiết kế và người phản biện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-interviews-and-self-assessment-004
+    title: Đánh giá độ nhất quán giữa ước lượng, API, dữ liệu và kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-interviews-and-self-assessment-005
+    title: Kiểm tra sơ đồ có phản ánh đầy đủ đường đọc, đường ghi và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-interviews-and-self-assessment-006
+    title: Chấm mức rõ ràng của giả định và lập luận trade-off
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-interviews-and-self-assessment-007
+    title: Đào sâu một thành phần thay vì chỉ liệt kê nhiều công nghệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-interviews-and-self-assessment-008
+    title: Hoàn thiện hồ sơ bài làm với quyết định, số liệu và kế hoạch kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-interviews-and-self-assessment-009
+    title: Rút kinh nghiệm từ phản biện và cập nhật phương án thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

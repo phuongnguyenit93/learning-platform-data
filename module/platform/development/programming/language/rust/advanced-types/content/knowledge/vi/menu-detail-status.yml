@@ -1,0 +1,3292 @@
+menu:
+- slug: type-system-map
+  title: Bản đồ hệ kiểu
+  childs:
+  - slug: type-system-map-001
+    title: Phân loại kiểu cụ thể, kiểu generic, kiểu liên kết và kiểu bị xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-map-002
+    title: Mối liên hệ giữa ownership, borrowing và thiết kế kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-map-003
+    title: Phân biệt kiểm tra kiểu lúc biên dịch và kiểm tra lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-map-004
+    title: Đọc chữ ký hàm như một hợp đồng về dữ liệu và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-map-005
+    title: Chọn biểu diễn dữ liệu dựa trên bất biến của miền nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-map-006
+    title: Phân biệt static dispatch, dynamic dispatch và monomorphization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-map-007
+    title: Nhận diện chi phí của cấp phát, sao chép và chia sẻ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-map-008
+    title: Phân biệt tính năng ổn định, tính năng thử nghiệm và giới hạn ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expressive-types
+  title: Kiểu biểu đạt
+  childs:
+  - slug: expressive-types-001
+    title: Thiết kế enum và struct để loại bỏ trạng thái không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressive-types-002
+    title: Phân biệt type alias với newtype trong hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressive-types-003
+    title: Ẩn biểu diễn nội bộ và bảo vệ bất biến bằng trường private
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressive-types-004
+    title: Newtype cho đơn vị đo, định danh và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressive-types-005
+    title: Tuple struct và wrapper trong thiết kế thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressive-types-006
+    title: Kiểu rỗng, kiểu đơn vị và never type trong luồng điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressive-types-007
+    title: Zero-sized type và marker type không mang dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressive-types-008
+    title: PhantomData để biểu đạt quan hệ sở hữu và lifetime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressive-types-009
+    title: PhantomData và ảnh hưởng đến variance, drop checking, auto trait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expressive-types-010
+    title: Chọn kiểu trả về giữa enum, generic, impl Trait và trait object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generics
+  title: Generic
+  childs:
+  - slug: generics-001
+    title: Generic cho hàm, struct, enum và khối impl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-002
+    title: Phạm vi tham số kiểu và phân biệt generic cấp kiểu với cấp phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-003
+    title: Suy luận kiểu, turbofish và chú thích kiểu khi có nhiều khả năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-004
+    title: Generic mặc định và tác động đến cách sử dụng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-005
+    title: Thiết kế constructor và phương thức chuyên biệt theo tham số kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-006
+    title: Ràng buộc Sized mặc định và cách dùng ?Sized
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-007
+    title: Tham số kiểu không được ràng buộc và lỗi triển khai impl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-008
+    title: Phân biệt tham số generic với kiểu cụ thể do bên triển khai chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-009
+    title: Thiết kế generic theo nhu cầu của bên gọi và bên triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-010
+    title: Đánh giá số lượng tham số generic và độ phức tạp chữ ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: traits-and-bounds
+  title: Trait và ràng buộc
+  childs:
+  - slug: traits-and-bounds-001
+    title: Thiết kế trait từ tập hành vi tối thiểu và bất biến cần duy trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-002
+    title: Phương thức bắt buộc, phương thức mặc định và tái sử dụng triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-003
+    title: Receiver theo giá trị, tham chiếu và con trỏ thông minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-004
+    title: Trait bound trong tham số, mệnh đề where và khối impl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-005
+    title: Kết hợp nhiều trait bound và lifetime bound
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-006
+    title: Supertrait và quan hệ phụ thuộc giữa các khả năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-007
+    title: Associated type và sự khác biệt với tham số generic của trait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-008
+    title: Associated const và cấu hình gắn với kiểu triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-009
+    title: Ràng buộc associated type và biểu diễn quan hệ giữa các kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-010
+    title: Fully qualified syntax và xử lý tên phương thức trùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-011
+    title: Extension trait để bổ sung hành vi cho kiểu có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traits-and-bounds-012
+    title: Thiết kế trait phục vụ khả năng kiểm thử và thay thế triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-lifetimes
+  title: Lifetime nâng cao
+  childs:
+  - slug: advanced-lifetimes-001
+    title: Lifetime như quan hệ giữa các tham chiếu trong chữ ký API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-002
+    title: Lifetime elision và các trường hợp cần chú thích tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-003
+    title: Struct giữ tham chiếu và phương thức trả về dữ liệu mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-004
+    title: 'Quan hệ outlives giữa lifetime và ràng buộc T: ''a'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-005
+    title: 'Phân biệt &''static T, T: ''static và dữ liệu sở hữu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-006
+    title: Reborrowing và giới hạn thời gian mượn của tham chiếu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-007
+    title: Non-lexical lifetimes và giới hạn phân tích của borrow checker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-008
+    title: 'Variance: covariance, contravariance và invariance'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-009
+    title: Variance của tham chiếu, hàm, container và nội biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-010
+    title: Drop checking và quan hệ giữa destructor với dữ liệu mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-011
+    title: Thiết kế API tách lifetime độc lập để tránh ràng buộc quá mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-lifetimes-012
+    title: Lỗi lifetime thường gặp khi trả về tham chiếu và lưu callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: higher-ranked-bounds-and-gats
+  title: HRTB và GAT
+  childs:
+  - slug: higher-ranked-bounds-and-gats-001
+    title: Higher-ranked trait bounds với cú pháp for<'a>
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-ranked-bounds-and-gats-002
+    title: Phân biệt lifetime do bên gọi chọn với lifetime do hàm tổng quát hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-ranked-bounds-and-gats-003
+    title: HRTB cho callback xử lý tham chiếu với nhiều lifetime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-ranked-bounds-and-gats-004
+    title: Function pointer và closure dưới ràng buộc lifetime bậc cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-ranked-bounds-and-gats-005
+    title: Generic associated types để mô tả họ kiểu theo lifetime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-ranked-bounds-and-gats-006
+    title: 'Ràng buộc where Self: ''a và điều kiện hợp lệ của GAT'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-ranked-bounds-and-gats-007
+    title: Thiết kế lending iterator cho phần tử mượn từ chính iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-ranked-bounds-and-gats-008
+    title: Phân biệt lending iterator với Iterator chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-ranked-bounds-and-gats-009
+    title: Giới hạn kết hợp GAT, HRTB và trait object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-ranked-bounds-and-gats-010
+    title: Đơn giản hóa thông báo lỗi và lựa chọn thiết kế thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: const-generics
+  title: Const generic
+  childs:
+  - slug: const-generics-001
+    title: Tham số const trong kiểu, hàm và khối impl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: const-generics-002
+    title: Mảng có kích thước cố định và quan hệ với const generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: const-generics-003
+    title: Thiết kế buffer, ma trận và vector có kích thước ở cấp kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: const-generics-004
+    title: Suy luận và chỉ định tham số const khi gọi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: const-generics-005
+    title: Giá trị mặc định của tham số const
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: const-generics-006
+    title: Phân biệt associated const với tham số const
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: const-generics-007
+    title: Giới hạn biểu thức const trong vị trí kiểu và cách xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: const-generics-008
+    title: Kiểm tra bất biến kích thước lúc biên dịch và lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: const-generics-009
+    title: Đánh đổi giữa kích thước cố định và bộ sưu tập động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trait-coherence
+  title: Coherence
+  childs:
+  - slug: trait-coherence-001
+    title: Quy tắc coherence và tính duy nhất của triển khai trait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trait-coherence-002
+    title: Orphan rules khi trait hoặc kiểu thuộc thư viện khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trait-coherence-003
+    title: Vai trò của newtype trong việc cung cấp triển khai hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trait-coherence-004
+    title: Blanket implementation và phạm vi kiểu được bao phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trait-coherence-005
+    title: Triển khai chồng lấn và nguyên nhân xung đột trait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trait-coherence-006
+    title: Ràng buộc generic không bảo đảm các triển khai tách biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trait-coherence-007
+    title: Sealed trait để kiểm soát tập triển khai từ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trait-coherence-008
+    title: Giới hạn specialization và các mẫu thiết kế thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trait-coherence-009
+    title: Tác động của việc thêm blanket implementation đến downstream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trait-coherence-010
+    title: Thiết kế điểm mở rộng phù hợp với quyền sở hữu trait và kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dispatch
+  title: Dispatch
+  childs:
+  - slug: dispatch-001
+    title: Static dispatch qua generic và monomorphization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-002
+    title: Dynamic dispatch qua dyn Trait và vtable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-003
+    title: Trait object qua tham chiếu, Box, Rc và Arc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-004
+    title: Điều kiện dyn compatibility và phương thức không gọi qua trait object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-005
+    title: Ảnh hưởng của Self, associated type và phương thức generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-006
+    title: 'Đánh dấu phương thức bằng Self: Sized khi phù hợp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-007
+    title: Lifetime của trait object và lifetime mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-008
+    title: Kết hợp trait chính với auto trait trên trait object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-009
+    title: Argument-position impl Trait và quyền lựa chọn kiểu của bên gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-010
+    title: Return-position impl Trait và một kiểu ẩn thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-011
+    title: Capture generic và lifetime của kiểu trả về impl Trait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatch-012
+    title: Lựa chọn enum dispatch, generic hoặc trait object cho API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: value-traits
+  title: Trait giá trị
+  childs:
+  - slug: value-traits-001
+    title: Copy, Clone và ý nghĩa sao chép trong thiết kế kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-002
+    title: Triển khai Clone cho wrapper và cấu trúc có dữ liệu chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-003
+    title: Drop, thứ tự hủy và trách nhiệm giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-004
+    title: Default và giá trị khởi tạo có ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-005
+    title: PartialEq, Eq và yêu cầu về quan hệ tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-006
+    title: PartialOrd, Ord và biểu diễn thứ tự một phần hoặc toàn phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-007
+    title: Hash và tính nhất quán với Eq trong khóa bộ sưu tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-008
+    title: Debug, Display và phân biệt định dạng chẩn đoán với định dạng người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-009
+    title: Derive tự động và các trường hợp cần triển khai thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-010
+    title: Trait bound do derive tạo ra trên kiểu generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-traits-011
+    title: Giữ ổn định ngữ nghĩa trait khi thay đổi biểu diễn nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-conversions
+  title: Chuyển đổi kiểu
+  childs:
+  - slug: type-conversions-001
+    title: From và Into cho chuyển đổi không thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-conversions-002
+    title: TryFrom và TryInto cho chuyển đổi có kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-conversions-003
+    title: FromStr và thiết kế cú pháp đầu vào có thể báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-conversions-004
+    title: AsRef và AsMut cho truy cập tham chiếu chi phí thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-conversions-005
+    title: Borrow và BorrowMut với yêu cầu nhất quán về so sánh và băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-conversions-006
+    title: Phân biệt Borrow với AsRef trong API tra cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-conversions-007
+    title: ToOwned và mối quan hệ giữa dữ liệu mượn với dữ liệu sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-conversions-008
+    title: Cow để lựa chọn dữ liệu mượn hoặc sở hữu theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-conversions-009
+    title: Thiết kế API nhận String, &str, slice và kiểu bao bằng chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-conversions-010
+    title: Tránh triển khai chuyển đổi gây bất ngờ hoặc làm mất thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operators-and-access
+  title: Toán tử và truy cập
+  childs:
+  - slug: operators-and-access-001
+    title: Triển khai Add, Sub, Mul, Div và associated type Output
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-and-access-002
+    title: Toán tử cho toán hạng sở hữu và toán hạng mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-and-access-003
+    title: AddAssign và nhóm toán tử cập nhật tại chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-and-access-004
+    title: Index, IndexMut và hợp đồng truy cập phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-and-access-005
+    title: Deref, DerefMut và hành vi tự động giải tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-and-access-006
+    title: Deref coercion và quá trình tìm phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-and-access-007
+    title: Giới hạn sử dụng Deref cho wrapper mang ngữ nghĩa miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-and-access-008
+    title: RangeBounds cho API chấp nhận nhiều kiểu khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-and-access-009
+    title: Extend và FromIterator cho bộ sưu tập tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-and-access-010
+    title: Thiết kế toán tử và truy cập bảo toàn bất biến của kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: closures
+  title: Closure
+  childs:
+  - slug: closures-001
+    title: Kiểu ẩn danh của closure và cách trình biên dịch lưu môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-002
+    title: Capture bằng tham chiếu, tham chiếu mutable và sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-003
+    title: Từ khóa move và quan hệ giữa capture với lifetime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-004
+    title: Fn, FnMut, FnOnce và khả năng gọi lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-005
+    title: Chọn trait bound theo cách hàm sử dụng callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-006
+    title: Truyền closure bằng generic, impl Trait hoặc trait object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-007
+    title: Trả về closure có capture bằng impl Trait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-008
+    title: Lưu closure khác kiểu bằng Box<dyn Fn>, FnMut hoặc FnOnce
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-009
+    title: Function item, function pointer và closure không capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-010
+    title: Callback có HRTB, Send, Sync hoặc ràng buộc 'static
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-011
+    title: Xử lý callback mutable, callback tiêu thụ môi trường và khả năng tái nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: closures-012
+    title: Thiết kế combinator và hàm bậc cao dễ suy luận kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iterators
+  title: Iterator
+  childs:
+  - slug: iterators-001
+    title: Iterator, associated type Item và phương thức next
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-002
+    title: IntoIterator cho giá trị sở hữu, &T và &mut T
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-003
+    title: Phân biệt iter, iter_mut, into_iter và vòng lặp for
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-004
+    title: Tính lười của iterator và thời điểm thực thi chuỗi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-005
+    title: Adapter map, filter, filter_map, flat_map và flatten
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-006
+    title: Adapter enumerate, zip, chain, take, skip và scan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-007
+    title: Consumer collect, fold, reduce, find, any và all
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-008
+    title: try_fold, try_for_each và dừng sớm khi có lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-009
+    title: Thu thập Iterator<Item = Result<T, E>> hoặc Option<T>
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-010
+    title: Làm việc với cloned, copied, by_ref và borrowed item
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-011
+    title: Trình tự đánh giá, side effect và trạng thái khi iterator được dùng một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-012
+    title: Tránh clone hoặc cấp phát không cần thiết trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: custom-iterators
+  title: Iterator tùy chỉnh
+  childs:
+  - slug: custom-iterators-001
+    title: Thiết kế struct iterator và biểu diễn trạng thái duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-002
+    title: Lifetime của iterator trả về phần tử mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-003
+    title: Triển khai IntoIterator cho container tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-004
+    title: Trả về iterator qua kiểu cụ thể, impl Iterator hoặc Box<dyn Iterator>
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-005
+    title: Kết hợp nhánh trả về có các kiểu iterator khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-006
+    title: size_hint và yêu cầu về cận dưới, cận trên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-007
+    title: ExactSizeIterator và tính chính xác của số phần tử còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-008
+    title: DoubleEndedIterator và tương tác giữa next với next_back
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-009
+    title: FusedIterator và hành vi sau khi đã trả về None
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-010
+    title: Peekable, vòng đời của phần tử nhìn trước và parser đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-011
+    title: Thiết kế adapter có generic và closure làm tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-iterators-012
+    title: Kiểm thử iterator rỗng, tiêu thụ một phần và duyệt hai đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: indirect-ownership
+  title: Sở hữu gián tiếp
+  childs:
+  - slug: indirect-ownership-001
+    title: Box<T> cho sở hữu duy nhất và dữ liệu trên heap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indirect-ownership-002
+    title: Biểu diễn kiểu đệ quy bằng Box
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indirect-ownership-003
+    title: Box với kiểu không có kích thước tĩnh và trait object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indirect-ownership-004
+    title: Giải tham chiếu, di chuyển giá trị và chuyển giao Box
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indirect-ownership-005
+    title: Deref và Drop khi xây dựng con trỏ thông minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indirect-ownership-006
+    title: So sánh Box, tham chiếu mượn và container sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indirect-ownership-007
+    title: Box::leak và vòng đời dữ liệu bị giữ lại có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indirect-ownership-008
+    title: Chuyển Box sang con trỏ thô và yêu cầu khôi phục sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indirect-ownership-009
+    title: Cow trong API tránh sao chép dữ liệu khi không cần sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: indirect-ownership-010
+    title: Chọn vị trí cấp phát dựa trên kích thước và thời gian sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-ownership
+  title: Chia sẻ sở hữu
+  childs:
+  - slug: shared-ownership-001
+    title: Rc<T> và bộ đếm tham chiếu trong một luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-002
+    title: Arc<T> và chia sẻ sở hữu giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-003
+    title: Clone Rc hoặc Arc và phân biệt với clone dữ liệu bên trong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-004
+    title: Weak<T> và quan hệ không giữ đối tượng sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-005
+    title: Phát hiện và tránh vòng tham chiếu gây giữ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-006
+    title: Rc::get_mut, Arc::get_mut và điều kiện sở hữu độc nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-007
+    title: Rc::make_mut, Arc::make_mut và sao chép khi cần ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-008
+    title: Chuyển đổi giữa con trỏ sở hữu, con trỏ yếu và trait object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-009
+    title: Thiết kế đồ thị, cây có liên kết cha và bộ nhớ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-010
+    title: Giới hạn của Arc đối với khả năng truy cập dữ liệu đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-011
+    title: Đánh giá chi phí bộ đếm tham chiếu và tổ chức vòng đời tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interior-mutability
+  title: Nội biến
+  childs:
+  - slug: interior-mutability-001
+    title: Interior mutability và kiểm tra borrowing ở thời gian chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-002
+    title: UnsafeCell như nền tảng của nội biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-003
+    title: Cell cho dữ liệu có thể lấy, thay hoặc sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-004
+    title: RefCell, Ref, RefMut và thời gian giữ guard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-005
+    title: borrow, borrow_mut, try_borrow và xử lý xung đột mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-006
+    title: Ref::map và ánh xạ guard vào một phần dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-007
+    title: Kết hợp Rc<RefCell<T>> và giới hạn phạm vi mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-008
+    title: Mutex, RwLock và guard bảo vệ dữ liệu chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-009
+    title: Poisoning, deadlock và hợp đồng khi giữ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-010
+    title: OnceCell, OnceLock và khởi tạo dữ liệu một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-011
+    title: Chọn Cell, RefCell, Mutex hoặc RwLock theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interior-mutability-012
+    title: Tránh giữ guard qua callback, lời gọi lồng nhau hoặc điểm await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: send-and-sync
+  title: Send và Sync
+  childs:
+  - slug: send-and-sync-001
+    title: Send và quyền di chuyển giá trị giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-002
+    title: Sync và điều kiện chia sẻ tham chiếu giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-003
+    title: Auto trait được suy ra từ các trường thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-004
+    title: Phân tích Send và Sync của Rc, Arc, Cell và RefCell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-005
+    title: Auto trait của closure dựa trên dữ liệu được capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-006
+    title: PhantomData và ảnh hưởng đến khả năng Send, Sync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-007
+    title: Ràng buộc Send, Sync và 'static trong API đa luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-008
+    title: Trait object có hoặc không có Send, Sync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-009
+    title: Unsafe impl Send hoặc Sync và nghĩa vụ chứng minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-010
+    title: Thiết kế kiểu và API tránh yêu cầu đồng bộ hóa quá mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dynamically-sized-types-and-layout
+  title: DST và bố trí
+  childs:
+  - slug: dynamically-sized-types-and-layout-001
+    title: Sized, dynamically sized types và tham số ?Sized
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-002
+    title: str, slice và trait object như các kiểu không có kích thước tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-003
+    title: Tham chiếu rộng, con trỏ dữ liệu và metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-004
+    title: Unsizing từ mảng sang slice và từ kiểu cụ thể sang trait object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-005
+    title: Trường DST ở cuối struct và giới hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-006
+    title: Alignment, padding và thứ tự bố trí trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-007
+    title: repr(Rust), repr(C), repr(transparent) và phạm vi bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-008
+    title: Zero-sized type trong container và con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-009
+    title: Niche optimization và giới hạn suy luận về biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-010
+    title: Phân biệt bố trí bộ nhớ với định dạng tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamically-sized-types-and-layout-011
+    title: Thiết kế wrapper tương thích biểu diễn mà vẫn bảo vệ bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pin-and-future
+  title: Pin và Future
+  childs:
+  - slug: pin-and-future-001
+    title: Future, associated type Output và mô hình poll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-002
+    title: Kiểu future ẩn danh do async fn và async block tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-003
+    title: Pin<P> và bất biến không di chuyển của đối tượng được pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-004
+    title: Unpin và trường hợp Pin cho phép di chuyển giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-005
+    title: Box::pin, pin trên stack và lựa chọn quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-006
+    title: Projection tới trường được pin và yêu cầu an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-007
+    title: Quan hệ giữa future, borrowing và dữ liệu tự tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-008
+    title: Send của future và dữ liệu được giữ qua điểm await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-009
+    title: Trả về future qua generic, impl Future hoặc boxed future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-010
+    title: Async trong trait và hệ quả đối với dynamic dispatch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-011
+    title: Cancellation, Drop và tài nguyên được giữ trong future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-future-012
+    title: Tránh tạo cấu trúc tự tham chiếu khi một mô hình sở hữu đơn giản hơn đáp ứng nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typestate
+  title: Typestate
+  childs:
+  - slug: typestate-001
+    title: Biểu diễn trạng thái nghiệp vụ bằng tham số kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typestate-002
+    title: Marker type và PhantomData trong mô hình trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typestate-003
+    title: Chuyển trạng thái bằng phương thức tiêu thụ self
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typestate-004
+    title: Chỉ cung cấp phương thức cho trạng thái hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typestate-005
+    title: Builder có trường bắt buộc được kiểm tra ở cấp kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typestate-006
+    title: Capability type và giới hạn quyền thao tác qua API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typestate-007
+    title: Chọn enum trạng thái động hoặc typestate lúc biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typestate-008
+    title: Giữ thông báo lỗi và chữ ký typestate dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typestate-009
+    title: Kết hợp typestate với borrowing và tài nguyên RAII
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typestate-010
+    title: Đánh đổi giữa độ an toàn, độ phức tạp và khả năng mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unsafe-boundaries
+  title: Ranh giới unsafe
+  childs:
+  - slug: unsafe-boundaries-001
+    title: Unsafe block, unsafe fn và hợp đồng mà bên gọi phải đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-002
+    title: Unsafe trait và trách nhiệm của bên triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-003
+    title: Con trỏ thô, aliasing, alignment và tính hợp lệ của tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-004
+    title: NonNull và biểu diễn con trỏ không null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-005
+    title: MaybeUninit và quản lý dữ liệu chưa khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-006
+    title: ManuallyDrop và kiểm soát việc hủy giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-007
+    title: Xây dựng safe abstraction bao quanh thao tác unsafe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-008
+    title: Phân biệt memory safety với tính đúng đắn nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-009
+    title: Panic safety và bảo toàn bất biến khi thao tác bị ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-010
+    title: FFI, kiểu biểu diễn C và quyền sở hữu qua ranh giới thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-011
+    title: Giới hạn bảo đảm ABI của Rust và chiến lược tạo giao diện C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-012
+    title: Ghi rõ safety invariant và kiểm tra từng điểm sử dụng unsafe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: declarative-macros
+  title: Macro khai báo
+  childs:
+  - slug: declarative-macros-001
+    title: macro_rules! và thời điểm mở rộng macro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-002
+    title: Matcher, transcriber và cách lựa chọn nhánh khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-003
+    title: 'Fragment specifier: expr, ty, ident, pat, path, item và tt'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-004
+    title: Lặp với dấu *, +, ? và dấu phân tách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-005
+    title: Quan hệ số lần lặp giữa matcher và phần sinh mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-006
+    title: Nhận danh sách rỗng, dấu phẩy cuối và các dạng cú pháp phổ biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-007
+    title: Phân biệt macro tạo biểu thức, câu lệnh và item
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-008
+    title: Hygiene, phạm vi tên và truy cập biến tại nơi gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-009
+    title: macro_export, đường dẫn macro và sử dụng $crate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-010
+    title: Macro nhận kiểu generic, lifetime và mệnh đề where
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-011
+    title: Sinh triển khai trait hoặc mã lặp có quy tắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-macros-012
+    title: Chọn hàm generic, derive hoặc macro theo bài toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-macros
+  title: Macro nâng cao
+  childs:
+  - slug: advanced-macros-001
+    title: Token tree và giới hạn phân tích cú pháp của macro_rules!
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-002
+    title: Local ambiguity và thiết kế cú pháp đầu vào rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-003
+    title: Follow-set restrictions và lựa chọn token phân cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-004
+    title: Chuyển tiếp fragment giữa các macro và giới hạn khớp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-005
+    title: Nhánh nội bộ và tổ chức macro có nhiều giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-006
+    title: TT muncher và đệ quy để xử lý cú pháp từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-007
+    title: Giới hạn độ sâu đệ quy và chi phí biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-008
+    title: compile_error! và thông báo lỗi hướng đến người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-009
+    title: Tên sinh ra, shadowing và tránh va chạm tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-010
+    title: Tương tác giữa macro, edition và cú pháp mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-macros-011
+    title: Thiết kế macro công khai có cú pháp ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: procedural-macros
+  title: Procedural macro
+  childs:
+  - slug: procedural-macros-001
+    title: Phân biệt derive macro, attribute macro và function-like macro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-002
+    title: Tổ chức crate proc-macro và crate thư viện sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-003
+    title: TokenStream, token tree và vị trí nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-004
+    title: Phân tích đầu vào thành cây cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-005
+    title: Sinh mã bằng công cụ token hóa và quoting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-006
+    title: Xử lý generic, lifetime, const generic và where clause
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-007
+    title: Đọc helper attribute và kiểm tra cấu hình người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-008
+    title: Giữ span để thông báo lỗi chỉ đúng vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-009
+    title: Trả lỗi có cấu trúc thay vì panic trong macro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-010
+    title: Hygiene, đường dẫn tuyệt đối và dependency bị đổi tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-011
+    title: Đánh giá giới hạn thông tin kiểu ở giai đoạn mở rộng macro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-012
+    title: Tách logic phân tích, kiểm tra và sinh mã để dễ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-macros-013
+    title: Quản lý quan hệ phiên bản giữa macro và thư viện runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-design
+  title: Thiết kế API
+  childs:
+  - slug: api-design-001
+    title: Thiết kế public surface nhỏ và hợp đồng dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-002
+    title: Module private, re-export và đường dẫn công khai ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-003
+    title: Chọn quyền sở hữu trong tham số và giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-004
+    title: Giảm ràng buộc trait và lifetime không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-005
+    title: Chọn generic, associated type, impl Trait hoặc dyn Trait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-006
+    title: Builder, constructor và phương thức chuyển đổi có kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-007
+    title: API trả về iterator và tránh lộ kiểu triển khai dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-008
+    title: Extension trait, sealed trait và điểm mở rộng cho downstream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-009
+    title: Kiểu opaque và bảo vệ khả năng thay đổi biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-010
+    title: '#[non_exhaustive] cho enum và struct có thể mở rộng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-011
+    title: Tên phương thức, quy ước chuyển đổi và tính nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-012
+    title: Thiết kế ergonomic mà vẫn làm rõ chi phí và side effect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-contracts
+  title: Lỗi và hợp đồng
+  childs:
+  - slug: errors-and-contracts-001
+    title: Result, Option và biểu đạt các tình huống vắng giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-002
+    title: Error enum, error struct và phân loại lỗi theo nhu cầu xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-003
+    title: Triển khai std::error::Error, Display và chuỗi nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-004
+    title: Chuyển đổi lỗi qua From và toán tử ?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-005
+    title: Associated error type trong trait generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-006
+    title: Lựa chọn lỗi cụ thể hoặc lỗi bị xóa kiểu ở ranh giới API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-007
+    title: Giữ dữ liệu đầu vào khi thao tác tiêu thụ thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-008
+    title: Phân biệt lỗi trả về, panic và vi phạm bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-009
+    title: '#[must_use] và ngăn bỏ quên kết quả quan trọng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-010
+    title: RAII, guard và tính đúng đắn khi thoát sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-contracts-011
+    title: Tài liệu hóa precondition, postcondition và hành vi panic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-compatibility
+  title: Tương thích API
+  childs:
+  - slug: api-compatibility-001
+    title: Semantic versioning cho crate thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-002
+    title: Thay đổi chữ ký, lifetime và trait bound gây ảnh hưởng downstream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-003
+    title: Thêm hoặc bỏ triển khai trait và nguy cơ thay đổi suy luận kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-004
+    title: Thêm phương thức trait, associated item và ảnh hưởng đến người triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-005
+    title: Thay đổi auto trait của kiểu công khai và future trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-006
+    title: Thay đổi kiểu ẩn của impl Trait và các bảo đảm quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-007
+    title: Tính exhaustive của enum, struct và chiến lược mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-008
+    title: Default generic, blanket impl và những thay đổi dễ gây xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-009
+    title: Cargo feature, conditional compilation và tính cộng gộp của tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-010
+    title: Minimum supported Rust version và hợp đồng với toolchain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-011
+    title: Rust edition, macro và kế hoạch nâng cấp cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-012
+    title: Deprecation, API thay thế và hướng dẫn di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-013
+    title: Dependency công khai, re-export và rò rỉ kiểu từ thư viện phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-014
+    title: Phân biệt tương thích nguồn, hành vi, dữ liệu và ABI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: library-testing
+  title: Kiểm thử thư viện
+  childs:
+  - slug: library-testing-001
+    title: Unit test cho bất biến kiểu và chuyển đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-002
+    title: Integration test qua public API như một crate downstream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-003
+    title: Doctest cho ví dụ generic, trait, closure và iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-004
+    title: Compile-pass và compile-fail test cho hợp đồng ở cấp kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-005
+    title: Kiểm tra lỗi biên dịch của lifetime, typestate và trait bound
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-006
+    title: Kiểm thử trait trên nhóm kiểu đại diện và kiểu không Clone
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-007
+    title: Kiểm thử tính nhất quán của Eq, Ord và Hash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-008
+    title: Kiểm thử iterator theo các cách tiêu thụ và kích thước đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-009
+    title: Kiểm thử macro với cú pháp hợp lệ, sai và trường hợp biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-010
+    title: Kiểm tra ma trận feature, toolchain và cấu hình mục tiêu được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-011
+    title: Kiểm tra unsafe bằng Miri trong phạm vi công cụ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-testing-012
+    title: Kiểm tra thay đổi public API và tương thích với crate sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-tooling
+  title: Hiệu năng và công cụ
+  childs:
+  - slug: performance-and-tooling-001
+    title: Monomorphization, code size và thời gian biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-002
+    title: So sánh static dispatch với dynamic dispatch bằng đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-003
+    title: Chi phí closure capture, trait object và cấp phát gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-004
+    title: Iterator fusion và điều kiện tối ưu hóa chuỗi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-005
+    title: Đo chi phí clone, Rc, Arc, khóa và nội biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-006
+    title: Benchmark theo đầu vào thực tế và tránh phép đo bị tối ưu loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-007
+    title: Đọc thông báo lỗi generic từ nguyên nhân đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-008
+    title: Kiểm tra tài liệu public API và liên kết trong rustdoc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-009
+    title: Dùng Clippy để phát hiện vấn đề trong API và mã generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-010
+    title: Quan sát mã sau khi macro được mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-011
+    title: Kiểm tra kích thước, alignment và cấp phát khi đánh giá biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-tooling-012
+    title: Cân bằng hiệu năng runtime, tốc độ biên dịch và độ dễ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-exercises
+  title: Thực hành thiết kế
+  childs:
+  - slug: design-exercises-001
+    title: Thiết kế thư viện đơn vị đo bằng newtype và trait toán tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercises-002
+    title: Xây dựng builder typestate cho cấu hình có trường bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercises-003
+    title: Tạo container generic với bộ iterator sở hữu và iterator mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercises-004
+    title: Thiết kế đồ thị dùng Rc, Weak và nội biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercises-005
+    title: Xây dựng pipeline iterator có xử lý lỗi và dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercises-006
+    title: Thiết kế hệ thống callback dùng closure và trait object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercises-007
+    title: Viết derive macro bảo toàn generic và sinh thông báo lỗi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercises-008
+    title: Bọc một tài nguyên FFI bằng safe abstraction và RAII
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercises-009
+    title: Đánh giá thay đổi phiên bản thư viện bằng tình huống downstream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-exercises-010
+    title: Rà soát thiết kế tổng hợp về lifetime, trait bound, hiệu năng và tính tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

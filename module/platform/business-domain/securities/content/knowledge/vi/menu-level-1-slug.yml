@@ -1,0 +1,121 @@
+menu:
+  - title: "Hệ sinh thái"
+    slug: securities-market-ecosystem
+    index: 0
+  - title: "Sản phẩm"
+    slug: financial-instruments
+    index: 1
+  - title: "Quy tắc thị trường"
+    slug: market-rules
+    index: 2
+  - title: "Dữ liệu chứng khoán"
+    slug: securities-reference-data
+    index: 3
+  - title: "Lịch và phiên"
+    slug: trading-calendar-and-sessions
+    index: 4
+  - title: "Mở tài khoản"
+    slug: trading-account-opening
+    index: 5
+  - title: "Quyền giao dịch"
+    slug: trading-permissions
+    index: 6
+  - title: "Tài khoản tiền"
+    slug: trading-cash-accounts
+    index: 7
+  - title: "Vị thế chứng khoán"
+    slug: securities-positions
+    index: 8
+  - title: "Sức mua"
+    slug: buying-power
+    index: 9
+  - title: "Ký quỹ"
+    slug: margin-trading
+    index: 10
+  - title: "Tiếp nhận lệnh"
+    slug: trade-order-entry
+    index: 11
+  - title: "Kiểm tra trước lệnh"
+    slug: pre-trade-checks
+    index: 12
+  - title: "Vòng đời lệnh"
+    slug: trade-order-lifecycle
+    index: 13
+  - title: "Sổ lệnh"
+    slug: order-book
+    index: 14
+  - title: "Khớp liên tục"
+    slug: continuous-matching
+    index: 15
+  - title: "Khớp định kỳ"
+    slug: call-auctions
+    index: 16
+  - title: "Sửa lệnh"
+    slug: trade-order-amendments
+    index: 17
+  - title: "Hủy lệnh"
+    slug: trade-order-cancellation
+    index: 18
+  - title: "Lệnh đồng thời"
+    slug: concurrent-trade-orders
+    index: 19
+  - title: "Kết quả khớp"
+    slug: trade-executions
+    index: 20
+  - title: "Phí và thuế"
+    slug: trading-fees-and-taxes
+    index: 21
+  - title: "Hậu giao dịch"
+    slug: post-trade-processing
+    index: 22
+  - title: "Bù trừ"
+    slug: trade-clearing
+    index: 23
+  - title: "Thanh toán"
+    slug: securities-settlement
+    index: 24
+  - title: "Lỗi thanh toán"
+    slug: settlement-failures
+    index: 25
+  - title: "Lưu ký"
+    slug: securities-custody
+    index: 26
+  - title: "Chuyển và phong tỏa"
+    slug: securities-transfers-and-holds
+    index: 27
+  - title: "Quyền cổ đông"
+    slug: shareholder-rights
+    index: 28
+  - title: "Quyền mua"
+    slug: subscription-rights
+    index: 29
+  - title: "Biến động vốn"
+    slug: capital-changes-and-corporate-actions
+    index: 30
+  - title: "Trái phiếu"
+    slug: bonds
+    index: 31
+  - title: "Chứng chỉ quỹ"
+    slug: fund-units-and-etfs
+    index: 32
+  - title: "Chứng quyền"
+    slug: warrants
+    index: 33
+  - title: "Phái sinh"
+    slug: derivatives
+    index: 34
+  - title: "Nhà đầu tư nước ngoài"
+    slug: foreign-investors
+    index: 35
+  - title: "Đối soát"
+    slug: securities-reconciliation
+    index: 36
+  - title: "Vận hành"
+    slug: trading-operations
+    index: 37
+  - title: "Kiểm soát nghiệp vụ"
+    slug: trading-controls
+    index: 38
+  - title: "Thực hành nghiệm thu"
+    slug: trading-acceptance-scenarios
+    index: 39

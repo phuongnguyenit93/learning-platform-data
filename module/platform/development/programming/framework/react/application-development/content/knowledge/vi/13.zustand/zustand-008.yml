@@ -1,0 +1,3 @@
+menuLevel1: Zustand
+menuLevel2: Kiểm thử hành động, subscription và reset store để tránh chia sẻ state giữa các ca
+status: ""

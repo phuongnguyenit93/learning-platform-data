@@ -1,0 +1,3 @@
+menuLevel1: Trait
+menuLevel2: Trait object dyn Trait, dynamic dispatch và giới hạn dyn compatibility
+status: ""

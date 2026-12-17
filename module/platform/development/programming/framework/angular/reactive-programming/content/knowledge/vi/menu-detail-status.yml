@@ -1,0 +1,4006 @@
+menu:
+- slug: reactive-programming-concepts
+  title: Tư duy phản ứng
+  childs:
+  - slug: reactive-programming-concepts-001
+    title: Phân biệt lập trình mệnh lệnh, hướng sự kiện và lập trình phản ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-programming-concepts-002
+    title: Mô hình hóa giao diện như kết quả của trạng thái và luồng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-programming-concepts-003
+    title: Phân biệt giá trị hiện tại, sự kiện và chuỗi giá trị theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-programming-concepts-004
+    title: Vai trò của Signals, RxJS và NgRx trong ứng dụng Angular
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-programming-concepts-005
+    title: Tách trạng thái, giá trị dẫn xuất và side effect
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-programming-concepts-006
+    title: Thiết kế luồng dữ liệu một chiều và điểm cập nhật trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-programming-concepts-007
+    title: Phân biệt phản ứng đồng bộ với xử lý bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-programming-concepts-008
+    title: Nhận diện phụ thuộc ngầm và vòng phản hồi giữa các nguồn dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-programming-concepts-009
+    title: Lựa chọn công cụ theo phạm vi, vòng đời và yêu cầu kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-flow-modeling
+  title: Mô hình luồng dữ liệu
+  childs:
+  - slug: data-flow-modeling-001
+    title: Xác định nguồn từ người dùng, HTTP, router, timer và kho trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-flow-modeling-002
+    title: Phân biệt dữ liệu hữu hạn với luồng tồn tại lâu dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-flow-modeling-003
+    title: Phân biệt nguồn hot với cold và thời điểm công việc được thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-flow-modeling-004
+    title: Xác định bên sở hữu nguồn, subscription và quyền hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-flow-modeling-005
+    title: Mô hình hóa loading, success, error, empty và refreshing
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-flow-modeling-006
+    title: Thiết kế dữ liệu bất biến và kiểu trạng thái loại trừ trường hợp không hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-flow-modeling-007
+    title: Phân biệt event cần xử lý mọi lần với state chỉ cần giá trị mới nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-flow-modeling-008
+    title: Xác định quan hệ phụ thuộc giữa dữ liệu đồng bộ và bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-flow-modeling-009
+    title: Vẽ sơ đồ luồng từ sự kiện đến cập nhật giao diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-flow-modeling-010
+    title: Đặt ranh giới giữa UI state, server state và trạng thái nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observables
+  title: Observable
+  childs:
+  - slug: observables-001
+    title: Observable, Observer, Subscription và hợp đồng thông báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-002
+    title: Next, error, complete và sự khác nhau giữa hoàn tất với ngắt đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-003
+    title: Tính lazy và điều kiện kích hoạt nguồn khi subscribe
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-004
+    title: Teardown và giải phóng tài nguyên khi subscription kết thúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-005
+    title: Pipeable operators và cách ghép chuỗi xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-006
+    title: Phân biệt operator thuần với side effect trong tap
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-007
+    title: Observable đồng bộ và bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-008
+    title: Phân biệt Observable với Promise, iterable và callback
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-009
+    title: Kiểu dữ liệu của Observable và thu hẹp kiểu trong pipeline
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-010
+    title: Quan sát thứ tự thực thi khi có nhiều subscription
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observables-011
+    title: Viết Observable tùy chỉnh chỉ khi cần quản lý nguồn đặc biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stream-creation
+  title: Nguồn và tạo luồng
+  childs:
+  - slug: stream-creation-001
+    title: Tạo luồng từ giá trị bằng of và từ iterable hoặc Promise bằng from
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-creation-002
+    title: Trì hoãn tạo nguồn bằng defer để lấy trạng thái tại thời điểm đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-creation-003
+    title: Tạo nguồn từ DOM event bằng fromEvent
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-creation-004
+    title: Timer, interval và nguồn theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-creation-005
+    title: Sử dụng EMPTY, NEVER và throwError để mô hình hóa hành vi nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-creation-006
+    title: Chuyển callback thành Observable có teardown phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-creation-007
+    title: Lấy giá trị từ Promise mà vẫn hiểu giới hạn hủy tác vụ gốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-creation-008
+    title: Sử dụng firstValueFrom và lastValueFrom theo điều kiện phát và hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-creation-009
+    title: Tránh giữ Promise chờ vô hạn khi nguồn không phát hoặc không complete
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-creation-010
+    title: Thiết kế initial value bằng startWith theo ý nghĩa nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subjects-and-multicasting
+  title: Subject và multicast
+  childs:
+  - slug: subjects-and-multicasting-001
+    title: Subject như nguồn phát sự kiện đến nhiều người quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subjects-and-multicasting-002
+    title: BehaviorSubject với giá trị hiện tại và dữ liệu khởi tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subjects-and-multicasting-003
+    title: ReplaySubject và kiểm soát số lượng, thời gian lưu giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subjects-and-multicasting-004
+    title: AsyncSubject và tình huống chỉ cần kết quả khi nguồn hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subjects-and-multicasting-005
+    title: Phân biệt Subject với Observable được chia sẻ qua operator
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subjects-and-multicasting-006
+    title: Ẩn quyền next và chỉ công khai giao diện đọc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subjects-and-multicasting-007
+    title: Xử lý error hoặc complete trên Subject và tác động đến người đăng ký sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subjects-and-multicasting-008
+    title: Tránh dùng Subject cho giá trị có thể dẫn xuất trực tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subjects-and-multicasting-009
+    title: Thiết kế event bus có phạm vi rõ và hạn chế phụ thuộc ngầm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subjects-and-multicasting-010
+    title: So sánh Subject, BehaviorSubject và Signal theo nhu cầu sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transformation-and-filtering
+  title: Biến đổi và lọc
+  childs:
+  - slug: transformation-and-filtering-001
+    title: Biến đổi giá trị bằng map và giữ pipeline có kiểu rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-002
+    title: Lọc sự kiện bằng filter cùng type guard
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-003
+    title: Tách side effect khỏi biến đổi dữ liệu bằng tap
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-004
+    title: Tích lũy trạng thái qua scan và phân biệt với reduce
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-005
+    title: Giới hạn số giá trị bằng take, first và các điều kiện phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-006
+    title: Bỏ qua giá trị bằng skip, skipWhile và lọc theo điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-007
+    title: Giảm cập nhật lặp bằng distinctUntilChanged và comparator
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-008
+    title: Quan sát cặp giá trị liên tiếp bằng pairwise
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-009
+    title: Thu nhóm giá trị bằng buffer hoặc window theo mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-010
+    title: Xử lý nguồn rỗng bằng defaultIfEmpty khi cần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-and-filtering-011
+    title: Tránh mutate đối tượng được nhiều subscriber dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: combining-streams
+  title: Kết hợp luồng
+  childs:
+  - slug: combining-streams-001
+    title: combineLatest và yêu cầu mỗi nguồn có giá trị ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-002
+    title: withLatestFrom khi một nguồn chính quyết định thời điểm phát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-003
+    title: forkJoin cho nhóm công việc cần đợi hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-004
+    title: zip để ghép giá trị theo thứ tự phát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-005
+    title: merge để hợp nhất sự kiện độc lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-006
+    title: concat để nối nguồn theo thứ tự hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-007
+    title: race và lựa chọn nguồn thắng đầu tiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-008
+    title: Phân biệt combineLatest với forkJoin trên HTTP và luồng không hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-009
+    title: Thiết kế giá trị khởi tạo mà không tạo trạng thái giả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-010
+    title: Xử lý error, complete và cancellation khi kết hợp nhiều nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combining-streams-011
+    title: Kết hợp bộ lọc đồng bộ với dữ liệu từ xa theo một mô hình nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: higher-order-observables
+  title: Luồng bậc cao
+  childs:
+  - slug: higher-order-observables-001
+    title: Observable bậc cao và lý do cần flattening operator
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-002
+    title: switchMap để chuyển sang nguồn mới và ngắt đăng ký nguồn cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-003
+    title: concatMap để xử lý tuần tự và giữ thứ tự thao tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-004
+    title: mergeMap để xử lý đồng thời với mức concurrency được kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-005
+    title: exhaustMap để bỏ qua kích hoạt mới khi công việc trước chưa xong
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-006
+    title: Lựa chọn operator cho tìm kiếm, gửi biểu mẫu, lưu dữ liệu và tải tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-007
+    title: Phân biệt hủy subscription với hủy tác vụ hoặc giao dịch ở máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-008
+    title: Xử lý nguồn không hỗ trợ hủy và ngăn kết quả cũ ghi đè trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-009
+    title: Đặt catchError bên trong hay bên ngoài để kiểm soát vòng đời luồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-010
+    title: Đặt finalize ở đúng cấp để quản lý trạng thái đang tải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-011
+    title: Tránh nested subscribe và side effect khó truy vết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: higher-order-observables-012
+    title: So sánh hành vi bốn operator bằng timeline và marble diagram
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timing-and-schedulers
+  title: Thời gian và scheduler
+  childs:
+  - slug: timing-and-schedulers-001
+    title: debounceTime để chờ người dùng ngừng nhập trong một khoảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-002
+    title: throttleTime, auditTime và sampleTime theo nhu cầu lấy mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-003
+    title: delay, timeout và giới hạn thời gian chờ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-004
+    title: Timer dùng cho polling, đếm ngược và làm mới có điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-005
+    title: Chọn chiến lược polling không tạo yêu cầu chồng lấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-006
+    title: Phân biệt scheduler với luồng xử lý của hệ điều hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-007
+    title: Ảnh hưởng của subscribeOn và observeOn đến thứ tự thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-008
+    title: Xử lý nguồn đồng bộ phát lại và nguy cơ reentrancy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-009
+    title: Thiết kế thời gian thành phụ thuộc có thể điều khiển khi kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-010
+    title: Hủy timer và dừng polling theo vòng đời hoặc trạng thái ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-and-schedulers-011
+    title: Đánh giá đánh đổi giữa độ trễ phản hồi và số lượng công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-completion
+  title: Lỗi và hoàn tất
+  childs:
+  - slug: errors-and-completion-001
+    title: Phân biệt lỗi nghiệp vụ, lỗi transport và lỗi lập trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-002
+    title: catchError để khôi phục bằng giá trị hoặc nguồn thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-003
+    title: Giữ luồng sự kiện sống sau khi một yêu cầu riêng lẻ thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-004
+    title: retry với giới hạn, độ trễ và phân loại lỗi có thể thử lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-005
+    title: Tránh retry thao tác ghi có thể tạo tác dụng phụ trùng lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-006
+    title: finalize cho dọn dẹp khi complete, error hoặc unsubscribe
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-007
+    title: Không dùng complete để thay thế tín hiệu người dùng hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-008
+    title: Thiết kế trạng thái lỗi có thể hiển thị và thao tác thử lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-009
+    title: Chuyển lỗi kỹ thuật thành kiểu dữ liệu lỗi theo miền nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-010
+    title: Ghi log có ngữ cảnh mà không tạo side effect lặp theo subscriber
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-completion-011
+    title: Kiểm tra đường lỗi, nguồn rỗng và nguồn không bao giờ hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscription-lifecycle
+  title: Vòng đời đăng ký
+  childs:
+  - slug: subscription-lifecycle-001
+    title: Xác định subscription hữu hạn, dài hạn và nguồn tự quản lý vòng đời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-002
+    title: AsyncPipe và quản lý subscription theo vòng đời view
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-003
+    title: takeUntilDestroyed cùng ngữ cảnh hoặc owner hủy phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-004
+    title: DestroyRef và trách nhiệm dọn dẹp của component hoặc service
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-005
+    title: Mẫu takeUntil với notifier khi cần hỗ trợ cấu trúc có sẵn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-006
+    title: Vị trí operator hủy khi pipeline chứa inner subscription
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-007
+    title: Hủy theo thay đổi đầu vào, điều hướng hoặc thao tác người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-008
+    title: Phân biệt hủy một consumer với hủy nguồn được chia sẻ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-009
+    title: Tránh subscription bị tạo lại trong getter hoặc chu kỳ render
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-010
+    title: Quản lý callback, listener và timer nằm ngoài Observable
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-011
+    title: Phát hiện memory leak do đăng ký không được giải phóng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-lifecycle-012
+    title: Kiểm thử teardown thay vì chỉ kiểm tra giá trị đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stream-sharing-and-caching
+  title: Chia sẻ và cache
+  childs:
+  - slug: stream-sharing-and-caching-001
+    title: Nhận diện HTTP hoặc công việc bị chạy lại do nhiều subscription
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-002
+    title: share để chia sẻ một lần thực thi nguồn khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-003
+    title: shareReplay và lựa chọn bufferSize, refCount theo vòng đời mong muốn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-004
+    title: Phân biệt replay giá trị với cache dữ liệu theo khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-005
+    title: Hiểu trạng thái nguồn sau complete, error và khi không còn subscriber
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-006
+    title: Thiết kế cache theo tham số truy vấn và danh tính người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-007
+    title: Invalidation, refresh, thời gian hết hạn và dữ liệu stale
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-008
+    title: Ngăn dữ liệu cache của tài khoản trước xuất hiện sau đăng xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-009
+    title: Đánh giá bộ nhớ khi replay dữ liệu lớn hoặc nhiều khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-010
+    title: Tránh shareReplay che giấu lỗi thiết kế đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-sharing-and-caching-011
+    title: Kiểm thử số lần gọi nguồn và hành vi người đăng ký đến muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rxjs-in-angular
+  title: RxJS trong Angular
+  childs:
+  - slug: rxjs-in-angular-001
+    title: Tổ chức Observable trong component, service và lớp truy cập dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-002
+    title: Đặt tên và công khai luồng đọc theo quy ước rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-003
+    title: Sử dụng AsyncPipe trong template và tránh subscribe lặp ngoài ý muốn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-004
+    title: Tạo view model stream kết hợp dữ liệu và trạng thái màn hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-005
+    title: Phối hợp Observable với change detection và chiến lược OnPush
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-006
+    title: Xử lý input thay đổi mà không giữ giá trị cũ trong closure
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-007
+    title: Quản lý side effect tại ranh giới rõ thay vì trong template
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-008
+    title: Sử dụng dependency injection để thay thế nguồn khi kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-009
+    title: Phân biệt service singleton với service theo phạm vi component
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-010
+    title: Đánh giá hành vi trong cấu hình zoneless theo phiên bản dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-in-angular-011
+    title: Giữ template đơn giản và đưa biến đổi có thể kiểm thử vào mã
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signal-fundamentals
+  title: Signals
+  childs:
+  - slug: signal-fundamentals-001
+    title: Writable signal và thao tác đọc giá trị hiện tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-002
+    title: Cập nhật bằng set, update và nguyên tắc bất biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-003
+    title: Kiểu dữ liệu, giá trị khởi tạo và trạng thái chưa có dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-004
+    title: Dependency tracking khi đọc Signal trong ngữ cảnh phản ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-005
+    title: Phân biệt đọc Signal với gọi hàm thông thường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-006
+    title: Signal chỉ đọc và cách giới hạn quyền cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-007
+    title: So sánh thay đổi reference với thay đổi dữ liệu bên trong đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-008
+    title: Thiết kế equality function và rủi ro bỏ qua thay đổi có ý nghĩa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-009
+    title: Signals trong template và quan hệ với cập nhật view
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-010
+    title: Phân biệt Signal đại diện state với event cần lưu mọi lần phát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-fundamentals-011
+    title: Xác định phạm vi owner và vòng đời trạng thái Signal
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: computed-and-linked-signals
+  title: Giá trị dẫn xuất
+  childs:
+  - slug: computed-and-linked-signals-001
+    title: computed cho giá trị có thể tính từ trạng thái nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-002
+    title: Tính lazy, memoization và điều kiện tính lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-003
+    title: Phụ thuộc động theo nhánh điều kiện trong computed
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-004
+    title: Tổ chức chuỗi computed mà không tạo vòng phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-005
+    title: Giữ hàm tính thuần và tránh thực hiện I/O trong computed
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-006
+    title: Thiết kế derived state thay vì đồng bộ hai writable signal
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-007
+    title: Giảm biến đổi lặp bằng cấu trúc dữ liệu và memoization phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-008
+    title: Xử lý trạng thái không hợp lệ hoặc thiếu dữ liệu trong giá trị dẫn xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-009
+    title: Giữ lựa chọn còn hợp lệ khi danh sách thay đổi bằng linkedSignal
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-010
+    title: Dùng giá trị trước đó của linkedSignal để chọn lại mục mặc định khi mục cũ bị xóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-011
+    title: Sử dụng untracked khi việc đọc không nên tạo phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computed-and-linked-signals-012
+    title: Kiểm thử giá trị dẫn xuất qua nhiều chuỗi cập nhật trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signal-effects
+  title: Effect và side effect
+  childs:
+  - slug: signal-effects-001
+    title: Xác định side effect phù hợp cho effect và phần nên dùng computed
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-002
+    title: Điều kiện tạo effect trong ngữ cảnh injection phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-003
+    title: Theo dõi phụ thuộc động của effect
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-004
+    title: Quản lý cleanup khi effect chạy lại hoặc owner bị hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-005
+    title: Hủy công việc ngoài khi giá trị phụ thuộc thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-006
+    title: Phân biệt effect để đồng bộ hệ thống ngoài với sao chép state
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-007
+    title: Sử dụng untracked để tránh phụ thuộc vô tình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-008
+    title: Nhận diện vòng lặp cập nhật và effect kích hoạt lẫn nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-009
+    title: Xác minh thời điểm chạy theo phiên bản và môi trường Angular
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-010
+    title: Quản lý ghi log, storage hoặc thư viện ngoài qua ranh giới effect
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-effects-011
+    title: Kiểm thử side effect và cleanup mà không phụ thuộc thời gian ngẫu nhiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signals-rxjs-interop
+  title: Signals và RxJS
+  childs:
+  - slug: signals-rxjs-interop-001
+    title: Lựa chọn Signal cho state và Observable cho chuỗi sự kiện bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-002
+    title: Chuyển Observable sang Signal bằng toSignal
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-003
+    title: Quản lý initial value, giá trị chưa có và giả định phát đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-004
+    title: Xử lý error và complete khi nguồn được chuyển thành Signal
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-005
+    title: Quản lý vòng đời subscription do cơ chế chuyển đổi tạo ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-006
+    title: Chuyển Signal sang Observable bằng toObservable
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-007
+    title: Phân biệt chuỗi thay đổi state với yêu cầu giữ mọi event
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-008
+    title: Tránh tạo toSignal hoặc toObservable lặp lại trong đường render
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-009
+    title: Kết hợp computed với pipeline RxJS thay vì chuyển đổi qua lại không cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-010
+    title: Thiết kế API service công khai một hoặc cả hai giao diện đọc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-011
+    title: Chọn resource, rxResource hoặc pipeline RxJS theo nguồn dữ liệu và phiên bản Angular
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-rxjs-interop-012
+    title: Kiểm thử kết quả, thứ tự và teardown tại ranh giới chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signal-resources
+  title: Tải dữ liệu với Signals
+  childs:
+  - slug: signal-resources-001
+    title: Tạo resource với params phản ứng và loader trả về Promise
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-resources-002
+    title: Trả về undefined từ params để hoãn truy vấn khi thiếu mã bản ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-resources-003
+    title: Truyền abortSignal cho fetch để hủy lượt tải khi tham số thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-resources-004
+    title: Đọc status, isLoading và error trước khi hiển thị dữ liệu với hasValue
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-resources-005
+    title: Phân biệt đổi tham số với gọi reload để làm mới cùng một bản ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-resources-006
+    title: Dùng httpResource để truy vấn theo bộ lọc và đọc header phản hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-resources-007
+    title: Gửi thao tác ghi bằng HttpClient và làm mới tài nguyên sau khi lưu thành công
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-resources-008
+    title: Bọc nguồn Observable bằng rxResource và kiểm tra lúc luồng cũ bị hủy đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-resources-009
+    title: Thử đổi nhanh hai mã bản ghi và kiểm tra kết quả khi phản hồi đến sai thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-state
+  title: Trạng thái cục bộ
+  childs:
+  - slug: local-state-001
+    title: Xác định state chỉ thuộc một component hoặc một luồng giao diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-002
+    title: Tổ chức state biểu mẫu, tab, bộ lọc và vùng chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-003
+    title: Tạo view model từ state và dữ liệu bên ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-004
+    title: Thiết kế event handler chỉ mô tả ý định người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-005
+    title: Tránh lưu lặp dữ liệu có thể tính bằng computed hoặc selector
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-006
+    title: Quản lý trạng thái loading và error riêng theo từng thao tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-007
+    title: Khôi phục hoặc reset state khi component được tạo lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-008
+    title: Tách state giao diện tạm thời khỏi dữ liệu cần đồng bộ máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-009
+    title: Đưa logic phức tạp vào hàm chuyển trạng thái thuần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-010
+    title: Xác định dấu hiệu cần nâng state lên service hoặc store
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-state-011
+    title: Kiểm thử chuỗi tương tác thay vì từng thuộc tính riêng lẻ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-management-services
+  title: Dịch vụ trạng thái
+  childs:
+  - slug: state-management-services-001
+    title: Thiết kế service sở hữu state với API đọc và lệnh cập nhật rõ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-services-002
+    title: Sử dụng Signal hoặc BehaviorSubject theo hợp đồng cần cung cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-services-003
+    title: Đặt phạm vi provider theo thời gian sống của state
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-services-004
+    title: Đóng gói mutation và không công khai nguồn có quyền ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-services-005
+    title: Tách truy vấn dữ liệu khỏi lệnh cập nhật khi có lợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-services-006
+    title: Quản lý cache, loading và lỗi trong cùng một mô hình nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-services-007
+    title: Xử lý nhiều component dùng chung dữ liệu mà không gọi nguồn trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-services-008
+    title: Reset state khi đổi ngữ cảnh, người dùng hoặc phiên làm việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-services-009
+    title: Thiết kế dependency có thể thay thế khi unit test
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-management-services-010
+    title: Đánh giá giới hạn của service tự quản lý trước khi dùng thư viện store
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reactive-http
+  title: HTTP phản ứng
+  childs:
+  - slug: reactive-http-001
+    title: Xây dựng luồng HTTP từ bộ lọc, phân trang và thao tác làm mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-002
+    title: Tìm kiếm tức thời bằng debounce, distinctUntilChanged và switchMap
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-003
+    title: Ngăn phản hồi cũ ghi đè kết quả của truy vấn mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-004
+    title: Hủy đăng ký HttpClient và kiểm tra giới hạn hủy ở nguồn hoặc máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-005
+    title: Kết hợp nhiều endpoint theo phụ thuộc dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-006
+    title: Chọn concatMap, mergeMap hoặc exhaustMap cho thao tác ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-007
+    title: Thiết kế request state theo từng truy vấn hoặc thực thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-008
+    title: Xử lý retry, timeout, lỗi xác thực và thao tác thử lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-009
+    title: Phân trang, tải thêm và đồng bộ bộ lọc với kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-010
+    title: Cache theo khóa cùng cơ chế invalidation sau cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-011
+    title: Quản lý optimistic update và hoàn tác khi yêu cầu thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-http-012
+    title: Kiểm thử số lần gọi, hủy yêu cầu và thứ tự phản hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reactive-forms
+  title: Biểu mẫu phản ứng
+  childs:
+  - slug: reactive-forms-001
+    title: Reactive Forms với FormControl, FormGroup và kiểu dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-002
+    title: Đọc valueChanges, statusChanges và trạng thái control
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-003
+    title: Khởi tạo luồng từ giá trị hiện tại thay vì chỉ chờ thay đổi mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-004
+    title: Debounce và giảm sự kiện lặp cho kiểm tra hoặc tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-005
+    title: Async validator và cách xử lý kết quả đến muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-006
+    title: Kết hợp nhiều trường để tính lựa chọn hoặc dữ liệu phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-007
+    title: Phân biệt disabled control, giá trị form và dữ liệu gửi đi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-008
+    title: Quản lý patchValue, reset và emitEvent để tránh vòng lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-009
+    title: Chuyển trạng thái form sang view model hoặc Signal khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-010
+    title: Tự động lưu với chiến lược tuần tự, hủy hoặc gộp đúng nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-forms-011
+    title: Kiểm thử trạng thái pending, invalid, pristine và thao tác reset
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: router-events-and-state
+  title: Router và sự kiện
+  childs:
+  - slug: router-events-and-state-001
+    title: Kết hợp route params, query params và dữ liệu màn hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-events-and-state-002
+    title: Chuyển thay đổi tham số thành tải dữ liệu có hủy yêu cầu cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-events-and-state-003
+    title: Đồng bộ bộ lọc với URL mà không tạo vòng lặp điều hướng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-events-and-state-004
+    title: Quản lý state theo phạm vi route và reset khi đổi thực thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-events-and-state-005
+    title: Theo dõi router event theo đúng vòng đời consumer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-events-and-state-006
+    title: Phân biệt resolver, guard và tải dữ liệu trong component
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-events-and-state-007
+    title: Xử lý điều hướng bị hủy hoặc tham số không hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-events-and-state-008
+    title: Kết hợp sự kiện UI, router và trạng thái xác thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-events-and-state-009
+    title: Khôi phục trạng thái khi quay lại và phân biệt với dữ liệu cache
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: router-events-and-state-010
+    title: Kiểm thử chuyển route nhanh và dữ liệu đến không đúng thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-modeling
+  title: Thiết kế trạng thái
+  childs:
+  - slug: state-modeling-001
+    title: Chọn nguồn sự thật và xác định bên có quyền cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-002
+    title: Phân biệt local state, feature state, global state và server cache
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-003
+    title: Mô hình hóa state machine cho luồng có nhiều bước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-004
+    title: Thiết kế action hoặc command theo sự kiện có ý nghĩa nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-005
+    title: Giữ state tối thiểu và suy ra thông tin còn lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-006
+    title: Chuẩn hóa dữ liệu có quan hệ bằng định danh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-007
+    title: Thiết kế trạng thái thao tác thay vì một loading flag toàn cục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-008
+    title: Tách domain model khỏi DTO và cấu trúc hiển thị khi cần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-009
+    title: Quản lý reset, khôi phục và lưu bền state theo chính sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-010
+    title: Xác định invariant để phát hiện chuyển trạng thái không hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-modeling-011
+    title: Đánh giá nhu cầu truy vết, chia sẻ và khả năng debug trước khi chọn store
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ngrx-store
+  title: NgRx Store
+  childs:
+  - slug: ngrx-store-001
+    title: Mô hình action, reducer, selector và effect của NgRx Store
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-002
+    title: Luồng dispatch đến state mới và cập nhật consumer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-003
+    title: Thiết lập root store, feature store và provider theo cấu trúc dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-004
+    title: Thiết kế feature state với phạm vi và owner rõ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-005
+    title: Đọc state bằng Observable hoặc Signal theo API phiên bản hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-006
+    title: Quản lý immutability và serializability của state, action
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-007
+    title: Runtime checks và các lỗi chúng có thể giúp phát hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-008
+    title: Tích hợp Store Devtools trong môi trường phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-009
+    title: Phân biệt dữ liệu cần ở Store với trạng thái cục bộ nên giữ riêng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-010
+    title: Thiết kế public API của feature để hạn chế phụ thuộc nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-store-011
+    title: Quản lý lifecycle của feature được nạp hoặc tháo theo route
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: actions-and-reducers
+  title: Action và reducer
+  childs:
+  - slug: actions-and-reducers-001
+    title: Đặt tên action theo nguồn và sự kiện xảy ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-002
+    title: Thiết kế payload tối thiểu nhưng đủ để tái dựng quyết định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-003
+    title: Phân biệt action do UI phát với action kết quả từ API
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-004
+    title: Tạo reducer thuần và giữ phép chuyển trạng thái có tính xác định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-005
+    title: Cập nhật object, array và cấu trúc lồng nhau theo nguyên tắc bất biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-006
+    title: Không gọi HTTP, ghi storage hoặc lấy thời gian trực tiếp trong reducer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-007
+    title: Quản lý request, success, failure và cancel theo nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-008
+    title: Tránh dispatch nhiều action chỉ để sao chép một thao tác nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-009
+    title: Xử lý reset và thay đổi ngữ cảnh người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-010
+    title: Định nghĩa invariant và kiểm thử chuỗi action
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actions-and-reducers-011
+    title: Giữ cấu trúc action phù hợp theo dõi và báo cáo lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: selectors
+  title: Selector
+  childs:
+  - slug: selectors-001
+    title: Tạo selector thuần từ feature state
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-002
+    title: Kết hợp selector và tạo view model cho màn hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-003
+    title: Memoization, reference equality và điều kiện tính lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-004
+    title: Thiết kế selector theo định danh và tham số truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-005
+    title: Tránh tạo selector instance mới trong đường render
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-006
+    title: Phân biệt selector lưu cache theo lời gọi với cache dữ liệu nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-007
+    title: Không thực hiện side effect hoặc gọi API trong selector
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-008
+    title: Xử lý state chưa khởi tạo và thực thể không tồn tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-009
+    title: Giảm chi phí biến đổi bằng chuẩn hóa state và chia selector
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-010
+    title: Kiểm thử projector, dữ liệu đầu vào và tính ổn định đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-011
+    title: Công khai selector qua ranh giới feature thay vì lộ cấu trúc state
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ngrx-effects
+  title: NgRx Effects
+  childs:
+  - slug: ngrx-effects-001
+    title: Tách side effect khỏi reducer và component
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-002
+    title: Lọc action bằng ofType và ánh xạ thành công việc bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-003
+    title: Chọn switchMap, concatMap, mergeMap và exhaustMap theo ý nghĩa action
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-004
+    title: Phát action thành công hoặc thất bại với dữ liệu cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-005
+    title: Đặt catchError để lỗi một yêu cầu không kết thúc effect lâu dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-006
+    title: Đọc state kèm action bằng operator phù hợp và tránh dữ liệu stale
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-007
+    title: Thiết kế effect không dispatch khi chỉ cần side effect được kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-008
+    title: Hủy công việc theo action hủy hoặc thay đổi ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-009
+    title: Ngăn effect tự kích hoạt lặp và vòng phản hồi giữa nhiều effect
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-010
+    title: Quản lý nhiều yêu cầu cùng loại bằng request ID hoặc entity ID
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-011
+    title: Tách orchestration phức tạp thành các bước có thể kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-effects-012
+    title: Theo dõi action và effect để chẩn đoán lỗi theo trình tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: entity-state
+  title: Entity state
+  childs:
+  - slug: entity-state-001
+    title: Chuẩn hóa tập thực thể thành ids và entities
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-002
+    title: Sử dụng entity adapter theo khả năng của NgRx Entity
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-003
+    title: Thêm, cập nhật, xóa và upsert với ranh giới bất biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-004
+    title: Tách thứ tự hiển thị, bộ lọc và selection khỏi dữ liệu thực thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-005
+    title: Quản lý quan hệ giữa các tập thực thể bằng định danh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-006
+    title: Lưu trạng thái tải hoặc lỗi theo từng entity
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-007
+    title: Phân trang và hợp nhất kết quả mà không làm mất dữ liệu đã có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-008
+    title: Đối chiếu cập nhật từ API với cache hoặc optimistic state
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-009
+    title: Xử lý thực thể bị xóa nhưng vẫn được màn hình tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-010
+    title: Tạo selector cho danh sách và chi tiết từ dữ liệu chuẩn hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entity-state-011
+    title: Kiểm thử tính toàn vẹn giữa ids, entities và trạng thái liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ngrx-signal-store
+  title: NgRx SignalStore
+  childs:
+  - slug: ngrx-signal-store-001
+    title: Xác định khi SignalStore phù hợp với feature hoặc state cục bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-002
+    title: Thiết kế state, computed value và methods theo API phiên bản dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-003
+    title: Khởi tạo store và chọn phạm vi provider
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-004
+    title: Công khai dữ liệu đọc đồng thời giới hạn quyền cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-005
+    title: Quản lý cập nhật một phần theo nguyên tắc bất biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-006
+    title: Kết hợp pipeline RxJS qua rxMethod hoặc cơ chế được hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-007
+    title: Thiết kế loading, error và cancellation trong method bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-008
+    title: Tổ chức custom feature để tái sử dụng hành vi của store
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-009
+    title: Quản lý entity bằng phần mở rộng phù hợp khi cần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-010
+    title: Thiết lập hook khởi tạo, hủy và giải phóng tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-011
+    title: So sánh SignalStore với service dùng Signals và NgRx Store
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-signal-store-012
+    title: Kiểm thử method, giá trị dẫn xuất và vòng đời store
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ngrx-component-store
+  title: NgRx ComponentStore
+  childs:
+  - slug: ngrx-component-store-001
+    title: Xác định phạm vi ComponentStore trong codebase đang sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-component-store-002
+    title: Thiết kế state ban đầu và vòng đời provider
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-component-store-003
+    title: Đọc state qua selector và ghép view model
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-component-store-004
+    title: Cập nhật bằng updater với logic thuần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-component-store-005
+    title: Tổ chức effect cho input và công việc bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-component-store-006
+    title: Xử lý lỗi mà không làm mất khả năng nhận input tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-component-store-007
+    title: Quản lý tham số, tải lại và hủy yêu cầu cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-component-store-008
+    title: Đóng gói API store để component chỉ phát ý định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-component-store-009
+    title: Kiểm thử state transition, effect và teardown
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-component-store-010
+    title: Đánh giá giữ nguyên hay di trú sang cách tổ chức Signals phù hợp dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-consistency
+  title: Nhất quán dữ liệu
+  childs:
+  - slug: data-consistency-001
+    title: Phân biệt dữ liệu canonical, optimistic state và dữ liệu đang đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-002
+    title: Ngăn phản hồi cũ ghi đè trạng thái mới bằng định danh yêu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-003
+    title: Thiết kế optimistic update cùng rollback hoặc reconcile
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-004
+    title: Xử lý nhiều thao tác ghi trên cùng thực thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-005
+    title: Phân biệt hủy hiển thị kết quả với hủy tác dụng phụ đã gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-006
+    title: Quản lý deduplication cho thao tác người dùng hoặc action lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-007
+    title: Invalidation cache sau thay đổi dữ liệu và chuyển ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-008
+    title: Đồng bộ state với URL hoặc storage mà không tạo nhiều nguồn sự thật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-009
+    title: Xử lý dữ liệu đến từ polling, push và yêu cầu trực tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-010
+    title: Thiết kế quy tắc giải quyết xung đột theo nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-consistency-011
+    title: Kiểm thử thứ tự phản hồi đảo ngược và thất bại một phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rxjs-testing
+  title: Kiểm thử RxJS
+  childs:
+  - slug: rxjs-testing-001
+    title: Đọc marble diagram cho next, error, complete và subscription
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-002
+    title: Sử dụng TestScheduler để điều khiển thời gian ảo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-003
+    title: Mô hình hóa hot source và cold source trong test
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-004
+    title: Kiểm thử operator biến đổi, lọc và kết hợp nhiều nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-005
+    title: Kiểm thử debounce, throttle, timeout và retry
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-006
+    title: Kiểm tra hành vi switchMap, concatMap, mergeMap và exhaustMap
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-007
+    title: Xác nhận thời điểm subscribe và unsubscribe của inner stream
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-008
+    title: Kiểm thử nguồn rỗng, lỗi và không bao giờ hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-009
+    title: Phân biệt thời gian ảo với Promise hoặc tác vụ ngoài scheduler kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-010
+    title: Kiểm tra số lần thực thi nguồn khi share hoặc shareReplay
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-011
+    title: Kiểm thử teardown và dọn dẹp tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rxjs-testing-012
+    title: Viết test theo hợp đồng hành vi thay vì sao chép chuỗi operator
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signal-testing
+  title: Kiểm thử Signals
+  childs:
+  - slug: signal-testing-001
+    title: Kiểm thử giá trị ban đầu và cập nhật writable signal
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-002
+    title: Kiểm thử computed theo nhiều nhánh phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-003
+    title: Kiểm tra equality và việc không phát hiện mutation sai cách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-004
+    title: Kiểm thử effect bằng cơ chế ổn định phù hợp runner, TestBed và phiên bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-005
+    title: Xác nhận cleanup khi phụ thuộc đổi hoặc owner bị hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-006
+    title: Kiểm thử toSignal với initial value, nguồn đồng bộ và nguồn lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-007
+    title: Kiểm thử toObservable cùng thời điểm ổn định của state
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-008
+    title: Kiểm tra view cập nhật từ Signal theo cấu hình change detection
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-009
+    title: Thay thế nguồn bất đồng bộ bằng fake có thể điều khiển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-010
+    title: Kiểm thử linkedSignal khi giữ, xóa và thay thế mục đang chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-011
+    title: Mô phỏng loader bị hủy, gặp lỗi và tải lại thành công trong kiểm thử resource
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-012
+    title: Kiểm thử nhiều cập nhật liên tiếp và invariant trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signal-testing-013
+    title: Tránh phụ thuộc tùy tiện vào sleep hoặc số lần chạy nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ngrx-testing
+  title: Kiểm thử NgRx
+  childs:
+  - slug: ngrx-testing-001
+    title: Unit test reducer với state trước, action và state sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-002
+    title: Kiểm tra state đầu vào không bị mutate
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-003
+    title: Kiểm thử selector projector và tổ hợp view model
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-004
+    title: Kiểm thử effect với nguồn action và API giả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-005
+    title: Kiểm tra success, failure, cancel và retry
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-006
+    title: Kiểm thử operator concurrency khi nhiều action đến gần nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-007
+    title: Xác nhận effect tiếp tục hoạt động sau lỗi yêu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-008
+    title: Sử dụng MockStore hoặc fake theo hợp đồng của consumer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-009
+    title: Integration test từ dispatch qua effect đến cập nhật state
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-010
+    title: Kiểm thử SignalStore và ComponentStore ở phạm vi provider phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-011
+    title: Kiểm tra reset khi đăng xuất hoặc feature bị hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ngrx-testing-012
+    title: Thiết kế test cho chuỗi chuyển trạng thái nghiệp vụ hoàn chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-diagnostics
+  title: Hiệu năng và chẩn đoán
+  childs:
+  - slug: performance-and-diagnostics-001
+    title: Theo dõi nguồn phát, subscription và side effect qua log có ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-002
+    title: Sử dụng Devtools để quan sát chuỗi action và thay đổi state
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-003
+    title: Phát hiện HTTP trùng do nhiều consumer hoặc chuyển đổi lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-004
+    title: Chẩn đoán update thừa từ comparator, reference và selector
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-005
+    title: Đo chi phí computed, selector và biến đổi danh sách lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-006
+    title: Phát hiện subscription còn sống sau khi component bị hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-007
+    title: Giới hạn buffer, replay và cache theo nhu cầu thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-008
+    title: Phân tích vòng phản hồi giữa effect, form, router và store
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-009
+    title: Kiểm tra thay đổi hành vi theo cấu hình change detection
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-010
+    title: Tối ưu dựa trên phép đo mà vẫn giữ luồng dễ hiểu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-diagnostics-011
+    title: Thu thập kịch bản tái hiện cho race condition khó quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reactive-antipatterns
+  title: Mẫu và lỗi thường gặp
+  childs:
+  - slug: reactive-antipatterns-001
+    title: Nested subscribe và mất quyền điều phối lỗi hoặc hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-002
+    title: Subscribe trong getter, template helper hoặc effect tạo lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-003
+    title: Dùng switchMap cho thao tác ghi cần bảo toàn mọi yêu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-004
+    title: Dùng mergeMap không giới hạn cho nguồn phát nhanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-005
+    title: Đặt catchError làm luồng dài hạn kết thúc ngoài ý muốn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-006
+    title: Loading flag bị cập nhật sai khi yêu cầu cũ bị hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-007
+    title: Đọc giá trị state bằng snapshot không phù hợp thời điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-008
+    title: Mutate object trong Signal hoặc Store làm bỏ lỡ cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-009
+    title: Dùng effect để sao chép state có thể dẫn xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-010
+    title: Dùng shareReplay mà không xét vòng đời và dữ liệu nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-011
+    title: Lưu mọi trạng thái nhỏ vào global store gây phụ thuộc rộng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-antipatterns-012
+    title: Nhầm state mới nhất với lịch sử mọi sự kiện cần xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-architecture-and-migration
+  title: Di trú và kiến trúc
+  childs:
+  - slug: state-architecture-and-migration-001
+    title: Khảo sát luồng dữ liệu hiện có trước khi thay đổi công nghệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-002
+    title: Xác định source of truth và ranh giới từng feature
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-003
+    title: Di trú BehaviorSubject sang Signals khi hợp đồng sử dụng phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-004
+    title: Giữ RxJS cho luồng cần thời gian, hủy và kết hợp sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-005
+    title: Di trú component subscribe thủ công sang mô hình quản lý vòng đời rõ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-006
+    title: Đánh giá NgRx Store, SignalStore, ComponentStore và service theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-007
+    title: Thay đổi từng luồng với kiểm thử hành vi làm hàng rào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-008
+    title: Quản lý API và khác biệt phiên bản Angular, RxJS, NgRx
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-009
+    title: Tránh vừa di trú công nghệ vừa thay đổi nghiệp vụ khó đối chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-010
+    title: Lập quy ước cho naming, ownership, error state và cancellation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-architecture-and-migration-011
+    title: Ghi lại quyết định cùng tiêu chí để tiếp tục đơn giản hóa kiến trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reactive-data-flow-labs
+  title: Thực hành tổng hợp
+  childs:
+  - slug: reactive-data-flow-labs-001
+    title: Xây dựng tìm kiếm có debounce và hủy yêu cầu cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-002
+    title: Kết hợp bộ lọc Signal với phân trang và dữ liệu HTTP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-003
+    title: Thiết kế form tự lưu có thứ tự, xử lý lỗi và trạng thái chờ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-004
+    title: Xây dựng feature state machine với loading, success, error và cancel
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-005
+    title: Triển khai cùng feature bằng service Signals và NgRx để so sánh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-006
+    title: Tổ chức action, reducer, selector và effects cho danh sách, chi tiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-007
+    title: Quản lý entity, cache và optimistic update có rollback
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-008
+    title: Tạo SignalStore kết hợp computed với luồng bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-009
+    title: Đồng bộ bộ lọc với router mà không tạo vòng cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-010
+    title: Viết marble test xác nhận hủy subscription và thứ tự kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-011
+    title: Viết test toàn bộ chuỗi chuyển trạng thái khi lỗi, thử lại và đăng xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reactive-data-flow-labs-012
+    title: Đo subscription, số request và cập nhật UI trước, sau cải tiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

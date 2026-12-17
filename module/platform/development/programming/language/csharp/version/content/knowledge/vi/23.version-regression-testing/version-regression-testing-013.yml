@@ -1,0 +1,3 @@
+menuLevel1: Kiểm thử hồi quy phiên bản
+menuLevel2: Smoke tests từ NuGet package thực tế cho dependency, reflection, trimming và AOT được hỗ trợ
+status: ""

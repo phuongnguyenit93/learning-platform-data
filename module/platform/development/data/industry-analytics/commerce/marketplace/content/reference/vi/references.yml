@@ -1,0 +1,7 @@
+references:
+  - title: "Uber – Modeling Marketplace Balance"
+    url: "https://www.uber.com/us/en/blog/reinforcement-learning-for-modeling-marketplace-balance/"
+    description: "Xem cách mô tả mất cân bằng cung cầu giữa các vùng theo thời gian."
+  - title: "DoorDash – Switchback Tests and Network Effects"
+    url: "https://careersatdoordash.com/blog/switchback-tests-and-randomized-experimentation-under-network-effects-at-doordash/"
+    description: "Phân tích thử nghiệm luân phiên theo khu vực khi người tham gia ảnh hưởng lẫn nhau."

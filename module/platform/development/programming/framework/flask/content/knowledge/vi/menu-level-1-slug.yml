@@ -1,0 +1,91 @@
+menu:
+  - title: "Tổng quan"
+    slug: flask-overview
+    index: 0
+  - title: "Môi trường phát triển"
+    slug: development-environment
+    index: 1
+  - title: "Cấu trúc dự án"
+    slug: project-structure
+    index: 2
+  - title: "Cấu hình"
+    slug: configuration
+    index: 3
+  - title: "Application factory"
+    slug: application-factory
+    index: 4
+  - title: "Blueprint"
+    slug: blueprints
+    index: 5
+  - title: "Định tuyến"
+    slug: routing
+    index: 6
+  - title: "Yêu cầu HTTP"
+    slug: http-requests
+    index: 7
+  - title: "Phản hồi HTTP"
+    slug: http-responses
+    index: 8
+  - title: "Mẫu Jinja"
+    slug: jinja-templates
+    index: 9
+  - title: "Biểu mẫu"
+    slug: forms
+    index: 10
+  - title: "Tài nguyên và tệp"
+    slug: static-assets-and-files
+    index: 11
+  - title: "Cookie và phiên"
+    slug: cookies-and-sessions
+    index: 12
+  - title: "Ngữ cảnh và vòng đời"
+    slug: contexts-and-request-lifecycle
+    index: 13
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 14
+  - title: "Tiện ích mở rộng"
+    slug: extensions
+    index: 15
+  - title: "Cơ sở dữ liệu"
+    slug: databases
+    index: 16
+  - title: "Migration và giao dịch"
+    slug: migrations-and-transactions
+    index: 17
+  - title: "Xác thực"
+    slug: authentication
+    index: 18
+  - title: "Phân quyền và bảo mật"
+    slug: authorization-and-security
+    index: 19
+  - title: "API JSON"
+    slug: json-apis
+    index: 20
+  - title: "Tích hợp dịch vụ"
+    slug: external-service-integration
+    index: 21
+  - title: "Bộ nhớ đệm"
+    slug: caching
+    index: 22
+  - title: "Tác vụ nền và async"
+    slug: background-tasks-and-async
+    index: 23
+  - title: "Dòng lệnh"
+    slug: command-line-tools
+    index: 24
+  - title: "Kiểm thử"
+    slug: testing
+    index: 25
+  - title: "Log và quan sát"
+    slug: logging-and-observability
+    index: 26
+  - title: "Triển khai WSGI"
+    slug: wsgi-deployment
+    index: 27
+  - title: "Hiệu năng và mở rộng"
+    slug: performance-and-scaling
+    index: 28
+  - title: "Kiến trúc và thực hành"
+    slug: architecture-and-projects
+    index: 29

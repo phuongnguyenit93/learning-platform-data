@@ -1,0 +1,2895 @@
+menu:
+- slug: decision-framework
+  title: Khung quyết định
+  childs:
+  - slug: decision-framework-001
+    title: Chuyển câu hỏi tăng trưởng sản phẩm và duy trì quan hệ thành quyết định có người chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-002
+    title: Phân biệt giá trị người dùng nhận được, giá trị tài khoản tạo ra và doanh thu khách hàng mang lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-003
+    title: Chọn đơn vị phân tích khi người dùng, người trả tiền và người quyết định mua khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-004
+    title: Liên kết mục tiêu sản phẩm với kết quả khách hàng và biên lợi nhuận đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-005
+    title: Thiết kế cây chỉ số từ cơ hội sử dụng đến giá trị thực nhận và khả năng tiếp tục quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-006
+    title: Chọn chỉ số bảo vệ khi tăng tương tác có thể làm tăng phiền nhiễu hoặc chi phí phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-007
+    title: Xác định cửa sổ ra quyết định phù hợp với chu kỳ sử dụng và chu kỳ hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-008
+    title: Lập sổ giả định và tiêu chí bằng chứng trước khi đề xuất hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: identity-and-accounts
+  title: Danh tính và tài khoản
+  childs:
+  - slug: identity-and-accounts-001
+    title: Nối danh tính trước và sau đăng nhập mà vẫn giữ lịch sử hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-accounts-002
+    title: Phân biệt người, thiết bị, hồ sơ sử dụng, tài khoản thanh toán và tổ chức khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-accounts-003
+    title: Biểu diễn quan hệ nhiều người trong một tài khoản và một người thuộc nhiều tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-accounts-004
+    title: Giữ đúng lịch sử thành viên khi người dùng chuyển nhóm hoặc rời tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-accounts-005
+    title: Xử lý tài khoản hộ gia đình và thông tin đăng nhập dùng chung khi không thể nhận diện từng người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-accounts-006
+    title: Đối chiếu chủ sở hữu hợp đồng, người quản trị, người sử dụng và người liên hệ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-accounts-007
+    title: Theo dõi tài khoản được hợp nhất, chia tách hoặc đổi đơn vị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-accounts-008
+    title: Đánh giá sai ghép và bỏ sót danh tính qua các hành trình có thể kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-accounts-009
+    title: Ngăn sự kiện của nhân viên nội bộ, tài khoản thử nghiệm và bot làm sai chỉ số khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-accounts-010
+    title: Đối chiếu kết quả khi phân tích theo danh tính tại thời điểm phát sinh và danh tính đã hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: usage-eligibility
+  title: Cơ hội sử dụng
+  childs:
+  - slug: usage-eligibility-001
+    title: Xác định quyền sử dụng tại từng thời điểm khi khách hàng đổi gói hoặc mua thêm tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-eligibility-002
+    title: Kết hợp thời hạn hợp đồng, vai trò thành viên và cấu hình tài khoản để xác định người đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-eligibility-003
+    title: Phân biệt quyền được cấp, tính năng đã triển khai và tính năng thực sự xuất hiện trước người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-eligibility-004
+    title: Tách người không có quyền khỏi người có quyền nhưng chưa tiếp cận tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-eligibility-005
+    title: Đo cơ hội sử dụng khi hạn mức đã hết, tài khoản bị khóa hoặc dịch vụ tạm gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-eligibility-006
+    title: So sánh tỷ lệ sử dụng theo người, tài khoản và thời gian đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-eligibility-007
+    title: Phân bổ thời gian có quyền khi quyền truy cập thay đổi giữa ngày hoặc giữa kỳ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-eligibility-008
+    title: Xử lý quyền có hiệu lực hồi tố và dữ liệu cấp quyền đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-eligibility-009
+    title: Kiểm tra mẫu số khi triển khai tính năng theo vùng, thiết bị hoặc nhóm khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-eligibility-010
+    title: Đối chiếu thay đổi mức sử dụng do mở rộng quyền với thay đổi hành vi trong cùng nhóm đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-reliability
+  title: Độ tin cậy dữ liệu
+  childs:
+  - slug: data-reliability-001
+    title: Đặc tả sự kiện cho một hành động thành công và phân biệt với yêu cầu vừa được gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-002
+    title: Đối chiếu sự kiện phía ứng dụng với trạng thái giao dịch và kết quả nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-003
+    title: Nhận diện sự kiện lặp, gửi lại và sai thứ tự trong hành trình người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-004
+    title: Xử lý thời gian thiết bị sai, hoạt động ngoại tuyến và sự kiện đồng bộ muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-005
+    title: Giữ khả năng so sánh khi tên sự kiện, phiên bản ứng dụng hoặc cách ghi nhận thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-006
+    title: Đo mức mất dữ liệu do chặn theo dõi, thiếu đồng ý hoặc hạn chế của nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-007
+    title: Kiểm tra chênh lệch giữa nhật ký sản phẩm, CRM, hệ thống hỗ trợ và sổ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-008
+    title: Khoanh vùng sụt giảm chỉ số do lỗi thu thập trước khi kết luận hành vi thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-009
+    title: Đặt ngưỡng đủ tin cậy và quy tắc sửa lại báo cáo sau khi dữ liệu được bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-journeys
+  title: Hành trình sản phẩm
+  childs:
+  - slug: product-journeys-001
+    title: Chọn mốc bắt đầu và kết thúc hành trình theo công việc người dùng muốn hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-journeys-002
+    title: Ghép hành trình qua nhiều phiên, thiết bị và lần đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-journeys-003
+    title: Phân biệt bước bắt buộc, bước tùy chọn và nhánh thay thế để hoàn thành cùng mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-journeys-004
+    title: Đo thời gian đến kết quả khi người dùng tạm dừng rồi tiếp tục nhiều ngày sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-journeys-005
+    title: Phân tích vòng lặp, thao tác quay lại và việc lặp lại công việc đã hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-journeys-006
+    title: Xác định điểm nghẽn giữa vai trò khởi tạo, phê duyệt và tiếp nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-journeys-007
+    title: Phân biệt hành trình chưa đủ thời gian quan sát với hành trình đã bị bỏ dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-journeys-008
+    title: So sánh đường đi thành công và thất bại trong cùng bối cảnh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-journeys-009
+    title: Chọn điểm can thiệp dựa trên số người bị ảnh hưởng, tổn thất giá trị và khả năng sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-acquisition
+  title: Thu hút người dùng
+  childs:
+  - slug: user-acquisition-001
+    title: Đánh giá chất lượng người dùng mới bằng kết quả sử dụng sau đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-acquisition-002
+    title: Tách người mới thực sự khỏi người quay lại bằng thiết bị hoặc danh tính mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-acquisition-003
+    title: So sánh nhóm gia nhập theo nhu cầu ban đầu và cơ hội nhận giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-acquisition-004
+    title: Phát hiện khoảng cách giữa lời hứa trước đăng ký và trải nghiệm đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-acquisition-005
+    title: Đo tác động của lời mời từ đồng nghiệp đến khả năng hoàn thành công việc đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-acquisition-006
+    title: Phân biệt tăng trưởng người dùng do thêm khách hàng với tăng thành viên trong tài khoản hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-acquisition-007
+    title: Đối chiếu lượng đăng ký với tài khoản đủ điều kiện, có hoạt động và tạo giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-acquisition-008
+    title: Đánh giá chất lượng tăng trưởng khi cơ cấu nguồn gia nhập thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: value-activation
+  title: Kích hoạt giá trị
+  childs:
+  - slug: value-activation-001
+    title: Chọn dấu mốc kích hoạt gắn với giá trị thực thay vì thao tác hoàn tất hướng dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-activation-002
+    title: Xác định điều kiện đầu vào để người dùng có thể đạt giá trị đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-activation-003
+    title: Đo thời gian nhận giá trị với thời gian chờ cấu hình, nhập dữ liệu và phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-activation-004
+    title: Phân tích kích hoạt theo người dùng và theo tài khoản có nhiều vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-activation-005
+    title: Đánh giá các ngưỡng kích hoạt bằng khả năng dự báo sử dụng có giá trị về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-activation-006
+    title: Phân biệt khách tự phục vụ với khách được nhân viên triển khai hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-activation-007
+    title: Tìm bước thiết lập làm người có quyền vẫn không thể bắt đầu sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-activation-008
+    title: Đo tác dụng của hướng dẫn khi người được nhắc vốn đã có ý định sử dụng cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-activation-009
+    title: Đặt tiêu chí thành công cho thay đổi quy trình đón khách mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feature-discovery
+  title: Khám phá tính năng
+  childs:
+  - slug: feature-discovery-001
+    title: Xây dựng chuỗi từ đủ điều kiện, nhìn thấy tính năng đến thử và nhận được kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-discovery-002
+    title: Phân biệt chưa biết tính năng, chưa có nhu cầu và thử nhưng không thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-discovery-003
+    title: Đo tỷ lệ dùng lần đầu trong cửa sổ có cơ hội tiếp cận tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-discovery-004
+    title: Theo dõi sử dụng lặp lại sau lần thử để tránh coi tò mò là chấp nhận tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-discovery-005
+    title: Đánh giá cách đặt tính năng khi vị trí giao diện làm thay đổi mức độ hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-discovery-006
+    title: Phát hiện nhóm có nhu cầu nhưng bị cản bởi cấu hình, dữ liệu hoặc quyền vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-discovery-007
+    title: Đo ảnh hưởng của tính năng mới đến cách sử dụng tính năng cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-discovery-008
+    title: Tách sử dụng do mặc định bật sẵn khỏi lựa chọn chủ động của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-discovery-009
+    title: Ưu tiên cải thiện khả năng khám phá theo giá trị bị bỏ lỡ của từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-engagement
+  title: Mức độ tương tác
+  childs:
+  - slug: user-engagement-001
+    title: Định nghĩa hoạt động có ý nghĩa theo công việc cốt lõi của sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-engagement-002
+    title: Chọn nhịp sử dụng phù hợp với sản phẩm dùng hằng ngày, theo kỳ hoặc theo sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-engagement-003
+    title: Phân rã thay đổi tổng hoạt động thành số người có cơ hội, tần suất và cường độ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-engagement-004
+    title: Đánh giá độ sâu sử dụng mà không để thao tác lặp do lỗi làm tăng chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-engagement-005
+    title: Phân biệt thời gian tạo giá trị với thời gian chờ đợi và thao tác dư thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-engagement-006
+    title: Đo độ rộng sử dụng giữa tính năng, vai trò và nhóm làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-engagement-007
+    title: Nhận diện người dùng hoạt động cao nhưng kết quả công việc không cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-engagement-008
+    title: Đánh giá mức độ phụ thuộc của chỉ số tài khoản vào một vài người dùng chủ chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-engagement-009
+    title: Giải thích biến động tương tác theo mùa vụ công việc, ngày nghỉ và lịch khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conversion-funnels
+  title: Phễu chuyển đổi
+  childs:
+  - slug: conversion-funnels-001
+    title: Định nghĩa chuyển đổi theo mục tiêu hoàn thành và điều kiện tham gia từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-funnels-002
+    title: Đối chiếu phễu theo người với phễu theo lần thực hiện công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-funnels-003
+    title: Xử lý người đi tắt, quay lại bước cũ hoặc hoàn tất qua nhánh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-funnels-004
+    title: Chọn cửa sổ chuyển đổi khi kết quả cần nhiều phiên và nhiều người cùng tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-funnels-005
+    title: Đo thất thoát giữa yêu cầu thực hiện, xử lý thành công và người dùng nhận được kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-funnels-006
+    title: So sánh chuyển đổi trên cùng cơ cấu gói, thiết bị và mức độ quen sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-funnels-007
+    title: Ước lượng số kết quả có thể phục hồi tại điểm nghẽn thay vì chỉ xếp hạng tỷ lệ rơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-funnels-008
+    title: Kiểm tra sự dịch chuyển điểm nghẽn sau khi đơn giản hóa một bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-funnels-009
+    title: Thiết kế bảng đối chiếu phễu để nhóm sản phẩm kiểm tra lại từng trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-retention
+  title: Giữ chân sử dụng
+  childs:
+  - slug: product-retention-001
+    title: Chọn hành động quay lại thể hiện giá trị duy trì của từng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-retention-002
+    title: Đặt mốc cohort theo lần có quyền, lần kích hoạt hoặc lần hoàn thành công việc đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-retention-003
+    title: Phân biệt giữ chân đúng kỳ, quay lại trong một khoảng và còn hoạt động về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-retention-004
+    title: Điều chỉnh cửa sổ quan sát khi các nhóm khách có tuổi sử dụng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-retention-005
+    title: Theo dõi giữ chân khi người dùng có giai đoạn không còn quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-retention-006
+    title: Tách mất người dùng khỏi tài khoản vẫn tiếp tục hoạt động với người thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-retention-007
+    title: Phân tích giảm sử dụng theo vòng đời công việc thay vì áp một ngưỡng không hoạt động chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-retention-008
+    title: Đối chiếu giữ chân theo nhóm gia nhập khi cơ cấu nhu cầu và gói dịch vụ thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-retention-009
+    title: Phân biệt liên hệ giữa sử dụng tính năng và giữ chân với tác động của tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-retention-010
+    title: Xác định thay đổi giữ chân có đủ lớn và đủ bền để đưa vào quyết định sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-reactivation
+  title: Quay lại sản phẩm
+  childs:
+  - slug: product-reactivation-001
+    title: Phân loại tạm nghỉ, hết nhu cầu, bị cản truy cập và ngừng sử dụng thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-reactivation-002
+    title: Xác định khách quay lại sau khi đổi thiết bị, đổi tài khoản hoặc được cấp lại quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-reactivation-003
+    title: Đo thời gian tái sử dụng theo lịch nhu cầu thay vì chỉ số ngày vắng mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-reactivation-004
+    title: Phân biệt quay lại tự nhiên với quay lại sau thông báo hoặc hỗ trợ trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-reactivation-005
+    title: Đánh giá chất lượng tái kích hoạt bằng giá trị nhận được và mức duy trì sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-reactivation-006
+    title: Nhận diện vòng lặp ngừng dùng rồi quay lại do lỗi chưa được xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-reactivation-007
+    title: Đo mức tăng thêm của lời nhắc với nhóm đối chứng đủ cơ hội quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-reactivation-008
+    title: Chọn thời điểm ngừng nhắc khi lợi ích giảm và nguy cơ làm phiền tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experience-quality
+  title: Chất lượng trải nghiệm
+  childs:
+  - slug: experience-quality-001
+    title: Nối lỗi kỹ thuật với hành trình bị gián đoạn và khách hàng bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-quality-002
+    title: Đo độ trễ tại các bước tạo giá trị theo thiết bị, mạng và quy mô dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-quality-003
+    title: Tách lỗi có thể tự phục hồi khỏi lỗi làm mất kết quả hoặc chặn công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-quality-004
+    title: Đánh giá mức nghiêm trọng bằng số khách đủ điều kiện, số lần gặp lỗi và giá trị bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-quality-005
+    title: Phân tích ảnh hưởng của sự cố đến sử dụng sau đó và liên hệ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-quality-006
+    title: Phân biệt cải thiện tỷ lệ lỗi do sửa sản phẩm với giảm lưu lượng ở nhóm dễ gặp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-quality-007
+    title: Kiểm tra trải nghiệm của nhóm dùng phiên bản cũ, thiết bị yếu hoặc công cụ trợ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-quality-008
+    title: Đánh giá khả năng phục hồi sau sự cố bằng hành trình hoàn thành lại công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experience-quality-009
+    title: Thiết lập tiêu chí chấp nhận bản sửa dựa trên kết quả sử dụng và chỉ số bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-discovery
+  title: Khám phá nội dung
+  childs:
+  - slug: content-discovery-001
+    title: Đo cơ hội nhìn thấy nội dung trước khi so sánh lượt mở hoặc lượt tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-discovery-002
+    title: Phân biệt không tìm thấy kết quả, kết quả không phù hợp và không còn nhu cầu tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-discovery-003
+    title: Đánh giá phiên tìm kiếm bằng khả năng hoàn thành công việc tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-discovery-004
+    title: Phân tích ảnh hưởng của vị trí hiển thị đến tỷ lệ lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-discovery-005
+    title: Đối chiếu độ phủ nhu cầu và chất lượng gợi ý giữa người mới với người đã có lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-discovery-006
+    title: Đo giá trị của lưu lại, chia sẻ và quay lại nội dung trong hành trình nhiều phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-discovery-007
+    title: Nhận diện vòng lặp gợi ý khiến một nhóm nội dung chiếm phần lớn cơ hội hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-discovery-008
+    title: Đánh giá thay đổi khám phá nội dung bằng lợi ích người dùng và chi phí tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-collaboration
+  title: Cộng tác trong tài khoản
+  childs:
+  - slug: account-collaboration-001
+    title: Phân biệt tài khoản nhiều chỗ ngồi với tài khoản có hợp tác thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-collaboration-002
+    title: Đo tỷ lệ người có quyền tham gia công việc chung theo vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-collaboration-003
+    title: Theo dõi chuỗi mời, chấp nhận, được cấp quyền và tạo đóng góp đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-collaboration-004
+    title: Đánh giá độ lan tỏa sử dụng từ người khởi xướng sang nhóm làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-collaboration-005
+    title: Nhận diện tài khoản chỉ phụ thuộc vào một người quản trị hoặc người dùng nòng cốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-collaboration-006
+    title: Phân tích công việc bị nghẽn khi người tạo, người duyệt và người nhận thuộc các nhóm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-collaboration-007
+    title: Đo mức thay thế người dùng khi nhân sự khách hàng chuyển vị trí hoặc nghỉ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-collaboration-008
+    title: Tách hiệu ứng quy mô tài khoản khỏi mức độ gắn kết giữa các thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-collaboration-009
+    title: Đánh giá tính năng cộng tác khi thay đổi của một người ảnh hưởng đến người khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: plans-and-revenue
+  title: Gói và doanh thu
+  childs:
+  - slug: plans-and-revenue-001
+    title: Phân tích chuyển từ miễn phí sang trả phí theo nhu cầu và quyền dùng đã trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plans-and-revenue-002
+    title: Đánh giá dùng thử khi thời gian thực sự có cơ hội sử dụng ngắn hơn thời hạn danh nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plans-and-revenue-003
+    title: Nối hành vi chạm giới hạn với nâng gói, bỏ cuộc và liên hệ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plans-and-revenue-004
+    title: Đo mức sử dụng quyền lợi sau nâng gói để đánh giá giá trị khách hàng thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plans-and-revenue-005
+    title: Phân tích doanh thu theo chỗ ngồi, mức tiêu thụ và phần giá trị khách hàng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plans-and-revenue-006
+    title: Tách tăng doanh thu do đổi giá, đổi cơ cấu gói và tăng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plans-and-revenue-007
+    title: Đánh giá hạ gói khi khách vẫn giữ được giá trị cốt lõi với chi phí thấp hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plans-and-revenue-008
+    title: Đối chiếu lợi ích của bán thêm với giảm sử dụng sản phẩm hoặc quyền lợi hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plans-and-revenue-009
+    title: Theo dõi chỉ số bảo vệ khi thay đổi giới hạn miễn phí hoặc vị trí đề nghị nâng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-changes
+  title: Thay đổi sản phẩm
+  childs:
+  - slug: product-changes-001
+    title: Chuyển đề xuất thay đổi thành giả thuyết về cơ hội sử dụng và kết quả khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-changes-002
+    title: Chọn đơn vị phân bổ khi người dùng dùng chung tài khoản hoặc kết quả công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-changes-003
+    title: Tách được phân bổ thay đổi khỏi thực sự có quyền và đã nhìn thấy thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-changes-004
+    title: Đánh giá triển khai dần khi nhóm được mở sớm có nhu cầu hoặc quy mô khác biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-changes-005
+    title: Phân biệt tác dụng ban đầu do mới lạ với thay đổi hành vi bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-changes-006
+    title: Kiểm tra tác động lan truyền giữa thành viên, tài khoản liên kết và nhóm cộng tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-changes-007
+    title: Chọn chỉ số ngắn hạn khi kết quả giữ chân hoặc gia hạn chưa đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-changes-008
+    title: Đối chiếu kết quả toàn bộ nhóm với nhóm có cơ hội sử dụng mà không tự tạo sai lệch lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-changes-009
+    title: Xem xét độ bất định, tổn thất tiềm tàng và ngưỡng hành động khi quyết định mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-changes-010
+    title: Đánh giá thay đổi trước sau khi không có phân bổ ngẫu nhiên và ghi rõ giới hạn kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: relationship-records
+  title: Hồ sơ quan hệ
+  childs:
+  - slug: relationship-records-001
+    title: Xây dựng hồ sơ khách hàng từ quan hệ thương mại thay vì chỉ từ tài khoản đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-records-002
+    title: Liên kết công ty mẹ, đơn vị thành viên, bên mua và bên sử dụng trong cùng quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-records-003
+    title: Giữ lịch sử chủ hợp đồng, người liên hệ và người phụ trách chăm sóc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-records-004
+    title: Nối giao dịch trực tiếp, mua qua đối tác và quyền sử dụng được chuyển giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-records-005
+    title: Phân biệt khách đang có hợp đồng, còn nghĩa vụ phục vụ và còn cơ hội phát triển quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-records-006
+    title: Đối chiếu hồ sơ CRM trùng lặp với lịch sử hỗ trợ và thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-records-007
+    title: Quản lý sự thay đổi người quyết định mua khi hành vi người dùng vẫn ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-records-008
+    title: Xác định phạm vi thông tin được phép dùng khi phối hợp dữ liệu giữa các điểm tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-records-009
+    title: Đóng băng trạng thái quan hệ tại ngày quyết định để kiểm tra lại phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: actionable-segmentation
+  title: Phân khúc hành động
+  childs:
+  - slug: actionable-segmentation-001
+    title: Thiết kế phân khúc theo nhu cầu, giá trị nhận được và khả năng can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actionable-segmentation-002
+    title: Tách mức trưởng thành sử dụng khỏi quy mô chi tiêu của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actionable-segmentation-003
+    title: Phân đoạn hành vi theo vai trò rồi tổng hợp thành đặc trưng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actionable-segmentation-004
+    title: Kết hợp hành vi sản phẩm với lịch sử quan hệ mà không dùng dữ liệu tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actionable-segmentation-005
+    title: Đánh giá độ ổn định của phân khúc khi khách chuyển giai đoạn hoặc đổi gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actionable-segmentation-006
+    title: Kiểm tra khả năng diễn giải và triển khai từng phân khúc cho nhóm phụ trách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actionable-segmentation-007
+    title: Nhận diện nhóm nhỏ có nhu cầu riêng bị che khuất bởi giá trị trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actionable-segmentation-008
+    title: Theo dõi việc chuyển phân khúc để phân biệt cải thiện thực với đổi quy tắc phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actionable-segmentation-009
+    title: So sánh hiệu quả quyết định từ phân khúc với quy tắc nghiệp vụ hiện hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-lifecycle
+  title: Vòng đời khách hàng
+  childs:
+  - slug: customer-lifecycle-001
+    title: Thiết kế trạng thái quan hệ từ bắt đầu hợp đồng đến kết thúc nghĩa vụ phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-lifecycle-002
+    title: Phân biệt triển khai xong, nhận giá trị đầu tiên và vận hành ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-lifecycle-003
+    title: Theo dõi chuyển trạng thái khi hợp đồng có nhiều sản phẩm và nhiều ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-lifecycle-004
+    title: Đo thời gian mắc kẹt trong triển khai theo nguyên nhân phía khách hàng và nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-lifecycle-005
+    title: Đánh giá chất lượng bàn giao giữa bán hàng, triển khai, hỗ trợ và chăm sóc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-lifecycle-006
+    title: Nhận diện thời điểm giá trị cam kết không còn phù hợp với nhu cầu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-lifecycle-007
+    title: Phân tích khách quay lại sau chấm dứt mà vẫn giữ lịch sử quan hệ trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-lifecycle-008
+    title: Đo giá trị tích lũy và chi phí phục vụ qua từng giai đoạn quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-lifecycle-009
+    title: Xác định điểm chuyển trạng thái cần can thiệp và thời hạn phản ứng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: relationship-value
+  title: Giá trị quan hệ
+  childs:
+  - slug: relationship-value-001
+    title: Xác định đơn vị giá trị dài hạn cho khách nhiều tài khoản, nhiều hợp đồng và nhiều người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-value-002
+    title: Đối chiếu tiền thu, doanh thu ghi nhận và lợi nhuận đóng góp theo quan hệ khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-value-003
+    title: Đưa hoàn tiền, tín dụng dịch vụ và nghĩa vụ hỗ trợ còn lại vào giá trị khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-value-004
+    title: Phân bổ chi phí phục vụ chung khi nhiều tài khoản dùng cùng hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-value-005
+    title: Dự báo giá trị theo xác suất tiếp tục quan hệ, mức sử dụng và biên đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-value-006
+    title: Xử lý khách chưa đủ lịch sử và hợp đồng chưa kết thúc cửa sổ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-value-007
+    title: Đánh giá độ nhạy của giá trị dự báo với kỳ hạn, tỷ lệ chiết khấu và giả định gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-value-008
+    title: Kiểm tra sai số dự báo trên các nhóm gia nhập và phân khúc quan hệ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-value-009
+    title: Phân biệt khách có giá trị dự báo cao với khách có giá trị tăng thêm cao khi được can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-value-010
+    title: Đối chiếu thứ hạng giá trị khách hàng sau khi thay đổi quy tắc ghép tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: renewal-and-expansion
+  title: Gia hạn và mở rộng
+  childs:
+  - slug: renewal-and-expansion-001
+    title: Đặt tập khách đến hạn và ngày ra quyết định khi hợp đồng có gia hạn tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: renewal-and-expansion-002
+    title: Tách gia hạn được ký, thanh toán thành công và quyền sử dụng tiếp tục có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: renewal-and-expansion-003
+    title: Phân rã doanh thu duy trì thành mất khách, thu hẹp, mở rộng và thay đổi giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: renewal-and-expansion-004
+    title: Đối chiếu giữ chân theo số quan hệ khách hàng với giữ chân theo doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: renewal-and-expansion-005
+    title: Phân tích gia hạn nhiều sản phẩm khi khách chỉ dừng một phần hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: renewal-and-expansion-006
+    title: Đo tín hiệu mở rộng từ nhu cầu chưa được đáp ứng và sử dụng gần hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: renewal-and-expansion-007
+    title: Đánh giá mở rộng qua thêm đơn vị thành viên mà không đếm thành khách hoàn toàn mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: renewal-and-expansion-008
+    title: Phân biệt mở rộng tự nhiên với phần tăng thêm do hỗ trợ hoặc đề nghị bán thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: renewal-and-expansion-009
+    title: Đối chiếu dự báo gia hạn với kết quả theo ngày chốt và lý do điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-churn
+  title: Rời bỏ khách hàng
+  childs:
+  - slug: customer-churn-001
+    title: Phân biệt ngừng hoạt động sản phẩm, chấm dứt hợp đồng và chậm thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-churn-002
+    title: Xác định mất khách ở cấp người dùng, tài khoản, sản phẩm và toàn quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-churn-003
+    title: Xử lý thời gian ân hạn, đình chỉ tạm thời và hợp đồng đang thương lượng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-churn-004
+    title: Tách rời bỏ chủ động khỏi mất quyền do thanh toán hoặc quy trình vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-churn-005
+    title: Đối chiếu lý do chấm dứt được khai báo với hành vi và lịch sử hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-churn-006
+    title: Phân tích nguy cơ rời bỏ theo tuổi quan hệ và khoảng cách đến ngày gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-churn-007
+    title: Đánh giá mô hình cảnh báo bằng thời gian báo trước và lượng công việc can thiệp tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-churn-008
+    title: Ngăn rò rỉ từ yêu cầu hủy, trạng thái hợp đồng tương lai và kết quả xử lý vào dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-churn-009
+    title: Kiểm tra sai lệch dự báo khi nhóm nguy cơ cao đã được chăm sóc từ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-health
+  title: Sức khỏe tài khoản
+  childs:
+  - slug: account-health-001
+    title: Kết hợp khả năng nhận giá trị, độ rộng sử dụng và chất lượng quan hệ thành tín hiệu sức khỏe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-health-002
+    title: Tách tín hiệu có thể thay đổi khỏi đặc điểm nền như quy mô và ngành khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-health-003
+    title: Phát hiện nguy cơ khi người bảo trợ hoặc người sử dụng chủ chốt rời tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-health-004
+    title: Đối chiếu điểm số tự động với nhận định của nhân viên phụ trách khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-health-005
+    title: Xử lý tài khoản có ít hoạt động nhưng vẫn hoàn thành công việc theo chu kỳ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-health-006
+    title: Kiểm tra ảnh hưởng của dữ liệu thiếu và lịch chăm sóc không đồng đều đến điểm số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-health-007
+    title: Hiệu chỉnh mức nguy cơ theo kết quả thực tế và thời gian còn lại trước gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-health-008
+    title: Chọn ngưỡng cảnh báo theo năng lực phục vụ và chi phí bỏ sót từng loại nguy cơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-health-009
+    title: Theo dõi chất lượng điểm sức khỏe khi sản phẩm, gói dịch vụ và cách chăm sóc thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: support-and-recovery
+  title: Hỗ trợ và phục hồi
+  childs:
+  - slug: support-and-recovery-001
+    title: Nối yêu cầu hỗ trợ với khách đủ điều kiện và hành trình sản phẩm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: support-and-recovery-002
+    title: Dùng trạng thái xử lý có sẵn để nối mốc khắc phục với lần tiếp tục hành trình của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: support-and-recovery-003
+    title: Đo tỷ lệ hoàn thành lại công việc bị gián đoạn sau khi vụ việc được xác nhận khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: support-and-recovery-004
+    title: Theo dõi khả năng dùng lại tính năng từng gặp lỗi trong cửa sổ còn quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: support-and-recovery-005
+    title: Phân biệt quay lại một lần để kiểm tra với phục hồi nhịp sử dụng có giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: support-and-recovery-006
+    title: Đối chiếu vụ việc đóng với bằng chứng khách đã nhận được kết quả cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: support-and-recovery-007
+    title: So sánh phục hồi sử dụng trên cùng cơ cấu vấn đề, mức nghiêm trọng, gói và hành vi trước sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: support-and-recovery-008
+    title: Đánh giá tài liệu tự phục vụ qua khả năng tiếp tục hành trình và nhận được kết quả công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: support-and-recovery-009
+    title: Đối chiếu giữ chân và gia hạn sau khắc phục hoặc bồi hoàn mà không coi khác biệt quan sát là tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: support-and-recovery-010
+    title: Ưu tiên sửa nguyên nhân gốc theo số khách đủ điều kiện bị gián đoạn và giá trị sử dụng chưa phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multichannel-feedback
+  title: Phản hồi đa kênh
+  childs:
+  - slug: multichannel-feedback-001
+    title: Ghép thư, tin nhắn, cuộc gọi và đánh giá về cùng vụ việc mà vẫn giữ nguồn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-002
+    title: Xác định người phản ánh, người bị ảnh hưởng và khách hàng sở hữu quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-003
+    title: Xử lý trích dẫn, tin chuyển tiếp, bản chép lời lặp và một cuộc trao đổi có nhiều chủ đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-004
+    title: Thiết kế bộ mã chủ đề theo vấn đề, mức độ nghiêm trọng và nhu cầu xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-005
+    title: Đếm theo tin nhắn, vụ việc và khách hàng với mẫu số phù hợp cho từng câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-006
+    title: Đo tỷ lệ khách đủ điều kiện đã phản ánh mà không coi người im lặng là không gặp vấn đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-007
+    title: Quy định cách đếm khi một tin hoặc một vụ có nhiều chủ đề và nhiều lần đổi nhãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-008
+    title: Chuẩn hóa cơ cấu kênh và ngôn ngữ trước khi so sánh xu hướng giữa hai kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-009
+    title: Đối chiếu hai phiên bản bộ mã chủ đề bằng mẫu gán nhãn độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-010
+    title: Kiểm tra độ chính xác gán nhãn theo chủ đề hiếm, kênh và ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-011
+    title: Phân biệt cảm xúc trong lời phản ánh với mức nghiêm trọng và phạm vi ảnh hưởng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-012
+    title: Đối chiếu tỷ trọng tin lỗi, tỷ trọng vụ lỗi và tỷ lệ khách đủ điều kiện báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-013
+    title: Kiểm tra xu hướng phản ánh khi mở kênh mới, nhập dữ liệu cũ hoặc thay đổi lời mời góp ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-feedback-014
+    title: Đánh giá bản sửa trên cùng cơ cấu kênh và liên kết với bằng chứng lỗi trong sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: relationship-journeys
+  title: Hành trình quan hệ
+  childs:
+  - slug: relationship-journeys-001
+    title: Ghép điểm tiếp xúc bán hàng, triển khai, sản phẩm, hỗ trợ và thanh toán theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-journeys-002
+    title: Tách hành trình của người dùng cuối khỏi hành trình của người quyết định mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-journeys-003
+    title: Nhận diện vấn đề khách phải giải thích lại khi chuyển kênh hoặc đổi nhân viên phụ trách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-journeys-004
+    title: Phân tích khoảng trống bàn giao khiến lời hứa với khách không được thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-journeys-005
+    title: Đo mức nhất quán giữa thông báo tự động và trao đổi của nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-journeys-006
+    title: Đối chiếu hành trình tự phục vụ với hành trình có hỗ trợ trong cùng loại nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-journeys-007
+    title: Phân biệt nhiều điểm tiếp xúc do quan hệ tốt với nhiều liên hệ do vấn đề kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-journeys-008
+    title: Nhận diện phần hành trình không quan sát được khi có đại lý hoặc đối tác trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-journeys-009
+    title: Chọn điểm cải thiện quan hệ dựa trên khả năng hoàn thành nhu cầu và tổn thất giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retention-interventions
+  title: Can thiệp giữ chân
+  childs:
+  - slug: retention-interventions-001
+    title: Chuyển tín hiệu nguy cơ thành hành động cụ thể và thời hạn còn có thể tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retention-interventions-002
+    title: Chọn tập khách đủ điều kiện nhận chăm sóc theo nhu cầu, quyền liên hệ và năng lực xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retention-interventions-003
+    title: Phân biệt dự báo ai sẽ rời bỏ với xác định ai có thể được giữ lại nhờ can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retention-interventions-004
+    title: Thiết kế nhóm đối chứng khi nhân viên thường ưu tiên khách có nguy cơ cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retention-interventions-005
+    title: Phân bổ can thiệp ở cấp quan hệ để tránh các tài khoản chung nhận thông điệp xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retention-interventions-006
+    title: Đo kết quả khi khách được chỉ định chăm sóc nhưng nhân viên chưa thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retention-interventions-007
+    title: Đánh giá phần gia hạn hoặc phục hồi sử dụng tăng thêm do từng loại hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retention-interventions-008
+    title: Theo dõi tác hại từ giảm giá không cần thiết, liên hệ quá mức và trì hoãn xử lý gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retention-interventions-009
+    title: Xác định nhóm có phản ứng khác nhau mà không chọn kết quả thuận lợi sau phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retention-interventions-010
+    title: Đặt quy tắc mở rộng, sửa đổi hoặc dừng chương trình dựa trên lợi ích và độ bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-care-economics
+  title: Hiệu quả chăm sóc
+  childs:
+  - slug: customer-care-economics-001
+    title: Tính chi phí can thiệp gồm thời gian nhân viên, ưu đãi và nghĩa vụ phục vụ tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-care-economics-002
+    title: Đối chiếu doanh thu giữ lại với lợi nhuận tăng thêm sau chi phí chăm sóc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-care-economics-003
+    title: Tránh tính toàn bộ giá trị khách được gia hạn là thành quả của chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-care-economics-004
+    title: Đánh giá thời gian hoàn vốn khi chi phí phát sinh ngay còn lợi ích đến theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-care-economics-005
+    title: Xếp ưu tiên khách theo lợi ích tăng thêm kỳ vọng và nguồn lực cần sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-care-economics-006
+    title: Phân bổ năng lực giữa khắc phục sự cố, hỗ trợ sử dụng và chăm sóc trước gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-care-economics-007
+    title: Đo chi phí cơ hội khi ưu tiên khách lớn làm chậm xử lý các nhóm còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-care-economics-008
+    title: Kiểm tra kết quả khi chương trình thay đổi hành vi đòi ưu đãi của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-care-economics-009
+    title: Đánh giá độ nhạy của quyết định ngân sách với khả năng duy trì lợi ích về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-portfolio-management
+  title: Điều hành danh mục
+  childs:
+  - slug: customer-portfolio-management-001
+    title: Thiết kế bảng điều hành nối cơ hội sử dụng, giá trị thực nhận và kết quả quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-portfolio-management-002
+    title: Tách biến động chỉ số do thay đổi cơ cấu khách khỏi thay đổi trong cùng phân khúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-portfolio-management-003
+    title: Đối chiếu số liệu sản phẩm, chăm sóc và tài chính bằng cùng đơn vị khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-portfolio-management-004
+    title: Xây dựng cầu nối giải thích thay đổi giá trị danh mục từ khách mới, khách cũ và khách rời bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-portfolio-management-005
+    title: Thiết lập cảnh báo có ngữ cảnh về quyền sử dụng, dữ liệu đến muộn và mùa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-portfolio-management-006
+    title: Theo dõi kết quả sau quyết định theo người phụ trách, thời hạn và chỉ số bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-portfolio-management-007
+    title: Phân tích tình huống ưu tiên phát triển tính năng so với cải thiện hỗ trợ cùng một vấn đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-portfolio-management-008
+    title: Trình bày độ bất định và giới hạn quan sát khi đề xuất đầu tư sản phẩm hoặc chăm sóc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-portfolio-management-009
+    title: Duy trì từ điển chỉ số và lịch sử thay đổi để các kỳ báo cáo có thể kiểm tra lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: access-entitlements-project
+  title: Dự án quyền truy cập
+  childs:
+  - slug: access-entitlements-project-001
+    title: Đề bài đo mức sử dụng và giá trị khách hàng sau thay đổi quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-entitlements-project-002
+    title: Lập dữ liệu đầu vào gồm lịch sử người dùng, tài khoản, gói và khoảng quyền có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-entitlements-project-003
+    title: Thiết kế quy tắc nối danh tính và xử lý tài khoản dùng chung có thể kiểm tra lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-entitlements-project-004
+    title: Xây dựng bảng cơ hội sử dụng với trường hợp đổi gói, chuyển thành viên và cấp quyền muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-entitlements-project-005
+    title: Xuất bảng truy chênh lệch chỉ số đến từng người chuyển tài khoản và thời điểm đổi quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-entitlements-project-006
+    title: Tách tác động của mở rộng mẫu số khỏi thay đổi hành vi trong nhóm có quyền ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-entitlements-project-007
+    title: Tính lại giá trị quan hệ khi nhiều tài khoản và nhiều người cùng thuộc một khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-entitlements-project-008
+    title: Nộp khuyến nghị triển khai kèm bảng đối chiếu, giới hạn kết luận và tiêu chí theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-feedback-project
+  title: Dự án phản hồi khách hàng
+  childs:
+  - slug: customer-feedback-project-001
+    title: Đề bài đánh giá xu hướng khách báo lỗi sau khi bổ sung kênh hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-project-002
+    title: Thiết kế dữ liệu tin nhắn, vụ việc, khách đủ điều kiện và lịch sử phát hành bản sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-project-003
+    title: Xây dựng quy tắc ghép vụ qua các kênh và bộ tình huống kiểm tra liên hệ lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-project-004
+    title: Xuất ma trận chuyển mã cũ sang mã mới theo từng kênh trên cùng mẫu gán nhãn độc lập, lượng hóa chênh lệch chủ đề
+      chỉ do đổi mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-project-005
+    title: Đối chiếu các chỉ số theo tin, vụ và khách với bài toán mẫu số đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-project-006
+    title: So sánh xu hướng trên cùng cơ cấu kênh, ngôn ngữ và quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-project-007
+    title: Đánh giá bản sửa bằng phản ánh của khách và dữ liệu lỗi có cơ hội quan sát tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-project-008
+    title: Nộp báo cáo có thể tái lập và chỉ rõ điều chưa biết về khách không phản ánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: relationship-retention-project
+  title: Dự án duy trì quan hệ
+  childs:
+  - slug: relationship-retention-project-001
+    title: Đề bài phân bổ nguồn lực giữ chân cho danh mục khách sắp đến hạn gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-retention-project-002
+    title: Tạo ảnh chụp dữ liệu tại ngày quyết định với lịch sử sử dụng, hợp đồng và hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-retention-project-003
+    title: Xây dựng phân khúc hành động và kiểm tra tín hiệu rò rỉ từ tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-retention-project-004
+    title: Đánh giá cảnh báo theo thời gian báo trước và số khách đội chăm sóc có thể xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-retention-project-005
+    title: Thiết kế can thiệp cùng nhóm đối chứng ở cấp quan hệ khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-retention-project-006
+    title: Đối chiếu gia hạn tăng thêm, lợi nhuận đóng góp và chi phí can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-retention-project-007
+    title: Kiểm tra kết quả theo nhóm giá trị, mức nguy cơ và mức thực hiện chăm sóc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relationship-retention-project-008
+    title: Nộp phương án ngân sách kèm tiêu chí mở rộng hoặc dừng và kế hoạch kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-growth-project
+  title: Dự án tăng trưởng sản phẩm
+  childs:
+  - slug: product-growth-project-001
+    title: Đề bài cải thiện giá trị đầu tiên và khả năng duy trì sử dụng trong tài khoản nhiều người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-project-002
+    title: Xác định hành trình chung có đủ điều kiện, phân vai và mốc nhận giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-project-003
+    title: Lập phễu đối chiếu theo người dùng, lần thực hiện công việc và tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-project-004
+    title: Xác định điểm nghẽn có thể can thiệp sau khi loại sai lệch thu thập và thiếu quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-project-005
+    title: Thiết kế đánh giá thay đổi với ảnh hưởng lan truyền giữa các thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-project-006
+    title: Theo dõi kích hoạt, giá trị nhận được, giữ chân và chi phí hỗ trợ trong cùng cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-project-007
+    title: Kiểm tra tính bền vững của kết quả khi quy mô và cơ cấu tài khoản thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-project-008
+    title: Nộp bảng điều kiện triển khai tính năng theo ngưỡng cải thiện giá trị sử dụng, giữ chân và giới hạn chi phí hỗ
+      trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

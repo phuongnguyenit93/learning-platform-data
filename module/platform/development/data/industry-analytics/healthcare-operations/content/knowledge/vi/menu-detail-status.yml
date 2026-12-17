@@ -1,0 +1,2528 @@
+menu:
+- slug: operational-decisions
+  title: Quyết định vận hành
+  childs:
+  - slug: operational-decisions-001
+    title: Chuyển câu hỏi về quá tải thành phân tích lượng đến, hàng chờ và năng lực theo khoa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-decisions-002
+    title: Phân biệt số lịch hẹn, số lượt đến, số đợt lưu viện và số người trong báo cáo cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-decisions-003
+    title: Chọn khung giờ và đơn vị phục vụ phù hợp cho quyết định bố trí nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-decisions-004
+    title: Đánh giá công suất bằng thời gian nguồn lực thực sự phục vụ được thay vì số lượng danh nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-decisions-005
+    title: Tách cải thiện tại một khoa với việc chuyển hàng chờ hoặc nhu cầu sang khoa khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-decisions-006
+    title: Đặt thước đo thời gian chờ, giờ giường và chi phí nguồn lực trên cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-decisions-007
+    title: Chọn phương án phân luồng lượt hẹn bằng thời gian đợi từ lúc có mặt và khả năng tiếp nhận của từng phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-decisions-008
+    title: Giữ kết luận ở phạm vi phục vụ và công suất thay vì suy diễn chẩn đoán hoặc hiệu quả điều trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: privacy-safe-data
+  title: Dữ liệu an toàn
+  childs:
+  - slug: privacy-safe-data-001
+    title: Chọn dữ liệu giả lập hoặc dữ liệu đã khử định danh cho bài toán vận hành cơ sở y tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: privacy-safe-data-002
+    title: Thiết kế dữ liệu giả lập giữ được lịch hẹn, chuyển khoa và khoảng sử dụng nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: privacy-safe-data-003
+    title: Dùng mã liên kết thay thế để theo dấu lượt đến mà không đưa thông tin nhận dạng vào phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: privacy-safe-data-004
+    title: Giảm chi tiết ngày giờ và địa điểm khi báo cáo có thể làm lộ một lượt phục vụ riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: privacy-safe-data-005
+    title: Kiểm tra phép dịch ngày có giữ đúng thời lượng, thứ trong tuần và quan hệ chuyển khoa cần phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: privacy-safe-data-006
+    title: Bảo vệ ô ít lượt bằng ngưỡng công bố và cách gộp nhóm được cơ sở phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: privacy-safe-data-007
+    title: Ngăn suy ngược ô bị ẩn từ tổng hàng, tổng cột hoặc các bộ lọc lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: privacy-safe-data-008
+    title: Kiểm soát xuất dữ liệu và truy vấn lặp làm lộ nhóm nhỏ dù từng bảng riêng đã được ẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: privacy-safe-data-009
+    title: Phân quyền truy cập mức lượt và mức tổng hợp theo đúng nhu cầu vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: units-and-record-linkage
+  title: Đơn vị và liên kết
+  childs:
+  - slug: units-and-record-linkage-001
+    title: Liên kết lịch hẹn với lượt đến mà không coi mỗi lần đổi giờ là một lượt khám mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-record-linkage-002
+    title: Phân biệt một lượt đến với nhiều lần tiếp nhận tại các điểm phục vụ trong cùng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-record-linkage-003
+    title: Liên kết đợt lưu viện với các khoảng ở khoa và các lần đổi giường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-record-linkage-004
+    title: Tách người, lượt phục vụ và đợt lưu viện khi tổng hợp số lượng theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-record-linkage-005
+    title: Xử lý lượt không có lịch hẹn và lịch hẹn chưa liên kết được với lượt đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-record-linkage-006
+    title: Theo dõi mã đợt thay đổi do sửa thông tin hoặc chuyển hệ thống mà không tạo nhập viện giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-record-linkage-007
+    title: Phân biệt giường vật lý, vị trí phục vụ tạm thời và mã giường trên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-record-linkage-008
+    title: Lưu lịch sử khoa quản lý giường khi cơ sở điều chuyển công năng giữa các đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-record-linkage-009
+    title: Đối chiếu số đối tượng liên kết được và phần còn thiếu trước khi tính tỷ lệ vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: events-and-timestamps
+  title: Sự kiện và thời điểm
+  childs:
+  - slug: events-and-timestamps-001
+    title: Chuẩn hóa mốc hẹn, có mặt, tiếp nhận, bắt đầu phục vụ và kết thúc lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-timestamps-002
+    title: Tách thời điểm sự kiện thực tế với thời điểm nhân viên nhập hoặc sửa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-timestamps-003
+    title: Dựng trạng thái lượt phục vụ tại ngày quan sát từ dữ liệu đã được ghi nhận khi đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-timestamps-004
+    title: Xử lý ca qua đêm và đợt kéo dài qua ngày mà không chia thành lượt mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-timestamps-005
+    title: Phát hiện dấu thời gian bị đảo khi kết thúc được ghi trước lúc bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-timestamps-006
+    title: Phân biệt mốc tự động từ hệ thống với mốc do người vận hành nhập lại sau ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-timestamps-007
+    title: Xử lý sự kiện trùng và đến muộn mà vẫn tái lập được số liệu đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-timestamps-008
+    title: Đối chiếu ảnh chụp hiện trạng với nhật ký sự kiện để tìm khoảng lịch sử bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-timestamps-009
+    title: Xác định độ chính xác của thời gian chờ khi nguồn chỉ ghi giờ theo độ phân giải thô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: appointment-versions
+  title: Phiên bản lịch hẹn
+  childs:
+  - slug: appointment-versions-001
+    title: Lưu giờ hẹn ban đầu, các lần đổi giờ và giờ hẹn còn hiệu lực khi người bệnh đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-versions-002
+    title: Phân biệt người đặt lại lịch với cơ sở chủ động chuyển lịch sang khung giờ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-versions-003
+    title: Ghép lịch đổi khoa hoặc đổi điểm phục vụ với cùng nhu cầu hẹn ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-versions-004
+    title: Theo dõi lịch hẹn được tạo sát giờ phục vụ so với lịch đã đặt từ nhiều ngày trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-versions-005
+    title: Xử lý nhiều lịch cùng người trong một ngày theo quan hệ lượt được nguồn cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-versions-006
+    title: Tách lịch hẹn dự kiến với vị trí đã được cơ sở xác nhận có năng lực phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-versions-007
+    title: Đo số lần đổi hẹn và thời gian dịch chuyển so với lịch ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-versions-008
+    title: Giữ bản lịch đã biết tại lúc xếp ca thay vì dùng lịch cuối cùng sau khi kết thúc ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cancellations-and-no-shows
+  title: Hủy và không đến
+  childs:
+  - slug: cancellations-and-no-shows-001
+    title: Phân biệt hủy trước giờ hẹn, không đến và đến nhưng rời hàng chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-002
+    title: Chọn thời hạn quan sát để xác nhận không đến khi có người đến trễ hoặc được đổi lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-003
+    title: Tách hủy do cơ sở và hủy theo yêu cầu người đặt lịch trong tỷ lệ lấp chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-004
+    title: Liên kết lịch được đặt lại với lần hủy trước mà không đếm nhu cầu hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-005
+    title: Đo khả năng bổ sung lượt khác vào chỗ trống theo thời gian báo hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-006
+    title: Đối chiếu số lịch được xác nhận, đã đến, đã hủy và chưa xác định kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-007
+    title: Kiểm tra tỷ lệ không đến bị giảm giả khi hệ thống tự hủy lịch sau giờ phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-008
+    title: Phân tích không đến theo khung giờ và thời gian chờ lịch trên các nhóm đủ lớn để công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: waiting-time-clocks
+  title: Đồng hồ chờ khám
+  childs:
+  - slug: waiting-time-clocks-001
+    title: Tách thời gian từ đặt lịch đến ngày hẹn với thời gian chờ tại cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-time-clocks-002
+    title: Đo thời gian từ giờ hẹn đến bắt đầu phục vụ bên cạnh thời gian từ lúc thực sự có mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-time-clocks-003
+    title: Phân biệt đến sớm, đến đúng hẹn và đến trễ khi giải thích thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-time-clocks-004
+    title: Xác định điểm bắt đầu hàng chờ là có mặt, hoàn tất tiếp nhận hay đủ điều kiện chuyển bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-time-clocks-005
+    title: Giữ riêng thời gian người dùng chủ động rời chỗ hoặc chưa sẵn sàng theo quy ước nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-time-clocks-006
+    title: Theo dõi chờ giữa các điểm phục vụ thay vì chỉ thời gian trước lượt đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-time-clocks-007
+    title: Xử lý thời gian tính từ giờ hẹn mang giá trị âm khi cơ sở phục vụ trước lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-time-clocks-008
+    title: Đo chờ của lượt vẫn đang mở mà không chỉ báo cáo những lượt đã được phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-time-clocks-009
+    title: Công bố rõ đồng hồ và phạm vi loại trừ khi so sánh chờ giữa các khoa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-visit-flow
+  title: Luồng lượt đến
+  childs:
+  - slug: patient-visit-flow-001
+    title: Dựng chuỗi khoảng chờ và phục vụ của một lượt từ các điểm ghi nhận vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-visit-flow-002
+    title: Phân biệt trình tự đã được cấu hình với các bước thực sự có dấu thời gian trong lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-visit-flow-003
+    title: Theo dõi nhiều điểm phục vụ trong cùng lượt mà không cộng trùng thời gian chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-visit-flow-004
+    title: Tách thời gian đang phục vụ với thời gian di chuyển hoặc đợi bàn giao giữa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-visit-flow-005
+    title: Xử lý lượt bỏ qua một bước hoặc chưa có mốc kết thúc tại ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-visit-flow-006
+    title: Đối chiếu tổng thời gian ở cơ sở với hợp các khoảng đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-visit-flow-007
+    title: Nhận diện khoảng chưa giải thích đủ dữ liệu trước khi quy thành thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-visit-flow-008
+    title: Theo dõi lượt quay lại một điểm phục vụ mà không tự coi đó là lượt đến mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: appointment-capacity
+  title: Công suất lịch hẹn
+  childs:
+  - slug: appointment-capacity-001
+    title: Chuyển lịch mở phòng và thời lượng khung hẹn thành năng lực đặt lịch thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-capacity-002
+    title: Phân biệt chỗ có thể đặt, chỗ đã đặt và chỗ thực sự phục vụ được trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-capacity-003
+    title: Tính tỷ lệ lấp lịch sau khi loại khung bị khóa hoặc không có nhân lực phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-capacity-004
+    title: Đánh giá thời lượng khung hẹn so với phân bố thời gian phục vụ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-capacity-005
+    title: Theo dõi chỗ dành cho lượt không hẹn và chỗ dự phòng theo quy ước cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-capacity-006
+    title: Đối chiếu đặt vượt chỗ với số người thực đến và thời gian kết thúc phiên phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-capacity-007
+    title: Phân tích chỗ trống do hủy muộn, không đến hoặc lịch bị phân mảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-capacity-008
+    title: Kiểm tra lịch hẹn đã kín có phản ánh hết năng lực của phòng và nhân sự hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shift-capacity
+  title: Năng lực theo ca
+  childs:
+  - slug: shift-capacity-001
+    title: Nối lịch nhân sự với thời gian thực tế có thể nhận lượt tại từng điểm phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-capacity-002
+    title: Tách giờ có mặt khỏi giờ được phân công cho hoạt động đang phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-capacity-003
+    title: Theo dõi giờ nghỉ, họp, đào tạo và công việc khác làm giảm năng lực tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-capacity-004
+    title: Phân biệt số người trong ca với số vị trí phục vụ đồng thời có đủ điều kiện hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-capacity-005
+    title: Đối chiếu nhân lực dùng chung nhiều phòng để không nhân đôi công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-capacity-006
+    title: Áp dụng ràng buộc kỹ năng và quyền thực hiện do cơ sở cung cấp khi tính năng lực khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-capacity-007
+    title: Đo chênh lệch giữa lịch phân công và thời gian thực sự vận hành của từng phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-capacity-008
+    title: Theo dõi thời gian làm thêm để tránh coi xử lý hết lượt là công suất trong giờ luôn đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hourly-queues
+  title: Hàng chờ theo giờ
+  childs:
+  - slug: hourly-queues-001
+    title: Đo lượng đến, bắt đầu phục vụ và rời hàng theo từng khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hourly-queues-002
+    title: Lập cầu nối số lượt đang chờ đầu khung với số lượt còn chờ cuối khung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hourly-queues-003
+    title: Tách hàng chờ theo lịch hẹn với luồng không có hẹn hoặc đã có mức ưu tiên từ nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hourly-queues-004
+    title: Theo dõi trung vị và phần đuôi thời gian chờ thay vì chỉ dùng bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hourly-queues-005
+    title: Giữ lượt rời hàng chờ trong báo cáo kết quả tiếp nhận theo định nghĩa đã thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hourly-queues-006
+    title: Đánh giá tồn từ phiên trước làm kéo dài chờ ở đầu phiên sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hourly-queues-007
+    title: Phân biệt cao điểm đến đồng thời với thiếu công suất kéo dài suốt ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hourly-queues-008
+    title: Kiểm tra tổng lượt theo các hàng chờ không trùng khi một lượt được đổi điểm phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hourly-queues-009
+    title: Đối chiếu thông lượng, tồn và thời gian lưu trong điều kiện hàng chờ không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: arrival-forecasting
+  title: Dự báo lượng đến
+  childs:
+  - slug: arrival-forecasting-001
+    title: Dự báo lượt có hẹn thực sự đến từ bản lịch đã có tại thời điểm lập ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-forecasting-002
+    title: Ước lượng luồng không hẹn theo khung giờ, ngày trong tuần và mùa vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-forecasting-003
+    title: Đưa hủy, đổi lịch và không đến vào các thành phần riêng của dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-forecasting-004
+    title: Dự báo phân bố thời gian đến sớm hoặc trễ so với giờ hẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-forecasting-005
+    title: Kết hợp cơ cấu thời lượng phục vụ thay vì chỉ dự báo tổng số lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-forecasting-006
+    title: Kiểm chứng cuốn chiếu theo ngày và khung giờ có nguy cơ thiếu năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-forecasting-007
+    title: Đánh giá sai số sau thay đổi lịch mở phòng hoặc quy ước đặt hẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrival-forecasting-008
+    title: Ước lượng khoảng bất định để phương án nhân lực không phụ thuộc một con số lượng đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-schedule-simulation
+  title: Mô phỏng lịch phục vụ
+  childs:
+  - slug: service-schedule-simulation-001
+    title: Chọn mô hình hàng chờ phù hợp với lịch hẹn, lượt không hẹn và quy tắc ưu tiên đã được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-schedule-simulation-002
+    title: Mô phỏng đến sớm, đến trễ, không đến và thay đổi thời lượng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-schedule-simulation-003
+    title: Giữ hàng chờ đầu phiên và thời gian nguồn lực chưa sẵn sàng làm điều kiện ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-schedule-simulation-004
+    title: So sánh bố trí khung hẹn bằng cùng dòng lượt đến và cùng năng lực tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-schedule-simulation-005
+    title: Đưa ràng buộc phòng, thiết bị và nhân lực dùng chung vào phương án lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-schedule-simulation-006
+    title: Đánh giá thời gian chờ, lượt chưa được phục vụ và giờ làm thêm qua nhiều lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-schedule-simulation-007
+    title: Kiểm tra phương án khi hủy muộn ít hơn hoặc lượt đến tập trung hơn dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-schedule-simulation-008
+    title: Hiệu chỉnh mô phỏng bằng hàng chờ, thông lượng và thời gian kết thúc phiên thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-schedule-simulation-009
+    title: Giới hạn khuyến nghị ở tổ chức vận hành trong các ràng buộc do cơ sở đặt ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inpatient-stays
+  title: Đợt lưu viện
+  childs:
+  - slug: inpatient-stays-001
+    title: Phân biệt đợt lưu viện toàn cơ sở với từng khoảng ở khoa và khoảng chiếm giường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-stays-002
+    title: Chọn mốc bắt đầu đợt, thực nhận giường và kết thúc đợt theo câu hỏi vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-stays-003
+    title: Liên kết nhiều lần đổi giường trong cùng đợt mà không đếm thành nhiều lượt nhập viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-stays-004
+    title: Xử lý thời gian chờ giường sau khi cơ sở đã ghi nhận đợt lưu viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-stays-005
+    title: Tách rời khoa tạm thời với kết thúc quyền sử dụng giường theo trạng thái nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-stays-006
+    title: Theo dõi đợt chưa kết thúc tại ngày chốt mà không gán ngày ra bằng ngày lấy dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-stays-007
+    title: Nhận diện đợt bị sửa mã hoặc bị chia do chuyển hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-stays-008
+    title: Đối chiếu số đợt nhập, kết thúc và đang lưu với các nguồn theo dõi vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ward-and-bed-transfers
+  title: Chuyển khoa và giường
+  childs:
+  - slug: ward-and-bed-transfers-001
+    title: Dựng khoảng ở từng khoa từ thời điểm nhận và bàn giao có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-bed-transfers-002
+    title: Tách đổi giường trong cùng khoa với chuyển sang khoa khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-bed-transfers-003
+    title: Xử lý khoảng trống khi khoa cũ đã bàn giao nhưng khoa mới chưa ghi nhận tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-bed-transfers-004
+    title: Khoanh vùng chồng lấn khi hai khoa cùng ghi một đợt đang chiếm giường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-bed-transfers-005
+    title: Phân biệt khoa quản lý đợt với nơi giường vật lý thực sự được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-bed-transfers-006
+    title: Đối chiếu chuyển ra và chuyển vào giữa hai khoa ở cùng ranh giới thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-bed-transfers-007
+    title: Theo dõi giường được giữ trong thời gian rời khoa theo quy ước sử dụng nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-bed-transfers-008
+    title: Giữ một đợt lưu viện ở tổng cơ sở dù xuất hiện nhiều khoảng lưu theo khoa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-bed-transfers-009
+    title: Kiểm tra chuyển khoa sát nửa đêm làm sai số người tại thời điểm chụp và tổng giờ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: available-bed-capacity
+  title: Giường sẵn sàng phục vụ
+  childs:
+  - slug: available-bed-capacity-001
+    title: Phân biệt giường danh nghĩa, giường mở có đủ nguồn lực và giường trống có thể nhận ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-bed-capacity-002
+    title: Xây khoảng công suất khả dụng của từng giường từ lịch mở, đóng và hạn chế vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-bed-capacity-003
+    title: Tính mẫu số giờ giường phục vụ được gồm cả giờ có người sử dụng trong thời gian giường mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-bed-capacity-004
+    title: Loại giờ đóng do bảo trì hoặc thiếu nguồn lực theo trạng thái đã được nguồn xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-bed-capacity-005
+    title: Theo dõi giường bổ sung hoặc mở lại giữa ca thay vì dùng một số giường cố định cả ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-bed-capacity-006
+    title: Phân biệt giường tạm chờ làm sạch với giường đóng khỏi công suất theo quy ước báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-bed-capacity-007
+    title: Xử lý một giường đổi khoa quản lý giữa ngày mà không tạo thêm công suất vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-bed-capacity-008
+    title: Kiểm tra khoảng công suất chồng lấn hoặc thiếu trạng thái của cùng giường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-bed-capacity-009
+    title: Đối chiếu tổng giờ giường khả dụng theo khoa với tổng nguồn lực vật lý của cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: occupied-bed-hours
+  title: Giờ giường sử dụng
+  childs:
+  - slug: occupied-bed-hours-001
+    title: Tính thời gian chiếm giường từ giao của khoảng lưu với kỳ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupied-bed-hours-002
+    title: Cắt khoảng lưu tại đầu và cuối ca cho đợt bắt đầu trước kỳ hoặc chưa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupied-bed-hours-003
+    title: Dùng SQL giao khoảng lưu khoa với lịch công suất để tổng hợp giờ giường theo ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupied-bed-hours-004
+    title: Đối chiếu giờ chiếm giường trong khoảng nguồn ghi nhận giường đang đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupied-bed-hours-005
+    title: Ngăn cộng trùng giờ giường khi một đợt có các khoảng chuyển khoa chồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupied-bed-hours-006
+    title: Phát hiện hai đợt được gán đồng thời vào cùng một giường vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupied-bed-hours-007
+    title: Phân biệt giờ giữ chỗ và giờ có người sử dụng để công bố đúng tử số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupied-bed-hours-008
+    title: Đối chiếu giờ theo đợt, theo giường và theo khoa trên cùng ranh giới thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupied-bed-hours-009
+    title: Giữ giờ chưa giải thích thành ngoại lệ thay vì cắt tỷ lệ sử dụng về tối đa 100 phần trăm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ward-census-reconciliation
+  title: Cân đối tồn khoa
+  childs:
+  - slug: ward-census-reconciliation-001
+    title: Phân biệt chuyển nội viện với ra viện rồi nhập lại trong cùng ca khi cân đối số người đang lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-census-reconciliation-002
+    title: Tách nhập mới, chuyển đến, kết thúc đợt và chuyển đi trong cân đối từng khoa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-census-reconciliation-003
+    title: Triệt tiêu chuyển khoa nội bộ khi tổng hợp tồn toàn cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-census-reconciliation-004
+    title: Xác định khoa ghi nhận người đang lưu khi bàn giao giường chuyển khoa kéo dài qua giờ đổi ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-census-reconciliation-005
+    title: Phân biệt số đợt đang lưu và số giường đang chiếm khi có thời gian chờ nhận giường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-census-reconciliation-006
+    title: Đối soát số tại thời điểm chụp với giờ giường phát sinh suốt ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-census-reconciliation-007
+    title: Xử lý điều chỉnh hồi tố làm thay đổi luồng vào ra của ngày đã khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-census-reconciliation-008
+    title: Truy nguyên phần dư cân đối về đợt và sự kiện chuyển khoa hoặc kết thúc còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capacity-utilization
+  title: Mức sử dụng công suất
+  childs:
+  - slug: capacity-utilization-001
+    title: Tính mức sử dụng bằng giờ chiếm giường trên giờ giường mở có thể phục vụ cùng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-002
+    title: So sánh tỷ lệ dùng mẫu số công suất danh nghĩa với tỷ lệ dùng công suất thực khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-003
+    title: Tổng hợp tỷ lệ theo tổng giờ thay vì lấy trung bình các tỷ lệ khoa không cùng quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-004
+    title: Theo dõi mức sử dụng theo khung giờ để thấy cao điểm bị bình quân ngày che khuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-005
+    title: Tách tăng tỷ lệ do thêm giờ sử dụng với tăng tỷ lệ do đóng bớt giường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-006
+    title: Phân biệt công suất dư ở một khoa với giường phù hợp có thể chuyển dùng theo ràng buộc được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-007
+    title: Đánh giá số giờ vượt công suất hoặc không còn giường trống có thể nhận ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-utilization-008
+    title: Kiểm tra khoa đổi quy mô giữa kỳ làm thay đổi thứ hạng sử dụng giường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bed-turnaround-and-cleaning
+  title: Quay vòng và làm sạch
+  childs:
+  - slug: bed-turnaround-and-cleaning-001
+    title: Đo khoảng từ rời giường đến khi giường được xác nhận có thể nhận lượt tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-turnaround-and-cleaning-002
+    title: Tách chờ làm sạch, làm sạch và chờ xác nhận sẵn sàng theo mốc vận hành có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-turnaround-and-cleaning-003
+    title: Theo dõi giường trống nhưng chưa dùng được bên cạnh giường trống sẵn sàng nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-turnaround-and-cleaning-004
+    title: Đối chiếu thời gian quay vòng với giờ thiếu giường trong cùng khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-turnaround-and-cleaning-005
+    title: Đánh giá tải làm sạch theo số đợt kết thúc tập trung và năng lực của ca phụ trách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-turnaround-and-cleaning-006
+    title: Phân biệt chậm ghi trạng thái sẵn sàng với thời gian giường thực sự chưa thể phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-turnaround-and-cleaning-007
+    title: Kiểm tra khoảng làm sạch chồng lên khoảng đang có người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-turnaround-and-cleaning-008
+    title: Ước lượng giờ giường có thể phục hồi nếu giảm chờ bàn giao trong giới hạn vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: length-of-stay
+  title: Thời gian lưu
+  childs:
+  - slug: length-of-stay-001
+    title: Đo thời gian lưu toàn đợt và thời gian ở từng khoa bằng khoảng thời gian thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-002
+    title: Phân biệt bình quân của đợt đã kết thúc với tuổi hiện tại của đợt còn đang lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-003
+    title: Giữ đợt chưa kết thúc trong phân tích thời gian lưu với cách xử lý kiểm duyệt phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-004
+    title: Đánh giá phần đuôi thời gian lưu và đóng góp của đợt kéo dài vào giờ giường sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-005
+    title: So sánh đoàn hệ nhập cùng thời gian theo dõi thay vì chỉ tập đợt kết thúc trong tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-006
+    title: Tách thay đổi cơ cấu tuyến phục vụ và hình thức tiếp nhận khỏi thay đổi thời gian vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-007
+    title: Kiểm tra đợt bắt đầu trước lịch sử dữ liệu làm sai tuổi lưu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-008
+    title: Dự báo công suất bị chiếm trong ngắn hạn từ tuổi hiện tại và thông tin vận hành đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-009
+    title: Giữ kết luận về thời gian nguồn lực bị chiếm trong phạm vi vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: admission-and-discharge-flow
+  title: Tiếp nhận và bàn giao
+  childs:
+  - slug: admission-and-discharge-flow-001
+    title: Tách thời gian yêu cầu giường, xác nhận vị trí, sẵn sàng tiếp nhận và thực chuyển đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admission-and-discharge-flow-002
+    title: Theo dõi lượt chờ chuyển vào khoa dù đợt đã được tạo trên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admission-and-discharge-flow-003
+    title: Sử dụng mốc được đơn vị phụ trách xác nhận có thể bàn giao mà không tự suy ra điều kiện chuyên môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admission-and-discharge-flow-004
+    title: Đo thời gian từ xác nhận bàn giao đến rời giường và từ rời giường đến hoàn tất ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admission-and-discharge-flow-005
+    title: Phân biệt chậm do phương tiện, giấy tờ và nguồn lực tiếp nhận theo lý do vận hành đã ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admission-and-discharge-flow-006
+    title: Đối chiếu giờ dự kiến kết thúc đợt với giờ thực tế để lập kế hoạch công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admission-and-discharge-flow-007
+    title: Kiểm tra giải phóng giường ở một khoa có làm tăng chờ ở nơi nhận hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admission-and-discharge-flow-008
+    title: Giới hạn đề xuất ở phối hợp và lịch nguồn lực thay vì quyết định thời điểm kết thúc điều trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-resources
+  title: Nguồn lực dùng chung
+  childs:
+  - slug: shared-resources-001
+    title: Nối lịch phòng và thiết bị dùng chung với các lượt đặt, đến và thực sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-resources-002
+    title: Phân biệt thời gian giữ lịch với thời gian thực chiếm phòng hoặc thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-resources-003
+    title: Theo dõi thời gian chuẩn bị và quay vòng giữa hai lượt trong công suất phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-resources-004
+    title: Đánh giá hủy hoặc đổi lịch của một điểm phục vụ làm dồn tải sang các điểm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-resources-005
+    title: Kiểm tra nhân lực dùng chung làm phòng có chỗ trống nhưng chưa thể nhận thêm lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-resources-006
+    title: Đối chiếu khoảng bảo trì thiết bị với công suất được công bố trong lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-resources-007
+    title: Phân tích hàng chờ tiếp cận nguồn lực theo mức ưu tiên đã được nguồn cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-resources-008
+    title: Đánh giá nút thắt từ lịch sẵn sàng và nhu cầu thực tế mà không suy diễn chỉ định chuyên môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interdepartmental-flow
+  title: Liên kết các khoa
+  childs:
+  - slug: interdepartmental-flow-001
+    title: Nối lượng đến ngoại trú, tiếp nhận lưu viện và nhu cầu giường theo luồng đã được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-flow-002
+    title: Phân biệt tăng nhu cầu giường với chậm giải phóng công suất ở các khoa liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-flow-003
+    title: Theo dõi chuyển tải khi một khoa đóng giường hoặc thay đổi giờ tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-flow-004
+    title: Đánh giá nút thắt theo thời gian chờ ở nơi gửi và khả năng nhận tại nơi đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-flow-005
+    title: Tránh cộng trùng một đợt đang được nhiều đơn vị phối hợp quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-flow-006
+    title: Kiểm tra nguồn lực dư cục bộ có thực sự dùng được cho điểm đang quá tải hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-flow-007
+    title: Đối chiếu kết quả toàn cơ sở khi cải thiện một công đoạn làm thông lượng công đoạn sau tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-flow-008
+    title: Chọn thước đo phối hợp theo thời gian toàn lượt và giờ công suất thực sự giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ward-and-shift-comparisons
+  title: So sánh khoa và ca
+  childs:
+  - slug: ward-and-shift-comparisons-001
+    title: Chuẩn hóa thời gian chờ theo hình thức tiếp nhận và mức ưu tiên đã được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-shift-comparisons-002
+    title: So sánh giờ giường trên cùng cơ sở công suất mở thay vì cùng số giường danh nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-shift-comparisons-003
+    title: Tách ảnh hưởng của ca qua đêm, cuối tuần và lịch nguồn lực hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-shift-comparisons-004
+    title: Kiểm tra mức chờ chung giảm do tăng tỷ trọng lượt ở khung giờ vắng dù từng khung đều chờ lâu hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-shift-comparisons-005
+    title: Giữ nhóm đủ lớn và ổn định trước khi trình bày khác biệt giữa các điểm phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-shift-comparisons-006
+    title: Ước lượng bất định có tính nhiều lượt thuộc cùng người và nhiều khoảng thuộc cùng đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-shift-comparisons-007
+    title: Đánh giá độ nhạy khi thiếu thời điểm bắt đầu hoặc thời điểm giường sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ward-and-shift-comparisons-008
+    title: Trình bày giới hạn khi dữ liệu vận hành không đo đủ độ phức tạp công việc của từng khoa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operational-change-evaluation
+  title: Đánh giá thay đổi
+  childs:
+  - slug: operational-change-evaluation-001
+    title: Đặt giả thuyết cho thay đổi giờ hẹn, lịch nguồn lực hoặc bàn giao giường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-change-evaluation-002
+    title: Chọn đơn vị đánh giá theo phiên phục vụ hoặc khoa khi nhiều lượt dùng chung một hàng chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-change-evaluation-003
+    title: So sánh thay đổi lịch bằng cùng lượng đến và cùng ràng buộc chuyên môn được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-change-evaluation-004
+    title: Kiểm soát mùa vụ, ngày nghỉ và việc đóng mở giường đồng thời với can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-change-evaluation-005
+    title: Theo dõi thời gian chờ, lượt chưa được phục vụ, giờ làm thêm và giờ giường khả dụng cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-change-evaluation-006
+    title: Kiểm tra tác động lan sang khoa khác và các ca sau khi lịch nguồn lực được đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-change-evaluation-007
+    title: Đánh giá thời gian theo dõi đủ để thấy tồn chuyển tiếp thay vì chỉ kết quả ngày đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-change-evaluation-008
+    title: Đặt ngưỡng dừng vận hành theo tiêu chí do cơ sở phê duyệt và kết quả giám sát đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capacity-scenarios
+  title: Kịch bản năng lực
+  childs:
+  - slug: capacity-scenarios-001
+    title: Xây kịch bản lượng đến tăng theo khung giờ thay vì chỉ tăng đều tổng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-scenarios-002
+    title: Mô phỏng đóng giường, bảo trì phòng và vắng nhân sự trong cùng giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-scenarios-003
+    title: Nối dự báo giờ kết thúc đợt với lịch làm sạch và khả năng nhận giường tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-scenarios-004
+    title: So sánh tăng ca, mở thêm phiên và điều chuyển nguồn lực trong các giới hạn được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-scenarios-005
+    title: Đánh giá tồn đầu kỳ làm thay đổi khả năng hấp thụ cao điểm của từng phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-scenarios-006
+    title: Kiểm tra độ bền khi thời lượng phục vụ hoặc thời gian quay vòng dài hơn dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-scenarios-007
+    title: Đối chiếu giờ nguồn lực bổ sung với giờ thực sự giải tỏa được hàng chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-scenarios-008
+    title: Báo cáo khoảng kết quả và điều kiện áp dụng thay vì coi mô phỏng là bảo đảm công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operational-reporting
+  title: Điều hành dữ liệu
+  childs:
+  - slug: operational-reporting-001
+    title: Thiết kế trang BI nối lịch hẹn, lượt đến, hàng chờ, giường và năng lực thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reporting-002
+    title: Đồng bộ khoa, ca và mốc quan sát giữa báo cáo tồn thời điểm với báo cáo giờ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reporting-003
+    title: Cho phép truy nguyên phần dư vận hành bằng mã đã khử định danh trong phạm vi được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reporting-004
+    title: Hiển thị độ trễ dữ liệu và đợt chưa kết thúc ngay cạnh thước đo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reporting-005
+    title: Áp dụng bảo vệ nhóm nhỏ đồng thời cho biểu đồ, bộ lọc, bảng chi tiết và tệp xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reporting-006
+    title: Lưu phiên bản định nghĩa giờ giường khả dụng và quy ước chờ để tái lập số đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reporting-007
+    title: Thiết kế cảnh báo có thời gian còn đủ để điều phối nguồn lực trong ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reporting-008
+    title: Kiểm tra tổng các khoa khớp cơ sở sau khi triệt tiêu chuyển khoa và loại khoảng trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reporting-009
+    title: Ghi nhận quyết định điều chỉnh lịch cùng mốc đánh giá lại tác động vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reconciliation-cases
+  title: Tình huống đối soát
+  childs:
+  - slug: reconciliation-cases-001
+    title: Đề bài 10 giường trong 24 giờ có một giường đóng 12 giờ và tổng sử dụng 171 giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-002
+    title: Đề bài lịch hẹn đổi hai lần nhưng chỉ phát sinh một lượt đến thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-003
+    title: Đề bài thời gian đợi từ giờ hẹn giảm trong khi thời gian từ lúc có mặt tăng vì đến sớm hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-004
+    title: Đề bài lượt được hủy tự động sau giờ hẹn làm sai tỷ lệ không đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-005
+    title: Đề bài chuyển khoa giữa ngày khiến cùng một đợt bị cộng giờ giường ở cả hai khoa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-006
+    title: Đề bài tồn cuối ngày không đổi dù công suất giường đóng giữa ca làm tỷ lệ sử dụng tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-007
+    title: Đề bài đợt chưa kết thúc bị loại khỏi báo cáo và làm thời gian lưu bình quân giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-008
+    title: Đề bài giường đã trống nhưng chưa làm sạch bị coi là có thể nhận lượt tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-009
+    title: Đề bài ô ít lượt bị ẩn nhưng vẫn suy ra được từ tổng khoa và các bộ lọc giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: appointment-project
+  title: Dự án lịch hẹn
+  childs:
+  - slug: appointment-project-001
+    title: Đặt đề bài phân tích thời gian đợi của lịch hẹn giả lập có đổi giờ, hủy và không đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-project-002
+    title: Chuẩn bị lịch sử phiên bản hẹn cùng mốc có mặt, tiếp nhận và bắt đầu phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-project-003
+    title: Liên kết chuỗi đổi hẹn với lượt đến và phân loại kết quả cuối của từng nhu cầu hẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-project-004
+    title: Tính riêng thời gian từ đặt hẹn, từ giờ hẹn và từ lúc có mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-project-005
+    title: Đối chiếu lượng đến và công suất theo khung giờ để khoanh vùng chờ kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-project-006
+    title: So sánh phương án lịch bằng mô phỏng có cùng nhu cầu và năng lực thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-project-007
+    title: Kiểm chứng sai số dữ liệu, khoảng bất định và bảo vệ nhóm nhỏ trong sản phẩm báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-project-008
+    title: Bàn giao kiến nghị tổ chức lịch kèm bằng chứng về thời gian chờ và giờ làm thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bed-hours-project
+  title: Dự án giờ giường
+  childs:
+  - slug: bed-hours-project-001
+    title: Đặt đề bài đối soát công suất khoa với chuyển giường, bảo trì và đợt kéo dài qua ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-hours-project-002
+    title: Dựng bộ giả lập 10 giường trong 24 giờ có một giường đóng 12 giờ và chuyển khoa ghi chồng 30 phút với mốc bàn giao
+      đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-hours-project-003
+    title: Xuất đoạn chồng giờ bị loại theo mốc bàn giao xác nhận và giữ khoảng hở chưa đủ căn cứ trong bảng ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-hours-project-004
+    title: Cắt các khoảng tại ranh giới ca và ngày báo cáo cho đợt chưa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-hours-project-005
+    title: Đối chiếu giờ sử dụng đã loại trùng và giờ khả dụng đã trừ đóng giường theo khoa với tổng toàn viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-hours-project-006
+    title: Phân biệt số ngày giường báo cáo KH03 với giờ giường chi tiết theo ca trước khi đối chiếu chỉ tiêu công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-hours-project-007
+    title: Lập cân đối đợt đầu cuối ca và kiểm tra chuyển khoa nội bộ triệt tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-hours-project-008
+    title: Phân tích tỷ lệ thay đổi do lượng sử dụng hay thay đổi mẫu số công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-hours-project-009
+    title: Kiểm chứng phép tính khi nhận sửa thời điểm chuyển khoa hoặc đóng giường hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bed-hours-project-010
+    title: Bàn giao bảng công suất tái lập được cùng ngoại lệ và phạm vi số đủ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interdepartmental-capacity-project
+  title: Dự án phối hợp
+  childs:
+  - slug: interdepartmental-capacity-project-001
+    title: Đặt đề bài đánh giá phương án nguồn lực trước cao điểm khi giường hoặc phòng tạm ngừng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-capacity-project-002
+    title: Chuẩn bị dữ liệu khử định danh hoặc giả lập về lượng đến, tồn đầu ca và lịch nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-capacity-project-003
+    title: Xác định các ràng buộc sử dụng chéo khoa và quyền thực hiện do cơ sở cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-capacity-project-004
+    title: Mô phỏng luồng chờ với lịch bàn giao, quay vòng và công suất theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-capacity-project-005
+    title: So sánh thời gian chờ, tồn cuối ca và giờ nguồn lực bổ sung của các phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-capacity-project-006
+    title: Kiểm tra chuyển tải sang khoa khác và khả năng phục hồi khi thời lượng vượt dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-capacity-project-007
+    title: Xác minh bảo toàn số lượt, số đợt và giờ nguồn lực trong từng lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interdepartmental-capacity-project-008
+    title: Bàn giao phương án vận hành có khoảng bất định và sản phẩm báo cáo bảo vệ nhóm nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

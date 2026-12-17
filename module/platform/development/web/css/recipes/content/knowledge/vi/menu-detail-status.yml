@@ -1,0 +1,3289 @@
+menu:
+- slug: flexible-layouts
+  title: Bố cục linh hoạt
+  childs:
+  - slug: flexible-layouts-001
+    title: Cụm nội dung nằm giữa khung với chiều rộng đọc vừa phải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-layouts-002
+    title: Hai cột nội dung tự xếp dọc khi thiếu chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-layouts-003
+    title: Lưới thẻ tự đổi số cột bằng minmax() và auto-fit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-layouts-004
+    title: Hàng nút tự xuống dòng và giữ khoảng cách đều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-layouts-005
+    title: Hàng nhãn cùng ô nội dung co giãn không làm tràn trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-layouts-006
+    title: Cụm biểu tượng và văn bản thẳng hàng với dòng chữ đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-layouts-007
+    title: Lưới nhãn và giá trị có cột dùng chung bằng subgrid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-layouts-008
+    title: Dải thẻ cuộn ngang có điểm dừng bằng scroll snap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-layouts-009
+    title: Nội dung tràn toàn màn hình bên trong cột bài viết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-layouts-010
+    title: Chân trang nằm cuối màn hình khi nội dung ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: page-shells
+  title: Khung trang
+  childs:
+  - slug: page-shells-001
+    title: Trang ứng dụng có thanh đầu, thanh bên và vùng nội dung co giãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-002
+    title: Trang hai thanh bên chuyển thành một cột trên màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-003
+    title: Trang tài liệu có mục lục bên cạnh và thanh đầu cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-004
+    title: Trang chia đôi màn hình với ảnh và nội dung độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-005
+    title: Trang hồ sơ có ảnh bìa, avatar và các vùng thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-006
+    title: Trang danh mục có thanh bộ lọc và lưới kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-007
+    title: Trang tìm kiếm có thanh công cụ và danh sách kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-008
+    title: Danh sách khóa học có bộ lọc bên cạnh và biến thể thu gọn bằng details trên màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-009
+    title: Dải nhãn bộ lọc tự xuống dòng với liên kết gỡ từng nhãn hoặc xóa tất cả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-010
+    title: Trang không có kết quả giữ ô tìm kiếm, bộ lọc đã chọn và gợi ý tìm lại trong tầm nhìn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-011
+    title: Trang soạn thảo có vùng viết và khung xem trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-shells-012
+    title: Trang bảo trì có thông báo, thông tin liên hệ và liên kết quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: heroes-and-landing-pages
+  title: Hero và landing page
+  childs:
+  - slug: heroes-and-landing-pages-001
+    title: Hero có tiêu đề lớn, đoạn mô tả và hai lời kêu gọi hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heroes-and-landing-pages-002
+    title: Hero chia đôi với ảnh sản phẩm và huy hiệu nổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heroes-and-landing-pages-003
+    title: Hero có ảnh nền, lớp phủ và chữ dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heroes-and-landing-pages-004
+    title: Hero tối giản với chữ lớn và một điểm nhấn màu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heroes-and-landing-pages-005
+    title: Hero có khung cửa sổ trình duyệt giới thiệu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heroes-and-landing-pages-006
+    title: Dải logo đối tác tự xuống dòng theo chiều rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heroes-and-landing-pages-007
+    title: Khu tính năng xen kẽ ảnh và nội dung qua nhiều hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heroes-and-landing-pages-008
+    title: Khối giới thiệu tính năng theo lưới bento thích ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heroes-and-landing-pages-009
+    title: Khu bảng giá với gói nổi bật và danh sách quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heroes-and-landing-pages-010
+    title: Landing page có đánh giá khách hàng, FAQ thu gọn và lời mời cuối trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-pages
+  title: Trang nội dung
+  childs:
+  - slug: content-pages-001
+    title: Trang bài viết có tiêu đề, thông tin tác giả và ảnh mở đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-002
+    title: Bài viết dài có mục lục và dấu nhận diện từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-003
+    title: Đoạn mở đầu có chữ cái lớn bằng drop cap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-004
+    title: Trích dẫn nổi nằm cạnh nội dung và trở về luồng đọc trên màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-005
+    title: Khối mã có tên tệp, số dòng mẫu và vùng cuộn riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-006
+    title: Trang công thức có nguyên liệu, các bước và thời gian chuẩn bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-007
+    title: Trang tài liệu có ghi chú, cảnh báo và bảng tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-008
+    title: Trang tạp chí có ảnh lớn, cột chữ và chú thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-pages-009
+    title: Trang kết quả tìm kiếm làm nổi từ khóa bằng mark
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dashboards
+  title: Dashboard
+  childs:
+  - slug: dashboards-001
+    title: Dashboard tổng quan có thẻ số liệu và các vùng báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dashboards-002
+    title: Dashboard có các thẻ dùng subgrid để căn thẳng nhãn, giá trị và chú thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dashboards-003
+    title: Dashboard vận hành có trạng thái hệ thống và danh sách sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dashboards-004
+    title: Dashboard tài chính có số dư, giao dịch và phân bổ danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dashboards-005
+    title: Dashboard phân tích có thanh bộ lọc và các biểu đồ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dashboards-006
+    title: Dashboard quản lý công việc có bảng Kanban thích ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dashboards-007
+    title: Dashboard lịch làm việc có lưới tuần và danh sách trên màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dashboards-008
+    title: Trang quản trị có bảng dữ liệu và khung thông tin chi tiết bên cạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dashboards-009
+    title: Trang cài đặt có điều hướng nhóm và vùng chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dashboards-010
+    title: Dashboard tối màu có mật độ thông tin cao và trạng thái focus rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: visual-styles
+  title: Phong cách giao diện
+  childs:
+  - slug: visual-styles-001
+    title: Thẻ kính mờ kiểu glassmorphism có nền dự phòng khi thiếu backdrop-filter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-002
+    title: Bảng điều khiển neumorphism có vùng tương tác dễ nhận biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-003
+    title: Thẻ nổi claymorphism với bóng mềm và hình khối bo tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-004
+    title: Trang giới thiệu kiểu brutalism với viền đậm, chữ lớn và khối màu phẳng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-005
+    title: Trang giới thiệu retro với bảng màu giới hạn và chữ kiểu máy in
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-006
+    title: Khung trò chơi pixel với đường viền bậc thang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-007
+    title: Banner neon có ánh sáng màu trên nền tối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-008
+    title: Thẻ material có phân cấp bề mặt và trạng thái nhấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-009
+    title: Trang hồ sơ theo phong cách giấy cắt với nhiều lớp bóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-010
+    title: Khối giới thiệu theo phong cách bản vẽ có lưới và đường chú thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-011
+    title: Trang cài đặt có chủ đề sáng tối theo hệ thống và màu điều khiển đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: visual-styles-012
+    title: Bộ thẻ cùng bố cục đổi màu, bán kính và bóng theo biến chủ đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typography
+  title: Kiểu chữ
+  childs:
+  - slug: typography-001
+    title: Tiêu đề co giãn theo màn hình mà không làm tràn khung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-002
+    title: Cột truyện dài có lề co giãn và giới hạn số ký tự mỗi dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-003
+    title: Thang tiêu đề cho trang nội dung từ màn hình nhỏ đến lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-004
+    title: Tiêu đề thẻ tin nhiều dòng cân đối nhờ chế độ balance của text-wrap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-005
+    title: Khối số liệu dùng chữ số cùng độ rộng và đơn vị nhỏ hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-006
+    title: Bảng giá có phần tiền tệ, giá chính và chu kỳ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-007
+    title: Nhãn cùng phím tắt được trình bày như phím bấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-008
+    title: Chú thích ảnh có số thứ tự và liên kết nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-009
+    title: Nội dung đa ngôn ngữ có cỡ chữ và khoảng cách phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-010
+    title: Đoạn chữ có độ rộng biến đổi bằng variable font
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-effects
+  title: Hiệu ứng chữ
+  childs:
+  - slug: text-effects-001
+    title: Chữ chuyển màu bằng gradient với màu chữ dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-002
+    title: Tiêu đề rỗng ruột có nét viền và màu dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-003
+    title: Chữ phát sáng với nhiều lớp bóng và độ tương phản rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-004
+    title: Tiêu đề glitch có lớp màu lệch và phiên bản giảm chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-005
+    title: Dòng chữ typewriter hiện từng ký tự với nội dung đầy đủ trong HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-006
+    title: Liên kết có gạch chân trượt khi hover hoặc nhận focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-007
+    title: Từ khóa có nền tô sáng theo nét bút đánh dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-008
+    title: Tiêu đề có ảnh nằm trong nét chữ bằng background-clip
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-009
+    title: Hiệu ứng mở màn để lộ từng dòng tiêu đề và hiện đủ chữ khi tắt chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-010
+    title: Chữ cắt theo dải sáng bằng mask với nét chữ nguyên vẹn khi không có mặt nạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-011
+    title: Đoạn mô tả rút gọn một dòng hoặc nhiều dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-effects-012
+    title: Chữ có bóng đổ dài tạo cảm giác in nổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: backgrounds-and-patterns
+  title: Nền và họa tiết
+  childs:
+  - slug: backgrounds-and-patterns-001
+    title: Nền gradient nhiều điểm màu tạo vùng sáng mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-patterns-002
+    title: Nền dải màu chéo với repeating-linear-gradient()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-patterns-003
+    title: Nền chấm bi thay đổi mật độ theo kích thước khung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-patterns-004
+    title: Nền lưới ô vuông với vùng sáng ở trung tâm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-patterns-005
+    title: Nền giấy kẻ dòng cho ghi chú và nội dung học tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-patterns-006
+    title: Nền bàn cờ có ô màu xen kẽ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-patterns-007
+    title: Nền sọc chéo làm dấu vùng đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-patterns-008
+    title: Nền sóng nhiều lớp bằng SVG lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-patterns-009
+    title: Nền nhiễu hạt bằng lớp ảnh nhỏ trên gradient
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-patterns-010
+    title: Nền aurora chuyển động chậm có phiên bản tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shapes-and-masks
+  title: Hình khối và mặt nạ
+  childs:
+  - slug: shapes-and-masks-001
+    title: Khung ảnh hình lục giác bằng clip-path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shapes-and-masks-002
+    title: Ảnh đại diện có đường cắt chéo và phần nội dung không bị cắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shapes-and-masks-003
+    title: Khối giới thiệu có mép sóng bằng SVG mask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shapes-and-masks-004
+    title: Ảnh mờ dần về nền bằng gradient mask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shapes-and-masks-005
+    title: Khung nội dung có góc cắt chéo theo kiểu thẻ công nghệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shapes-and-masks-006
+    title: Hình blob hữu cơ ôm ảnh và giữ tỷ lệ thích ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shapes-and-masks-007
+    title: Vùng nội dung uốn quanh hình tròn bằng shape-outside
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shapes-and-masks-008
+    title: Đường nối răng cưa giữa hai khu nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shapes-and-masks-009
+    title: Khối nhiều lớp hình học làm phông cho tiêu đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: borders-labels-and-tickets
+  title: Viền, nhãn và vé
+  childs:
+  - slug: borders-labels-and-tickets-001
+    title: Vé ưu đãi khuyết cạnh có đường xé và mã giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-002
+    title: Thẻ vé sự kiện có cuống phụ và bố cục dọc trên điện thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-003
+    title: Khung có viền gradient và nền bên trong độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-004
+    title: Viền chuyển màu xoay quanh khung thông báo với phần chữ đứng yên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-005
+    title: Khung hai lớp viền tạo cảm giác tem thư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-006
+    title: Ribbon chéo qua góc thẻ để đánh dấu ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-007
+    title: Nhãn đuôi én có mép cắt bằng clip-path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-008
+    title: Huy hiệu tròn có viền răng cưa kiểu dấu chứng nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-009
+    title: Thẻ có mép giấy gấp và bóng ở góc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-010
+    title: Dải phân cách có chữ ở giữa hai đường kẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borders-labels-and-tickets-011
+    title: Khung chú thích có mũi nhọn hướng về nội dung liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: buttons-and-actions
+  title: Nút và hành động
+  childs:
+  - slug: buttons-and-actions-001
+    title: Nút chính, nút phụ và nút nguy hiểm trong cùng nhóm hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-002
+    title: Nút có biểu tượng cùng nhãn tự co giãn theo nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-003
+    title: Nút chỉ có biểu tượng với tên truy cập và vòng focus rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-004
+    title: Nhóm nút liền nhau có đường phân cách và góc bo nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-005
+    title: Thanh hành động ở cuối màn hình không che nội dung hay focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-006
+    title: Giao diện nút chờ xử lý và nút vô hiệu hóa giữ nguyên kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-007
+    title: Nút nổi 3D có mặt nút hạ xuống khi nhấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-008
+    title: Nút neon có quầng sáng tách khỏi vòng focus trên nền tối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-009
+    title: Nút kính mờ có vệt phản chiếu và nền đặc dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-010
+    title: Nút ripple có gợn sóng lan từ tâm khi nhấn và bản tĩnh khi giảm chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-011
+    title: Nút có lớp chất lỏng dâng từ đáy và nhãn luôn dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-012
+    title: Nút mô phỏng lực hút theo vùng hover cố định và giữ nguyên vị trí khi nhận focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-013
+    title: Nút dạng viên có viền sáng chạy quanh khi hover hoặc focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-014
+    title: Nút có lớp màu quét ngang khi tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buttons-and-actions-015
+    title: Nút chia đôi màu với vùng biểu tượng nổi bật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: choices-and-switches
+  title: Lựa chọn và công tắc
+  childs:
+  - slug: choices-and-switches-001
+    title: Công tắc gạt bằng checkbox có nhãn và focus rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-switches-002
+    title: Công tắc hai lựa chọn có biểu tượng mặt trời và mặt trăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-switches-003
+    title: Nhóm radio dạng viên chọn một phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-switches-004
+    title: Checkbox dạng ô đánh dấu với nét tick tự vẽ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-switches-005
+    title: Nhóm checkbox dạng thẻ có ảnh và mô tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-switches-006
+    title: Nhóm radio dạng thẻ chọn gói dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-switches-007
+    title: Điều khiển range có thanh trượt và tay nắm lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-switches-008
+    title: Chọn mức đánh giá bằng nhóm radio hình sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choices-and-switches-009
+    title: Nhóm lựa chọn dạng tab bằng radio giữ được thao tác bàn phím tự nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cards-and-lists
+  title: Thẻ và danh sách
+  childs:
+  - slug: cards-and-lists-001
+    title: Thẻ bài viết có ảnh, nhãn chủ đề và thông tin tác giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-002
+    title: Thẻ bài viết có vùng bấm tiêu đề mở rộng, liên kết tác giả và nút lưu nhận focus riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-003
+    title: Thẻ sản phẩm có ảnh, giá và các thuộc tính nổi bật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-004
+    title: Thẻ neon có góc phát sáng và huy hiệu trạng thái trên nền tối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-005
+    title: Thẻ gradient có vùng nền chuyển màu theo gói dịch vụ và lớp chữ tương phản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-006
+    title: Thẻ spotlight có vùng sáng đổi vị trí theo mục con đang nhận focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-007
+    title: Thẻ hồ sơ có avatar, vai trò và liên kết liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-008
+    title: Thẻ sự kiện có lịch nhỏ và địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-009
+    title: Thẻ tệp đính kèm có loại tệp, tên dài và kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-010
+    title: Thẻ địa điểm có ảnh bìa và thông tin tóm tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-011
+    title: Thẻ tin đổi từ ngang sang dọc theo chiều rộng cột bằng container query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-012
+    title: Danh sách có biểu tượng, nội dung và hành động ở cuối hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-013
+    title: Danh sách nhiều cấp có đường dẫn và mức thụt rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cards-and-lists-014
+    title: Thẻ mở rộng bằng details có mũi tên xoay theo trạng thái đóng mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: navigation
+  title: Điều hướng
+  childs:
+  - slug: navigation-001
+    title: Thanh điều hướng ngang có logo, liên kết và hành động chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-002
+    title: Thanh điều hướng thu gọn bằng details trên màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-003
+    title: Biểu tượng hamburger chuyển thành dấu đóng khi mở điều hướng bằng details
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-004
+    title: Menu tròn có liên kết xếp quanh tâm và dạng danh sách cho màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-005
+    title: Thanh điều hướng có chỉ báo trượt giữa các liên kết khi dùng chuột hoặc bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-006
+    title: Thanh bên có biểu tượng, nhóm liên kết và trang hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-007
+    title: Thanh điều hướng ở đáy màn hình có nhãn luôn hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-008
+    title: Breadcrumb có dấu phân cách và tên trang dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-009
+    title: Phân trang có trang hiện tại, dấu lược và liên kết trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-010
+    title: Mục lục có nhóm thu gọn bằng details
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-011
+    title: Skip link xuất hiện rõ khi nhận focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-012
+    title: Thanh liên kết dạng tab biểu thị trang hiện tại bằng aria-current
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-013
+    title: Footer nhiều cột có thông tin liên hệ và nhóm liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms
+  title: Biểu mẫu
+  childs:
+  - slug: forms-001
+    title: Biểu mẫu một cột có nhãn, gợi ý và lỗi dưới trường nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-002
+    title: Biểu mẫu hai cột tự chuyển thành một cột khi thiếu chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-003
+    title: Phiếu đăng ký theo nhóm có các khối người tham dự lặp lại với nút xóa và lỗi riêng từng khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-004
+    title: Trường nhập có biểu tượng đầu dòng và đơn vị ở cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-005
+    title: Ô tìm kiếm có nút gửi và lựa chọn phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-006
+    title: Nhãn nổi quanh trường nhập vẫn đọc được khi tự động điền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-007
+    title: Nhóm checkbox và radio có legend nằm trên đường viền của fieldset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-008
+    title: Select giữ hành vi HTML tự nhiên với khung và mũi tên tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-009
+    title: Bộ chọn giao hàng dùng ::picker(select) để hiện biểu tượng và vẫn giữ giờ nhận bằng chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-010
+    title: Vùng chọn tệp có nhãn lớn và hướng dẫn định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-011
+    title: Textarea có vùng hỗ trợ và chỗ hiển thị số ký tự mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-012
+    title: Khối tổng hợp lỗi làm nổi trường tương ứng khi đi theo liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sign-in-and-profiles
+  title: Đăng nhập và hồ sơ
+  childs:
+  - slug: sign-in-and-profiles-001
+    title: Trang đăng nhập chia đôi với hình minh họa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-profiles-002
+    title: Thẻ đăng nhập gọn cho màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-profiles-003
+    title: Biểu mẫu đăng ký có danh sách yêu cầu mật khẩu với biểu tượng trạng thái mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-profiles-004
+    title: Trang quên mật khẩu có hướng dẫn và trạng thái phản hồi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-profiles-005
+    title: Trang đặt mật khẩu mới có vùng hướng dẫn và lỗi dài vẫn đọc được khi phóng to
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-profiles-006
+    title: Trang báo liên kết đặt lại mật khẩu hết hạn có nút yêu cầu gửi lại trên màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-profiles-007
+    title: Ô nhập mã xác minh liền mạch có sáu vị trí chữ số tách nhau bằng nền CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-profiles-008
+    title: Biểu mẫu chỉnh sửa hồ sơ có thông tin cá nhân và vùng đổi ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-profiles-009
+    title: Trang cài đặt bảo mật có các mục trạng thái và hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sign-in-and-profiles-010
+    title: Biểu mẫu nhiều bước có thanh tiến độ thu gọn thành số bước trên điện thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: notifications-and-states
+  title: Thông báo và trạng thái
+  childs:
+  - slug: notifications-and-states-001
+    title: Hộp thông tin, thành công, cảnh báo và lỗi có biểu tượng cùng văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-states-002
+    title: Banner thông báo toàn trang có nội dung dài và liên kết hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-states-003
+    title: Giao diện toast xếp chồng có chỗ cho nội dung và nút đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-states-004
+    title: Hộp tóm tắt kết quả thao tác có thời gian và hành động tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-states-005
+    title: Trạng thái trống có minh họa và hành động gợi ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-states-006
+    title: Trang không tìm thấy có liên kết quay về nội dung hữu ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-states-007
+    title: Trang lỗi dịch vụ có hướng dẫn thử lại và thông tin liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-states-008
+    title: Nhãn trạng thái kết hợp màu, chữ và hình dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-and-states-009
+    title: Khối thông báo mất kết nối có dữ liệu mẫu và trạng thái cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dialogs-and-overlays
+  title: Hộp thoại và lớp nổi
+  childs:
+  - slug: dialogs-and-overlays-001
+    title: Giao diện dialog xác nhận có lớp nền tối, tiêu đề và nhóm nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-overlays-002
+    title: Dialog dài có vùng cuộn và thanh hành động luôn nhìn thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-overlays-003
+    title: Giao diện ngăn trượt bên cạnh có nội dung và vùng hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-overlays-004
+    title: Giao diện bảng nổi từ đáy màn hình với chiều cao có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-overlays-005
+    title: Popover bám cạnh nút gọi và tự đổi phía khi sát mép bằng CSS Anchor Positioning
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-overlays-006
+    title: Tooltip có thể rê chuột vào, vẫn hiện khi giữ focus và không che nội dung cần đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-overlays-007
+    title: Menu liên kết dạng popover có nhóm mục và trạng thái focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dialogs-and-overlays-008
+    title: Giao diện hộp tìm lệnh có ô nhập và danh sách gợi ý mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tables-and-data
+  title: Bảng và dữ liệu
+  childs:
+  - slug: tables-and-data-001
+    title: Bảng có tiêu đề hàng và cột phân biệt bằng đường kẻ và sắc độ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-002
+    title: Bảng dài có hàng tiêu đề sticky trong vùng cuộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-003
+    title: Bảng rộng có cột định danh sticky và cuộn ngang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-004
+    title: Bảng dữ liệu có hàng xen màu và trạng thái hover cùng focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-005
+    title: Tiêu đề cột có mũi tên đổi chiều theo aria-sort và chỉ báo focus trên liên kết sắp xếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-006
+    title: Bảng đơn hàng làm nổi hàng có checkbox được chọn bằng :has() và giữ dấu chọn khi thiếu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-007
+    title: Thanh thao tác hàng loạt có số đơn đã chọn từ dữ liệu mẫu và nhóm nút co gọn ngoài vùng cuộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-008
+    title: Bảng so sánh gói dịch vụ có cột nổi bật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-009
+    title: Danh sách thuộc tính dạng nhãn và giá trị bằng dl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-010
+    title: Bảng lịch trình thu gọn khoảng đệm và ngắt nhãn giờ trên màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-data-011
+    title: Bảng số liệu có số âm, đơn vị và ký hiệu dữ liệu thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: progress-and-metrics
+  title: Tiến độ và chỉ số
+  childs:
+  - slug: progress-and-metrics-001
+    title: Vòng tiến độ bằng conic-gradient() hoặc nét SVG có nhãn phần trăm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-and-metrics-002
+    title: Thanh tiến độ có giá trị xác định bằng phần tử progress
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-and-metrics-003
+    title: Thanh tiến độ nhiều chặng có nhãn và trạng thái từng mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-and-metrics-004
+    title: Thang đo mức sử dụng bằng meter có ngưỡng hiển thị rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-and-metrics-005
+    title: Thẻ KPI có số chính, chênh lệch và khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-and-metrics-006
+    title: Biểu đồ cột từ dữ liệu HTML mẫu có bảng số liệu thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-and-metrics-007
+    title: Biểu đồ thanh ngang so sánh nhiều mục với nhãn dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-and-metrics-008
+    title: Biểu đồ donut bằng CSS có chú giải và dữ liệu văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-and-metrics-009
+    title: Biểu đồ sparkline SVG nằm trong thẻ chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loading-states
+  title: Tải và chờ
+  childs:
+  - slug: loading-states-001
+    title: Vòng xoay tải có nhãn trạng thái và phiên bản giảm chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-002
+    title: Thanh chờ không xác định tổng thời gian có phương án tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-003
+    title: Skeleton cho thẻ bài viết với vùng ảnh và dòng chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-004
+    title: Skeleton cho danh sách có avatar và hai dòng thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-005
+    title: Skeleton cho bảng dữ liệu giữ ổn định kích thước cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-006
+    title: Skeleton shimmer có lớp sáng lướt và tắt hiệu ứng khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-007
+    title: Ảnh chưa tải có vùng giữ tỷ lệ và nền trung tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-008
+    title: Khung tải nội dung nhiều phần có trạng thái từng vùng độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-009
+    title: Ba chấm nhấp nhô báo đang chờ phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-010
+    title: Vòng tải chia múi đổi độ sáng lần lượt có nhãn chờ và bản tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-011
+    title: Ba hình vuông đổi chỗ theo nhịp với biến thể giảm chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-states-012
+    title: Dãy thanh co giãn như sóng âm trong lúc chờ tải tập podcast
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: avatars-and-community
+  title: Avatar và cộng đồng
+  childs:
+  - slug: avatars-and-community-001
+    title: Avatar tròn có biến thể ảnh và chữ viết tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: avatars-and-community-002
+    title: Avatar có chấm trạng thái và nhãn văn bản đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: avatars-and-community-003
+    title: Nhóm avatar chồng lên nhau với nhãn số người còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: avatars-and-community-004
+    title: Danh sách thành viên theo nhóm vai trò có tiêu đề nhóm nổi bật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: avatars-and-community-005
+    title: Danh sách người dùng có tên dài và trạng thái hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: avatars-and-community-006
+    title: Khối tác giả cuối bài có tiểu sử và liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: avatars-and-community-007
+    title: Khung bình luận lồng nhau có đường nối và phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: avatars-and-community-008
+    title: Nhóm phản ứng có biểu tượng, số lượng và trạng thái chọn mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: chat-and-messaging
+  title: Chat và hội thoại
+  childs:
+  - slug: chat-and-messaging-001
+    title: Bong bóng chat gửi và nhận có tên cùng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chat-and-messaging-002
+    title: Bong bóng chat chứa liên kết dài và đoạn mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chat-and-messaging-003
+    title: Tin nhắn có ảnh hoặc tệp đính kèm trong khung hội thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chat-and-messaging-004
+    title: Danh sách cuộc trò chuyện có bản xem trước và số tin chưa đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chat-and-messaging-005
+    title: Khung chat có đầu trang, vùng tin nhắn và thanh soạn thảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chat-and-messaging-006
+    title: Mốc ngày ở giữa cuộc hội thoại có đường phân cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chat-and-messaging-007
+    title: Giao diện tin nhắn đang gửi, gửi lỗi và gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chat-and-messaging-008
+    title: Hội thoại RTL giữ đúng chiều chữ, avatar và thứ tự đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timelines
+  title: Dòng thời gian
+  childs:
+  - slug: timelines-001
+    title: Timeline dọc có điểm mốc, ngày và nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timelines-002
+    title: Timeline xen kẽ hai phía chuyển thành một phía trên điện thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timelines-003
+    title: Timeline ngang cuộn có điểm dừng và nhãn mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timelines-004
+    title: Dòng hoạt động có avatar, hành động và tài nguyên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timelines-005
+    title: Lịch sử thay đổi phiên bản có nhãn và nhóm nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timelines-006
+    title: Tiến trình đơn hàng có mốc hoàn tất, hiện tại và chưa tới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timelines-007
+    title: Lịch chương trình có các khung giờ và phiên song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timelines-008
+    title: Lộ trình dự án theo quý có nhãn trạng thái và nội dung dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: images-and-galleries
+  title: Ảnh và thư viện
+  childs:
+  - slug: images-and-galleries-001
+    title: Khung ảnh danh mục giữ tỷ lệ khi ảnh nguồn có kích thước khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-002
+    title: Ảnh chân dung giữ khuôn mặt trong khung hẹp bằng object-position
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-003
+    title: Lưới ảnh vuông có chú thích và liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-004
+    title: Thư viện ảnh nhiều chiều cao bằng bố cục cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-005
+    title: Thư viện ảnh kiểu masonry thử nghiệm với grid-lanes và lưới đều dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-006
+    title: Thư viện ảnh dạng filmstrip cuộn ngang bằng scroll snap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-007
+    title: Carousel ảnh bằng CSS có liên kết tới từng ảnh và điểm dừng cuộn cho thao tác chạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-008
+    title: Ảnh có chú thích phủ gradient ở đáy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-009
+    title: Ảnh hai tông màu bằng chế độ hòa trộn với hiệu ứng giới hạn trong khung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-010
+    title: Khung ảnh trước sau tĩnh chia đôi bằng CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-011
+    title: Ảnh chồng nhiều lớp theo kiểu chùm ảnh Polaroid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-012
+    title: Chú thích ảnh chuyển sang nền đặc khi người dùng chọn giảm độ trong suốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-013
+    title: Thẻ ảnh có lớp phủ thông tin khi hover hoặc nhận focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-galleries-014
+    title: Trang xem ảnh lớn có phần mô tả và liên kết về thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: video-and-audio
+  title: Video và âm thanh
+  childs:
+  - slug: video-and-audio-001
+    title: Khung video thích ứng giữ tỷ lệ với điều khiển HTML gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-002
+    title: Khối media có bản chép lời nằm cạnh và chuyển xuống dưới trên điện thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-003
+    title: Trang video có khung phát chính và danh sách tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-004
+    title: Thẻ xem trước video có nhãn thời lượng từ dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-005
+    title: Trình phát audio HTML gốc trong thẻ tập podcast
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-006
+    title: Trang podcast có bìa, thông tin tập và bản chép lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: video-and-audio-007
+    title: Video nền trang trí có lớp chữ và phương án ảnh tĩnh khi giảm chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: css-and-svg-graphics
+  title: Đồ họa CSS và SVG
+  childs:
+  - slug: css-and-svg-graphics-001
+    title: Biểu tượng kính lúp, mũi tên và dấu đóng bằng hình khối CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-and-svg-graphics-002
+    title: Phong bì mở bằng các tam giác và lớp xếp chồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-and-svg-graphics-003
+    title: Tách cà phê có quai và bóng đổ bằng CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-and-svg-graphics-004
+    title: Phong cảnh núi và mặt trời bằng gradient cùng clip-path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-and-svg-graphics-005
+    title: Hình thiết bị điện thoại và laptop làm khung giới thiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-and-svg-graphics-006
+    title: Bộ huy hiệu bằng SVG với màu nhận từ currentColor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-and-svg-graphics-007
+    title: Minh họa SVG co giãn có tiêu đề và mô tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-and-svg-graphics-008
+    title: Đường nối cong giữa các khối bằng SVG có phương án xếp dọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-and-svg-graphics-009
+    title: Sơ đồ vòng tuần hoàn bằng SVG có các nhãn bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-and-svg-graphics-010
+    title: Minh họa hành tinh có vệ tinh chạy theo quỹ đạo bằng offset-path và bản tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hover-and-perspective
+  title: Hover và phối cảnh
+  childs:
+  - slug: hover-and-perspective-001
+    title: Thẻ nâng nhẹ và đổi bóng khi hover hoặc nhận focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hover-and-perspective-002
+    title: Thẻ lật 3D có checkbox đổi mặt và phiên bản không xoay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hover-and-perspective-003
+    title: Ảnh phóng nhẹ trong khung không làm dịch chuyển bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hover-and-perspective-004
+    title: Nút có biểu tượng dịch chuyển khi hover hoặc nhận focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hover-and-perspective-005
+    title: Khối hình đẳng cự từ các mặt phẳng có perspective
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hover-and-perspective-006
+    title: Chồng thẻ nghiêng mở thành quạt khi tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hover-and-perspective-007
+    title: Thẻ có lớp sáng chéo quét qua bề mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hover-and-perspective-008
+    title: Ô tính năng làm nổi đường viền khi vùng bên trong nhận focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hover-and-perspective-009
+    title: Ảnh có chiều sâu từ các lớp dịch chuyển theo trạng thái hover
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: motion
+  title: Chuyển động
+  childs:
+  - slug: motion-001
+    title: Biểu tượng chuông rung nhẹ với phiên bản giảm chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-002
+    title: Dấu tick xuất hiện bằng nét vẽ SVG
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-003
+    title: Thẻ thông báo mẫu trượt vào và mờ dần khi xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-004
+    title: Dãy khối trang trí xuất hiện lần lượt bằng animation-delay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-005
+    title: Thanh trang trí chạy màu theo vòng lặp có bản tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-006
+    title: Nền có các hạt nổi giới hạn trong vùng trang trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-007
+    title: Khối hình lơ lửng nhẹ phía sau nội dung hero
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-008
+    title: Hiệu ứng đổ bóng nhịp chậm cho huy hiệu nổi bật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-009
+    title: Khối details mở êm và trở về cách mở mặc định khi thiếu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-010
+    title: Thẻ chọn gói đổi kích thước và màu theo trạng thái radio bằng :has()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scrolling-and-page-transitions
+  title: Cuộn và chuyển trang
+  childs:
+  - slug: scrolling-and-page-transitions-001
+    title: Thanh đầu sticky có nền che rõ nội dung cuộn phía sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-and-page-transitions-002
+    title: Mục lục sticky nằm trong giới hạn của bài viết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-and-page-transitions-003
+    title: Thanh tiến độ đọc theo vị trí cuộn bằng scroll() khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-and-page-transitions-004
+    title: Thẻ hiện dần khi vào vùng nhìn bằng view() với bản tĩnh dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-and-page-transitions-005
+    title: Hero parallax theo cuộn bằng CSS có bản không chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-and-page-transitions-006
+    title: Bài kể chuyện bằng ảnh có từng lớp hiện theo khoảng cuộn riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-and-page-transitions-007
+    title: Khung ảnh xếp chồng nối tiếp bằng sticky trong một vùng giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-and-page-transitions-008
+    title: Liên kết neo cuộn tới tiêu đề có khoảng bù thanh đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-and-page-transitions-009
+    title: Trang trình bày toàn màn hình dùng scroll snap có lối cuộn tự nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-and-page-transitions-010
+    title: Chuyển cảnh từ danh sách sang trang chi tiết cùng nguồn bằng @view-transition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ecommerce
+  title: Thương mại điện tử
+  childs:
+  - slug: ecommerce-001
+    title: Trang chi tiết sản phẩm có ảnh, giá và nhóm lựa chọn HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-002
+    title: Lưới sản phẩm có nhãn ưu đãi và thông tin giá nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-003
+    title: Giỏ hàng có ảnh thu nhỏ, số lượng bằng input và tổng tiền mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-004
+    title: Trang thanh toán có biểu mẫu địa chỉ và khối tóm tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-005
+    title: Khối mã giảm giá có trường nhập và trạng thái phản hồi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-006
+    title: Thẻ chứng nhận thanh toán và chính sách đổi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-007
+    title: Khối nhận xét sản phẩm có phân bố sao và nội dung đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-008
+    title: Trang theo dõi đơn hàng có thông tin giao nhận và tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-009
+    title: Danh sách yêu thích có sản phẩm hết hàng từ dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecommerce-010
+    title: Thanh thông tin mua hàng sticky có chỗ cho tên sản phẩm dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: layout-edge-cases
+  title: Tình huống hiển thị khó
+  childs:
+  - slug: layout-edge-cases-001
+    title: Thẻ có tiêu đề rất dài và URL không có khoảng trắng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-edge-cases-002
+    title: Trang giao dịch có mã định danh và số tiền dài không làm vỡ khung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-edge-cases-003
+    title: Thanh công cụ nhiều nút chuyển thành nhiều hàng trên màn hình hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-edge-cases-004
+    title: Giao diện RTL có biểu tượng chỉ hướng và khoảng cách dùng thuộc tính logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-edge-cases-005
+    title: Bìa tạp chí chữ dọc có cạnh gáy, số kỳ và nhan đề xen chữ ngang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-edge-cases-006
+    title: Trang đa ngôn ngữ có chuỗi dịch dài hơn bản gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-edge-cases-007
+    title: Biểu mẫu và bảng vẫn dùng được khi phóng to văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-edge-cases-008
+    title: Nút và thẻ có viền rõ trong chế độ forced-colors
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-edge-cases-009
+    title: Thanh điều hướng có vòng focus không bị cắt bởi vùng cuộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: layout-edge-cases-010
+    title: Khung ảnh lỗi giữ tỷ lệ và chừa đủ chỗ cho văn bản thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: print-and-publishing
+  title: In và xuất bản
+  childs:
+  - slug: print-and-publishing-001
+    title: Bài viết có bản in giữ tiêu đề, ảnh và chú thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-002
+    title: Hóa đơn in có bảng hàng hóa, tổng tiền và thông tin thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-003
+    title: Bản in báo giá có trang bìa dọc và bảng chi tiết nằm ngang khi hỗ trợ trang có tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-004
+    title: Báo cáo dài có bảng lặp tiêu đề khi in qua nhiều trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-005
+    title: Danh mục tài liệu in kèm URL ngoài và bỏ qua liên kết nội trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-006
+    title: Phiếu đăng ký có dòng điền và ô đánh dấu cho bản giấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-007
+    title: Bản in trang FAQ có phương án hiển thị cả câu trả lời đang thu gọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-008
+    title: Lịch làm việc in theo tuần có ô ghi chú và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-009
+    title: Trang nội dung có quy tắc tránh cắt đôi ảnh, thẻ và mục danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-010
+    title: Email xác nhận đơn hàng có bảng sản phẩm vừa màn hình hẹp khi ứng dụng bỏ qua media query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-011
+    title: Nút hành động trong email dùng kiểu nội tuyến và liên kết văn bản vẫn đọc được khi ảnh bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-012
+    title: Bản tin hai cột xếp dọc trên điện thoại với thứ tự đọc giữ nguyên khi thiếu CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-publishing-013
+    title: Email có logo, chữ và màu nền dự phòng khi ứng dụng thư tự chuyển sang chế độ tối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

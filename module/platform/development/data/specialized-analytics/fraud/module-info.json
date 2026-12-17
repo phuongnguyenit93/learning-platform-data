@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Dùng hồ sơ giả lập hoặc ẩn danh với thời điểm quyết định, chọn kiểm tra và xác nhận kết quả. Tách trường hợp chưa có kết luận khỏi trường hợp đã xác minh hợp lệ. Kiểm tra thiên lệch chọn mẫu và so sánh phương án rà soát theo tổn thất ròng, số quyết định nhầm và công suất. Phát triển mô hình thuộc AI_MACHINE_LEARNING. Hiệu quả giao dịch thuộc PAYMENT_PERFORMANCE_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "FRAUD_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đánh giá chất lượng cảnh báo gian lận, tổn thất và chi phí từ chối nhầm khi kết quả xác minh đến chậm và năng lực rà soát có hạn."
+  }
+}

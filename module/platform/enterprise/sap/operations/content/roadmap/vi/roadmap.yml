@@ -1,0 +1,59 @@
+roadmap:
+  - id: kien-truc-sap-basis-va-sap-hana
+    title: "Kiến trúc SAP Basis và SAP HANA"
+    purpose: "Hiểu cấu trúc hệ thống đa tầng SAP và nền tảng cơ sở dữ liệu trong bộ nhớ SAP HANA."
+    objectives:
+      - "Phân biệt tầng trình diễn, tầng ứng dụng ABAP (AS ABAP) và tầng cơ sở dữ liệu SAP HANA."
+      - "Nắm khái niệm instance, client, work process và các môi trường DEV, QAS và PRD."
+      - "Thực hiện khởi động, dừng hệ thống và kiểm tra trạng thái cơ bản trên Basis và HANA."
+
+  - id: quan-tri-nguoi-dung-va-phan-quyen
+    title: "Quản trị người dùng và phân quyền"
+    purpose: "Kiểm soát truy cập an toàn ở cả tầng ứng dụng ABAP và tầng cơ sở dữ liệu HANA."
+    objectives:
+      - "Quản lý tài khoản, vai trò (PFCG) và đối tượng phân quyền theo nguyên tắc đặc quyền tối thiểu."
+      - "Thiết lập đặc quyền hệ thống, đối tượng và phân quyền người dùng trên SAP HANA."
+      - "Kiểm tra nhật ký bảo mật và xử lý lỗi thiếu quyền trong vận hành hàng ngày."
+      - "Kiểm tra catalog và quyền đọc, ghi theo đơn vị trước và sau điều chuyển trên SAP S/4HANA Cloud Public Edition."
+
+  - id: quan-ly-chuyen-cau-hinh-tms
+    title: "Chuyển cấu hình giữa các môi trường"
+    purpose: "Đồng bộ thay đổi tùy chỉnh và mã nguồn an toàn giữa các môi trường DEV, QAS và PRD."
+    objectives:
+      - "Thiết lập Transport Management System (TMS/CTS) và xác định tuyến chuyển cấu hình."
+      - "Tạo, giải phóng và import transport request đúng thứ tự giữa các môi trường."
+      - "Kiểm soát xung đột đối tượng, nhật ký import và xử lý lỗi khi chuyển cấu hình."
+
+  - id: giam-sat-va-toi-uu-van-hanh
+    title: "Giám sát và tối ưu vận hành"
+    purpose: "Theo dõi sức khỏe hệ thống, tài nguyên bộ nhớ HANA và hàng đợi tác vụ nền."
+    objectives:
+      - "Giám sát work process, tác vụ nền (background job), hàng đợi khóa và bản ghi dump trên Basis."
+      - "Theo dõi mức sử dụng bộ nhớ, CPU, dung lượng lưu trữ và truy vấn chậm trong SAP HANA."
+      - "Cấu hình cảnh báo sớm thông qua SAP HANA Cockpit, Solution Manager hoặc SAP Cloud ALM."
+
+  - id: sao-luu-va-khoi-phuc-he-thong
+    title: "Sao lưu và khôi phục hệ thống"
+    purpose: "Bảo đảm tính liên tục dữ liệu và phục hồi nhanh khi xảy ra sự cố nghiêm trọng."
+    objectives:
+      - "Lập lịch sao lưu dữ liệu và log tự động cho SAP HANA đáp ứng mục tiêu RPO/RTO."
+      - "Thực hiện kiểm tra tính toàn vẹn bản sao lưu và diễn tập quy trình khôi phục theo thời điểm."
+      - "Nắm nguyên tắc sao lưu tầng ứng dụng, System Replication và chuyển đổi dự phòng."
+
+  - id: chuyen-doi-s4hana-theo-sap-activate
+    title: "Chuyển đổi S/4HANA theo SAP Activate"
+    purpose: "Tổ chức lộ trình nâng cấp hoặc chuyển đổi lên SAP S/4HANA có kiểm soát rủi ro."
+    objectives:
+      - "Áp dụng các pha của SAP Activate từ Discover qua Prepare, Explore, Realize, Deploy đến Run."
+      - "Chuẩn bị đánh giá sẵn sàng (Readiness Check), dọn dẹp dữ liệu và thích ứng mã tùy chỉnh."
+      - "Điều phối chuyển đổi kỹ thuật với SUM và kế hoạch cutover trước giờ vận hành chính thức."
+      - "Truy từ yêu cầu tới ca kiểm thử, lỗi và kết quả kiểm tra lại trong SAP Cloud ALM."
+
+  - id: ho-tro-sau-trien-khai-va-ban-giao
+    title: "Hỗ trợ sau triển khai và bàn giao"
+    purpose: "Ổn định hệ thống trong giai đoạn Hypercare và chuyển sang vận hành dài hạn."
+    objectives:
+      - "Thiết lập quy trình tiếp nhận, phân loại và xử lý sự cố ưu tiên cao trong giai đoạn Hypercare."
+      - "Theo dõi tác vụ hậu chuyển đổi như Silent Data Migration (SDMI) và hiệu năng thực tế."
+      - "Chuẩn hóa tài liệu vận hành, chuyển giao tri thức và duy trì nguyên tắc Clean Core."
+      - "Xác nhận phục hồi bằng mã chứng từ và số dư nghiệp vụ trước khi đóng phiếu hỗ trợ."

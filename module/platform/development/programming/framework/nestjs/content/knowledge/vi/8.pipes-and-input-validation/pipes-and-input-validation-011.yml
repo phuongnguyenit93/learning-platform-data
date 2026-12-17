@@ -1,0 +1,3 @@
+menuLevel1: Pipe và dữ liệu vào
+menuLevel2: Chọn mapped type từ @nestjs/mapped-types, @nestjs/swagger hoặc @nestjs/graphql để giữ đúng metadata
+status: ""

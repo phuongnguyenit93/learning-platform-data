@@ -1,0 +1,3 @@
+menuLevel1: Timer một lần
+menuLevel2: Dừng time.AfterFunc mà không giả định hàm gọi lại đã kết thúc
+status: ""

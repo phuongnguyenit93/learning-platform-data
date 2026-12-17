@@ -1,0 +1,73 @@
+roadmap:
+  - id: boi-canh-va-gia-tri
+    title: "Bối cảnh và giá trị"
+    purpose: "Xác định vấn đề cần giải quyết và kết quả mong muốn của thay đổi."
+    objectives:
+      - "Phân biệt vấn đề, nhu cầu, yêu cầu và phương án giải pháp."
+      - "Làm rõ mục tiêu kinh doanh, phạm vi, ràng buộc và giả định."
+      - "Xác định giá trị kỳ vọng và tiêu chí thành công có thể đo lường."
+      - "Kiểm tra cách hiểu thuật ngữ, quy tắc và ngoại lệ với chuyên gia nghiệp vụ."
+  - id: khai-thac-nhu-cau
+    title: "Khai thác nhu cầu"
+    purpose: "Thu thập và thống nhất hiểu biết về nhu cầu của các bên liên quan."
+    objectives:
+      - "Nhận diện bên liên quan, vai trò, ảnh hưởng và mối quan tâm."
+      - "Chọn phỏng vấn, quan sát, hội thảo hoặc khảo sát theo câu hỏi cần làm rõ."
+      - "Xác nhận kết quả khảo sát, phân biệt bằng chứng với giả định và ý kiến."
+      - "Phân loại yêu cầu kinh doanh, bên liên quan, giải pháp và chuyển đổi."
+  - id: quy-trinh-hien-tai
+    title: "Quy trình hiện tại"
+    purpose: "Mô tả cách công việc đang diễn ra và tìm nguyên nhân của điểm bất cập."
+    objectives:
+      - "Xác định tác nhân, đầu vào, đầu ra, điểm bàn giao và ngoại lệ của quy trình."
+      - "Mô hình hóa quy trình hiện tại bằng BPMN ở mức chi tiết phù hợp."
+      - "Đối chiếu mô hình với người thực hiện và dữ liệu vận hành."
+      - "Phân tích điểm nghẽn, nguyên nhân gốc và số liệu làm mốc so sánh."
+  - id: muc-tieu-va-chenh-lech
+    title: "Mục tiêu và chênh lệch"
+    purpose: "Xác định trạng thái cần đạt và các thay đổi cần thiết từ hiện trạng."
+    objectives:
+      - "Mô hình hóa quy trình mục tiêu gắn với kết quả kinh doanh mong muốn."
+      - "Phân tích chênh lệch về quy trình, con người, dữ liệu và công nghệ."
+      - "Chuyển chênh lệch thành yêu cầu, tiêu chí chấp nhận và nhu cầu chuyển đổi."
+      - "Chọn BRD, FRD, SRS hoặc backlog và truy vết yêu cầu về nhu cầu gốc."
+  - id: quyet-dinh-voi-dmn
+    title: "Quyết định với DMN"
+    purpose: "Diễn đạt quy tắc nghiệp vụ thành mô hình quyết định dễ kiểm tra và trao đổi."
+    objectives:
+      - "Tách luồng công việc khỏi quyết định cần thực hiện tại từng bước."
+      - "Mô tả dữ liệu đầu vào và quan hệ phụ thuộc giữa các quyết định."
+      - "Lập bảng quyết định với điều kiện, kết quả và chính sách khớp quy tắc."
+      - "Kiểm tra quy tắc thiếu, chồng lấn và giá trị biên trước khi học sâu về FEEL."
+  - id: lua-chon-giai-phap
+    title: "Lựa chọn giải pháp"
+    purpose: "Đề xuất phương án dựa trên tiêu chí thống nhất và bằng chứng có thể đối chiếu."
+    objectives:
+      - "Xây dựng các phương án, gồm cả phương án giữ nguyên hiện trạng để so sánh."
+      - "Chọn RFI, RFP hoặc RFQ và chấm bản chạy thử theo điều kiện bắt buộc, chi phí và rủi ro."
+      - "Đánh giá tác động của giả định và trọng số tiêu chí đến kết quả lựa chọn."
+      - "Đề xuất phương án CRM dựa trên chênh lệch giữa nhu cầu và tính năng đã kiểm chứng."
+  - id: ban-giao-va-nghiem-thu
+    title: "Bàn giao và nghiệm thu"
+    purpose: "Chuẩn bị đủ bằng chứng để quyết định nghiệm thu và triển khai."
+    objectives:
+      - "Chia nhỏ tính năng hoàn tiền và thống nhất tiêu chí chấp nhận với nhóm phát triển."
+      - "Vẽ bản đồ CRM, bán hàng, kho, thanh toán và ERP rồi dùng SQL đối soát sự kiện trùng hoặc đến muộn."
+      - "Truy vết yêu cầu đến ca UAT, ghi nhận lỗi còn lại và người có quyền ký."
+      - "Quyết định triển khai, hoãn hoặc quay lại hệ thống cũ dựa trên kết quả đối soát."
+  - id: danh-gia-gia-tri
+    title: "Đánh giá giá trị"
+    purpose: "Xác minh kết quả sau thay đổi và tìm cơ hội cải thiện tiếp theo."
+    objectives:
+      - "Lập kế hoạch đo lường với chỉ số, mốc ban đầu, mục tiêu và người phụ trách."
+      - "So sánh kết quả sau thay đổi với kỳ vọng và phản hồi của bên liên quan."
+      - "Xem xét yếu tố bên ngoài và giới hạn dữ liệu khi diễn giải tác động."
+      - "Đề xuất cải tiến từ lợi ích thực tế, hạn chế của giải pháp và tổ chức."
+  - id: du-an-phe-duyet-mua-hang
+    title: "Dự án phê duyệt mua hàng"
+    purpose: "Giảm thời gian chờ mà vẫn chuyển phiếu đến đúng cấp duyệt."
+    objectives:
+      - "Dùng nhật ký xử lý để dựng quy trình hiện tại và đề xuất quy trình mới."
+      - "Kiểm tra bảng DMN với phiếu thiếu chứng từ và phiếu đúng ngưỡng 20 triệu đồng."
+      - "Bảo vệ phương án thí điểm và nghiệm thu quyền duyệt trước khi chuyển hồ sơ."
+      - "So sánh thời gian chờ và tỷ lệ sai cấp, đưa bằng chứng ẩn danh vào portfolio và bảo vệ khi phỏng vấn."

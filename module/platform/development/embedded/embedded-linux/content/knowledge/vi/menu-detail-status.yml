@@ -1,0 +1,2737 @@
+menu:
+- slug: linux-architecture
+  title: Mô hình Linux nhúng
+  childs:
+  - slug: linux-architecture-001
+    title: Linux nhúng gồm những thành phần nào từ phần cứng đến ứng dụng?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-architecture-002
+    title: Bộ xử lý ứng dụng, MMU và bộ nhớ ảo khác gì vi điều khiển?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-architecture-003
+    title: Không gian kernel và không gian người dùng phối hợp qua system call như thế nào?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-architecture-004
+    title: Phân biệt mô tả phần cứng, driver, thư viện và chương trình ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-architecture-005
+    title: Máy phát triển, thiết bị đích, toolchain chéo và sysroot giữ vai trò gì?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-architecture-006
+    title: BSP, bootloader, kernel và bản phân phối hệ thống liên hệ ra sao?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-architecture-007
+    title: Lập sơ đồ đường đi từ reset đến dịch vụ của một gateway cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: boards-and-testbench
+  title: Bo mạch và bàn thử
+  childs:
+  - slug: boards-and-testbench-001
+    title: Đọc sơ đồ khối để xác định SoC, RAM, bộ lưu trữ và ngoại vi của bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boards-and-testbench-002
+    title: Phân biệt RAM, eMMC, thẻ SD, SPI NOR và NAND trong thiết kế hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boards-and-testbench-003
+    title: Đọc tài liệu bo để tìm cổng console, nguồn cấp, chân boot và đường phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boards-and-testbench-004
+    title: Chọn bo theo hỗ trợ BSP, driver, tài liệu và vòng đời sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boards-and-testbench-005
+    title: Chọn bài chạy trên QEMU và bài bắt buộc kiểm chứng trên bo thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boards-and-testbench-006
+    title: Giới hạn của giả lập khi đánh giá pinmux, nguồn, tín hiệu và độ trễ ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boards-and-testbench-007
+    title: Chuẩn bị UART và ngoại vi đúng điện áp, nối mass và tránh cấp nguồn ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boards-and-testbench-008
+    title: Lập bảng chân nối, sơ đồ kết nối và tiêu chí an toàn cho bàn thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-host
+  title: Máy phát triển
+  childs:
+  - slug: development-host-001
+    title: Chuẩn bị máy chủ Linux và thư mục nguồn, bản dựng, tải xuống, sản phẩm đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-host-002
+    title: Thiết lập quyền truy cập cổng nối tiếp và kết nối mạng tới thiết bị đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-host-003
+    title: Kiểm tra dung lượng đĩa, RAM và công cụ cần cho một bản dựng hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-host-004
+    title: Quản lý mã nguồn BSP, nhánh phát hành và bản vá riêng của bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-host-005
+    title: Ghi lại phiên bản công cụ, cấu hình và lệnh dựng để người khác tái hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-host-006
+    title: Thiết lập QEMU cho bài học boot và ứng dụng trong phạm vi phần cứng được mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-host-007
+    title: Chuẩn bị ảnh cứu hộ, thiết bị lưu trữ dự phòng và cách khôi phục trước khi thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: serial-console-baseline
+  title: Console và mốc chuẩn
+  childs:
+  - slug: serial-console-baseline-001
+    title: Kết nối console UART đúng baud rate và lưu toàn bộ log từ lúc cấp nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-console-baseline-002
+    title: Xử lý console không có dữ liệu, ký tự lỗi và nhầm mức điện áp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-console-baseline-003
+    title: Khởi động ảnh của nhà cung cấp để xác nhận bàn thử hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-console-baseline-004
+    title: Thu thập phiên bản bootloader, kernel, device tree và root filesystem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-console-baseline-005
+    title: Ghi nhận CPU, RAM, phân vùng, thiết bị khối và ngoại vi đang xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-console-baseline-006
+    title: Kiểm tra địa chỉ mạng, tuyến đường và kết nối tới máy phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-console-baseline-007
+    title: Lập biên bản mốc chuẩn gồm bộ ảnh, cấu hình bo và kết quả kiểm tra ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: boot-sequence
+  title: Chuỗi khởi động
+  childs:
+  - slug: boot-sequence-001
+    title: Theo dõi Boot ROM chọn nguồn boot và nạp tầng khởi động đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-sequence-002
+    title: Phân biệt TPL, SPL và U-Boot chính theo chuỗi nạp thực tế của bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-sequence-003
+    title: Xác định tầng nào khởi tạo RAM, bộ lưu trữ và console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-sequence-004
+    title: Đọc biến môi trường, boot target và lệnh nạp ảnh trong U-Boot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-sequence-005
+    title: Theo dõi nơi nạp kernel image, DTB, initramfs và bước mount root filesystem thật từ lưu trữ hoặc mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-sequence-006
+    title: Bootloader bàn giao DTB và tham số khởi động cho kernel như thế nào?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-sequence-007
+    title: Đọc kernel command line với console, earlycon, root và rootwait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-sequence-008
+    title: Theo dõi kernel tìm root filesystem, chạy PID 1 và khởi động dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-sequence-009
+    title: Phân đoạn log để phân biệt lỗi trước U-Boot, trước kernel, khi mount root và khi chạy init
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-sequence-010
+    title: Thực hành sửa tham số boot tạm thời và khôi phục khi kernel không tìm thấy root
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bsp-kernel
+  title: BSP và kernel
+  childs:
+  - slug: bsp-kernel-001
+    title: Kiểm kê mã bootloader, kernel, device tree, cấu hình và bản vá trong BSP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-002
+    title: Chọn kernel từ BSP nhà cung cấp hay nhánh được dự án hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-003
+    title: Đọc Kconfig, menuconfig, defconfig và các phụ thuộc cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-004
+    title: Xác định driver lưu trữ và filesystem phải sẵn sàng trước khi gắn rootfs thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-005
+    title: Gắn rootfs trực tiếp trên bo với các driver cần thiết tích hợp trong kernel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-006
+    title: Dùng initramfs nạp module sớm rồi gắn rootfs thật trên cùng bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-007
+    title: Đọc log boot khi thiếu driver lưu trữ hoặc filesystem trước lúc gắn rootfs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-008
+    title: Tạo cấu hình kernel tối thiểu theo CPU, bộ nhớ, filesystem và ngoại vi của bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-009
+    title: Dựng kernel, DTB và module từ cùng mã nguồn và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-010
+    title: Lưu defconfig, configuration fragment và bản vá riêng có thể áp dụng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bsp-kernel-011
+    title: Đối chiếu phiên bản kernel, cấu hình và thư mục module sau mỗi lần đổi BSP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reading-device-trees
+  title: Đọc device tree
+  childs:
+  - slug: reading-device-trees-001
+    title: Device tree mô tả điều gì và vì sao không thay thế mã driver?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-device-trees-002
+    title: Đọc cây node, property, label, phandle và tham chiếu giữa các thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-device-trees-003
+    title: DTSI dùng chung mô tả SoC và các khối phần cứng được tái sử dụng ra sao?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-device-trees-004
+    title: DTS của bo bổ sung kết nối, nguồn cấp và trạng thái ngoại vi như thế nào?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-device-trees-005
+    title: Theo dõi quan hệ include từ DTS của bo qua DTSI đến DTB được biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-device-trees-006
+    title: Đọc compatible và đối chiếu với binding cùng bảng nhận diện của driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-device-trees-007
+    title: Phân biệt node bị tắt, node được tạo thiết bị và thiết bị đã có driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-device-trees-008
+    title: Đọc chosen, aliases và memory để hiểu dữ liệu nền tảng khi boot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hardware-resources
+  title: Tài nguyên phần cứng
+  childs:
+  - slug: hardware-resources-001
+    title: Giải mã address-cells, size-cells và reg theo ngữ cảnh của node cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-resources-002
+    title: Đọc ranges để theo dõi ánh xạ địa chỉ giữa bus con và không gian CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-resources-003
+    title: Mô tả interrupt-parent, interrupts và kiểu kích hoạt theo binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-resources-004
+    title: Chọn pinctrl state để đưa chân SoC vào đúng chức năng ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-resources-005
+    title: Liên kết clocks, clock-names và resets với bộ điều khiển tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-resources-006
+    title: Khai báo regulator, điện áp và quan hệ cấp nguồn cho thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-resources-007
+    title: Mô tả GPIO active-low và phân biệt số chân trên header với số trong controller
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-resources-008
+    title: Bật bus I2C và khai báo cảm biến con với địa chỉ cùng tín hiệu ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-resources-009
+    title: Bật bus SPI và mô tả chip select, chế độ truyền, tần số theo thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-resources-010
+    title: Đối chiếu device tree với sơ đồ nguyên lý trước khi bật ngoại vi trên bo thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: device-tree-validation
+  title: Kiểm chứng device tree
+  childs:
+  - slug: device-tree-validation-001
+    title: Biên dịch DTS thành DTB trong quy trình dựng kernel của bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-tree-validation-002
+    title: Đọc lại DTB bằng dtc để kiểm tra giá trị sau khi include và override
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-tree-validation-003
+    title: Áp dụng overlay và xác định giới hạn hỗ trợ của bootloader cùng kernel đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-tree-validation-004
+    title: Đọc binding YAML để xác định thuộc tính bắt buộc và giá trị hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-tree-validation-005
+    title: Chạy dt_binding_check để kiểm tra schema binding và ví dụ đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-tree-validation-006
+    title: Chạy dtbs_check để kiểm tra các device tree đã dựng theo binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-tree-validation-007
+    title: Thực hành sửa schema sai kiểu dữ liệu rồi chạy lại dt_binding_check
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-tree-validation-008
+    title: Thực hành sửa compatible, reg hoặc thuộc tính thiếu từ lỗi dtbs_check
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-tree-validation-009
+    title: Kiểm tra device tree đang chạy qua /proc/device-tree và thông tin thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-tree-validation-010
+    title: Chứng minh DTB nào được bootloader nạp khi chỉnh sửa không có tác dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: toolchains-sysroots
+  title: Toolchain và sysroot
+  childs:
+  - slug: toolchains-sysroots-001
+    title: Chọn kiến trúc, target triplet, ABI và floating-point ABI cho thiết bị đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-sysroots-002
+    title: Phân biệt compiler trên máy chủ, cross-compiler và công cụ chạy trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-sysroots-003
+    title: Sysroot chứa header, thư viện và dynamic linker phục vụ việc dựng chéo ra sao?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-sysroots-004
+    title: Đối chiếu libc, loader và tập lệnh CPU giữa toolchain với ảnh đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-sysroots-005
+    title: Dùng SDK do hệ dựng ảnh tạo ra và kiểm tra môi trường sau khi kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-sysroots-006
+    title: Kiểm soát pkg-config và đường dẫn tìm thư viện để tránh liên kết nhầm gói máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-sysroots-007
+    title: Đọc ELF, interpreter và dependencies để xác nhận chương trình đúng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-sysroots-008
+    title: Tái hiện lỗi Exec format error, thiếu loader và thiếu symbol trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: buildroot-images
+  title: Ảnh với Buildroot
+  childs:
+  - slug: buildroot-images-001
+    title: Dựng ảnh mẫu của bo và xác định kernel, DTB, rootfs, toolchain trong output
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buildroot-images-002
+    title: Chọn kiến trúc đích, toolchain nội bộ hoặc bên ngoài và biến thể libc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buildroot-images-003
+    title: Cấu hình kernel, bootloader, init và định dạng root filesystem trong Buildroot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buildroot-images-004
+    title: Bổ sung gói mạng, công cụ ngoại vi và thư viện theo nhu cầu gateway
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buildroot-images-005
+    title: Dùng rootfs overlay cho cấu hình thiết bị và tệp triển khai của hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buildroot-images-006
+    title: Viết package cho ứng dụng riêng với nguồn, phụ thuộc và bước cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buildroot-images-007
+    title: Dùng br2-external để giữ cấu hình bo, package và bản vá ngoài cây Buildroot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buildroot-images-008
+    title: Đặt các bước tùy chỉnh đúng chỗ trong post-build và post-image
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buildroot-images-009
+    title: Lưu defconfig và dựng lại ảnh từ đầu để kiểm tra tính đầy đủ của tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buildroot-images-010
+    title: Tạo SDK và xác nhận ứng dụng từ SDK chạy trên đúng ảnh Buildroot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: yocto-images
+  title: Ảnh với Yocto
+  childs:
+  - slug: yocto-images-001
+    title: Phân biệt Yocto Project, OpenEmbedded, BitBake và bộ siêu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-002
+    title: Thiết lập bản dựng với MACHINE, DISTRO và image phù hợp bo đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-003
+    title: Đọc BSP layer và kiểm tra tương thích giữa các layer của cùng bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-004
+    title: Theo dõi recipe qua các tác vụ fetch, unpack, patch, configure, compile và install
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-005
+    title: Viết recipe ứng dụng với phụ thuộc build, phụ thuộc chạy và nội dung gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-006
+    title: Tạo layer riêng và dùng bbappend để tùy chỉnh recipe có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-007
+    title: Tích hợp cấu hình kernel, bản vá và device tree vào lớp BSP của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-008
+    title: Tạo image recipe và packagegroup cho bộ chức năng gateway
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-009
+    title: Đọc log tác vụ và xử lý lỗi do biến cấu hình, phụ thuộc hoặc tệp chưa được đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-010
+    title: Dùng download cache và sstate đúng phạm vi để giảm thời gian dựng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-011
+    title: Sinh application SDK và kiểm tra bộ SDK khớp với image đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: yocto-images-012
+    title: Lưu revision của layer, cấu hình và recipe để tái hiện bản dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: image-build-system-selection
+  title: Chọn hệ dựng ảnh
+  childs:
+  - slug: image-build-system-selection-001
+    title: Đặt cùng yêu cầu gateway để đối chiếu Buildroot với Yocto/OpenEmbedded
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-build-system-selection-002
+    title: So sánh cách thêm một ứng dụng, một dịch vụ và một cấu hình bo trong hai hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-build-system-selection-003
+    title: So sánh quản lý package, phụ thuộc, SDK và tùy biến sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-build-system-selection-004
+    title: Đánh giá thời gian dựng, tài nguyên máy chủ và công sức bảo trì theo quy mô dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-build-system-selection-005
+    title: Lập ma trận chức năng và kiểm thử chung để đối chiếu hai bộ ảnh gateway
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: image-build-system-selection-006
+    title: Ghi quyết định chọn hệ dựng bằng yêu cầu thực tế và chi phí duy trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: images-partitions
+  title: Bộ ảnh và phân vùng
+  childs:
+  - slug: images-partitions-001
+    title: Lập danh sách bootloader, kernel, DTB, rootfs và module cần phát hành cùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-partitions-002
+    title: Đọc sơ đồ phân vùng và vị trí nạp theo tài liệu của bo mạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-partitions-003
+    title: Chọn ext4, SquashFS hoặc UBIFS theo môi trường lưu trữ và quy trình cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-partitions-004
+    title: Phân biệt ảnh filesystem, ảnh phân vùng và ảnh toàn thiết bị lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-partitions-005
+    title: Thiết kế vùng boot, root filesystem và dữ liệu bền vững cho gateway
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-partitions-006
+    title: Xác định UUID, PARTUUID, nhãn và tham số root được dùng lúc boot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-partitions-007
+    title: Tạo manifest ghi phiên bản, cấu hình, tên ảnh và checksum của từng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-partitions-008
+    title: Kiểm tra kernel, DTB, module, rootfs và SDK thuộc cùng một bộ phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-partitions-009
+    title: Đóng gói ảnh cùng hướng dẫn nạp, điều kiện phần cứng và tiêu chí nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: device-bring-up
+  title: Bring-up trên thiết bị
+  childs:
+  - slug: device-bring-up-001
+    title: Chọn nạp qua thẻ SD, eMMC, USB recovery hay mạng theo hỗ trợ của bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-bring-up-002
+    title: Xác nhận đúng thiết bị lưu trữ và sao lưu dữ liệu cần giữ trước khi ghi ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-bring-up-003
+    title: Kiểm tra checksum, dung lượng và bố cục ảnh trước khi nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-bring-up-004
+    title: Nạp bộ ảnh thử nghiệm và ghi lại mọi thay đổi cấu hình boot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-bring-up-005
+    title: Đọc log lần boot đầu để kiểm tra RAM, bộ lưu trữ, rootfs và init
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-bring-up-006
+    title: Xác nhận kernel, DTB và rootfs thực tế đúng với manifest dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-bring-up-007
+    title: Kiểm tra lưu trữ, mạng, console và từng ngoại vi theo danh sách bring-up
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-bring-up-008
+    title: So sánh kết quả trên QEMU và bo thật, ghi rõ phần chưa được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-bring-up-009
+    title: Thực hành quay về ảnh chuẩn khi thay đổi cấu hình khiến bo không boot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: device-interfaces
+  title: Giao diện thiết bị
+  childs:
+  - slug: device-interfaces-001
+    title: Phân biệt devtmpfs, sysfs và procfs qua vai trò của /dev, /sys và /proc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-interfaces-002
+    title: Tìm thiết bị qua /dev, sysfs, modalias và quan hệ với driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-interfaces-003
+    title: Đối chiếu một thiết bị có ngắt qua /dev, /sys và /proc/interrupts
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-interfaces-004
+    title: Đọc, ghi, ioctl và file descriptor được dùng để giao tiếp thiết bị ra sao?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-interfaces-005
+    title: Phân biệt giao diện ổn định dành cho ứng dụng với thông tin chẩn đoán nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-interfaces-006
+    title: Thiết lập nhóm, quyền truy cập và udev rule cho dịch vụ không chạy bằng root
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-interfaces-007
+    title: Chọn tên thiết bị ổn định thay vì phụ thuộc thứ tự phát hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-interfaces-008
+    title: Quyết định khi nào thử nghiệm bằng userspace và khi nào cần driver kernel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-interfaces-009
+    title: Kiểm tra an toàn đầu ra, quyền sở hữu chân và xung đột driver trước khi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gpio-uart
+  title: GPIO và UART
+  childs:
+  - slug: gpio-uart-001
+    title: Dùng GPIO character device và libgpiod để tìm chip cùng line cần sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-uart-002
+    title: Đọc GPIO input và điều khiển output với trạng thái ban đầu an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-uart-003
+    title: Nhận sự kiện cạnh GPIO, timestamp và xử lý nhiễu theo khả năng phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-uart-004
+    title: Chẩn đoán GPIO bận, sai active level và nhầm pinmux trên bo thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-uart-005
+    title: Mở cổng nối tiếp và cấu hình baud rate, parity, stop bit bằng termios
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-uart-006
+    title: Đặt termios ở chế độ raw để truyền UART nhị phân không qua xử lý ký tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-uart-007
+    title: Chọn VMIN, VTIME và nhận diện read trả 0 do timeout khi VMIN=0, VTIME>0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-uart-008
+    title: Xử lý đọc thiếu, ghi chưa hết và đóng khung bản tin nhị phân trên UART
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-uart-009
+    title: Kiểm tra UART bằng loopback đúng mức điện áp và tránh chiếm cổng console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-uart-010
+    title: Thiết kế phép thử GPIO và UART có thể lặp lại khi thay ảnh hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: i2c-spi-iio
+  title: I2C, SPI và IIO
+  childs:
+  - slug: i2c-spi-iio-001
+    title: Đọc sơ đồ bus để xác định địa chỉ I2C, chip select SPI và nguồn cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-002
+    title: Dùng i2c-dev và ioctl để thực hiện giao dịch I2C đúng giao thức thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-003
+    title: Đọc thanh ghi cảm biến I2C và chuyển đổi dữ liệu theo datasheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-004
+    title: Chẩn đoán I2C NACK, sai địa chỉ, thiếu pull-up và xung đột với driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-005
+    title: Dùng spidev với cấu hình mode, bits per word và tốc độ truyền phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-006
+    title: Đọc bằng chứng SPI từ log và thiết bị đo, tránh suy đoán chỉ từ mã trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-007
+    title: Xác định phạm vi dùng spidev để thử nghiệm và cách chuyển sang driver thích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-008
+    title: Khám phá thiết bị Industrial I/O, channel, raw, scale và offset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-009
+    title: Đọc dữ liệu IIO theo đơn vị vật lý và đối chiếu với điều kiện đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-010
+    title: Thu mẫu IIO bằng buffer và trigger khi driver hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-spi-iio-011
+    title: Phân biệt lỗi nguồn, kết nối, device tree, driver và mã truy cập cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: kernel-modules
+  title: Module kernel
+  childs:
+  - slug: kernel-modules-001
+    title: Phân biệt driver tích hợp sẵn và loadable kernel module trong vòng đời hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-modules-002
+    title: Chuẩn bị cây kernel đã cấu hình và sản phẩm dựng cần cho module ngoài cây nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-modules-003
+    title: Viết Kbuild tối thiểu và dựng module bằng ARCH, CROSS_COMPILE và đường dẫn kernel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-modules-004
+    title: Đối chiếu kernel release, vermagic, cấu hình và symbol version trước khi nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-modules-005
+    title: Nạp, gỡ và kiểm tra phụ thuộc module bằng các công cụ quản lý module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-modules-006
+    title: Đóng gói module vào rootfs và tạo dữ liệu phụ thuộc đúng phiên bản kernel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-modules-007
+    title: Thực hành phân biệt invalid module format, unknown symbol và thiếu firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-modules-008
+    title: Thử module trên môi trường có console cùng đường khôi phục khi kernel treo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: platform-drivers
+  title: Platform driver
+  childs:
+  - slug: platform-drivers-001
+    title: Platform device được tạo từ device tree và gắn với platform driver như thế nào?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-drivers-002
+    title: Phân biệt i2c_client của cảm biến với platform_device của bộ điều khiển bus trên bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-drivers-003
+    title: Viết bảng of_device_id và theo dõi compatible dẫn đến lời gọi probe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-drivers-004
+    title: Lấy tài nguyên reg, IRQ và thuộc tính cấu hình từ thiết bị nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-drivers-005
+    title: Tổ chức probe theo thứ tự cấp nguồn, clock, reset và khởi tạo thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-drivers-006
+    title: Xử lý deferred probe khi regulator, clock hoặc thiết bị phụ thuộc chưa sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-drivers-007
+    title: Dùng devm để quản lý tài nguyên và hoàn tác đúng khi probe thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-drivers-008
+    title: Thiết kế remove và đường xử lý lỗi để ngừng ngắt, hủy công việc và trả tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-drivers-009
+    title: Lựa chọn phân hệ GPIO, IIO hay giao diện sẵn có trước khi tạo ABI riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: registers-regmap
+  title: Thanh ghi và regmap
+  childs:
+  - slug: registers-regmap-001
+    title: Phân biệt địa chỉ vật lý, vùng tài nguyên và địa chỉ MMIO đã ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-regmap-002
+    title: Ánh xạ tài nguyên bằng ioremap hoặc helper phù hợp trong platform driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-regmap-003
+    title: Dùng accessor đọc ghi MMIO đúng độ rộng và quy tắc thứ tự truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-regmap-004
+    title: Xử lý bitfield, endianness và thanh ghi có tác dụng phụ theo tài liệu phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-regmap-005
+    title: Cấu hình regmap cho thiết bị I2C hoặc SPI và thực hiện cập nhật bit có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-regmap-006
+    title: Chọn chính sách cache và thanh ghi volatile khi dùng regmap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-regmap-007
+    title: Thực hành đọc định danh thiết bị trên phần cứng thử nghiệm trước khi cho phép ghi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interrupts-synchronization
+  title: Ngắt và đồng bộ
+  childs:
+  - slug: interrupts-synchronization-001
+    title: Phân biệt process context, hard IRQ context và các ngữ cảnh được phép ngủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-synchronization-002
+    title: Chọn hard IRQ handler hay threaded IRQ cho tác vụ cần truy cập bus có thể ngủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-synchronization-003
+    title: Đăng ký ngắt và kiểm tra polarity, trigger cùng điều kiện chia sẻ IRQ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-synchronization-004
+    title: Xác nhận nguồn ngắt và giải phóng trạng thái để tránh interrupt storm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-synchronization-005
+    title: Dùng workqueue cho công việc hoãn và hủy công việc đúng khi tháo driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-synchronization-006
+    title: Dùng wait queue và completion khi cần đánh thức bên chờ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-synchronization-007
+    title: Chọn mutex, spinlock hoặc atomic theo ngữ cảnh và tài nguyên dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-synchronization-008
+    title: Nhận diện lỗi ngủ khi giữ spinlock, đảo thứ tự khóa và tranh chấp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-synchronization-009
+    title: Thực hành đồng bộ đường IRQ, workqueue và thao tác đọc của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-synchronization-010
+    title: Kiểm thử chuỗi khởi tạo, lỗi probe và tháo driver khi vẫn còn công việc chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: driver-diagnostics
+  title: Chẩn đoán driver
+  childs:
+  - slug: driver-diagnostics-001
+    title: Ghi log bằng dev_err, dev_warn và dev_dbg với thông tin thiết bị hữu ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-diagnostics-002
+    title: Bật dynamic debug có chọn lọc để theo dõi probe và giao dịch ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-diagnostics-003
+    title: Đối chiếu dmesg, sysfs và /proc/interrupts khi thiết bị không hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-diagnostics-004
+    title: Đọc lỗi probe để tách thiếu tài nguyên, sai binding và lỗi giao tiếp phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-diagnostics-005
+    title: Khoanh vùng lỗi theo chuỗi compatible, cấu hình kernel, module và kết nối bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-diagnostics-006
+    title: Thu thập stack trace khi kernel oops và đối chiếu với đúng binary cùng mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-diagnostics-007
+    title: Tạo ca tái hiện tối thiểu và so sánh với kernel, DTB cùng ảnh đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-builds
+  title: Xây dựng ứng dụng
+  childs:
+  - slug: application-builds-001
+    title: Biên dịch chéo ứng dụng C hoặc C++ bằng SDK của ảnh đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-builds-002
+    title: Cấu hình Make hoặc CMake để dùng toolchain và sysroot mà không lẫn thư viện máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-builds-003
+    title: Lựa chọn liên kết tĩnh hay động theo dung lượng, bảo trì và phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-builds-004
+    title: Kiểm tra ELF, loader, shared library và đường tìm thư viện trước khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-builds-005
+    title: Đóng gói executable, thư viện, cấu hình và dữ liệu cần thiết vào hệ dựng ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-builds-006
+    title: Tách cấu hình triển khai khỏi mã và kiểm tra tham số không hợp lệ lúc khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-builds-007
+    title: Thiết kế xử lý lỗi, signal và tắt ứng dụng có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-builds-008
+    title: Gắn phiên bản ứng dụng với manifest để truy ra binary đang chạy trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ipc-event-handling
+  title: IPC và sự kiện
+  childs:
+  - slug: ipc-event-handling-001
+    title: Tổ chức file descriptor cho cảm biến, socket, timer và tín hiệu điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-event-handling-002
+    title: Dùng poll hoặc epoll để chờ nhiều nguồn sự kiện trong một vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-event-handling-003
+    title: Phân biệt EOF của luồng, đọc thiếu, EAGAIN và EINTR khi dùng nonblocking I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-event-handling-004
+    title: Đọc TTY theo VMIN/VTIME và phân biệt read trả 0 do timeout với EOF của luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-event-handling-005
+    title: Ghi tiếp phần dữ liệu còn lại khi write chưa hoàn tất và chờ khả năng ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-event-handling-006
+    title: Thiết kế bộ đệm và backpressure khi tốc độ thu thập vượt tốc độ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-event-handling-007
+    title: Chọn Unix domain socket dạng stream hoặc datagram cho giao tiếp cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-event-handling-008
+    title: Thiết kế thông điệp, framing và kiểm tra đầu vào giữa các tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-event-handling-009
+    title: Kiểm soát quyền socket và vòng đời kết nối khi dịch vụ khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-event-handling-010
+    title: Thực hành tách tiến trình thu thập và tiến trình quản lý bằng IPC cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-management
+  title: Quản lý dịch vụ
+  childs:
+  - slug: service-management-001
+    title: So sánh BusyBox init, SysV init và systemd theo ảnh hệ thống đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-management-002
+    title: Theo dõi init khởi chạy ứng dụng và xác định vị trí cấu hình dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-management-003
+    title: Viết systemd unit với executable, thư mục làm việc và cấu hình rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-management-004
+    title: Thiết lập phụ thuộc, thứ tự khởi động và điều kiện sẵn sàng cho thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-management-005
+    title: Cấu hình Restart, RestartSec và giới hạn khởi động để tránh vòng lặp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-management-006
+    title: Chạy dịch vụ với user, group và quyền truy cập ngoại vi tối thiểu cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-management-007
+    title: Thiết lập ghi log, timeout dừng và xử lý signal khi shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-management-008
+    title: Tích hợp script init khi ảnh không sử dụng systemd
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-management-009
+    title: Thực hành lỗi ứng dụng, mất thiết bị và cấu hình sai để kiểm chứng giám sát dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: storage-logging
+  title: Lưu trữ và nhật ký
+  childs:
+  - slug: storage-logging-001
+    title: Tổ chức root filesystem chỉ đọc cùng phân vùng dữ liệu có thể ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-logging-002
+    title: Chọn vị trí cho cấu hình, dữ liệu lâu dài, trạng thái chạy và tệp tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-logging-003
+    title: Dùng tmpfs hoặc overlay khi cần vùng ghi và xác định dữ liệu mất sau reboot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-logging-004
+    title: Cấu hình mount, quyền truy cập và khởi tạo phân vùng dữ liệu trong lần chạy đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-logging-005
+    title: Giới hạn journal hoặc log file và thiết lập xoay vòng theo dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-logging-006
+    title: Ước tính tốc độ ghi, dung lượng giữ dữ liệu và ảnh hưởng tới tuổi thọ flash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-logging-007
+    title: Ghi dữ liệu nguyên tử và xác định thời điểm cần đồng bộ xuống bộ lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-logging-008
+    title: Thực hành xử lý đầy đĩa, lỗi mount và chuyển root sang trạng thái chỉ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-logging-009
+    title: Kiểm chứng dữ liệu qua reboot và thử mất nguồn trên bản sao thử nghiệm có thể phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debugging-resource-analysis
+  title: Gỡ lỗi và tài nguyên
+  childs:
+  - slug: debugging-resource-analysis-001
+    title: Phân biệt lỗi boot, driver, thư viện và ứng dụng bằng bằng chứng trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-resource-analysis-002
+    title: Dùng strace để tìm system call thất bại trong truy cập tệp, thiết bị và mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-resource-analysis-003
+    title: Chuẩn bị binary có symbol và triển khai gdbserver đúng kiến trúc qua kênh quản trị được cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-resource-analysis-004
+    title: Kết nối GDB từ máy chủ với sysroot và symbol khớp binary đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-resource-analysis-005
+    title: Đặt breakpoint, xem stack và chẩn đoán crash của dịch vụ trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-resource-analysis-006
+    title: Thu core dump có giới hạn dung lượng và phân tích bằng đúng bộ sản phẩm dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-resource-analysis-007
+    title: Đo CPU, RAM, dung lượng rootfs và tốc độ ghi dưới tải đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-resource-analysis-008
+    title: Phân biệt thiếu RAM, rò rỉ bộ nhớ và tiến trình bị OOM killer kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-resource-analysis-009
+    title: Đo thời gian từ cấp nguồn đến dịch vụ sẵn sàng bằng log và mốc đo nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: real-time-latency
+  title: Độ trễ thời gian thực
+  childs:
+  - slug: real-time-latency-001
+    title: Phân biệt throughput, latency, jitter và deadline trong ứng dụng Linux nhúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-latency-002
+    title: Đọc chính sách SCHED_OTHER, SCHED_FIFO và SCHED_RR trong bài toán thu thập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-latency-003
+    title: Đặt ưu tiên và CPU affinity có kiểm soát để tránh làm nghẽn tác vụ hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-latency-004
+    title: Nhận diện priority inversion và vai trò của khóa có priority inheritance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-latency-005
+    title: PREEMPT_RT tác động thế nào đến độ trễ lập lịch và xử lý ngắt trong kernel?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-latency-006
+    title: Đo độ trễ dưới tải đại diện trên bo thật và giải thích giới hạn kết quả từ giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-latency-007
+    title: Xác định phần nào phù hợp Linux và phần nào cần phần cứng hoặc bộ xử lý thời gian thực riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gateway-platform
+  title: 'Gateway: nền tảng'
+  childs:
+  - slug: gateway-platform-001
+    title: Chốt yêu cầu gateway gồm cảm biến I2C, sự kiện GPIO, lưu cục bộ và chuyển tiếp mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-platform-002
+    title: Lập sơ đồ phần cứng, luồng dữ liệu và phạm vi kiểm chứng trên QEMU cùng bo thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-platform-003
+    title: Chọn driver sẵn có và xác định phần tùy chỉnh cần cho cảm biến thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-platform-004
+    title: Tạo DTS của gateway từ DTSI dùng chung và kiểm chứng binding trước khi nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-platform-005
+    title: Dựng ảnh riêng với driver, công cụ kiểm tra, tài khoản dịch vụ và SDK tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-platform-006
+    title: Tạo root chỉ đọc và phân vùng dữ liệu bền vững theo dung lượng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-platform-007
+    title: Đóng gói cấu hình bo, ứng dụng, service và quy tắc thiết bị bằng hệ dựng ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-platform-008
+    title: Phát hành bộ ảnh thử nghiệm có manifest, checksum và bảng kiểm bring-up
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gateway-data-pipeline
+  title: 'Gateway: luồng dữ liệu'
+  childs:
+  - slug: gateway-data-pipeline-001
+    title: Biên dịch chéo dịch vụ đọc cảm biến I2C hoặc kênh IIO trên bo gateway
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-data-pipeline-002
+    title: Nhận sự kiện GPIO đồng thời với chu kỳ lấy mẫu mà không chặn vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-data-pipeline-003
+    title: Lập lịch bằng đồng hồ đơn điệu, ghi giờ thực cùng đơn vị và trạng thái lỗi của mẫu cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-data-pipeline-004
+    title: Tách khối thu thập, lưu trữ và chuyển tiếp để giới hạn ảnh hưởng của lỗi mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-data-pipeline-005
+    title: Lưu hàng đợi bền vững với giới hạn dung lượng và chính sách khi hết chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-data-pipeline-006
+    title: Chuyển tiếp dữ liệu tới đầu nhận thử nghiệm và xác nhận bản ghi đã được tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-data-pipeline-007
+    title: Thiết kế retry, backoff và mã nhận diện để kiểm soát mất hoặc trùng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-data-pipeline-008
+    title: Tiếp tục thu thập khi mất mạng và gửi bù theo thứ tự khi kết nối trở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-data-pipeline-009
+    title: Cung cấp trạng thái qua Unix domain socket cho công cụ kiểm tra tại chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-data-pipeline-010
+    title: Cấu hình giám sát dịch vụ, giới hạn restart và log có thể truy ra nguyên nhân lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gateway-acceptance-tests
+  title: Nghiệm thu gateway
+  childs:
+  - slug: gateway-acceptance-tests-001
+    title: Lập ma trận kiểm thử nối yêu cầu gateway với bằng chứng và tiêu chí đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-acceptance-tests-002
+    title: Đo boot lạnh, reboot và thời gian đến bản ghi cảm biến đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-acceptance-tests-003
+    title: Kiểm thử cảm biến vắng mặt, GPIO nhiễu và ngoại vi lỗi trong giới hạn an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-acceptance-tests-004
+    title: Ngắt mạng có kiểm soát để kiểm tra thu thập, lưu đệm, retry và gửi bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-acceptance-tests-005
+    title: Buộc dịch vụ lỗi để kiểm tra khởi động lại, giới hạn restart và cảnh báo cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-acceptance-tests-006
+    title: Khởi động lại bo để xác nhận dữ liệu bền vững và root vẫn ở chế độ chỉ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-acceptance-tests-007
+    title: Chạy tải kéo dài để đánh giá CPU, RAM, tốc độ ghi và giới hạn lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-acceptance-tests-008
+    title: Đối chiếu kết quả giả lập với bo thật và liệt kê phần cứng chưa được nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-acceptance-tests-009
+    title: Lưu log, phiên bản, số liệu và checksum làm hồ sơ nghiệm thu bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gateway-acceptance-tests-010
+    title: Dựng lại từ cấu hình đã lưu và chạy lại bộ kiểm thử trên bộ ảnh mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostics-recovery
+  title: Chẩn đoán và phục hồi
+  childs:
+  - slug: diagnostics-recovery-001
+    title: Lập cây quyết định từ console im lặng đến ứng dụng không tạo dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-recovery-002
+    title: Diễn tập lỗi boot do tham số root, DTB sai và thiếu init bằng ảnh thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-recovery-003
+    title: Khoanh vùng ngoại vi không probe bằng cấu hình kernel, binding và log tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-recovery-004
+    title: Diễn tập lỗi thư viện và lỗi dịch vụ bằng cách đối chiếu ELF, SDK và unit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-recovery-005
+    title: Chọn bộ ảnh Linux đã kiểm chứng từ manifest thay vì ghép tệp của nhiều phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-recovery-006
+    title: Xác minh checksum từng ảnh và xác nhận tương thích bo trước khi phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-recovery-007
+    title: Sao lưu dữ liệu, xác định đúng vùng ghi và phục hồi qua đường cứu hộ của bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-recovery-008
+    title: 'Nghiệm thu sau boot: phiên bản bootloader, kernel, DTB, rootfs và ứng dụng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-recovery-009
+    title: 'Nghiệm thu sau boot: dữ liệu bền vững, mạng, dịch vụ và toàn bộ ngoại vi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-recovery-010
+    title: Lưu log phục hồi, kết quả nghiệm thu và cập nhật bộ ảnh chuẩn có thể dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,2881 @@
+menu:
+- slug: fpa-decision-framework
+  title: Bài toán FP&A
+  childs:
+  - slug: fpa-decision-framework-001
+    title: Chuyển chênh lệch ngân sách thành quyết định về lợi nhuận, nguồn lực và thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fpa-decision-framework-002
+    title: Phân biệt mục tiêu cam kết, ngân sách được duyệt và dự báo tốt nhất hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fpa-decision-framework-003
+    title: Chọn cấp phân tích từ tài khoản và trung tâm chi phí đến sản phẩm và đơn vị kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fpa-decision-framework-004
+    title: Xác định cơ sở so sánh khi kế hoạch, dự báo và thực tế có phạm vi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fpa-decision-framework-005
+    title: Tách biến động có thể kiểm soát khỏi ảnh hưởng thị trường và thay đổi cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fpa-decision-framework-006
+    title: Đánh giá mức trọng yếu theo tác động đến lợi nhuận và thời điểm thiếu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fpa-decision-framework-007
+    title: Thiết kế chuỗi kiểm chứng từ số liệu đã ghi sổ đến kiến nghị điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fpa-decision-framework-008
+    title: Đặt tiêu chí chấp nhận cho bản giải thích chênh lệch và dự báo tài chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: planning-data-foundations
+  title: Nền dữ liệu kế hoạch
+  childs:
+  - slug: planning-data-foundations-001
+    title: Thiết kế dữ liệu kế hoạch theo kỳ, phiên bản, đơn vị, tài khoản và trung tâm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-foundations-002
+    title: Liên kết số thực tế đã ghi sổ với dữ liệu kế hoạch mà không thay đổi nguồn kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-foundations-003
+    title: Tách số tiền, số lượng, đơn giá và tỷ giá thành các đại lượng có thể đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-foundations-004
+    title: Quản lý đơn vị đo khi số vận hành và số tài chính được ghi nhận ở cấp khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-foundations-005
+    title: Nối sản phẩm và khách hàng với dòng báo cáo quản trị bằng quy tắc có hiệu lực theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-foundations-006
+    title: Ngăn cộng trùng khi kế hoạch có cả số nhập chi tiết và số tổng cấp phòng ban
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-foundations-007
+    title: Theo dõi nguồn giả định, người chịu trách nhiệm và thời điểm cập nhật của từng biến kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-foundations-008
+    title: Xử lý số bị thiếu, số bằng không và khoản chưa lập kế hoạch mà không đồng nhất ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-data-foundations-009
+    title: Thiết kế bảng đối soát cho các lần nạp ngân sách và cập nhật thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: plan-versioning
+  title: Phiên bản kế hoạch
+  childs:
+  - slug: plan-versioning-001
+    title: Lưu riêng ngân sách ban đầu, ngân sách sửa đổi và các lần dự báo trong năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-versioning-002
+    title: Xác định phiên bản có hiệu lực cho từng kỳ và trung tâm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-versioning-003
+    title: Giữ nguyên bản kế hoạch đã phê duyệt khi đơn vị nộp lại số điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-versioning-004
+    title: Tái hiện thông tin đã có tại ngày nộp dự báo thay vì dùng dữ liệu được sửa về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-versioning-005
+    title: Đối chiếu phần thay đổi do giả định với phần thay đổi do mở rộng phạm vi kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-versioning-006
+    title: Xử lý một số trung tâm đã cập nhật dự báo còn các trung tâm khác vẫn dùng bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-versioning-007
+    title: Lập cầu nối từ dự báo kỳ trước sang dự báo mới theo từng nhóm động lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plan-versioning-008
+    title: Theo dõi ngoại lệ khi số thực tế hoặc cơ cấu tài khoản được sửa sau khóa phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fiscal-calendar-and-scope
+  title: Lịch và phạm vi
+  childs:
+  - slug: fiscal-calendar-and-scope-001
+    title: Đồng bộ kỳ kế hoạch với lịch tài chính, lịch vận hành và ngày thực tế khóa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiscal-calendar-and-scope-002
+    title: So sánh các kỳ có số ngày làm việc hoặc số tuần tài chính khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiscal-calendar-and-scope-003
+    title: Xử lý năm tài chính có tuần bổ sung khi đối chiếu tăng trưởng và năng suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiscal-calendar-and-scope-004
+    title: Chuyển kế hoạch năm thành tháng theo mùa vụ thay vì chia đều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiscal-calendar-and-scope-005
+    title: Phân biệt chênh lệch tiến độ trong năm với thay đổi kết quả dự kiến cả năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiscal-calendar-and-scope-006
+    title: Đối chiếu số lũy kế khi tháng đầu năm được sửa sau khi đã công bố dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiscal-calendar-and-scope-007
+    title: Thống nhất dấu doanh thu, chi phí và dòng tiền trước khi tổng hợp chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiscal-calendar-and-scope-008
+    title: Đánh giá kết quả trên cùng phạm vi khi mua thêm đơn vị hoặc đóng một bộ phận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-and-cost-center-restatement
+  title: Quy đổi cơ cấu
+  childs:
+  - slug: account-and-cost-center-restatement-001
+    title: Lưu phiên bản hệ thống tài khoản quản trị và cây trung tâm chi phí theo ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-and-cost-center-restatement-002
+    title: Quy đổi kỳ trước và ngân sách về cùng cơ cấu trước khi giải thích chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-and-cost-center-restatement-003
+    title: Ánh xạ tài khoản cũ vào tài khoản mới khi một dòng chi phí được tách thành nhiều nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-and-cost-center-restatement-004
+    title: Xử lý trung tâm chi phí bị sáp nhập, chia nhỏ hoặc chuyển sang đơn vị khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-and-cost-center-restatement-005
+    title: Phân biệt tái phân loại số đã có với thay đổi giá trị hoạt động thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-and-cost-center-restatement-006
+    title: Chọn khóa phân chia khi dữ liệu lịch sử không đủ chi tiết để tái lập cơ cấu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-and-cost-center-restatement-007
+    title: Kiểm tra tổng số được bảo toàn qua ánh xạ nhiều tài khoản và nhiều trung tâm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-and-cost-center-restatement-008
+    title: Giữ song song góc nhìn theo cơ cấu đã công bố và theo cơ cấu so sánh thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-and-cost-center-restatement-009
+    title: Đo độ nhạy của kết luận khi việc quy đổi cơ cấu phải dùng giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: actuals-reconciliation
+  title: Đối soát thực tế
+  childs:
+  - slug: actuals-reconciliation-001
+    title: Đối chiếu tổng số thực tế trong mô hình FP&A với nguồn số liệu đã ghi sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-reconciliation-002
+    title: Xác định các bút toán đã được nguồn kế toán phân loại là điều chỉnh hoặc không thường xuyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-reconciliation-003
+    title: Phân biệt thay đổi kết quả do cập nhật số đã ghi sổ với thay đổi dự báo phần còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-reconciliation-004
+    title: Kiểm tra khoản thực tế chưa ánh xạ được vào tài khoản hoặc trung tâm trong kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-reconciliation-005
+    title: Đối soát số trước và sau phân bổ chi phí theo các báo cáo nguồn được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-reconciliation-006
+    title: Phát hiện cộng trùng giữa dữ liệu thực tế chi tiết và số tổng hợp của đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-reconciliation-007
+    title: Theo dõi phần chênh lệch do làm tròn, tiền tệ và thời điểm cập nhật dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actuals-reconciliation-008
+    title: Đặt điều kiện dừng phân tích khi phần dư chưa giải thích vượt mức trọng yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operational-drivers
+  title: Hệ biến vận hành
+  childs:
+  - slug: operational-drivers-001
+    title: Chọn biến vận hành có quan hệ kiểm chứng được với từng dòng doanh thu và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-drivers-002
+    title: Nối sản lượng, khách hàng và công suất với tài khoản tài chính ở cùng cấp chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-drivers-003
+    title: Tách biến có thể điều hành khỏi biến thị trường trong mô hình kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-drivers-004
+    title: Ước lượng độ trễ từ thay đổi nhu cầu đến doanh thu, chi phí và dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-drivers-005
+    title: Kiểm tra hệ số tiêu hao hoặc chi phí đơn vị khi cơ cấu sản phẩm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-drivers-006
+    title: Mô hình hóa giới hạn công suất để kế hoạch sản lượng không vượt khả năng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-drivers-007
+    title: Tránh nhân đôi tác động khi nhiều biến vận hành cùng đại diện cho một nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-drivers-008
+    title: Quản lý độ tin cậy của giả định khi số vận hành chưa khớp nguồn tài chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-drivers-009
+    title: Kiểm chứng mô hình theo biến vận hành bằng những kỳ không dùng để ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flexible-budgeting
+  title: Ngân sách linh hoạt
+  childs:
+  - slug: flexible-budgeting-001
+    title: Phân biệt ngân sách tĩnh với ngân sách điều chỉnh theo mức hoạt động thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-budgeting-002
+    title: Tách chi phí cố định, biến đổi và tăng theo nấc trong phạm vi công suất phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-budgeting-003
+    title: Lập ngân sách linh hoạt khi sản lượng thực tế và cơ cấu sản phẩm cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-budgeting-004
+    title: Đánh giá chi phí vượt ngân sách do tăng hoạt động hay do chi tiêu kém hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-budgeting-005
+    title: Xử lý chi phí có mức tối thiểu, cam kết theo hợp đồng hoặc giới hạn theo bậc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-budgeting-006
+    title: Kiểm tra sai lệch khi dùng một tỷ lệ chi phí trên doanh thu cho mọi mức sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-budgeting-007
+    title: Đối chiếu chi phí linh hoạt theo trung tâm với tổng chi phí đã ghi sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexible-budgeting-008
+    title: Giải thích giới hạn của ngân sách linh hoạt khi hoạt động nằm ngoài vùng quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: variance-bridge
+  title: Cầu nối chênh lệch
+  childs:
+  - slug: variance-bridge-001
+    title: Thiết kế phương trình từ ngân sách đến thực tế với tổng tác động khớp chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-bridge-002
+    title: Quyết định thứ tự tách ảnh hưởng của cơ cấu, sản lượng, đơn giá, tỷ giá và phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-bridge-003
+    title: Giữ cùng cơ sở tiền tệ và cơ cấu tổ chức trước khi so sánh từng động lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-bridge-004
+    title: Phân biệt tác động bất lợi với dấu âm trong các dòng doanh thu và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-bridge-005
+    title: Tách khoản phát sinh mới và khoản ngừng phát sinh khi không có đơn giá so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-bridge-006
+    title: Chọn cách xử lý tương tác và công bố rõ phần được gán cho từng yếu tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-bridge-007
+    title: Dựng bảng đóng góp bằng SQL để truy nguyên chênh lệch về tài khoản và trung tâm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-bridge-008
+    title: Tổng hợp cầu nối nhiều cấp mà không cộng lại các tác động đã nằm trong cấp trên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-bridge-009
+    title: Khoanh vùng phần dư và kiểm chứng bảo toàn tổng trước khi trình bày nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: volume-and-price-variance
+  title: Sản lượng và đơn giá
+  childs:
+  - slug: volume-and-price-variance-001
+    title: Tách ảnh hưởng lượng theo giá kế hoạch và ảnh hưởng giá theo lượng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-price-variance-002
+    title: So sánh hai thứ tự phân rã để nhận diện phần tương tác giữa lượng và giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-price-variance-003
+    title: Tách riêng tương tác khi người dùng cần đối chiếu đóng góp của từng giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-price-variance-004
+    title: Xử lý đơn giá bình quân bị thay đổi do sản phẩm hoặc kênh bán khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-price-variance-005
+    title: Phân rã chênh lệch mua hàng khi số lượng mua khác số lượng đã tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-price-variance-006
+    title: Phân biệt đơn giá niêm yết với giá thực thu sau giảm trừ trong mô hình doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-price-variance-007
+    title: Xử lý sản lượng bằng không và sản phẩm mới chưa có giá kế hoạch tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-price-variance-008
+    title: Đối chiếu tác động giá và lượng từ từng mặt hàng lên tổng của đơn vị kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-price-variance-009
+    title: Kiểm tra kết luận khi dữ liệu chỉ có tổng giá trị mà thiếu đơn vị đo tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mix-and-efficiency-variance
+  title: Cơ cấu và hiệu suất
+  childs:
+  - slug: mix-and-efficiency-variance-001
+    title: Tách tác động tổng sản lượng khỏi thay đổi tỷ trọng sản phẩm có biên lợi nhuận khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mix-and-efficiency-variance-002
+    title: Phân tích cơ cấu khách hàng và kênh bán làm thay đổi doanh thu bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mix-and-efficiency-variance-003
+    title: Đối chiếu thay đổi lượng đầu vào với sản lượng đầu ra khi hiệu suất sử dụng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mix-and-efficiency-variance-004
+    title: Tách ảnh hưởng hao hụt, làm lại và công suất nhàn rỗi trong chi phí vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mix-and-efficiency-variance-005
+    title: Kiểm tra tác động cơ cấu khi các đơn vị báo cáo sản lượng bằng đơn vị đo khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mix-and-efficiency-variance-006
+    title: Phân biệt cải thiện chi phí đơn vị do tăng công suất với giảm chi phí thực chất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mix-and-efficiency-variance-007
+    title: Giữ mức lợi nhuận tham chiếu nhất quán khi phân rã thay đổi cơ cấu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mix-and-efficiency-variance-008
+    title: Kiểm chứng tổng tác động cơ cấu và hiệu suất với chênh lệch đã đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: foreign-exchange-effects
+  title: Ảnh hưởng tỷ giá
+  childs:
+  - slug: foreign-exchange-effects-001
+    title: Lưu tiền tệ giao dịch, tiền tệ đơn vị và tiền tệ báo cáo trong từng phiên bản kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-effects-002
+    title: Phân biệt tỷ giá kế hoạch, tỷ giá thực tế và tỷ giá dùng cho so sánh cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-effects-003
+    title: Tách biến động hoạt động khỏi tác động quy đổi tiền tệ trên báo cáo quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-effects-004
+    title: Xử lý doanh thu và chi phí có độ nhạy tỷ giá khác nhau trong cùng một đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-effects-005
+    title: Đối chiếu tác động tỷ giá khi tỷ trọng giao dịch giữa các tiền tệ thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-effects-006
+    title: Phân biệt tác động quy đổi báo cáo với thay đổi số tiền phải thu và phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-effects-007
+    title: Nối kịch bản tỷ giá với lịch thu chi theo tiền tệ thay vì chỉ điều chỉnh lợi nhuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-effects-008
+    title: Kiểm tra phần tương tác giữa tỷ giá, sản lượng và đơn giá trong cầu nối chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cost-allocation-changes
+  title: Thay đổi phân bổ
+  childs:
+  - slug: cost-allocation-changes-001
+    title: Lưu phiên bản nhóm chi phí chung, đối tượng nhận và tiêu thức phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-allocation-changes-002
+    title: Tách chênh lệch chi phí gốc khỏi chênh lệch do thay đổi cách phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-allocation-changes-003
+    title: Quy đổi ngân sách theo cùng tiêu thức với thực tế để so sánh hiệu quả trung tâm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-allocation-changes-004
+    title: Đánh giá thay đổi tỷ trọng phân bổ do sản lượng, nhân sự hoặc diện tích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-allocation-changes-005
+    title: Xử lý trung tâm bị đóng hoặc sáp nhập nhưng vẫn còn chi phí chung được phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-allocation-changes-006
+    title: Đối chiếu tổng chi phí nhận phân bổ với tổng chi phí nguồn đã ghi sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-allocation-changes-007
+    title: Phân biệt phân bổ quản trị cho kế hoạch với số phân bổ đã được nguồn kế toán xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-allocation-changes-008
+    title: Kiểm tra đảo chiều kết luận hiệu quả khi chuyển từ chi phí trực tiếp sang chi phí đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-allocation-changes-009
+    title: Trình bày phần chi phí người quản lý có thể kiểm soát trong đánh giá ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: revenue-planning
+  title: Kế hoạch doanh thu
+  childs:
+  - slug: revenue-planning-001
+    title: Nối giả định sản lượng và giá bán với doanh thu theo kỳ ghi nhận được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-planning-002
+    title: Đối chiếu kế hoạch doanh thu với đơn hàng hoặc hợp đồng đã cam kết mà không cộng trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-planning-003
+    title: Phân tách tăng trưởng từ khách hàng hiện hữu, khách hàng mới và thay đổi cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-planning-004
+    title: Mô hình hóa mùa vụ, lịch giao hàng và giới hạn công suất trong kế hoạch doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-planning-005
+    title: Dự báo giảm trừ doanh thu theo dữ liệu đã ghi nhận và giả định kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-planning-006
+    title: Xử lý doanh thu dịch chuyển giữa kỳ thay vì coi mọi hụt tháng là mất doanh thu cả năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-planning-007
+    title: Liên kết kế hoạch doanh thu với lịch xuất hóa đơn và lịch thu tiền riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-planning-008
+    title: Kiểm tra độ nhạy lợi nhuận khi sản lượng tăng nhưng giá thực thu giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operating-expense-planning
+  title: Chi phí vận hành
+  childs:
+  - slug: operating-expense-planning-001
+    title: Lập kế hoạch chi phí theo mức hoạt động, hợp đồng cam kết và chi tiêu tùy quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-expense-planning-002
+    title: Đối chiếu biến động chi phí theo nhà cung cấp, trung tâm và nhóm hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-expense-planning-003
+    title: Tách thay đổi giá mua khỏi thay đổi nhu cầu sử dụng trong dự báo chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-expense-planning-004
+    title: Mô hình hóa thời điểm gia hạn hợp đồng và mức tăng giá theo điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-expense-planning-005
+    title: Xử lý chi phí trả trước hoặc trả sau khi lịch chi tiền khác kỳ ghi nhận chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-expense-planning-006
+    title: Đánh giá chi phí phát sinh một lần và chi phí duy trì sau chương trình thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-expense-planning-007
+    title: Phân biệt tiết kiệm được cam kết, tiết kiệm đã thực hiện và chi phí chỉ bị dời kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-expense-planning-008
+    title: Kiểm tra chênh lệch khi chi phí thực tế thiếu tạm thời vì nguồn chưa khóa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-expense-planning-009
+    title: Đối chiếu kế hoạch cắt giảm với ràng buộc chất lượng dịch vụ và công suất vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-planning
+  title: Kế hoạch nhân sự
+  childs:
+  - slug: workforce-planning-001
+    title: Lập kế hoạch theo vị trí, số người và thời gian làm việc tương đương toàn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-002
+    title: Tách biến động chi phí nhân sự do số người, mức lương và cơ cấu cấp bậc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-003
+    title: Dự báo ngày vào làm thực tế thay vì giả định mọi vị trí được tuyển đúng đầu tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-004
+    title: Mô hình hóa nghỉ việc, vị trí trống và điều chuyển giữa các trung tâm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-005
+    title: Đưa kỳ tăng lương, thưởng và phúc lợi vào đúng thời điểm phát sinh chi phí và chi tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-006
+    title: Đối chiếu số nhân sự vận hành với phạm vi chi phí nhân sự đã ghi sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-007
+    title: Xử lý nhân sự dùng chung và thay đổi tỷ lệ phân bổ giữa các đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-008
+    title: Đánh giá tiết kiệm từ chậm tuyển cùng tác động đến năng lực tạo doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-009
+    title: Kiểm tra độ nhạy của kế hoạch khi thời gian tuyển và thời gian đạt năng suất kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capacity-and-capital-planning
+  title: Công suất và đầu tư
+  childs:
+  - slug: capacity-and-capital-planning-001
+    title: Nối kế hoạch sản lượng với công suất hiện hữu, mức sử dụng và phần cần bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-capital-planning-002
+    title: Phân biệt chi đầu tư, chi phí vận hành và tác động khấu hao theo giả định được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-capital-planning-003
+    title: Lập lịch thanh toán đầu tư theo đặt cọc, nghiệm thu và nghĩa vụ còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-capital-planning-004
+    title: Đánh giá chậm đưa tài sản vào sử dụng đối với doanh thu, chi phí và dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-capital-planning-005
+    title: Đối chiếu dự toán đầu tư với phần đã chi, đã cam kết và còn có thể điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-capital-planning-006
+    title: Mô hình hóa công suất tăng theo nấc khi nhu cầu vượt ngưỡng vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-capital-planning-007
+    title: So sánh phương án thuê hoặc mua theo tác động lợi nhuận và lịch dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-capital-planning-008
+    title: Kiểm chứng kế hoạch đầu tư không vượt khả năng thanh toán trong kịch bản bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: profit-planning
+  title: Kế hoạch lợi nhuận
+  childs:
+  - slug: profit-planning-001
+    title: Liên kết doanh thu, chi phí trực tiếp và chi phí chung thành dự báo lợi nhuận thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-planning-002
+    title: Tách thay đổi lợi nhuận do tăng trưởng doanh thu với thay đổi biên đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-planning-003
+    title: Đánh giá điểm hòa vốn trong điều kiện cơ cấu sản phẩm và công suất thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-planning-004
+    title: Phân tích đòn bẩy chi phí cố định khi doanh thu giảm dưới kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-planning-005
+    title: Đối chiếu lợi nhuận theo sản phẩm trước và sau phân bổ chi phí chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-planning-006
+    title: Dự báo các khoản ngoài vận hành từ lịch nghĩa vụ và giả định đã được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-planning-007
+    title: Kiểm tra tác động của mục tiêu biên lợi nhuận lên mức giá và nguồn lực cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-planning-008
+    title: Giải thích vì sao phương án tăng lợi nhuận vẫn có thể làm xấu dòng tiền ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rolling-forecasts
+  title: Dự báo cuốn chiếu
+  childs:
+  - slug: rolling-forecasts-001
+    title: Chọn độ dài dự báo và nhịp cập nhật theo chu kỳ ra quyết định của doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecasts-002
+    title: Ghép thực tế đã khóa sổ với dự báo các kỳ còn lại mà không chồng lấn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecasts-003
+    title: Cập nhật giả định vận hành theo thông tin mới và giữ dấu vết phần thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecasts-004
+    title: Đối chiếu dự báo từ các trung tâm với ràng buộc tổng của doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecasts-005
+    title: Giải thích thay đổi dự báo cả năm dù kết quả lũy kế vẫn khớp ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecasts-006
+    title: Tách điều chỉnh tiến độ khỏi thay đổi mức doanh thu hoặc chi phí cả vòng kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecasts-007
+    title: Đưa thông tin chưa khóa sổ vào dự báo mà không trình bày như số thực tế đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecasts-008
+    title: Nối lần dự báo mới với lịch thu tiền và thanh toán của từng kịch bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecasts-009
+    title: Xử lý thay đổi giả định giữa các đơn vị để tránh ghép một bản dự báo thiếu nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecasts-010
+    title: Kiểm chứng tổng thực tế và phần dự báo sau mỗi lần dịch cửa sổ thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecast-validation
+  title: Kiểm chứng dự báo
+  childs:
+  - slug: forecast-validation-001
+    title: Đánh giá sai số theo thời gian còn lại trước kỳ kết quả thay vì trộn mọi lần dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-validation-002
+    title: Chọn thước đo khi lợi nhuận âm, chi phí bằng không hoặc quy mô trung tâm rất khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-validation-003
+    title: Tách sai số giá trị cả năm khỏi sai số phân bố kết quả giữa các tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-validation-004
+    title: Phân rã sai số dự báo theo biến vận hành, đơn giá, tỷ giá và phạm vi cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-validation-005
+    title: So sánh dự báo theo động lực với đường cơ sở mùa vụ trên cùng dữ liệu đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-validation-006
+    title: Thiết kế kiểm chứng cuốn chiếu để không dùng điều chỉnh thực tế phát sinh về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-validation-007
+    title: Đánh giá độ chính xác riêng cho chi phí cam kết và phần chi tiêu chưa quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-validation-008
+    title: Kiểm tra sai số tổng bị che khuất do các trung tâm lệch ngược chiều bù trừ nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-validation-009
+    title: Đo giá trị cải thiện của điều chỉnh quản lý so với dự báo trước khi can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-scenarios
+  title: Kịch bản liên kết
+  childs:
+  - slug: integrated-scenarios-001
+    title: Xây kịch bản từ tập giả định vận hành nhất quán thay vì giảm mọi dòng theo một tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-scenarios-002
+    title: Liên kết suy giảm sản lượng với giá bán, tồn kho, công suất và chi phí nhân sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-scenarios-003
+    title: Mô hình hóa khách hàng chậm trả đồng thời với giảm doanh thu trong kịch bản suy yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-scenarios-004
+    title: Đưa tỷ giá, giá đầu vào và lãi suất vào đúng dòng lợi nhuận và dòng tiền liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-scenarios-005
+    title: Phân biệt giả định kịch bản với hành động ứng phó có thời gian triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-scenarios-006
+    title: Xác định ngưỡng của biến đầu vào khiến doanh nghiệp thiếu tiền hoặc không đạt lợi nhuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-scenarios-007
+    title: Đánh giá độ nhạy một biến và tương tác nhiều biến khi kết quả không tuyến tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-scenarios-008
+    title: Kiểm tra khả năng xảy ra và giới hạn diễn giải của các kịch bản cực đoan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-scenarios-009
+    title: Giữ nhất quán phiên bản giả định giữa kế hoạch lợi nhuận và lịch thu chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: receivables-and-collections
+  title: Phải thu và thu tiền
+  childs:
+  - slug: receivables-and-collections-001
+    title: Lập lịch thu tiền từ lứa hóa đơn, ngày đến hạn và điều khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: receivables-and-collections-002
+    title: Phân biệt ngày ghi nhận doanh thu, ngày xuất hóa đơn và ngày tiền thực sự về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: receivables-and-collections-003
+    title: Dự báo thu tiền theo hành vi trả thực tế thay vì chỉ dùng kỳ hạn trên hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: receivables-and-collections-004
+    title: Tách khoản chưa đến hạn, quá hạn, đang tranh chấp và được hứa thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: receivables-and-collections-005
+    title: Xử lý thu từng phần, ứng trước và hóa đơn điều chỉnh trong lịch thu dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: receivables-and-collections-006
+    title: Ước lượng đường thu tiền cho doanh thu dự báo chưa phát sinh hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: receivables-and-collections-007
+    title: Tránh cộng trùng khoản thu từ số dư phải thu đầu kỳ với thu từ doanh thu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: receivables-and-collections-008
+    title: Cập nhật dòng tiền khi khách hàng kéo dài thời gian thanh toán theo từng đoàn hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: receivables-and-collections-009
+    title: Đối chiếu tiền thu thực tế với hóa đơn dự kiến để hiệu chỉnh lịch thu những tuần sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: receivables-and-collections-010
+    title: Kiểm tra mức tập trung dòng tiền ở khách hàng lớn và các khoản chưa chắc thu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payables-and-disbursements
+  title: Phải trả và chi tiền
+  childs:
+  - slug: payables-and-disbursements-001
+    title: Lập lịch thanh toán từ số dư phải trả, ngày đến hạn và điều khoản nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payables-and-disbursements-002
+    title: Phân biệt chi phí được ghi nhận với hóa đơn nhận được và thời điểm chi tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payables-and-disbursements-003
+    title: Ghép đơn mua đã cam kết với hóa đơn hiện có mà không nhân đôi nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payables-and-disbursements-004
+    title: Dự báo tiền chi cho nhu cầu mua mới theo lịch nhận hàng và điều kiện trả tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payables-and-disbursements-005
+    title: Xử lý tiền đặt cọc, thanh toán từng phần và khoản được giữ lại đến nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payables-and-disbursements-006
+    title: Đưa lịch lương, thuế và nghĩa vụ định kỳ vào lịch chi theo thông tin được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payables-and-disbursements-007
+    title: Điều chỉnh tuần thanh toán theo ngày nghỉ và lịch chạy lệnh chi của doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payables-and-disbursements-008
+    title: Đánh giá tác động kéo dài kỳ trả tiền lên thanh khoản và quan hệ cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payables-and-disbursements-009
+    title: Đối chiếu khoản chi đã thực hiện với nghĩa vụ còn lại sau mỗi lần cập nhật dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: working-capital
+  title: Vốn lưu động
+  childs:
+  - slug: working-capital-001
+    title: Liên kết thay đổi phải thu, tồn kho và phải trả với nhu cầu vốn lưu động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-capital-002
+    title: Dự báo tồn kho theo nhu cầu, thời gian cung ứng và mức dự trữ thay vì tỷ lệ doanh thu cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-capital-003
+    title: Tách tăng tồn kho phục vụ tăng trưởng với tồn kho chậm luân chuyển hoặc dư thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-capital-004
+    title: Nối kế hoạch mua hàng với tồn kho, chi phí tiêu thụ và lịch thanh toán khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-capital-005
+    title: Phân tích vốn lưu động khi doanh thu có mùa vụ hoặc tăng nhanh cuối quý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-capital-006
+    title: Kiểm tra hạn chế của số ngày thu tiền, tồn kho và trả tiền khi mẫu số biến động mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-capital-007
+    title: Đánh giá giải phóng tiền từ tồn kho và phải thu mà không tính hai lần lợi ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-capital-008
+    title: Đối chiếu biến động vốn lưu động với số dư đã ghi sổ và các khoản không tạo dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: working-capital-009
+    title: Mô hình hóa vốn lưu động tăng thêm khi triển khai kế hoạch tăng trưởng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thirteen-week-cash-flow
+  title: Dòng tiền 13 tuần
+  childs:
+  - slug: thirteen-week-cash-flow-001
+    title: Chốt số dư tiền đầu kỳ theo tài khoản, tiền tệ và phạm vi sử dụng được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thirteen-week-cash-flow-002
+    title: Ghép lịch thu hóa đơn, thu dự kiến và các nguồn tiền khác theo từng tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thirteen-week-cash-flow-003
+    title: Ghép lịch thanh toán nhà cung cấp, nhân sự, thuế, đầu tư và nghĩa vụ tài trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thirteen-week-cash-flow-004
+    title: Lập cầu nối số dư đầu tuần, tiền vào, tiền ra và số dư cuối tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thirteen-week-cash-flow-005
+    title: Xác định tuần thiếu hụt đầu tiên theo ngưỡng tiền tối thiểu có thể sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thirteen-week-cash-flow-006
+    title: Kiểm tra thiếu tiền trong tuần bị che bởi số dư cuối tuần dương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thirteen-week-cash-flow-007
+    title: Dịch cửa sổ 13 tuần sau khi nhận thực tế và giữ dấu vết sai lệch của bản trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thirteen-week-cash-flow-008
+    title: Tách khoản chắc chắn, khoản ước tính và khoản phụ thuộc hành động chưa được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thirteen-week-cash-flow-009
+    title: Kiểm tra kịch bản thu tiền chậm đồng thời với các khoản chi không thể hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thirteen-week-cash-flow-010
+    title: Đối soát tổng dự báo trực tiếp với lịch chi tiết và tiền thực nhận ở từng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: profit-to-cash-flow
+  title: Từ lợi nhuận đến dòng tiền
+  childs:
+  - slug: profit-to-cash-flow-001
+    title: Giải thích chênh lệch lợi nhuận và tiền từ các khoản phi tiền tệ và vốn lưu động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-to-cash-flow-002
+    title: Nối dự báo kết quả kinh doanh với số dư phải thu, tồn kho và phải trả cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-to-cash-flow-003
+    title: Tách thời điểm ghi nhận chi phí khỏi lịch thanh toán của khoản đã trả trước hoặc trả sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-to-cash-flow-004
+    title: Phân biệt chi đầu tư với chi phí khấu hao trong cầu nối lợi nhuận và dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-to-cash-flow-005
+    title: Xử lý ảnh hưởng tỷ giá và tái phân loại không tạo tiền khi đối chiếu thay đổi số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-to-cash-flow-006
+    title: Đối chiếu dự báo tiền theo phương pháp trực tiếp với cầu nối từ lợi nhuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-to-cash-flow-007
+    title: Xác định phần chênh lệch do khác phạm vi, khác kỳ và nghĩa vụ chưa được đưa vào lịch chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profit-to-cash-flow-008
+    title: Kiểm chứng tiền cuối kỳ từ hai cách lập kế hoạch trước khi công bố kịch bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: liquidity-and-financing
+  title: Thanh khoản và tài trợ
+  childs:
+  - slug: liquidity-and-financing-001
+    title: Phân biệt tổng số dư tiền với tiền có thể sử dụng sau các giới hạn pháp lý và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-and-financing-002
+    title: Đánh giá mức đệm thanh khoản theo độ bất định của lịch thu và chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-and-financing-003
+    title: Lập lịch rút vốn, trả nợ và lãi theo điều kiện tài trợ được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-and-financing-004
+    title: Kiểm tra khả năng sử dụng hạn mức tại đúng tuần phát sinh thiếu hụt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-and-financing-005
+    title: Đưa nghĩa vụ tài chính và điều kiện ràng buộc vào kịch bản lợi nhuận cùng dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-and-financing-006
+    title: Xử lý quan hệ phụ thuộc giữa dư nợ, chi phí lãi và nhu cầu vay bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-and-financing-007
+    title: So sánh các hành động thu hồi tiền, hoãn chi và bổ sung tài trợ theo thời gian có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-and-financing-008
+    title: Kiểm chứng phương án ứng phó vẫn đủ thanh khoản khi nguồn thu chủ chốt bị trễ thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-financial-statements
+  title: Liên kết báo cáo
+  childs:
+  - slug: integrated-financial-statements-001
+    title: Nối kế hoạch kết quả kinh doanh, số dư tài sản và nguồn vốn với lưu chuyển tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-financial-statements-002
+    title: Chọn số dư thực tế đầu kỳ làm điểm neo cho mô hình kế hoạch tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-financial-statements-003
+    title: Thiết kế công thức chuyển số dư đầu kỳ sang cuối kỳ cho các khoản mục trọng yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-financial-statements-004
+    title: Kiểm tra quan hệ giữa lợi nhuận dự báo, phân phối lợi nhuận và nguồn vốn cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-financial-statements-005
+    title: Đối chiếu tài sản đầu tư, khấu hao và lịch chi vốn trên cùng giả định tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-financial-statements-006
+    title: Phát hiện thiếu liên kết khi kế hoạch doanh thu thay đổi nhưng phải thu hoặc tồn kho giữ nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-financial-statements-007
+    title: Kiểm soát công thức vòng và các khoản cân bằng không có nguyên nhân kinh tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-financial-statements-008
+    title: Đặt bộ kiểm tra nhất quán để mọi kịch bản đều có tổng số dư và dòng tiền đối soát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-entity-planning
+  title: Kế hoạch nhiều đơn vị
+  childs:
+  - slug: multi-entity-planning-001
+    title: Tổng hợp kế hoạch đơn vị có lịch tài chính và tiền tệ khác nhau trên cùng cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-entity-planning-002
+    title: Đồng bộ giả định giao dịch nội bộ giữa bên bán và bên mua trước khi tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-entity-planning-003
+    title: Sử dụng quy tắc loại trừ được cung cấp để ngăn phóng đại doanh thu và chi phí tập đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-entity-planning-004
+    title: Đối chiếu tiền chuyển nội bộ để không ghi thành nguồn thu mới của toàn doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-entity-planning-005
+    title: Phân biệt tiền dư ở một đơn vị với tiền có thể chuyển cho đơn vị đang thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-entity-planning-006
+    title: Đánh giá thay đổi lợi nhuận đơn vị do điều chỉnh phân bổ hoặc giá giao dịch nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-entity-planning-007
+    title: Xử lý đơn vị mới mua, đơn vị ngừng hoạt động và kỳ chuyển tiếp trong dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-entity-planning-008
+    title: Giữ tổng kế hoạch toàn doanh nghiệp khớp khi các đơn vị cập nhật không cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-efficiency
+  title: Hiệu quả nguồn lực
+  childs:
+  - slug: resource-efficiency-001
+    title: Đánh giá phương án giảm chi bằng tác động lợi nhuận, dòng tiền và năng lực vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-efficiency-002
+    title: Phân biệt chi phí có thể tránh được với chi phí vẫn tồn tại sau khi cắt hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-efficiency-003
+    title: Ưu tiên hành động theo mức tiết kiệm thực hiện được và thời gian tạo tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-efficiency-004
+    title: Đưa chi phí triển khai và thời gian chuyển đổi vào kế hoạch cải thiện hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-efficiency-005
+    title: Phân tích đánh đổi giữa hoãn tuyển, giảm tồn kho và mức phục vụ khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-efficiency-006
+    title: Kiểm tra mức tiết kiệm bị đếm trùng giữa các trung tâm cùng tham gia chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-efficiency-007
+    title: Thiết kế đường cơ sở để kiểm chứng lợi ích sau khi triển khai hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-efficiency-008
+    title: Theo dõi phần cải thiện bền vững so với phần chuyển chi phí hoặc dòng tiền sang kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: planning-behavioral-biases
+  title: Sai lệch hành vi
+  childs:
+  - slug: planning-behavioral-biases-001
+    title: Phát hiện ngân sách bị nới dư để tạo kết quả vượt kế hoạch dễ đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-behavioral-biases-002
+    title: Kiểm tra dự báo bị neo vào chỉ tiêu đã giao thay vì thông tin mới nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-behavioral-biases-003
+    title: Nhận diện chi tiêu tăng cuối kỳ do tâm lý dùng hết ngân sách được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-behavioral-biases-004
+    title: Phân biệt điều chỉnh hợp lý với chuyển chi phí giữa trung tâm để cải thiện kết quả báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-behavioral-biases-005
+    title: Đánh giá xu hướng lạc quan hoặc thận trọng có hệ thống của từng đơn vị nộp dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-behavioral-biases-006
+    title: Kiểm tra việc làm đẹp dòng tiền cuối kỳ bằng hoãn thanh toán ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-behavioral-biases-007
+    title: Giảm kết luận sai khi chỉ đánh giá người quản lý bằng một tỷ lệ đạt ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: planning-behavioral-biases-008
+    title: Thiết kế cơ chế giải trình giả định và ngoại lệ mà không khuyến khích che giấu rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: financial-management-reporting
+  title: Điều hành tài chính
+  childs:
+  - slug: financial-management-reporting-001
+    title: Thiết kế trang BI nối ngân sách, dự báo và thực tế trên cùng phiên bản cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-management-reporting-002
+    title: Cho phép truy nguyên chênh lệch từ dòng báo cáo đến tài khoản và trung tâm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-management-reporting-003
+    title: Hiển thị rõ thời điểm khóa số, phần dữ liệu chưa đủ và mức độ tin cậy của dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-management-reporting-004
+    title: Tổ chức phần giải thích chênh lệch quanh nguyên nhân, tác động và hành động có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-management-reporting-005
+    title: Kết hợp báo cáo lợi nhuận tháng với cảnh báo thiếu tiền theo tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-management-reporting-006
+    title: Phân quyền xem chi phí nhân sự, giả định tài trợ và kế hoạch chưa phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-management-reporting-007
+    title: Lưu dấu người sửa giả định và người phê duyệt để tái hiện bản kế hoạch đã sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-management-reporting-008
+    title: Thiết lập cảnh báo khi kịch bản vượt giới hạn chi phí, công suất hoặc thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-management-reporting-009
+    title: Đánh giá chất lượng chu kỳ FP&A bằng thời gian cập nhật và giá trị quyết định tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-case-studies
+  title: Tình huống tổng hợp
+  childs:
+  - slug: integrated-case-studies-001
+    title: Đề bài mua 100 đơn vị giá 10 nhưng thực tế mua 120 đơn vị giá 11
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-case-studies-002
+    title: Đề bài kết luận vượt chi đảo chiều sau khi quy đổi phòng ban vừa sáp nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-case-studies-003
+    title: Đề bài chi phí trung tâm tăng dù chi phí nguồn giảm vì thay đổi tiêu thức phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-case-studies-004
+    title: Đề bài doanh thu tăng bằng tiền tệ báo cáo nhưng giảm khi giữ tỷ giá cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-case-studies-005
+    title: Đề bài lợi nhuận vượt ngân sách trong khi dòng tiền giảm vì phải thu và tồn kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-case-studies-006
+    title: Đề bài khách hàng trả chậm khiến dự báo tháng vẫn dương nhưng một tuần không đủ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-case-studies-007
+    title: Đề bài tiết kiệm do chậm tuyển làm giảm chi phí và giảm cả khả năng tạo doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-case-studies-008
+    title: Đề bài tổng dự báo khớp thực tế nhưng các trung tâm có sai số lớn bù trừ nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: variance-analysis-project
+  title: Dự án chênh lệch
+  childs:
+  - slug: variance-analysis-project-001
+    title: Đặt đề bài giải thích chênh lệch chi phí sau sáp nhập phòng ban và thay đổi hệ tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-analysis-project-002
+    title: Chuẩn bị ngân sách phiên bản, thực tế đã ghi sổ và lịch sử cơ cấu trung tâm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-analysis-project-003
+    title: Xây ánh xạ cơ cấu có hiệu lực và đối chiếu tổng trước khi phân rã chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-analysis-project-004
+    title: Tách tác động sản lượng, đơn giá, tỷ giá, tương tác và thay đổi phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-analysis-project-005
+    title: Thiết kế bảng truy nguyên từng khoản đóng góp về dữ liệu nguồn và giả định xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-analysis-project-006
+    title: Kiểm chứng tổng tác động khớp chênh lệch đã ghi nhận ở mọi cấp tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-analysis-project-007
+    title: Đánh giá độ nhạy kết luận với quy tắc phân rã và giả định quy đổi lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variance-analysis-project-008
+    title: Bàn giao bản giải thích chi phí kèm phần người quản lý có thể kiểm soát và hành động đề xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rolling-forecast-project
+  title: Dự án dự báo
+  childs:
+  - slug: rolling-forecast-project-001
+    title: Đặt đề bài dự báo cuốn chiếu lợi nhuận theo các biến vận hành có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecast-project-002
+    title: Chuẩn bị lịch sử kế hoạch và thực tế theo dữ liệu đã biết tại từng lần dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecast-project-003
+    title: Liên kết sản lượng, giá, nhân sự và công suất với các dòng tài chính trọng yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecast-project-004
+    title: Xây kịch bản cơ sở và bất lợi có cùng giả định giữa lợi nhuận và vốn lưu động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecast-project-005
+    title: Kiểm chứng cuốn chiếu với đường cơ sở và phiên bản dự báo quản lý đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecast-project-006
+    title: Phân rã sai số theo thời điểm dự báo và nguyên nhân để xác định điểm cần cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecast-project-007
+    title: Đối chiếu thay đổi dự báo qua từng kỳ cập nhật bằng cầu nối có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rolling-forecast-project-008
+    title: Bàn giao khuyến nghị vận hành kèm bằng chứng độ chính xác và giới hạn của mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cash-flow-project
+  title: Dự án dòng tiền
+  childs:
+  - slug: cash-flow-project-001
+    title: Đặt đề bài dự báo dòng tiền 13 tuần và tìm tuần thiếu hụt đầu tiên khi thời gian thu tiền tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-project-002
+    title: Chuẩn bị số dư tiền, lứa hóa đơn phải thu, nghĩa vụ phải trả và lịch chi đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-project-003
+    title: Ước lượng lịch thu theo hành vi khách hàng và tách phần tiền chưa chắc thu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-project-004
+    title: Ghép lịch thanh toán với kế hoạch mua hàng, nhân sự, đầu tư và nghĩa vụ tài trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-project-005
+    title: Lập hai lịch thu tiền giữ nguyên lợi nhuận, tổng thu, tiền đầu kỳ và lịch chi để cô lập ảnh hưởng thời điểm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-project-006
+    title: Xác định tuần đầu tiền khả dụng dưới ngưỡng và mức thiếu hụt của từng lịch thu dù lợi nhuận không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-project-007
+    title: Đánh giá hành động ứng phó theo thời gian thực hiện và nguồn tiền sử dụng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-project-008
+    title: Kiểm chứng dự báo bằng các tuần thực tế tiếp theo và hiệu chỉnh giả định có dấu vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-flow-project-009
+    title: Bàn giao lịch cảnh báo thanh khoản kèm phương án hành động và tiêu chí theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

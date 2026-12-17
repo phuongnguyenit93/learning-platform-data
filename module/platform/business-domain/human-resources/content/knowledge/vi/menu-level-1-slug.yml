@@ -1,0 +1,118 @@
+menu:
+  - title: "Vòng đời nhân sự"
+    slug: employee-lifecycle
+    index: 0
+  - title: "Cơ cấu và vị trí"
+    slug: organization-and-positions
+    index: 1
+  - title: "Kế hoạch nhân lực"
+    slug: workforce-planning
+    index: 2
+  - title: "Yêu cầu tuyển dụng"
+    slug: job-requisitions
+    index: 3
+  - title: "Hồ sơ ứng viên"
+    slug: candidate-records
+    index: 4
+  - title: "Tuyển chọn và thư mời"
+    slug: selection-and-job-offers
+    index: 5
+  - title: "Tiếp nhận nhân viên"
+    slug: employee-onboarding
+    index: 6
+  - title: "Thử việc"
+    slug: probation
+    index: 7
+  - title: "Hồ sơ nhân viên"
+    slug: employee-records
+    index: 8
+  - title: "Hợp đồng lao động"
+    slug: employment-contracts
+    index: 9
+  - title: "Hiệu lực dữ liệu"
+    slug: hr-data-effective-dates
+    index: 10
+  - title: "Biến động nhân sự"
+    slug: personnel-changes
+    index: 11
+  - title: "Lịch và ca làm việc"
+    slug: work-calendars-and-shifts
+    index: 12
+  - title: "Ca đêm và đổi ca"
+    slug: night-shifts-and-shift-swaps
+    index: 13
+  - title: "Dữ liệu chấm công"
+    slug: time-and-attendance-records
+    index: 14
+  - title: "Quy đổi công và tăng ca"
+    slug: work-hours-and-overtime
+    index: 15
+  - title: "Chốt và điều chỉnh công"
+    slug: timesheet-close-and-corrections
+    index: 16
+  - title: "Quyền nghỉ phép"
+    slug: leave-entitlements
+    index: 17
+  - title: "Đơn nghỉ và vắng mặt"
+    slug: leave-requests-and-absences
+    index: 18
+  - title: "Cơ cấu thu nhập"
+    slug: compensation-structure
+    index: 19
+  - title: "Chính sách và kỳ lương"
+    slug: payroll-policies-and-periods
+    index: 20
+  - title: "Tính lương theo thời gian"
+    slug: time-based-pay
+    index: 21
+  - title: "Thu nhập biến đổi"
+    slug: variable-pay
+    index: 22
+  - title: "Khấu trừ và tạm ứng"
+    slug: payroll-deductions-and-advances
+    index: 23
+  - title: "Thuế và bảo hiểm"
+    slug: payroll-taxes-and-insurance
+    index: 24
+  - title: "Tính lương hồi tố"
+    slug: retroactive-pay
+    index: 25
+  - title: "Kiểm tra bảng lương"
+    slug: payroll-validation
+    index: 26
+  - title: "Phiếu lương và chi trả"
+    slug: payslips-and-payments
+    index: 27
+  - title: "Chi phí nhân sự"
+    slug: workforce-costs
+    index: 28
+  - title: "Phúc lợi nhân viên"
+    slug: employee-benefits
+    index: 29
+  - title: "Mục tiêu và hiệu suất"
+    slug: goals-and-performance
+    index: 30
+  - title: "Đánh giá và đãi ngộ"
+    slug: performance-reviews-and-rewards
+    index: 31
+  - title: "Đào tạo và phát triển"
+    slug: learning-and-development
+    index: 32
+  - title: "Quan hệ lao động"
+    slug: employee-relations
+    index: 33
+  - title: "Nghỉ việc và tái tuyển"
+    slug: separation-and-rehiring
+    index: 34
+  - title: "Quyết toán khi nghỉ việc"
+    slug: final-pay-and-settlement
+    index: 35
+  - title: "Quyền và bảo vệ dữ liệu"
+    slug: hr-data-access-and-privacy
+    index: 36
+  - title: "Trao đổi dữ liệu và báo cáo"
+    slug: hr-data-exchange-and-reporting
+    index: 37
+  - title: "Thực hành xuyên suốt"
+    slug: payroll-cycle-case-study
+    index: 38

@@ -1,0 +1,3 @@
+menuLevel1: Lệnh go test
+menuLevel2: Giới hạn thời gian chạy bằng -timeout
+status: ""

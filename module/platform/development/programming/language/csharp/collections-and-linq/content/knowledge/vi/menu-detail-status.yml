@@ -1,0 +1,2758 @@
+menu:
+- slug: overview
+  title: Tổng quan collection và LINQ
+  childs:
+  - slug: overview-001
+    title: Vai trò của cấu trúc dữ liệu và truy vấn trong ứng dụng C#
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overview-002
+    title: Phân biệt lưu trữ dữ liệu với mô tả phép biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overview-003
+    title: Mô hình nguồn dữ liệu, chuỗi toán tử và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overview-004
+    title: Phân biệt LINQ to Objects với truy vấn qua provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overview-005
+    title: Đánh giá tính đúng đắn, thời gian và bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overview-006
+    title: Nhận diện tính năng theo phiên bản C# và .NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overview-007
+    title: Đọc hợp đồng toán tử trước khi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overview-008
+    title: Xây dựng quy trình chọn collection theo bài toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collection-interfaces
+  title: Giao diện collection
+  childs:
+  - slug: collection-interfaces-001
+    title: Phân biệt IEnumerable, ICollection và IList
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-interfaces-002
+    title: Sử dụng giao diện generic thay cho kiểu phần tử không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-interfaces-003
+    title: Vai trò của IReadOnlyCollection và IReadOnlyList
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-interfaces-004
+    title: Thiết kế hợp đồng IDictionary và ISet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-interfaces-005
+    title: Phân biệt chỉ đọc qua giao diện với dữ liệu bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-interfaces-006
+    title: Hiểu Count, chỉ số và khả năng thay đổi theo giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-interfaces-007
+    title: Lựa chọn kiểu tham số và kiểu trả về của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-interfaces-008
+    title: Đánh giá boxing khi dùng collection không generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: arrays-lists
+  title: Mảng và danh sách
+  childs:
+  - slug: arrays-lists-001
+    title: Lựa chọn array cho số phần tử cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-002
+    title: Khởi tạo mảng một chiều, nhiều chiều và mảng lồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-003
+    title: Sử dụng List với truy cập theo chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-004
+    title: Phân biệt Count với Capacity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-005
+    title: Thêm, chèn, xóa và chi phí dịch chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-006
+    title: Đặt dung lượng trước khi biết quy mô dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-007
+    title: Tìm kiếm tuần tự và tìm kiếm nhị phân trên dữ liệu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-008
+    title: Sao chép danh sách và hiểu sao chép nông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-009
+    title: Kiểm tra thay đổi cấu trúc trong lúc duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-010
+    title: So sánh tính cục bộ dữ liệu với cấu trúc liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-lists-011
+    title: Khởi tạo mảng và danh sách bằng collection expression, toán tử trải và kiểu đích từ C# 12
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dictionaries
+  title: Dictionary và tra cứu
+  childs:
+  - slug: dictionaries-001
+    title: Ánh xạ khóa sang giá trị bằng Dictionary
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dictionaries-002
+    title: Chọn kiểu khóa và quan hệ bằng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dictionaries-003
+    title: Phân biệt truy cập chỉ mục, Add và TryAdd
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dictionaries-004
+    title: Tìm dữ liệu bằng TryGetValue thay cho tra cứu lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dictionaries-005
+    title: Xử lý khóa thiếu, khóa trùng và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dictionaries-006
+    title: Quản lý dung lượng và chi phí băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dictionaries-007
+    title: Không làm thay đổi dữ liệu quyết định định danh của khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dictionaries-008
+    title: Duyệt cặp khóa giá trị và tránh giả định thứ tự không được bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dictionaries-009
+    title: Thiết kế chỉ mục tra cứu cho tập dữ liệu được dùng nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dictionaries-010
+    title: Phân biệt Dictionary với Lookup có nhiều giá trị cho một khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sets-ordering
+  title: Tập hợp và thứ tự
+  childs:
+  - slug: sets-ordering-001
+    title: Sử dụng HashSet để kiểm tra thành viên và loại trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sets-ordering-002
+    title: Thiết kế phép hợp, giao, hiệu và quan hệ tập con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sets-ordering-003
+    title: Sử dụng SortedSet khi cần thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sets-ordering-004
+    title: So sánh SortedDictionary với SortedList
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sets-ordering-005
+    title: Lựa chọn bộ so sánh phù hợp kiểu khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sets-ordering-006
+    title: Phân biệt thứ tự sắp xếp với thứ tự chèn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sets-ordering-007
+    title: Đánh giá chi phí chèn, tìm kiếm và duyệt có thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sets-ordering-008
+    title: Quản lý tính nhất quán giữa equality và ordering
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sets-ordering-009
+    title: Lựa chọn cấu trúc theo nhu cầu tra cứu và khoảng giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: queues
+  title: Hàng đợi và cấu trúc chuyên biệt
+  childs:
+  - slug: queues-001
+    title: Dùng Queue<T> và TryDequeue để xử lý lần lượt yêu cầu đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-002
+    title: Dùng Stack<T> và TryPop để hoàn tác thay đổi theo thứ tự ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-003
+    title: Thiết kế PriorityQueue theo mức ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-004
+    title: Hiểu cách xử lý phần tử có cùng độ ưu tiên theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-005
+    title: Sử dụng LinkedList khi cần thao tác theo nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-006
+    title: Quản lý quyền sở hữu nút và thời gian sống tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-007
+    title: Lựa chọn cấu trúc thay cho mô phỏng bằng List
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-008
+    title: Kiểm tra trạng thái rỗng trước thao tác lấy phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queues-009
+    title: Đánh giá chi phí bộ nhớ của cấu trúc chuyên biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: immutable-collections
+  title: Collection bất biến
+  childs:
+  - slug: immutable-collections-001
+    title: Phân biệt readonly, read-only wrapper và immutable collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutable-collections-002
+    title: Chọn immutable list, dictionary và set theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutable-collections-003
+    title: Hiểu cập nhật tạo giá trị mới và chia sẻ cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutable-collections-004
+    title: Xây dựng dữ liệu bằng builder trước khi hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutable-collections-005
+    title: Ngăn lộ collection có thể thay đổi qua API công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutable-collections-006
+    title: Nhận diện phần tử bên trong vẫn có thể thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutable-collections-007
+    title: Đánh giá frozen collection khi runtime hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutable-collections-008
+    title: So sánh chi phí tạo ban đầu với chi phí đọc lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutable-collections-009
+    title: Thiết kế snapshot cho luồng dữ liệu ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: comparers
+  title: Equality và comparer
+  childs:
+  - slug: comparers-001
+    title: Phân biệt bằng nhau theo tham chiếu với theo giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparers-002
+    title: Vai trò của Equals, GetHashCode và IEquatable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparers-003
+    title: Thiết kế IEqualityComparer cho collection và toán tử LINQ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparers-004
+    title: Giữ quy tắc phản xạ, đối xứng và bắc cầu của quan hệ bằng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparers-005
+    title: Sử dụng IComparer và Comparer cho sắp xếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparers-006
+    title: Chọn StringComparer theo ngữ nghĩa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparers-007
+    title: Phân biệt so sánh ordinal với so sánh theo văn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparers-008
+    title: Xử lý null và giá trị tùy chọn trong so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparers-009
+    title: Thiết kế khóa ghép bằng tuple hoặc kiểu giá trị phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparers-010
+    title: Kiểm thử tương tác giữa khóa thay đổi và cấu trúc băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iterators
+  title: Enumerable và iterator
+  childs:
+  - slug: iterators-001
+    title: Vai trò của IEnumerable và IEnumerator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-002
+    title: Cách foreach lấy, di chuyển và giải phóng enumerator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-003
+    title: Thiết kế nguồn dữ liệu bằng yield return
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-004
+    title: Kết thúc luồng duyệt bằng yield break
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-005
+    title: Quản lý tài nguyên và try-finally trong iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-006
+    title: Phân biệt enumerable có thể duyệt lại với nguồn chỉ dùng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-007
+    title: Xử lý dãy vô hạn và điều kiện dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-008
+    title: Hiểu thời điểm ngoại lệ xảy ra trong iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-009
+    title: Tránh sửa nguồn dữ liệu khi iterator còn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-010
+    title: Thiết kế iterator không giữ tài nguyên quá vòng đời cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: query-syntax
+  title: Cú pháp truy vấn LINQ
+  childs:
+  - slug: query-syntax-001
+    title: So sánh query syntax với method syntax
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-syntax-002
+    title: Thiết kế lambda và truyền hàm vào toán tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-syntax-003
+    title: Sử dụng from, where, select và let
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-syntax-004
+    title: Biểu diễn nhiều nguồn bằng nhiều mệnh đề from
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-syntax-005
+    title: Sử dụng join, group và into
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-syntax-006
+    title: Kết hợp query syntax với toán tử dạng phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-syntax-007
+    title: Hiểu kiểu dữ liệu thay đổi qua từng bước truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-syntax-008
+    title: Đặt tên biến trung gian để diễn đạt ý định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-syntax-009
+    title: Tránh closure tạo kết quả phụ thuộc trạng thái ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: filter-project
+  title: Lọc và chiếu dữ liệu
+  childs:
+  - slug: filter-project-001
+    title: Lọc phần tử bằng Where
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filter-project-002
+    title: Chiếu dữ liệu bằng Select
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filter-project-003
+    title: Làm phẳng tập lồng nhau bằng SelectMany
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filter-project-004
+    title: Phân biệt SelectMany với phép nối theo khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filter-project-005
+    title: Lọc kiểu bằng OfType và chuyển kiểu bằng Cast
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filter-project-006
+    title: Sử dụng phiên bản có chỉ số khi nguồn và provider hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filter-project-007
+    title: Chiếu sang kiểu ẩn danh, tuple hoặc DTO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filter-project-008
+    title: Giữ trường cần thiết và tránh tạo đối tượng dư thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filter-project-009
+    title: Thiết kế phép chiếu có thể kiểm tra và không có tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: element-operators
+  title: Truy cập và kiểm tra phần tử
+  childs:
+  - slug: element-operators-001
+    title: Phân biệt First, Single, Last và các dạng OrDefault
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-operators-002
+    title: Xử lý không có phần tử với phần tử mang giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-operators-003
+    title: Chọn Single khi cần kiểm chứng duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-operators-004
+    title: Sử dụng ElementAt theo khả năng truy cập của nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-operators-005
+    title: Kiểm tra điều kiện bằng Any và All
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-operators-006
+    title: Kiểm tra thành viên bằng Contains với comparer phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-operators-007
+    title: Hiểu hành vi của All trên dãy rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-operators-008
+    title: Thiết kế tìm kiếm dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-operators-009
+    title: Tránh dùng truy vấn đếm toàn bộ khi chỉ cần biết có dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sorting
+  title: Sắp xếp dữ liệu
+  childs:
+  - slug: sorting-001
+    title: Sắp xếp bằng OrderBy và OrderByDescending
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-002
+    title: Thêm tiêu chí bằng ThenBy và ThenByDescending
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-003
+    title: Phân biệt thêm tiêu chí với bắt đầu phép sắp xếp mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-004
+    title: Lựa chọn comparer cho chuỗi và khóa ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-005
+    title: Hiểu tính ổn định theo hợp đồng của LINQ to Objects
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-006
+    title: Đánh giá yêu cầu đệm dữ liệu của sắp xếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-007
+    title: Phân biệt Reverse với sắp xếp giảm dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-008
+    title: Thiết kế thứ tự xác định trước khi phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-009
+    title: Đối chiếu ordering phía bộ nhớ với ordering tại provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partitioning
+  title: Phân đoạn và kết hợp dãy
+  childs:
+  - slug: partitioning-001
+    title: Lấy và bỏ phần tử bằng Take với Skip
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-002
+    title: Lấy hoặc bỏ theo điều kiện bằng TakeWhile với SkipWhile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-003
+    title: Chia lô bằng Chunk khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-004
+    title: Ghép dãy bằng Concat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-005
+    title: Thêm phần tử đầu hoặc cuối bằng Prepend và Append
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-006
+    title: Ghép theo vị trí bằng Zip
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-007
+    title: Xử lý dãy có độ dài khác nhau theo hợp đồng toán tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-008
+    title: Thiết kế phân trang bộ nhớ và hiểu chi phí bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partitioning-009
+    title: Lựa chọn pipeline có thể dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: set-operators
+  title: Phép toán tập hợp
+  childs:
+  - slug: set-operators-001
+    title: Loại trùng bằng Distinct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: set-operators-002
+    title: Lấy hợp, giao và hiệu bằng Union, Intersect và Except
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: set-operators-003
+    title: Áp dụng comparer để định nghĩa phần tử trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: set-operators-004
+    title: Sử dụng toán tử theo khóa khi runtime hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: set-operators-005
+    title: Phân biệt phép toán tập hợp với nối dãy giữ phần tử lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: set-operators-006
+    title: Đánh giá cấu trúc đệm và chi phí băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: set-operators-007
+    title: Kiểm tra thứ tự kết quả theo hợp đồng thay vì giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: set-operators-008
+    title: Xử lý dữ liệu có khóa null hoặc khóa ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: set-operators-009
+    title: So sánh LINQ với HashSet khi thao tác được lặp nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: joins
+  title: Kết nối dữ liệu
+  childs:
+  - slug: joins-001
+    title: Kết nối theo khóa bằng Join
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-002
+    title: Thiết kế quan hệ một một, một nhiều và nhiều nhiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-003
+    title: Nhóm kết nối bằng GroupJoin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-004
+    title: Biểu diễn kết nối trái với nhóm và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-005
+    title: Dùng Enumerable.LeftJoin và RightJoin của .NET 10 với khóa trùng và hàng thiếu đối ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-006
+    title: So sánh GroupJoin kết hợp DefaultIfEmpty với LeftJoin khi phía còn thiếu là kiểu giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-007
+    title: Phân biệt kết nối theo khóa với tích Descartes
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-008
+    title: Thiết kế khóa ghép và comparer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-009
+    title: Xử lý khóa không có đối ứng và giá trị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-010
+    title: Đánh giá kích thước kết quả khi khóa lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-011
+    title: Hiểu chi phí xây dựng chỉ mục kết nối trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: joins-012
+    title: Đối chiếu phép nối LINQ to Objects với truy vấn provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: grouping
+  title: Nhóm và tra cứu nhiều giá trị
+  childs:
+  - slug: grouping-001
+    title: Nhóm dữ liệu bằng GroupBy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grouping-002
+    title: Chọn khóa, phần tử nhóm và phép chiếu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grouping-003
+    title: Làm việc với IGrouping và các nhóm lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grouping-004
+    title: Tạo Lookup để tra cứu nhiều giá trị theo khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grouping-005
+    title: Phân biệt GroupBy với ToLookup về thời điểm tạo dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grouping-006
+    title: Xử lý nhóm rỗng, khóa thiếu và khóa đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grouping-007
+    title: Nhóm theo khóa ghép và tiêu chí thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grouping-008
+    title: Đánh giá số nhóm và bộ nhớ giữ phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grouping-009
+    title: Kết hợp nhóm với lọc, sắp xếp và tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grouping-010
+    title: Kiểm tra thứ tự nhóm và thứ tự phần tử theo provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: aggregation
+  title: Tổng hợp dữ liệu
+  childs:
+  - slug: aggregation-001
+    title: Sử dụng Count và LongCount theo quy mô nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aggregation-002
+    title: Tính Sum, Average, Min và Max
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aggregation-003
+    title: Hiểu hành vi với dãy rỗng và kiểu nullable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aggregation-004
+    title: Tích lũy tùy biến bằng Aggregate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aggregation-005
+    title: Chọn seed và kiểu tích lũy phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aggregation-006
+    title: Kết hợp nhóm với nhiều chỉ số tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aggregation-007
+    title: Tìm phần tử theo giá trị cực trị khi runtime hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aggregation-008
+    title: Kiểm tra tràn số và sai số số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aggregation-009
+    title: Tránh duyệt lại nguồn để tính nhiều chỉ số độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aggregation-010
+    title: Phân biệt kết quả tính trong bộ nhớ với phép tổng hợp phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deferred-execution
+  title: Thời điểm thực thi
+  childs:
+  - slug: deferred-execution-001
+    title: Phân biệt tạo đối tượng truy vấn với duyệt truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deferred-execution-002
+    title: Nhận diện thực thi trì hoãn và thực thi ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deferred-execution-003
+    title: Phân biệt toán tử truyền phần tử dần với toán tử cần đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deferred-execution-004
+    title: Theo dõi thời điểm đọc nguồn và gọi lambda
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deferred-execution-005
+    title: Đánh giá thay đổi nguồn sau khi truy vấn được khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deferred-execution-006
+    title: Hiểu kết quả khác nhau khi duyệt truy vấn nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deferred-execution-007
+    title: Phân tích ngoại lệ xuất hiện lúc tạo hoặc lúc duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deferred-execution-008
+    title: Tránh tác dụng phụ trong pipeline trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deferred-execution-009
+    title: Thiết kế ranh giới thực thi rõ ràng trong API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deferred-execution-010
+    title: Kiểm tra toán tử dừng sớm trên nguồn lớn hoặc vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: materialization
+  title: Tạo kết quả và số lần duyệt
+  childs:
+  - slug: materialization-001
+    title: Vật chất hóa bằng ToList và ToArray
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materialization-002
+    title: Tạo Dictionary và xử lý khóa trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materialization-003
+    title: Tạo HashSet hoặc Lookup theo mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materialization-004
+    title: Phân biệt snapshot cấu trúc với sao chép sâu đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materialization-005
+    title: Nhận diện multiple enumeration trong mã ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materialization-006
+    title: Đánh giá Count, Any và truy cập chỉ số theo kiểu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materialization-007
+    title: Kiểm tra số phần tử mà không duyệt khi API hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materialization-008
+    title: Lựa chọn lưu kết quả trung gian khi nguồn đắt hoặc chỉ duyệt một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materialization-009
+    title: Tính chi phí bộ nhớ của các bước tạo collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materialization-010
+    title: Tránh vật chất hóa sớm khi có thể lọc hoặc chiếu trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: queryable
+  title: IQueryable
+  childs:
+  - slug: queryable-001
+    title: Vai trò của IQueryable và query provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryable-002
+    title: Phân biệt delegate với expression tree
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryable-003
+    title: Hiểu biểu thức truy vấn được provider phân tích và dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryable-004
+    title: Nhận diện thao tác được hỗ trợ và thao tác không dịch được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryable-005
+    title: Phân biệt ngữ nghĩa truy vấn từ xa với LINQ to Objects
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryable-006
+    title: Thiết kế biểu thức lọc và phép chiếu theo khả năng provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryable-007
+    title: Hiểu truy vấn chỉ được gửi khi kết quả được thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryable-008
+    title: Kiểm tra giá trị tham số và biến được capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryable-009
+    title: Đánh giá rủi ro để IQueryable thoát khỏi ranh giới tầng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: queryable-010
+    title: Quan sát truy vấn thực tế do provider sinh ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: query-boundaries
+  title: Ranh giới bộ nhớ và máy chủ
+  childs:
+  - slug: query-boundaries-001
+    title: Phân biệt AsEnumerable với ToList
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-002
+    title: Hiểu đổi kiểu pipeline không tự động vật chất hóa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-003
+    title: Đặt lọc, sắp xếp và phép chiếu ở phía xử lý phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-004
+    title: Tránh kéo toàn bộ dữ liệu trước khi giới hạn kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-005
+    title: Phân biệt gọi hàm cục bộ với biểu thức có thể dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-006
+    title: Đánh giá số lượt truy vấn và lượng dữ liệu truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-007
+    title: Giữ vòng đời kết nối hoặc ngữ cảnh dữ liệu đến lúc duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-008
+    title: Thiết kế phân trang có thứ tự và giới hạn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-009
+    title: Kiểm tra khác biệt null, so sánh chuỗi và độ chính xác số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-010
+    title: Kiểm thử ranh giới chuyển từ truy vấn provider sang bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-boundaries-011
+    title: Kiểm tra SQL do provider sinh cho Queryable.LeftJoin và RightJoin trước khi chuyển xử lý về bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dynamic-queries
+  title: Truy vấn động
+  childs:
+  - slug: dynamic-queries-001
+    title: Xây dựng truy vấn theo bộ lọc tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-queries-002
+    title: Kết hợp predicate mà giữ đúng kiểu biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-queries-003
+    title: Thêm sắp xếp theo danh sách trường cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-queries-004
+    title: Thiết kế projection theo nhu cầu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-queries-005
+    title: Giữ tham số truy vấn tách khỏi cấu trúc biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-queries-006
+    title: Tránh ghép biểu thức gây không tương thích provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-queries-007
+    title: Kiểm soát độ phức tạp và số điều kiện đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-queries-008
+    title: Kiểm tra cây biểu thức và truy vấn được sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-queries-009
+    title: Tổ chức hàm mở rộng truy vấn dễ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-streams
+  title: Dữ liệu bất đồng bộ
+  childs:
+  - slug: async-streams-001
+    title: Phân biệt IEnumerable với IAsyncEnumerable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-streams-002
+    title: Duyệt bằng await foreach
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-streams-003
+    title: Thiết kế async iterator và quản lý tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-streams-004
+    title: Truyền yêu cầu hủy theo giao thức phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-streams-005
+    title: Phân biệt streaming bất đồng bộ với tải toàn bộ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-streams-006
+    title: Lựa chọn toán tử async theo runtime hoặc thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-streams-007
+    title: Phân biệt toán tử async của provider với LINQ to Objects
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-streams-008
+    title: Xử lý lỗi và dọn dẹp khi dừng duyệt sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-streams-009
+    title: Giới hạn tác vụ song song thay vì tạo không kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-streams-010
+    title: Đánh giá vòng đời kết nối khi phát dữ liệu dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrent-collections
+  title: Collection đồng thời
+  childs:
+  - slug: concurrent-collections-001
+    title: Phân biệt collection thread-safe với phần tử thread-safe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-collections-002
+    title: Sử dụng ConcurrentDictionary cho dữ liệu khóa giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-collections-003
+    title: Đọc ngữ nghĩa factory trong thao tác thêm hoặc cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-collections-004
+    title: Lựa chọn ConcurrentQueue, ConcurrentStack và ConcurrentBag
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-collections-005
+    title: Hiểu việc duyệt khi nguồn đang bị thay đổi theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-collections-006
+    title: Kết hợp khóa ngoài cho bất biến gồm nhiều thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-collections-007
+    title: Đánh giá immutable collection trong luồng dữ liệu chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-collections-008
+    title: Không giả định LINQ trên nguồn đồng thời tạo snapshot nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-collections-009
+    title: Kiểm tra chi phí đồng bộ trước khi chọn collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: plinq
+  title: PLINQ
+  childs:
+  - slug: plinq-001
+    title: Chuyển truy vấn phù hợp sang xử lý song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plinq-002
+    title: Lựa chọn công việc độc lập và đủ lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plinq-003
+    title: Phân biệt kết quả có giữ thứ tự với không giữ thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plinq-004
+    title: Điều chỉnh mức song song theo tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plinq-005
+    title: Quản lý ngoại lệ từ nhiều công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plinq-006
+    title: Truyền tín hiệu hủy vào truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plinq-007
+    title: Tránh tác dụng phụ và ghi trạng thái dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plinq-008
+    title: Đánh giá chi phí phân vùng, hợp nhất và bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plinq-009
+    title: So sánh hiệu năng với truy vấn tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-design
+  title: Thiết kế API collection
+  childs:
+  - slug: api-design-001
+    title: Trả kết quả theo nhu cầu duyệt, đếm hoặc truy cập chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-002
+    title: Quy định quyền thay đổi dữ liệu và trách nhiệm sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-003
+    title: Phân biệt trả snapshot với trả góc nhìn dữ liệu sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-004
+    title: Không để truy vấn trì hoãn vượt vòng đời tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-005
+    title: Tài liệu hóa số lần duyệt và tác dụng phụ của nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-006
+    title: Giữ comparer nhất quán qua các lớp xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-007
+    title: Thiết kế hàm mở rộng LINQ có kiểm tra đối số đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-008
+    title: Tách kiểm tra đầu vào khỏi phần iterator khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-009
+    title: Trả lỗi và kết quả rỗng theo hợp đồng rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance
+  title: Hiệu năng và bộ nhớ
+  childs:
+  - slug: performance-001
+    title: Phân tích độ phức tạp của từng toán tử trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-002
+    title: Nhận diện vòng lặp lồng và tra cứu tuyến tính lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-003
+    title: Thay tìm kiếm lặp bằng chỉ mục Dictionary hoặc HashSet phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-004
+    title: Giảm anonymous object, closure và collection trung gian không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-005
+    title: Đánh giá boxing cùng chi phí đi qua giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-006
+    title: Đo số lần duyệt và số lần gọi predicate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-007
+    title: Tối ưu lọc, chiếu và giới hạn trước bước đệm khi hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-008
+    title: Đánh giá Span hoặc vòng lặp chuyên biệt ở đường xử lý nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-009
+    title: Đo cấp phát, thời gian và áp lực thu gom bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-010
+    title: Giữ ngữ nghĩa truy vấn khi thay đổi thứ tự toán tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing
+  title: Kiểm thử truy vấn
+  childs:
+  - slug: testing-001
+    title: Kiểm thử dãy rỗng, một phần tử và dữ liệu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-002
+    title: Kiểm tra null, khóa trùng và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-003
+    title: Kiểm thử comparer và quy tắc sắp xếp nhiều tiêu chí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-004
+    title: Kiểm tra cardinality của join và số phần tử mỗi nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-005
+    title: Đếm số lần enumeration bằng nguồn thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-006
+    title: Kiểm tra thời điểm thực thi và ngoại lệ trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-007
+    title: Kiểm thử nguồn chỉ duyệt một lần hoặc có tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-008
+    title: So sánh truy vấn provider với môi trường dữ liệu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-009
+    title: Tránh thay provider thật bằng LINQ to Objects khi kiểm tra khả năng dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-010
+    title: Tạo benchmark đại diện để xác minh giả thuyết tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostics
+  title: Chẩn đoán truy vấn
+  childs:
+  - slug: diagnostics-001
+    title: Quan sát giá trị trung gian mà không vô tình thực thi nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-002
+    title: Đọc stack lỗi từ toán tử và lambda
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-003
+    title: Phân tích kết quả bị trùng, mất phần tử hoặc sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-004
+    title: Nhận diện lỗi thay đổi collection trong lúc duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-005
+    title: Tìm nguyên nhân truy vấn chậm do multiple enumeration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-006
+    title: Đối chiếu câu truy vấn từ xa với pipeline C#
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-007
+    title: Phân tích cấp phát do materialization và buffering
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-008
+    title: Giảm trường hợp lỗi thành ví dụ có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-009
+    title: Thêm kiểm thử hồi quy cho ngữ nghĩa truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: projects
+  title: Dự án thực hành
+  childs:
+  - slug: projects-001
+    title: Xây dựng chỉ mục tìm kiếm với Dictionary và HashSet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-002
+    title: Thiết kế báo cáo bán hàng bằng join, group và aggregate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-003
+    title: Phân tích dữ liệu phân cấp bằng SelectMany
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-004
+    title: Xây dựng bộ lọc và phân trang động cho IQueryable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-005
+    title: So sánh pipeline trì hoãn với kết quả được lưu trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-006
+    title: Tạo async iterator đọc dữ liệu theo luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-007
+    title: Đánh giá LINQ và vòng lặp trên bài toán có số liệu đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-008
+    title: Kiểm tra tính đúng của comparer cùng dữ liệu khóa ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-009
+    title: Thiết kế API collection không làm lộ quyền thay đổi ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-010
+    title: Viết báo cáo số lần duyệt, độ phức tạp và chi phí tạo kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

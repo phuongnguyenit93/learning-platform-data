@@ -1,0 +1,79 @@
+menu:
+  - title: "Bộ nhớ và vòng đời đối tượng"
+    slug: object-lifetimes
+    index: 0
+  - title: "Kiểu đối tượng và truy cập hợp lệ"
+    slug: object-types-and-access
+    index: 1
+  - title: "Bố trí dữ liệu và căn chỉnh"
+    slug: data-layout-and-alignment
+    index: 2
+  - title: "Con trỏ và biên truy cập"
+    slug: pointers-and-bounds
+    index: 3
+  - title: "Kích thước và tràn số"
+    slug: sizes-and-overflow
+    index: 4
+  - title: "Cấp phát động tiêu chuẩn"
+    slug: standard-allocation
+    index: 5
+  - title: "Thay đổi kích thước vùng nhớ"
+    slug: memory-resizing
+    index: 6
+  - title: "Cấp phát có căn chỉnh"
+    slug: aligned-allocation
+    index: 7
+  - title: "Quy tắc sở hữu"
+    slug: ownership
+    index: 8
+  - title: "Thiết kế API có thời gian sống rõ ràng"
+    slug: lifetime-aware-apis
+    index: 9
+  - title: "Khởi tạo và dọn dẹp từng phần"
+    slug: partial-initialization-and-cleanup
+    index: 10
+  - title: "Chuỗi và vùng byte"
+    slug: strings-and-byte-buffers
+    index: 11
+  - title: "Mảng động"
+    slug: dynamic-arrays
+    index: 12
+  - title: "Cấu trúc nút và bảng băm"
+    slug: node-structures-and-hash-tables
+    index: 13
+  - title: "Bộ cấp phát tùy biến"
+    slug: custom-allocators
+    index: 14
+  - title: "Pool cho đối tượng cố định"
+    slug: fixed-size-object-pools
+    index: 15
+  - title: "Arena theo phạm vi công việc"
+    slug: task-scoped-arenas
+    index: 16
+  - title: "Giới hạn và phân mảnh"
+    slug: memory-limits-and-fragmentation
+    index: 17
+  - title: "Sở hữu chia sẻ"
+    slug: shared-ownership
+    index: 18
+  - title: "Thời gian sống khi dùng nhiều luồng"
+    slug: multithreaded-lifetimes
+    index: 19
+  - title: "Bố trí dữ liệu và hiệu năng"
+    slug: data-layout-and-performance
+    index: 20
+  - title: "Chẩn đoán lỗi bộ nhớ"
+    slug: memory-error-diagnosis
+    index: 21
+  - title: "AddressSanitizer và Memcheck"
+    slug: addresssanitizer-and-memcheck
+    index: 22
+  - title: "Kiểm thử đường lỗi"
+    slug: failure-path-testing
+    index: 23
+  - title: "Kho bản ghi với quyền sở hữu rõ ràng"
+    slug: record-store-design
+    index: 24
+  - title: "Hoàn thiện kho bản ghi"
+    slug: record-store-implementation
+    index: 25

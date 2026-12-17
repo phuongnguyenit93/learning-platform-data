@@ -1,0 +1,97 @@
+menu:
+  - title: "Làm quen với C"
+    slug: getting-started
+    index: 0
+  - title: "Kiểu dữ liệu"
+    slug: data-types
+    index: 1
+  - title: "Biến và phạm vi"
+    slug: variables-and-scope
+    index: 2
+  - title: "Biểu thức và toán tử"
+    slug: expressions-and-operators
+    index: 3
+  - title: "Chuyển đổi và giới hạn số"
+    slug: numeric-conversions-and-limits
+    index: 4
+  - title: "Rẽ nhánh"
+    slug: branching
+    index: 5
+  - title: "Vòng lặp"
+    slug: loops
+    index: 6
+  - title: "Hàm"
+    slug: functions
+    index: 7
+  - title: "Mảng"
+    slug: arrays
+    index: 8
+  - title: "Con trỏ"
+    slug: pointers
+    index: 9
+  - title: "Con trỏ và mảng"
+    slug: pointers-and-arrays
+    index: 10
+  - title: "Chuỗi ký tự"
+    slug: strings
+    index: 11
+  - title: "Kiểu dữ liệu tự định nghĩa"
+    slug: user-defined-types
+    index: 12
+  - title: "Con trỏ hàm và callback"
+    slug: function-pointers-and-callbacks
+    index: 13
+  - title: "Bộ nhớ động"
+    slug: dynamic-memory
+    index: 14
+  - title: "Thuật toán với mảng"
+    slug: array-algorithms
+    index: 15
+  - title: "Nhập xuất chuẩn"
+    slug: standard-io
+    index: 16
+  - title: "Tệp và luồng"
+    slug: files-and-streams
+    index: 17
+  - title: "Phân tích dữ liệu văn bản"
+    slug: text-parsing
+    index: 18
+  - title: "Thư viện chuẩn cơ bản"
+    slug: standard-library-basics
+    index: 19
+  - title: "Lỗi và tài nguyên"
+    slug: errors-and-resources
+    index: 20
+  - title: "Tiền xử lý"
+    slug: preprocessing
+    index: 21
+  - title: "Chương trình nhiều tệp"
+    slug: multi-file-programs
+    index: 22
+  - title: "Biên dịch và cảnh báo"
+    slug: compilation-and-warnings
+    index: 23
+  - title: "Gỡ lỗi"
+    slug: debugging
+    index: 24
+  - title: "Hành vi không xác định"
+    slug: undefined-behavior
+    index: 25
+  - title: "Tính di động"
+    slug: portability
+    index: 26
+  - title: "Từ C17 sang C23"
+    slug: c17-to-c23
+    index: 27
+  - title: "Kiểm thử chương trình C"
+    slug: testing
+    index: 28
+  - title: "Thiết kế giao diện C"
+    slug: api-design
+    index: 29
+  - title: "Ứng dụng dòng lệnh"
+    slug: command-line-applications
+    index: 30
+  - title: "Dự án thống kê chi tiêu"
+    slug: expense-summary-project
+    index: 31

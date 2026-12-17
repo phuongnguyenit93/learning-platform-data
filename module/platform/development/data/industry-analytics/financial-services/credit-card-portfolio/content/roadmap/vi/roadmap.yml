@@ -1,0 +1,31 @@
+roadmap:
+  - id: the-va-tai-khoan
+    title: "Thẻ và tài khoản"
+    purpose: "Xác định đúng đơn vị cấp tín dụng."
+    objectives:
+      - "Nối thẻ phụ và thẻ thay thế với tài khoản gốc."
+      - "Loại hạn mức bị cộng trùng."
+  - id: chu-ky-sao-ke
+    title: "Chu kỳ sao kê"
+    purpose: "Tái lập nghĩa vụ thanh toán tại từng kỳ."
+    objectives:
+      - "Phân biệt ngày sao kê và ngày đến hạn."
+      - "Đối chiếu khoản hoàn, trả và giao dịch phát sinh mới."
+  - id: muc-su-dung
+    title: "Mức sử dụng"
+    purpose: "Giải thích biến động dư nợ so với hạn mức."
+    objectives:
+      - "Chọn hạn mức tại đúng ngày đo."
+      - "Tách tác động của đổi hạn mức khỏi đổi số dư."
+  - id: hanh-vi-tra-no
+    title: "Hành vi trả nợ"
+    purpose: "Nhận diện sự chuyển đổi giữa các kiểu thanh toán."
+    objectives:
+      - "Tách kỳ không có nghĩa vụ khỏi không thanh toán."
+      - "So ma trận chuyển nhóm theo tài khoản và số tiền."
+  - id: hieu-qua-phat-hanh
+    title: "Hiệu quả phát hành"
+    purpose: "Đánh giá kết quả các lứa thẻ ở cùng tuổi."
+    objectives:
+      - "Phân rã mức hoạt động và tỷ lệ quay vòng."
+      - "Đối chiếu đóng góp với chi phí quyền lợi."

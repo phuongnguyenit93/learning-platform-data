@@ -1,0 +1,97 @@
+menu:
+  - title: "Quyết định giá"
+    slug: pricing-decisions
+    index: 0
+  - title: "Lịch sử giá"
+    slug: price-history
+    index: 1
+  - title: "Cơ hội mua"
+    slug: purchase-opportunities
+    index: 2
+  - title: "Giá thực thu"
+    slug: net-realized-prices
+    index: 3
+  - title: "Độ tin cậy dữ liệu"
+    slug: data-reliability
+    index: 4
+  - title: "Lượng và cơ cấu"
+    slug: volume-and-mix
+    index: 5
+  - title: "Nhu cầu quan sát"
+    slug: observed-demand
+    index: 6
+  - title: "Độ co giãn riêng"
+    slug: own-price-elasticity
+    index: 7
+  - title: "Đường cầu và dự báo"
+    slug: demand-curves-and-forecasting
+    index: 8
+  - title: "Phân khúc phản ứng"
+    slug: response-segmentation
+    index: 9
+  - title: "Thời gian phản ứng"
+    slug: demand-response-timing
+    index: 10
+  - title: "Giá tham chiếu"
+    slug: reference-prices
+    index: 11
+  - title: "Đối chứng giá"
+    slug: price-comparison-controls
+    index: 12
+  - title: "Hàng thay thế"
+    slug: substitutes
+    index: 13
+  - title: "Hàng bổ trợ"
+    slug: complements
+    index: 14
+  - title: "Lợi nhuận danh mục"
+    slug: portfolio-contribution
+    index: 15
+  - title: "Chi phí và ngưỡng giá"
+    slug: costs-and-price-thresholds
+    index: 16
+  - title: "Công suất và khan hiếm"
+    slug: capacity-and-scarcity
+    index: 17
+  - title: "Tồn kho và giảm giá"
+    slug: inventory-and-markdowns
+    index: 18
+  - title: "Khuyến mãi và ưu đãi"
+    slug: promotions-and-incentives
+    index: 19
+  - title: "Gói và bậc giá"
+    slug: bundles-and-price-tiers
+    index: 20
+  - title: "Giá định kỳ"
+    slug: subscription-pricing
+    index: 21
+  - title: "Báo giá và thương lượng"
+    slug: quotes-and-negotiation
+    index: 22
+  - title: "Giá theo kênh"
+    slug: channel-pricing
+    index: 23
+  - title: "Lựa chọn phương án"
+    slug: price-option-selection
+    index: 24
+  - title: "Rủi ro dự báo"
+    slug: forecast-risk
+    index: 25
+  - title: "Triển khai và giám sát"
+    slug: rollout-and-monitoring
+    index: 26
+  - title: "Quản trị phân tích giá"
+    slug: pricing-analytics-governance
+    index: 27
+  - title: "Dự án cửa hàng ghép cặp"
+    slug: matched-store-pricing-project
+    index: 28
+  - title: "Dự án danh mục giới hạn"
+    slug: capacity-constrained-portfolio-project
+    index: 29
+  - title: "Dự án giá chào và thực thu"
+    slug: quoted-and-realized-price-project
+    index: 30
+  - title: "Dự án giá theo kỳ"
+    slug: subscription-pricing-project
+    index: 31

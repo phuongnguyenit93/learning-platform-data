@@ -1,0 +1,109 @@
+menu:
+  - title: "Workspace mẫu đầu tiên"
+    slug: sample-workspace-setup
+    index: 0
+  - title: "Cây module"
+    slug: module-tree
+    index: 1
+  - title: "Đường dẫn và nhập tên"
+    slug: paths-and-imports
+    index: 2
+  - title: "Ranh giới API"
+    slug: api-boundaries
+    index: 3
+  - title: "Toolchain và MSRV"
+    slug: toolchains-and-msrv
+    index: 4
+  - title: "Phụ thuộc và lockfile"
+    slug: dependencies-and-lockfiles
+    index: 5
+  - title: "Thiết kế feature"
+    slug: feature-design
+    index: 6
+  - title: "Hợp nhất và resolver"
+    slug: feature-unification-and-resolvers
+    index: 7
+  - title: "Quản lý workspace"
+    slug: workspace-management
+    index: 8
+  - title: "Chọn lệnh Cargo"
+    slug: cargo-command-selection
+    index: 9
+  - title: "Kiểm thử đơn vị"
+    slug: unit-testing
+    index: 10
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 11
+  - title: "CLI và snapshot"
+    slug: cli-and-snapshot-testing
+    index: 12
+  - title: "Rustdoc và doctest"
+    slug: rustdoc-and-doctests
+    index: 13
+  - title: "Chạy test có kiểm soát"
+    slug: controlled-test-execution
+    index: 14
+  - title: "Điều tra flaky test"
+    slug: flaky-test-investigation
+    index: 15
+  - title: "Kiểm thử thuộc tính"
+    slug: property-based-testing
+    index: 16
+  - title: "Fuzzing bộ phân tích cú pháp"
+    slug: parser-fuzzing
+    index: 17
+  - title: "Gỡ lỗi bằng bằng chứng"
+    slug: evidence-based-debugging
+    index: 18
+  - title: "Định dạng và lint"
+    slug: formatting-and-lints
+    index: 19
+  - title: "Miri và mã unsafe"
+    slug: miri-and-unsafe-code
+    index: 20
+  - title: "Đo chất lượng và hiệu năng"
+    slug: quality-and-performance-measurement
+    index: 21
+  - title: "Build script"
+    slug: build-scripts
+    index: 22
+  - title: "Thư viện native"
+    slug: native-libraries
+    index: 23
+  - title: "Build đa nền tảng"
+    slug: cross-platform-builds
+    index: 24
+  - title: "Tương thích và SemVer"
+    slug: compatibility-and-semver
+    index: 25
+  - title: "Chuẩn bị package"
+    slug: package-preparation
+    index: 26
+  - title: "Thử quy trình phát hành"
+    slug: release-rehearsal
+    index: 27
+  - title: "CI theo cam kết"
+    slug: ci-for-supported-configurations
+    index: 28
+  - title: "Kiểm tra bản phát hành"
+    slug: release-verification
+    index: 29
+  - title: "Đóng gói dịch vụ mẫu"
+    slug: sample-service-packaging
+    index: 30
+  - title: "Quan sát ứng dụng"
+    slug: application-observability
+    index: 31
+  - title: "Đọc dự án có sẵn"
+    slug: navigating-existing-projects
+    index: 32
+  - title: "Rà soát thay đổi"
+    slug: code-review
+    index: 33
+  - title: "Cộng tác và duy trì"
+    slug: collaboration-and-maintenance
+    index: 34
+  - title: "Bàn giao workspace mẫu"
+    slug: sample-workspace-handoff
+    index: 35

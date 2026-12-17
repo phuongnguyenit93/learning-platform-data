@@ -1,0 +1,57 @@
+roadmap:
+  - id: du-lieu-chu-va-cau-truc-chung-tu
+    title: "Dữ liệu chủ & Luồng chứng từ"
+    purpose: "Xây dựng nền tảng dữ liệu chủ thống nhất và cách chứng từ liên kết xuyên phòng ban trong ERP."
+    objectives:
+      - "Phân biệt dữ liệu chủ (sản phẩm, đối tác, sơ đồ tài khoản, nhân sự) với dữ liệu giao dịch."
+      - "Theo dõi chuỗi kế thừa chứng từ từ đề nghị ban đầu đến hóa đơn và hạch toán kế toán."
+      - "Thiết lập nguyên tắc phân quyền, phê duyệt và kiểm soát thay đổi dữ liệu chủ."
+      - "Tách quyền đặt hàng và quyền thanh toán khi tạm ngừng giao dịch với nhà cung cấp."
+  - id: quy-trinh-mua-hang-p2p
+    title: "Quy trình Mua hàng (P2P)"
+    purpose: "Phân tích chuỗi Procure-to-Pay từ nhu cầu mua sắm đến thanh toán công nợ nhà cung cấp."
+    objectives:
+      - "Liên kết yêu cầu mua hàng, đơn đặt hàng (PO), phiếu nhập kho và hóa đơn mua."
+      - "Áp dụng đối chiếu 3 chiều (3-way matching) giữa đơn mua, nhập kho và hóa đơn."
+      - "Xác định bút toán tạm nhập, công nợ phải trả và kiểm soát chi phí đầu vào."
+      - "Đối chiếu phần giữ ngân sách, cam kết mua và số đã chi khi nhận hàng từng phần hoặc đóng đơn."
+  - id: quy-trinh-ban-hang-o2c
+    title: "Quy trình Bán hàng (O2C)"
+    purpose: "Theo dõi chu trình Order-to-Cash từ báo giá, xuất kho đến ghi nhận doanh thu và thu tiền."
+    objectives:
+      - "Kiểm tra hạn mức tín dụng, tồn kho khả dụng và xác nhận đơn bán hàng (SO)."
+      - "Nối kết phiếu xuất kho, hóa đơn bán hàng và đối soát thanh toán công nợ phải thu."
+      - "Phân biệt thời điểm ghi nhận giá vốn hàng bán (COGS) và doanh thu trên sổ cái."
+      - "Tính lãi dự án dịch vụ từ giờ công, chi phí, khối lượng nghiệm thu và doanh thu."
+  - id: quan-ly-kho-va-dinh-gia
+    title: "Quản lý Kho & Định giá tồn kho"
+    purpose: "Kiểm soát dịch chuyển vật tư theo vị trí, lô hàng và phản ánh giá trị kho sang kế toán."
+    objectives:
+      - "Theo dõi luồng nhập, xuất, chuyển kho nội bộ và truy xuất theo lô hoặc số sê-ri."
+      - "So sánh phương pháp tính giá xuất kho (FIFO, bình quân) và định giá tự động hay định kỳ."
+      - "Kiểm soát sai lệch kiểm kê, hàng hỏng hủy và bút toán điều chỉnh tồn kho."
+      - "Đối soát cước dự kiến với từng chuyến giao và hóa đơn của nhà vận tải."
+  - id: quy-trinh-san-xuat-mrp
+    title: "Quy trình Sản xuất (Plan-to-Produce)"
+    purpose: "Kết nối định mức nguyên vật liệu, lệnh sản xuất và giá thành sản phẩm."
+    objectives:
+      - "Thiết lập định mức vật tư (BoM), quy trình công nghệ (routing) và năng lực xưởng."
+      - "Theo dõi xuất vật tư, phế phẩm, dở dang và tồn dành riêng cho từng dòng đơn bán."
+      - "Đối chiếu tiêu hao và phân bổ chi phí cho từng đầu ra của một mẻ sản xuất."
+      - "Truy lệnh bảo trì đến phụ tùng, thời gian dừng máy và chi phí quyết toán."
+  - id: nhan-su-va-chi-phi-luong
+    title: "Nhân sự & Chi phí lương (Hire-to-Retire)"
+    purpose: "Quản lý vòng đời nhân sự, chấm công và hạch toán chi phí lao động sang tài chính."
+    objectives:
+      - "Chuẩn hóa hồ sơ nhân viên, hợp đồng, cơ cấu phòng ban và trung tâm chi phí."
+      - "Liên kết chấm công, nghỉ phép, bảng lương và phân bổ chi phí nhân công theo bộ phận."
+      - "Thiết lập điểm kiểm soát phê duyệt bảng lương, bảo hiểm, thuế và chi trả lương."
+      - "Đối chiếu giờ truy lĩnh về đúng bộ phận và kiểm tra tệp chi sau khi nhân viên điều chuyển."
+  - id: tai-chinh-ke-toan-va-kiem-soat
+    title: "Tài chính, Kế toán & Kiểm soát (R2R)"
+    purpose: "Tổng hợp tác động kế toán từ các phân hệ vận hành lên sổ cái và báo cáo quản trị."
+    objectives:
+      - "Truy vết bút toán tự động từ mua, bán, kho, sản xuất và nhân sự về sổ cái (GL)."
+      - "Thực hiện đối chiếu sổ phụ với sổ cái, phân bổ chi phí và khóa sổ cuối kỳ."
+      - "Đánh giá điểm kiểm soát nội bộ (SoD), dấu vết kiểm toán và xử lý ngoại lệ chứng từ."
+      - "Tính chu kỳ chuyển đổi tiền mặt từ tồn kho, phải thu và phải trả cùng kỳ."

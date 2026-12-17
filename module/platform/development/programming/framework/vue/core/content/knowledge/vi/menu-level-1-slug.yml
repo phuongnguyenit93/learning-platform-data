@@ -1,0 +1,100 @@
+menu:
+  - title: "Tư duy Vue"
+    slug: thinking-in-vue
+    index: 0
+  - title: "Môi trường phát triển"
+    slug: development-tools
+    index: 1
+  - title: "Tệp .vue"
+    slug: single-file-components
+    index: 2
+  - title: "Template"
+    slug: template-syntax
+    index: 3
+  - title: "Binding"
+    slug: attribute-and-style-bindings
+    index: 4
+  - title: "Hiển thị điều kiện"
+    slug: conditional-rendering
+    index: 5
+  - title: "Danh sách và key"
+    slug: list-rendering-and-keys
+    index: 6
+  - title: "Sự kiện DOM"
+    slug: dom-events
+    index: 7
+  - title: "Biểu mẫu"
+    slug: form-input-bindings
+    index: 8
+  - title: "Ref"
+    slug: reactive-refs
+    index: 9
+  - title: "Reactive"
+    slug: reactive-objects
+    index: 10
+  - title: "Computed"
+    slug: computed-properties
+    index: 11
+  - title: "Watcher"
+    slug: watchers
+    index: 12
+  - title: "Lịch cập nhật"
+    slug: update-timing
+    index: 13
+  - title: "Vòng đời"
+    slug: lifecycle-hooks
+    index: 14
+  - title: "Props"
+    slug: props
+    index: 15
+  - title: "Sự kiện component"
+    slug: component-events
+    index: 16
+  - title: "v-model component"
+    slug: component-v-model
+    index: 17
+  - title: "Slot"
+    slug: slots
+    index: 18
+  - title: "Thuộc tính kế thừa"
+    slug: fallthrough-attributes
+    index: 19
+  - title: "Template ref"
+    slug: template-refs
+    index: 20
+  - title: "Provide và inject"
+    slug: provide-and-inject
+    index: 21
+  - title: "Composable"
+    slug: composables
+    index: 22
+  - title: "Directive tùy chỉnh"
+    slug: custom-directives
+    index: 23
+  - title: "Component động"
+    slug: dynamic-and-async-components
+    index: 24
+  - title: "Chuyển động"
+    slug: transitions-and-animations
+    index: 25
+  - title: "Teleport"
+    slug: teleport
+    index: 26
+  - title: "Style component"
+    slug: component-styling
+    index: 27
+  - title: "TypeScript"
+    slug: typescript-in-components
+    index: 28
+  - title: "Runtime và compiler"
+    slug: runtime-and-compiler
+    index: 29
+  - title: "Chẩn đoán phản ứng"
+    slug: debugging-reactivity
+    index: 30
+  - title: "Kiểm thử component"
+    slug: testing-component-behavior
+    index: 31
+  - title: "Tối ưu cập nhật"
+    slug: update-optimization
+    index: 32

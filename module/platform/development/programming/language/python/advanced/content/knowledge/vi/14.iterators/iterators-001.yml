@@ -1,0 +1,3 @@
+menuLevel1: Iterator
+menuLevel2: Iterable, iterator và giao thức __iter__ hoặc __next__
+status: ""

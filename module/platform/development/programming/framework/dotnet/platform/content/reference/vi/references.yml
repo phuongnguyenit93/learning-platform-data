@@ -1,0 +1,19 @@
+references:
+- title: Microsoft Learn — .NET CLI overview
+  url: https://learn.microsoft.com/en-us/dotnet/core/tools/
+  description: Tài liệu công cụ dòng lệnh trong SDK để tạo dự án, quản lý phụ thuộc, biên dịch, kiểm thử và xuất bản .NET.
+- title: Microsoft Learn — PackageReference in project files
+  url: https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files
+  description: Hướng dẫn khai báo gói NuGet, kiểm soát phiên bản, phụ thuộc bắc cầu và tài nguyên gói trong tệp dự án.
+- title: Microsoft Learn — Testing in .NET
+  url: https://learn.microsoft.com/en-us/dotnet/core/testing/
+  description: Phân biệt kiểm thử đơn vị, tích hợp và tải; giới thiệu nền tảng kiểm thử và cách chạy bằng CLI hoặc IDE.
+- title: Microsoft Learn — .NET application publishing overview
+  url: https://learn.microsoft.com/en-us/dotnet/core/deploying/
+  description: Giải thích các chế độ phân phối, target framework, runtime identifier và phụ thuộc khi xuất bản ứng dụng.
+- title: Microsoft Learn — global.json
+  url: https://learn.microsoft.com/en-us/dotnet/core/tools/global-json
+  description: Quy tắc tìm tệp và chọn phiên bản SDK khi chạy công cụ .NET.
+- title: Microsoft — .NET support policy
+  url: https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core
+  description: Các mốc hỗ trợ để lập kế hoạch cập nhật runtime và SDK.

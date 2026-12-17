@@ -1,0 +1,2744 @@
+menu:
+- slug: pricing-decisions
+  title: Quyết định giá
+  childs:
+  - slug: pricing-decisions-001
+    title: Chuyển mục tiêu doanh thu, thị phần và lợi nhuận thành câu hỏi lựa chọn giá cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-decisions-002
+    title: Xác định phạm vi quyết định theo sản phẩm, phân khúc, kênh và thời gian có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-decisions-003
+    title: Phân biệt giá giúp tăng lượng bán với giá giúp tăng lợi nhuận đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-decisions-004
+    title: Chọn đơn vị phân tích khi một khách mua nhiều mã hàng trong cùng giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-decisions-005
+    title: Đặt chỉ số bảo vệ về chất lượng nhu cầu, công suất và khả năng duy trì khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-decisions-006
+    title: Xác định kết quả cần quan sát trước khi xem xét đổi giá ngắn hạn hoặc dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-decisions-007
+    title: Lập danh sách giả định về nhu cầu, chi phí và phản ứng của các sản phẩm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-decisions-008
+    title: Phân biệt kết luận mô tả phản ứng cùng thời điểm với kết luận về tác động của giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: price-history
+  title: Lịch sử giá
+  childs:
+  - slug: price-history-001
+    title: Dựng khoảng hiệu lực của giá niêm yết theo mã hàng, cửa hàng và kênh bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-history-002
+    title: Phân biệt thời điểm duyệt giá, công bố giá và giá thực sự được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-history-003
+    title: Nối giá chào với phiên bản sản phẩm, quy cách và quyền lợi đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-history-004
+    title: Xử lý một mã hàng có nhiều giá đồng thời theo điều kiện khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-history-005
+    title: Giữ lịch sử giá khi danh mục đổi mã, đổi dung lượng hoặc thay sản phẩm kế nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-history-006
+    title: Quy đổi giá theo đơn vị sử dụng tương đương khi kích thước gói thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-history-007
+    title: Đối chiếu giá trên hệ thống trung tâm với giá khách nhìn thấy tại điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-history-008
+    title: Xử lý khung giờ áp dụng giá qua ngày và khác biệt múi giờ giữa thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-history-009
+    title: Khôi phục giá đúng tại thời điểm mua khi dữ liệu được cập nhật hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-history-010
+    title: Kiểm tra khoảng giá bị thiếu, chồng lấn hoặc không rõ điều kiện áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: purchase-opportunities
+  title: Cơ hội mua
+  childs:
+  - slug: purchase-opportunities-001
+    title: Nối giá chào với lượt có cơ hội mua kể cả khi không phát sinh đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-opportunities-002
+    title: Phân biệt khách được phân bổ mức giá với khách thực sự nhìn thấy mức giá đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-opportunities-003
+    title: Xác định sản phẩm có thể mua theo cửa hàng, địa chỉ giao và thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-opportunities-004
+    title: Gắn tình trạng còn hàng, thời gian chờ và giới hạn số lượng với từng cơ hội mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-opportunities-005
+    title: Theo dõi tập lựa chọn gồm hàng thay thế, hàng bổ trợ và lựa chọn không mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-opportunities-006
+    title: Đo chuyển đổi theo lượt nhìn thấy giá, phiên mua hoặc khách duy nhất phù hợp câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-opportunities-007
+    title: Xử lý khách xem nhiều giá trước khi đặt một đơn hoặc mua qua kênh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-opportunities-008
+    title: Phân biệt không phát sinh mua do giá với không đủ điều kiện giao hàng hoặc thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-opportunities-009
+    title: Kiểm tra sự thay đổi lượng tiếp cận và vị trí hiển thị khi giá đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: purchase-opportunities-010
+    title: Đánh giá giới hạn phân tích khi chỉ có đơn thành công và thiếu dữ liệu không mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: net-realized-prices
+  title: Giá thực thu
+  childs:
+  - slug: net-realized-prices-001
+    title: Dựng cầu nối từ giá niêm yết đến giá thực trả và khoản thực thu của doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-realized-prices-002
+    title: Phân bổ mã giảm giá cấp đơn cho các dòng hàng bằng quy tắc có thể đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-realized-prices-003
+    title: Tách ưu đãi do nhà bán chịu khỏi khoản trợ giá của nền tảng hoặc đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-realized-prices-004
+    title: Xử lý chiết khấu hồi tố, hoàn tiền và tín dụng dịch vụ sau giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-realized-prices-005
+    title: Đối chiếu giá có thuế và chưa thuế trên cùng phạm vi chi phí và doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-realized-prices-006
+    title: Đưa phí vận chuyển, phí dịch vụ và điều kiện miễn phí vào tổng chi phí khách phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-realized-prices-007
+    title: Phân biệt đơn hủy, hoàn một phần và đổi hàng khi tính giá thực thu bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-realized-prices-008
+    title: Quy đổi tiền tệ và kỳ thanh toán để so sánh giá thực thu giữa thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-realized-prices-009
+    title: Theo dõi độ phân tán giá thực trả khi cùng một giá niêm yết có nhiều điều kiện ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-realized-prices-010
+    title: Kiểm tra chênh lệch giá chào, giá trên đơn và giá sau quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-reliability
+  title: Độ tin cậy dữ liệu
+  childs:
+  - slug: data-reliability-001
+    title: Đối chiếu bảng giá, nhật ký hiển thị, dòng đơn và dữ liệu quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-002
+    title: Phát hiện giá bằng không, âm hoặc sai bậc do lỗi đơn vị và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-003
+    title: Xử lý giao dịch trùng, chia đơn và hợp nhất đơn khi đo lượng mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-004
+    title: Kiểm tra dữ liệu tồn kho đến muộn làm sai trạng thái có thể mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-005
+    title: Phân biệt biến động giá thật với thay đổi tỷ giá hoặc cách ghi nhận thuế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-006
+    title: Xác định mức bao phủ dữ liệu giá đối thủ theo kênh, quy cách và thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-007
+    title: Theo dõi thay đổi định nghĩa giá khuyến mãi và cách ghi nhận ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-008
+    title: Lập bộ tình huống đối chiếu cho giỏ nhiều hàng, giảm giá chồng và hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reliability-009
+    title: Đặt điều kiện dữ liệu đủ tin cậy trước khi ước lượng phản ứng theo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: volume-and-mix
+  title: Lượng và cơ cấu
+  childs:
+  - slug: volume-and-mix-001
+    title: Phân rã doanh thu thành thay đổi giá, lượng và cơ cấu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-mix-002
+    title: Tách thay đổi lượng trong cùng phân khúc khỏi thay đổi cơ cấu khách mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-mix-003
+    title: Đối chiếu lượng theo đơn vị bán với lượng theo dung lượng hoặc thời gian sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-mix-004
+    title: Phân biệt tăng số khách mua, tăng số lần mua và tăng lượng mỗi lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-mix-005
+    title: Chuẩn hóa cơ cấu cửa hàng, kênh và nhóm khách trước khi so sánh giá bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-mix-006
+    title: Đo thay đổi giá bằng giỏ cố định và kiểm tra ảnh hưởng của sản phẩm mới hoặc bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-mix-007
+    title: Xử lý lượng bán bằng không và nhóm chỉ xuất hiện ở một kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-mix-008
+    title: Nhận diện nghịch lý tổng hợp khi giá và lượng thay đổi khác chiều trong từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: volume-and-mix-009
+    title: Xây dựng cầu nối giá và lượng để kết quả tổng hợp có thể truy lại từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observed-demand
+  title: Nhu cầu quan sát
+  childs:
+  - slug: observed-demand-001
+    title: Phân biệt lượng bán quan sát với nhu cầu khi nguồn cung bị giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observed-demand-002
+    title: Đánh giá mất cơ hội bán do hết hàng trong một phần ngày hoặc một phần cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observed-demand-003
+    title: Tách tác động của giá khỏi thay đổi tiếp cận, trưng bày và lịch khuyến mãi đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observed-demand-004
+    title: Nhận diện việc doanh nghiệp đổi giá để phản ứng với nhu cầu đang tăng hoặc giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observed-demand-005
+    title: Kiểm tra mùa vụ, thời tiết và sự kiện thị trường đi cùng đợt đổi giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observed-demand-006
+    title: Xử lý khách trì hoãn mua vì biết sắp có đợt giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observed-demand-007
+    title: Đánh giá độ phủ của các mức giá khi mỗi mức chỉ xuất hiện trong một bối cảnh riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observed-demand-008
+    title: Chọn phạm vi có thể so sánh khi giá cao chỉ được áp dụng ở nhóm cầu mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observed-demand-009
+    title: Ghi rõ trường hợp dữ liệu chỉ mô tả quan hệ giữa giá và lượng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: own-price-elasticity
+  title: Độ co giãn riêng
+  childs:
+  - slug: own-price-elasticity-001
+    title: Đo độ co giãn theo giá của chính sản phẩm bằng công thức trung điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-002
+    title: Đối chiếu độ co giãn trung điểm với mức thay đổi tính từ kỳ gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-003
+    title: Phân biệt độ co giãn tại một vùng giá với phản ứng trên khoảng thay đổi lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-004
+    title: Chọn lượng, tỷ lệ mua và thời gian quan sát tương ứng với quyết định giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-005
+    title: Ước lượng phản ứng trong cùng nhóm có cơ hội mua và trạng thái còn hàng tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-006
+    title: Kiểm tra độ nhạy khi loại ngày hết hàng hoặc ngày có ưu đãi khác đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-007
+    title: Xử lý khoảng giá ít biến động và lượng mua thưa khiến ước lượng không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-008
+    title: Đối chiếu độ co giãn theo phân khúc mà không để thay đổi cơ cấu làm sai kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-009
+    title: Đánh giá độ bất định và ý nghĩa kinh doanh của khoảng phản ứng nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-010
+    title: Nhận diện ước lượng khác thường cần kiểm tra lại dữ liệu và điều kiện so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: own-price-elasticity-011
+    title: Xác định vùng giá có bằng chứng và giới hạn ngoại suy sang mức chưa từng quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: demand-curves-and-forecasting
+  title: Đường cầu và dự báo
+  childs:
+  - slug: demand-curves-and-forecasting-001
+    title: Chọn dạng phản ứng nhu cầu phù hợp với phạm vi giá cần đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-curves-and-forecasting-002
+    title: So sánh mô hình lượng mua với mô hình xác suất mua và giá trị giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-curves-and-forecasting-003
+    title: Đưa cơ hội mua và tình trạng sẵn hàng vào dự báo theo mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-curves-and-forecasting-004
+    title: Mô tả phản ứng phi tuyến quanh các mức giá hoặc điều kiện miễn phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-curves-and-forecasting-005
+    title: Phân biệt dự báo lượng bán tốt với ước lượng phản ứng do đổi giá đáng tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-curves-and-forecasting-006
+    title: Kiểm tra dự báo trên thời gian và vùng giá chưa dùng để xây dựng mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-curves-and-forecasting-007
+    title: Đánh giá sai số theo sản phẩm có lượng bán lớn, nhu cầu thưa và sản phẩm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-curves-and-forecasting-008
+    title: Kiểm tra đường cầu không hợp lý do dữ liệu thiếu hoặc biến đi kèm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-curves-and-forecasting-009
+    title: Tạo khoảng dự báo lượng cho từng phương án thay vì chỉ dùng một giá trị điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-curves-and-forecasting-010
+    title: So sánh mô hình với quy tắc đơn giản trước khi đưa vào quyết định giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: response-segmentation
+  title: Phân khúc phản ứng
+  childs:
+  - slug: response-segmentation-001
+    title: Xác định phân khúc từ nhu cầu và bối cảnh mua có thể quan sát trước khi chào giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-segmentation-002
+    title: So sánh phản ứng giữa khách mới, khách hiện hữu và khách quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-segmentation-003
+    title: Phân tích độ nhạy giá theo quy mô giỏ và mức độ thường xuyên mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-segmentation-004
+    title: Tách khác biệt về khả năng tiếp cận ưu đãi khỏi khác biệt phản ứng nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-segmentation-005
+    title: Đánh giá phản ứng theo nhóm sử dụng với gói quyền lợi tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-segmentation-006
+    title: Kiểm tra phân khúc nhỏ có đủ biến động giá và đủ cơ hội mua để kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-segmentation-007
+    title: Đối chiếu lợi ích phân khúc với độ phức tạp vận hành bảng giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-segmentation-008
+    title: Đánh giá khả năng khách chuyển điều kiện mua để nhận mức giá thấp hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-segmentation-009
+    title: Theo dõi rủi ro mất tin tưởng khi giá khác nhau nhưng điều kiện không được hiểu rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: demand-response-timing
+  title: Thời gian phản ứng
+  childs:
+  - slug: demand-response-timing-001
+    title: Phân biệt phản ứng mua ngay với thay đổi nhu cầu sau nhiều chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-timing-002
+    title: Đo mua tích trữ trong đợt giảm giá và mức hụt mua ở các kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-timing-003
+    title: Tách dịch chuyển thời điểm mua khỏi lượng tiêu dùng tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-timing-004
+    title: Xác định cửa sổ đánh giá bao trùm chu kỳ tái mua của sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-timing-005
+    title: Phân tích phản ứng trước ngày tăng giá đã được thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-timing-006
+    title: Đánh giá tốc độ khách thích nghi với mặt bằng giá mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-timing-007
+    title: Theo dõi tần suất khuyến mãi làm thay đổi kỳ vọng chờ giá thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-timing-008
+    title: Đối chiếu kết quả theo doanh thu kỳ hiện tại với đóng góp tích lũy qua nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-timing-009
+    title: Kiểm tra hiện tượng đảo chiều kết quả khi mở rộng thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reference-prices
+  title: Giá tham chiếu
+  childs:
+  - slug: reference-prices-001
+    title: Xác định giá tham chiếu từ lịch sử mua và tập lựa chọn khách thực sự nhìn thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-prices-002
+    title: Phân biệt mức giảm so với giá niêm yết với mức giảm so với giá thường được trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-prices-003
+    title: So sánh phản ứng khi thay đổi giá tuyệt đối và khi thay đổi cách trình bày ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-prices-004
+    title: Đánh giá ngưỡng giá khi có đủ dữ liệu quanh các mức cần so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-prices-005
+    title: Đối chiếu sản phẩm cạnh tranh trên quy cách, chất lượng và tổng chi phí mua tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-prices-006
+    title: Nhận diện thay đổi giá đối thủ đi cùng biến động chung của thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-prices-007
+    title: Đánh giá giới hạn kết luận khi dữ liệu giá đối thủ không bao phủ thời điểm khách mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-prices-008
+    title: Theo dõi mức giá tham chiếu thay đổi sau các đợt giảm giá lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: price-comparison-controls
+  title: Đối chứng giá
+  childs:
+  - slug: price-comparison-controls-001
+    title: Đọc điều kiện nhận diện đã được thiết kế trước khi diễn giải chênh lệch giá và lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-comparison-controls-002
+    title: Kiểm tra cửa hàng ghép cặp theo nhu cầu nền, danh mục và trạng thái còn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-comparison-controls-003
+    title: Đối chiếu diễn biến trước đổi giá để nhận diện nhóm so sánh không phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-comparison-controls-004
+    title: Kiểm tra mức giá thực sự được áp dụng thay vì chỉ dựa trên lịch triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-comparison-controls-005
+    title: Theo dõi khuyến mãi, trưng bày và thay đổi công suất xảy ra cùng đợt đổi giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-comparison-controls-006
+    title: Đánh giá khả năng khách chuyển giữa cửa hàng hoặc kênh làm ảnh hưởng nhóm so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-comparison-controls-007
+    title: Đối chiếu kết quả theo cơ hội được chào giá và theo giao dịch hoàn tất đúng câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-comparison-controls-008
+    title: Kiểm tra kết quả trên cửa sổ có mức sẵn hàng và cơ cấu khách tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-comparison-controls-009
+    title: Phân biệt ước lượng có điều kiện nhận diện phù hợp với so sánh mô tả trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-comparison-controls-010
+    title: Lập hồ sơ bằng chứng và giới hạn diễn giải để người ra quyết định kiểm tra lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: substitutes
+  title: Hàng thay thế
+  childs:
+  - slug: substitutes-001
+    title: Xác định tập sản phẩm thay thế từ công dụng và hành vi lựa chọn thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: substitutes-002
+    title: Đo độ co giãn chéo giữa giá một sản phẩm và lượng mua sản phẩm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: substitutes-003
+    title: Phân biệt khách đổi mã hàng với khách mới tham gia danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: substitutes-004
+    title: Tách lượng bán tăng thêm khỏi phần dịch chuyển nội bộ sau giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: substitutes-005
+    title: Theo dõi chuyển sang quy cách nhỏ, nhãn khác hoặc phiên bản quyền lợi thấp hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: substitutes-006
+    title: Kiểm tra ảnh hưởng của hết hàng ở sản phẩm thay thế lên phản ứng quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: substitutes-007
+    title: Đánh giá chuyển dịch giữa hàng thương hiệu riêng và hàng do đối tác cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: substitutes-008
+    title: Xử lý nhiều sản phẩm cùng đổi giá khiến không tách được phản ứng từng mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: substitutes-009
+    title: Đối chiếu lượng mất ở hàng thay thế với đóng góp bị mất của toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: substitutes-010
+    title: Đánh giá giới hạn suy luận thay thế khi chỉ có dữ liệu tổng và không có giỏ mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: complements
+  title: Hàng bổ trợ
+  childs:
+  - slug: complements-001
+    title: Nhận diện quan hệ bổ trợ qua nhu cầu sử dụng chung và giỏ mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complements-002
+    title: Phân biệt mua cùng do khuyến mãi chung với phản ứng khi giá một sản phẩm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complements-003
+    title: Đo thay đổi mua kèm sau điều chỉnh giá sản phẩm dẫn dắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complements-004
+    title: Đánh giá sản phẩm lãi thấp tạo đóng góp từ hàng hoặc dịch vụ đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complements-005
+    title: Theo dõi lợi ích bổ trợ phát sinh ở kỳ sau thay vì chỉ trong cùng đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complements-006
+    title: Kiểm tra giới hạn tương thích và quyền sử dụng làm thay đổi tập hàng bổ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complements-007
+    title: Đối chiếu đóng góp mua kèm với chi phí hoàn tất và phục vụ tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complements-008
+    title: Đưa phản ứng bổ trợ vào đánh giá bảng giá toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: portfolio-contribution
+  title: Lợi nhuận danh mục
+  childs:
+  - slug: portfolio-contribution-001
+    title: Tính lợi nhuận đóng góp theo mức giá, lượng bán và biến phí tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-contribution-002
+    title: Lập cầu nối thay đổi đóng góp của sản phẩm được đổi giá và các sản phẩm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-contribution-003
+    title: Đối chiếu tăng doanh thu với tăng lợi nhuận khi biên đóng góp giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-contribution-004
+    title: Tách tác động giá, lượng và cơ cấu vào chênh lệch lợi nhuận toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-contribution-005
+    title: Tính lượng tăng tối thiểu để bù phần đóng góp mất do giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-contribution-006
+    title: Đánh giá tăng giá khi lượng giảm nhưng đóng góp trên mỗi đơn vị tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-contribution-007
+    title: Đưa phí giao dịch, hoàn hàng và chi phí phục vụ vào đóng góp sau bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-contribution-008
+    title: Kiểm tra tránh cộng hai lần lợi ích khi phân bổ kết quả giữa các mã liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-contribution-009
+    title: Bài đối chiếu giảm giá A, tăng lượng bán và mất đóng góp ở sản phẩm B
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-contribution-010
+    title: Xếp hạng phương án bằng lợi nhuận toàn danh mục thay vì chỉ bằng lượng bán của mã đổi giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: costs-and-price-thresholds
+  title: Chi phí và ngưỡng giá
+  childs:
+  - slug: costs-and-price-thresholds-001
+    title: Xác định chi phí thay đổi theo lượng thực bán trong từng khoảng công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costs-and-price-thresholds-002
+    title: Phân biệt biến phí, chi phí cố định tránh được và khoản đã phát sinh không thể thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costs-and-price-thresholds-003
+    title: Đưa bậc chiết khấu đầu vào và chi phí tăng ca vào biên đóng góp theo sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costs-and-price-thresholds-004
+    title: Tính giá tối thiểu theo ràng buộc kinh doanh và phạm vi chi phí được lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costs-and-price-thresholds-005
+    title: Đối chiếu ngưỡng chấp nhận đơn ngắn hạn với yêu cầu bền vững của bảng giá dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costs-and-price-thresholds-006
+    title: Xử lý chi phí giao nhận hoặc phục vụ khác nhau giữa các phân khúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costs-and-price-thresholds-007
+    title: Đánh giá tác động biến phí tăng trong khi giá bán chưa thể điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costs-and-price-thresholds-008
+    title: Kiểm tra độ nhạy của giá đề xuất với sai số dữ liệu chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costs-and-price-thresholds-009
+    title: Lập bảng đối chiếu chi phí và mức giá để tránh dùng biên lợi nhuận không cùng định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capacity-and-scarcity
+  title: Công suất và khan hiếm
+  childs:
+  - slug: capacity-and-scarcity-001
+    title: Chuyển giới hạn công suất thành ràng buộc lượng có thể phục vụ theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-scarcity-002
+    title: Phân biệt công suất danh nghĩa với công suất có thể sử dụng cho từng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-scarcity-003
+    title: Đánh giá giá khi bán thêm một sản phẩm làm mất cơ hội phục vụ sản phẩm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-scarcity-004
+    title: So sánh đóng góp trên nguồn lực khan hiếm thay vì chỉ trên đơn vị bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-scarcity-005
+    title: Xử lý nhiều mã dùng chung vật tư, thời gian máy hoặc năng lực giao nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-scarcity-006
+    title: Đưa thời gian chờ và chất lượng phục vụ vào đánh giá nhu cầu khi tăng giá hoặc giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-scarcity-007
+    title: Phân tích giá theo khung giờ có nhu cầu và khả năng đáp ứng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-scarcity-008
+    title: Kiểm tra phản ứng nhu cầu khi giới hạn đặt chỗ hoặc hạn mức mua cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-scarcity-009
+    title: Đánh giá giá trị của mở thêm công suất so với điều chỉnh giá trong khoảng hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-scarcity-010
+    title: Đối chiếu phương án giá với ràng buộc công suất từng kỳ và lợi nhuận danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-and-markdowns
+  title: Tồn kho và giảm giá
+  childs:
+  - slug: inventory-and-markdowns-001
+    title: Nối tuổi tồn kho, thời hạn bán và khả năng bổ sung hàng với quyết định giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-markdowns-002
+    title: Phân biệt giảm giá để kích cầu với giảm giá để giải phóng hàng có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-markdowns-003
+    title: Đánh giá chi phí giữ hàng, hủy hàng và cơ hội bán ở kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-markdowns-004
+    title: Ước tính số lượng có thể bán ở mỗi mức giá trong phạm vi hàng thực sự sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-markdowns-005
+    title: Kiểm tra việc giảm giá nhanh làm chuyển nhu cầu khỏi hàng mới hoặc hàng nguyên giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-markdowns-006
+    title: So sánh giảm giá đồng loạt với điều chỉnh theo cửa hàng có tốc độ bán khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-markdowns-007
+    title: Đưa khả năng điều chuyển hàng vào phương án trước khi chấp nhận giảm biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-markdowns-008
+    title: Đánh giá lịch giảm giá qua nhiều kỳ với phản ứng chờ mua của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-markdowns-009
+    title: Đối chiếu lợi nhuận thu hồi với giá trị tồn còn lại và chi phí phát sinh cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promotions-and-incentives
+  title: Khuyến mãi và ưu đãi
+  childs:
+  - slug: promotions-and-incentives-001
+    title: Phân biệt thay đổi giá nền với ưu đãi có điều kiện và thời gian giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-incentives-002
+    title: Đo cơ hội nhận ưu đãi, tỷ lệ sử dụng và giá thực trả sau ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-incentives-003
+    title: Tách lượng tăng thêm khỏi khách vốn sẽ mua và phần mua tích trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-incentives-004
+    title: Đánh giá giảm trực tiếp, mua nhiều giảm giá và quà tặng trên cùng chi phí doanh nghiệp chịu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-incentives-005
+    title: Phân tích ngưỡng giỏ hàng tạo mua thêm nhưng làm giảm đóng góp của phần đã định mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-incentives-006
+    title: Kiểm tra chồng ưu đãi và điều kiện hoàn tiền làm giá thực thu thấp hơn dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-incentives-007
+    title: Đối chiếu lợi ích tài trợ từ đối tác với phần đóng góp bị mất ở hàng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-incentives-008
+    title: Đánh giá kết quả sau khi ưu đãi kết thúc và khách quay về giá thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-incentives-009
+    title: Theo dõi chi phí phục vụ tăng do đơn nhỏ, giao hàng hoặc hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-incentives-010
+    title: Đặt tiêu chí tiếp tục ưu đãi dựa trên lợi nhuận tăng thêm toàn cửa sổ đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bundles-and-price-tiers
+  title: Gói và bậc giá
+  childs:
+  - slug: bundles-and-price-tiers-001
+    title: So sánh bán riêng, gói cố định và gói tùy chọn theo nhu cầu sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-price-tiers-002
+    title: Đo chuyển dịch giữa các gói khi quyền lợi hoặc chênh lệch giá thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-price-tiers-003
+    title: Đánh giá bậc giá theo lượng với khả năng khách chia đơn hoặc gộp đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-price-tiers-004
+    title: Phân biệt giảm giá cho toàn bộ lượng mua với giảm giá chỉ cho phần vượt ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-price-tiers-005
+    title: Nối giá gói với mức sử dụng quyền lợi và chi phí phục vụ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-price-tiers-006
+    title: Kiểm tra gói mới thay thế doanh thu từ khách vốn mua các thành phần riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-price-tiers-007
+    title: Đánh giá phí cố định kết hợp giá theo mức dùng ở các nhóm nhu cầu khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-price-tiers-008
+    title: Đưa giới hạn công suất của từng thành phần vào phương án giá gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-price-tiers-009
+    title: Đối chiếu bảng giá bậc thang bằng các giỏ và mức sử dụng tại vùng biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscription-pricing
+  title: Giá định kỳ
+  childs:
+  - slug: subscription-pricing-001
+    title: Quy đổi giá tháng, giá năm và ưu đãi trả trước về phạm vi so sánh nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-002
+    title: Phân biệt phản ứng đăng ký mới với phản ứng gia hạn của khách hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-003
+    title: Đánh giá tăng giá qua thay đổi gói, hủy dịch vụ và mức sử dụng sau gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-004
+    title: Theo dõi giá cũ được giữ cho một nhóm khách và thời điểm chuyển sang giá mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-005
+    title: Tách chuyển kỳ thanh toán khỏi tăng giá trị quan hệ khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-006
+    title: Đưa chi phí phục vụ và giá trị còn lại của quan hệ vào đánh giá bảng giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-007
+    title: Kiểm tra độ trễ khi khách chỉ phản ứng ở kỳ gia hạn tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-008
+    title: Đánh giá ưu đãi giữ chân cùng nguy cơ giảm giá cho khách vốn sẽ tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-009
+    title: So sánh lợi nhuận tích lũy theo lứa khách có cùng cơ hội tiếp xúc bảng giá mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quotes-and-negotiation
+  title: Báo giá và thương lượng
+  childs:
+  - slug: quotes-and-negotiation-001
+    title: Nối các phiên bản báo giá với một cơ hội mua và kết quả cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-negotiation-002
+    title: Phân biệt giá chào ban đầu, mức nhượng bộ và giá được khách chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-negotiation-003
+    title: Giữ các báo giá không thành công khi phân tích quan hệ giữa giá và tỷ lệ thắng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-negotiation-004
+    title: So sánh báo giá trên cùng phạm vi sản phẩm, lượng mua và điều kiện phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-negotiation-005
+    title: Nhận diện mức giảm được đưa ra vì cơ hội vốn đã khó thắng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-negotiation-006
+    title: Đối chiếu thời gian ra quyết định với hiệu lực báo giá và thay đổi nhu cầu của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-negotiation-007
+    title: Đánh giá chiết khấu theo quy mô với đóng góp sau chi phí phục vụ riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-negotiation-008
+    title: Kiểm tra độ lệch giữa dự kiến doanh số, lượng cam kết và lượng thực sự mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-negotiation-009
+    title: Xác định giới hạn mô tả khi dữ liệu báo giá thiếu thông tin về lựa chọn khác của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: channel-pricing
+  title: Giá theo kênh
+  childs:
+  - slug: channel-pricing-001
+    title: Đối chiếu giá thực trả và thực thu giữa bán trực tiếp, đại lý và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-pricing-002
+    title: So sánh mức giá khi phí kênh, phí giao nhận và điều kiện hoàn hàng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-pricing-003
+    title: Theo dõi khách xem giá ở một kênh rồi hoàn tất mua ở kênh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-pricing-004
+    title: Tách tăng tổng nhu cầu khỏi chuyển đơn giữa các kênh của cùng doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-pricing-005
+    title: Đánh giá chênh lệch giá theo địa điểm trên cùng quy cách và mức dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-pricing-006
+    title: Kiểm tra khả năng khách mua ở vùng giá thấp để sử dụng hoặc bán lại ở vùng giá cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-pricing-007
+    title: Phân biệt tăng giá thực thu do đổi điều khoản kênh với thay đổi giá khách trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-pricing-008
+    title: Đưa giới hạn tồn kho và khả năng phục vụ riêng từng kênh vào so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channel-pricing-009
+    title: Đánh giá lợi nhuận toàn doanh nghiệp khi điều chỉnh bảng giá của một kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: price-option-selection
+  title: Lựa chọn phương án
+  childs:
+  - slug: price-option-selection-001
+    title: Chuyển các mức giá đề xuất thành dự báo lượng, doanh thu và lợi nhuận đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-option-selection-002
+    title: So sánh phương án trên cùng cơ hội mua và giả định thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-option-selection-003
+    title: Đưa độ co giãn riêng và chéo vào mô phỏng toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-option-selection-004
+    title: Áp dụng ràng buộc giá tối thiểu, công suất và tồn kho cho từng phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-option-selection-005
+    title: Kiểm tra phương án không khả thi dù lợi nhuận dự báo cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-option-selection-006
+    title: Đánh giá đánh đổi giữa lợi nhuận kỳ hiện tại và giá trị khách hàng về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-option-selection-007
+    title: Xác định mức thay đổi nhu cầu khiến thứ hạng các bảng giá đảo chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-option-selection-008
+    title: So sánh phương án tối ưu theo dự báo điểm với phương án chịu được sai số lớn hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-option-selection-009
+    title: Chọn mức thay đổi có thể triển khai và kiểm chứng trong giới hạn vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-option-selection-010
+    title: Lập bảng quyết định nêu rõ phương án được chọn, giả định và điều kiện cần xem xét lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecast-risk
+  title: Rủi ro dự báo
+  childs:
+  - slug: forecast-risk-001
+    title: Truyền độ bất định của phản ứng nhu cầu sang khoảng lợi nhuận từng bảng giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-risk-002
+    title: Kiểm tra độ nhạy với biến phí, mức còn hàng và phản ứng của sản phẩm thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-risk-003
+    title: Đánh giá rủi ro ngoại suy khi giá đề xuất nằm ngoài vùng từng quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-risk-004
+    title: Xây dựng tình huống đối thủ đổi giá hoặc thị trường giảm cầu cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-risk-005
+    title: Kiểm tra sản phẩm có lượng mua thưa khiến một vài đơn lớn chi phối kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-risk-006
+    title: Nhận diện mất ổn định khi mô hình dùng dữ liệu từ một chế độ giá khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-risk-007
+    title: So sánh tổn thất nếu chọn sai phương án với lợi ích kỳ vọng của đổi giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-risk-008
+    title: Xác định dữ liệu cần bổ sung khi chưa đủ bằng chứng để xếp hạng các mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecast-risk-009
+    title: Ghi rõ kết luận còn giữ được dưới những khoảng giả định nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rollout-and-monitoring
+  title: Triển khai và giám sát
+  childs:
+  - slug: rollout-and-monitoring-001
+    title: Kiểm tra bảng giá thực sự hiển thị và thu tiền đúng phiên bản được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollout-and-monitoring-002
+    title: Theo dõi mức áp dụng theo cửa hàng, kênh, nhóm khách và thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollout-and-monitoring-003
+    title: Tách biến động sau đổi giá do tiếp cận, hết hàng và thay đổi cơ cấu mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollout-and-monitoring-004
+    title: Đối chiếu lượng bán và đóng góp thực tế với khoảng dự báo đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollout-and-monitoring-005
+    title: Giám sát chuyển dịch sang hàng thay thế, kênh khác và kỳ mua khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollout-and-monitoring-006
+    title: Theo dõi khiếu nại, hủy mua, hoàn trả và chất lượng phục vụ cùng lợi nhuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollout-and-monitoring-007
+    title: Phân biệt tín hiệu cần can thiệp ngay với biến động chưa đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollout-and-monitoring-008
+    title: Đặt điều kiện điều chỉnh hoặc quay lại giá trước khi tổn thất vượt ngưỡng chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollout-and-monitoring-009
+    title: Đánh giá kết quả tích lũy qua chu kỳ tái mua hoặc gia hạn liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rollout-and-monitoring-010
+    title: Cập nhật giả định phản ứng nhu cầu bằng dữ liệu mới mà vẫn giữ lịch sử quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pricing-analytics-governance
+  title: Quản trị phân tích giá
+  childs:
+  - slug: pricing-analytics-governance-001
+    title: Duy trì định nghĩa thống nhất cho giá chào, giá thực trả, giá thực thu và đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-analytics-governance-002
+    title: Thiết kế báo cáo nối biến động giá với cơ hội mua, lượng và lợi nhuận danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-analytics-governance-003
+    title: Quản lý phiên bản dữ liệu, giả định chi phí và mô hình dùng cho từng đề xuất giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-analytics-governance-004
+    title: Tách quyền xem dữ liệu khách hàng khỏi quyền xem kết quả phản ứng tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-analytics-governance-005
+    title: Ghi nhận ràng buộc được cung cấp và phạm vi đã kiểm tra trước khi đề xuất triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-analytics-governance-006
+    title: Ngăn sử dụng kết quả quan sát như bằng chứng tác động khi chưa đủ điều kiện nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-analytics-governance-007
+    title: Trình bày phương án giá bằng cầu nối lợi nhuận và các tình huống làm kết luận thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-analytics-governance-008
+    title: Thiết lập kiểm tra định kỳ khi chi phí, công suất và tập lựa chọn không còn như trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-analytics-governance-009
+    title: Tổng kết quyết định đã thực hiện để phân biệt sai giả định, sai triển khai và sai đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: matched-store-pricing-project
+  title: Dự án cửa hàng ghép cặp
+  childs:
+  - slug: matched-store-pricing-project-001
+    title: Đề bài đánh giá đợt đổi giá tại các cửa hàng ghép cặp và điều kiện diễn giải tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matched-store-pricing-project-002
+    title: Dựng dữ liệu giá chào, cơ hội mua, còn hàng và giá thực thu theo thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matched-store-pricing-project-003
+    title: Đối chiếu đặc điểm cặp cửa hàng và diễn biến nhu cầu trước khi đổi giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matched-store-pricing-project-004
+    title: Kiểm tra mức áp dụng thực tế cùng các đợt khuyến mãi hoặc thay đổi trưng bày đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matched-store-pricing-project-005
+    title: Đánh dấu cặp cửa hàng hết hàng trùng ngày đổi giá, so kết luận khi giữ hay loại các cặp đó và nêu giới hạn do chọn
+      mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matched-store-pricing-project-006
+    title: Đánh giá chuyển mua giữa cửa hàng và sản phẩm có thể làm lệch nhóm so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matched-store-pricing-project-007
+    title: Đối chiếu lượng, doanh thu và đóng góp với giả định trong hồ sơ nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matched-store-pricing-project-008
+    title: Nộp kết luận có bằng chứng kiểm tra và phân biệt rõ mô tả với tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capacity-constrained-portfolio-project
+  title: Dự án danh mục giới hạn
+  childs:
+  - slug: capacity-constrained-portfolio-project-001
+    title: Đề bài so sánh ba bảng giá khi một sản phẩm có giới hạn công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-constrained-portfolio-project-002
+    title: Lập dữ liệu giá, biến phí, nhu cầu và nguồn lực dùng chung của các sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-constrained-portfolio-project-003
+    title: Đối chiếu bài toán giảm giá một mã làm tăng lượng nhưng mất đóng góp ở mã thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-constrained-portfolio-project-004
+    title: Mô phỏng độ co giãn riêng và chéo trong vùng giá có bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-constrained-portfolio-project-005
+    title: Áp dụng ràng buộc công suất và giá tối thiểu cho từng phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-constrained-portfolio-project-006
+    title: Lập cầu nối lợi nhuận toàn danh mục để tránh bỏ sót phần chuyển dịch nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-constrained-portfolio-project-007
+    title: Kiểm tra độ nhạy khi phản ứng nhu cầu hoặc biến phí khác dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-constrained-portfolio-project-008
+    title: Nộp lựa chọn bảng giá kèm điều kiện khả thi và ngưỡng cần thay đổi quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quoted-and-realized-price-project
+  title: Dự án giá chào và thực thu
+  childs:
+  - slug: quoted-and-realized-price-project-001
+    title: Đề bài giải thích doanh thu và đóng góp giảm dù giá niêm yết được nâng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-and-realized-price-project-002
+    title: Ghép lịch sử bảng giá với ưu đãi, dòng đơn, hoàn trả và quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-and-realized-price-project-003
+    title: Dựng cầu nối từ giá niêm yết đến giá thực thu cho các tình huống ưu đãi chồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-and-realized-price-project-004
+    title: Tách thay đổi giá trong nhóm khỏi thay đổi cơ cấu sản phẩm, khách và kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-and-realized-price-project-005
+    title: Đối chiếu phản ứng mua ở các nhóm có cơ hội nhìn thấy giá tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-and-realized-price-project-006
+    title: Kiểm tra ảnh hưởng của phí kênh, chi phí phục vụ và hàng bị hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-and-realized-price-project-007
+    title: Đánh giá các phương án sửa điều kiện ưu đãi trên lợi nhuận toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quoted-and-realized-price-project-008
+    title: Nộp báo cáo tái lập được cùng giới hạn kết luận từ dữ liệu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscription-pricing-project
+  title: Dự án giá theo kỳ
+  childs:
+  - slug: subscription-pricing-project-001
+    title: Đề bài đánh giá bảng giá định kỳ mới khi khách cũ chỉ đổi giá ở lần gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-project-002
+    title: Dựng lứa khách theo thời điểm có cơ hội nhận bảng giá và lịch gia hạn thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-project-003
+    title: Quy đổi kỳ thanh toán, ưu đãi giữ chân và quyền lợi về phạm vi so sánh nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-project-004
+    title: Đối chiếu chuyển gói, hủy dịch vụ và mức sử dụng theo cùng tuổi quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-project-005
+    title: Tính đóng góp tích lũy với chi phí phục vụ và phần giảm giá cho khách hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-project-006
+    title: Kiểm tra kết quả khi cửa sổ quan sát chưa bao trùm lần gia hạn tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-project-007
+    title: So sánh các phương án giá theo khoảng phản ứng nhu cầu và giá trị quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-pricing-project-008
+    title: Nộp quyết định triển khai kèm chỉ số bảo vệ và kế hoạch kiểm chứng các kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

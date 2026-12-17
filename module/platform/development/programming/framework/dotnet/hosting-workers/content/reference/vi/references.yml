@@ -1,0 +1,19 @@
+references:
+- title: Microsoft Learn — .NET Generic Host
+  url: https://learn.microsoft.com/en-us/dotnet/core/extensions/generic-host
+  description: Giải thích khởi động, vòng đời ứng dụng, dependency injection, cấu hình, logging và hosted service.
+- title: Microsoft Learn — Worker services in .NET
+  url: https://learn.microsoft.com/en-us/dotnet/core/extensions/workers
+  description: Hướng dẫn xây dựng dịch vụ chạy dài bằng BackgroundService, Generic Host và cơ chế hủy tác vụ.
+- title: Microsoft Learn — FakeTimeProvider
+  url: https://learn.microsoft.com/en-us/dotnet/core/extensions/timeprovider-testing
+  description: Kiểm thử tác vụ theo thời gian mà không chờ đồng hồ thực.
+- title: Microsoft Learn — BackgroundService in .NET 10
+  url: https://learn.microsoft.com/en-us/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task
+  description: Thay đổi trong cách ExecuteAsync được lập lịch khi host khởi động.
+- title: Microsoft Learn — Scoped services in BackgroundService
+  url: https://learn.microsoft.com/en-us/dotnet/core/extensions/scoped-service
+  description: Tạo và giải phóng phạm vi dịch vụ cho mỗi lượt xử lý của worker.
+- title: Microsoft Learn — Options pattern in .NET
+  url: https://learn.microsoft.com/en-us/dotnet/core/extensions/options
+  description: Đối chiếu IOptions, IOptionsSnapshot và IOptionsMonitor khi cần kiểm tra hoặc nạp lại cấu hình.

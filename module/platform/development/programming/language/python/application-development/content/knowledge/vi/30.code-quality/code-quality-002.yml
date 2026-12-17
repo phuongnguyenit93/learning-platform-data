@@ -1,0 +1,3 @@
+menuLevel1: Chất lượng mã
+menuLevel2: Chạy ruff check . và ruff check --fix . với quy tắc lint, import và bước xem diff
+status: WRITTEN

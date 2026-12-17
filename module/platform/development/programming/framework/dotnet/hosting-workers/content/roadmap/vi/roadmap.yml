@@ -1,0 +1,29 @@
+roadmap:
+- id: host
+  title: Khởi động host
+  purpose: Lắp ghép dịch vụ theo vòng đời tiến trình.
+  objectives:
+  - Kiểm tra đăng ký DI và phạm vi sử dụng.
+  - Theo dõi trình tự start và stop.
+  - Xác định phần khởi tạo phải hoàn tất trước khi worker nhận việc.
+- id: options
+  title: Cấu hình và quan sát
+  purpose: Thay đổi thiết lập mà vẫn phát hiện giá trị sai.
+  objectives:
+  - Kiểm tra options khi khởi động.
+  - Theo dõi công việc bằng log có cấu trúc.
+  - Chọn cách nhận cấu hình mới khi dịch vụ đang chạy.
+- id: worker
+  title: Vòng xử lý nền
+  purpose: Giới hạn tải và xử lý gián đoạn.
+  objectives:
+  - Tạo scope cho từng đơn vị công việc.
+  - Lưu checkpoint và xử lý yêu cầu hủy.
+  - Giới hạn hàng chờ khi tốc độ nhận việc cao hơn tốc độ xử lý.
+- id: recovery
+  title: Kiểm thử phục hồi
+  purpose: Đánh giá worker dưới lỗi lặp và dừng đột ngột.
+  objectives:
+  - Điều khiển lịch bằng FakeTimeProvider.
+  - Đối chiếu vị trí đã lưu khi dịch vụ dừng giữa một lô.
+  - Kiểm tra mỗi bản ghi chỉ tạo một kết quả sau khi công việc được giao lại.

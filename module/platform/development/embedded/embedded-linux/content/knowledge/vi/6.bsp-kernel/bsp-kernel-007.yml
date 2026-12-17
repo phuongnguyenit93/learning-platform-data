@@ -1,0 +1,3 @@
+menuLevel1: BSP và kernel
+menuLevel2: Đọc log boot khi thiếu driver lưu trữ hoặc filesystem trước lúc gắn rootfs
+status: ""

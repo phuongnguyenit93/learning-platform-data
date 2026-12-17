@@ -1,0 +1,57 @@
+roadmap:
+  - id: boi-canh-va-quy-che
+    title: "Bối cảnh và quy chế"
+    purpose: "Xác định phạm vi đào tạo, đối tượng học và phiên bản quy định áp dụng."
+    objectives:
+      - "Phân biệt học phần, lớp học phần, kỳ học, lần đăng ký và lần thi."
+      - "Gắn quy tắc học vụ với cơ sở đào tạo, khóa tuyển sinh và thời gian hiệu lực."
+      - "Nhận diện trách nhiệm của tuyển sinh, đào tạo, khoa, khảo thí và tài chính."
+  - id: tuyen-sinh-va-nhap-hoc
+    title: "Tuyển sinh và nhập học"
+    purpose: "Theo dõi hồ sơ từ dự tuyển đến xác lập tư cách người học."
+    objectives:
+      - "Mô tả chỉ tiêu, nguyện vọng, xét tuyển và xác nhận nhập học theo từng đợt."
+      - "Xử lý hồ sơ thiếu, trúng tuyển có điều kiện, rút hồ sơ và nhập học muộn."
+      - "Liên kết thí sinh với sinh viên, ngành học, khóa và chương trình áp dụng."
+  - id: chuong-trinh-va-ke-hoach
+    title: "Chương trình và kế hoạch"
+    purpose: "Biểu diễn chương trình theo khóa để kiểm tra tiến độ học tập nhất quán."
+    objectives:
+      - "Mô hình hóa khối kiến thức, nhóm tự chọn, tín chỉ và chuẩn đầu ra."
+      - "Phân biệt tiên quyết, học trước, song hành, tương đương và thay thế học phần."
+      - "Lập kế hoạch kỳ học dựa trên nhu cầu, nguồn lực và phiên bản chương trình."
+  - id: mo-lop-va-dang-ky
+    title: "Mở lớp và đăng ký"
+    purpose: "Kiểm soát quyền đăng ký và phân bổ chỗ học theo chính sách đã công bố."
+    objectives:
+      - "Đối chiếu điều kiện học phần với kết quả đã được công nhận của từng sinh viên."
+      - "Xử lý tranh suất cuối, danh sách chờ, đổi lớp, hủy và rút học phần."
+      - "Phân biệt đăng ký mới, học lại và học cải thiện trong lịch sử học tập."
+  - id: lich-hoc-va-giang-day
+    title: "Lịch học và giảng dạy"
+    purpose: "Tổ chức hoạt động lớp học phù hợp với lịch và năng lực phục vụ."
+    objectives:
+      - "Kiểm tra trùng lịch sinh viên, giảng viên, phòng học và nhóm thực hành."
+      - "Quản lý đổi lịch, học bù, điểm danh và điều kiện dự thi."
+      - "Đối soát danh sách lớp giữa hệ thống quản lý đào tạo và hệ thống học tập."
+  - id: thi-va-ket-qua
+    title: "Thi và kết quả"
+    purpose: "Theo dõi từng lần đánh giá đến kết quả học phần có thể truy vết."
+    objectives:
+      - "Tổ chức ca thi, điều kiện dự thi, vắng thi, hoãn thi và thi bổ sung."
+      - "Quản lý điểm thành phần, duyệt điểm, khóa điểm và phúc khảo."
+      - "Tính kết quả tích lũy theo quy tắc học lại và công nhận tín chỉ áp dụng."
+  - id: hoc-phi-va-tien-do
+    title: "Học phí và tiến độ"
+    purpose: "Liên kết nghĩa vụ tài chính với đăng ký và trạng thái học tập."
+    objectives:
+      - "Xác định khoản thu, miễn giảm, thanh toán và hoàn phí theo mốc hiệu lực."
+      - "Kiểm soát tác động của hủy lớp, rút học phần và nợ học phí."
+      - "Theo dõi cảnh báo học tập, bảo lưu, chuyển ngành và trở lại học."
+  - id: tot-nghiep-va-nghiem-thu
+    title: "Tốt nghiệp và nghiệm thu"
+    purpose: "Kiểm chứng hồ sơ đầu ra và sự nhất quán của toàn bộ vòng đời đào tạo."
+    objectives:
+      - "Đối chiếu tín chỉ, chuẩn đầu ra, công nợ và điều kiện xét tốt nghiệp theo khóa."
+      - "Truy vết quyết định công nhận, thay đổi kết quả và điều chỉnh văn bằng."
+      - "Nghiệm thu tình huống xuyên suốt với dữ liệu cụ thể và các ngoại lệ học vụ."

@@ -1,0 +1,43 @@
+roadmap:
+  - id: kieu-co-ban-va-suy-luan-kieu
+    title: "Kiểu cơ bản và suy luận kiểu"
+    purpose: "Thiết lập nền tảng kiểu tĩnh và tận dụng suy luận kiểu tự động của trình biên dịch TypeScript."
+    objectives:
+      - "Khai báo kiểu nguyên thủy, mảng, tuple, literal và phân biệt unknown với any."
+      - "Tận dụng type inference để giữ mã ngắn gọn mà vẫn bảo đảm an toàn kiểu."
+      - "Xác định giá trị strict và strictNullChecks đang có hiệu lực rồi kiểm tra cách xử lý null và undefined."
+  - id: mo-hinh-du-lieu-interface-va-type
+    title: "Interface, type và đối tượng"
+    purpose: "Mô tả chính xác cấu trúc dữ liệu đối tượng và các ràng buộc thuộc tính."
+    objectives:
+      - "Định nghĩa hình dạng đối tượng với thuộc tính tùy chọn, readonly và index signature."
+      - "Phân biệt interface với type alias khi mở rộng bằng extends hoặc kết hợp bằng intersection."
+      - "Hiểu kiểm tra thuộc tính dư thừa và cơ chế hệ thống kiểu cấu trúc (structural typing)."
+  - id: kieu-hop-va-thu-hep-kieu
+    title: "Kiểu hợp và thu hẹp kiểu"
+    purpose: "Xử lý dữ liệu đa trạng thái an toàn bằng union types và phân tích luồng điều khiển."
+    objectives:
+      - "Mô hình hóa biến thể dữ liệu bằng kiểu hợp (union) và discriminated union."
+      - "Thu hẹp kiểu theo luồng điều khiển qua typeof, in, instanceof và kiểm tra chân trị."
+      - "Viết type predicate tùy chỉnh (is) và kiểm tra vét cạn nhánh bằng kiểu never."
+  - id: dinh-kieu-ham-va-hanh-vi
+    title: "Định kiểu hàm và hành vi"
+    purpose: "Mô hình hóa tham số, giá trị trả về và hợp đồng gọi hàm nhất quán."
+    objectives:
+      - "Khai báo chữ ký hàm, tham số tùy chọn, tham số mặc định và rest parameters."
+      - "Phân biệt void, never và unknown trong chữ ký hàm và xử lý lỗi."
+      - "Áp dụng function overloads khi một hàm hỗ trợ nhiều tổ hợp đầu vào và đầu ra."
+  - id: lop-va-dong-goi-hanh-vi
+    title: "Lớp và hợp đồng giao diện"
+    purpose: "Tổ chức dữ liệu đi kèm hành vi trong lập trình hướng đối tượng với TypeScript."
+    objectives:
+      - "Áp dụng phạm vi truy cập public, protected, private và thuộc tính readonly trong class."
+      - "Ràng buộc hợp đồng lớp bằng implements interface và kế thừa lớp trừu tượng abstract."
+      - "Sử dụng parameter properties, thành viên static và this-based type guards phù hợp."
+  - id: generic-va-tai-su-dung-kieu
+    title: "Generic và tái sử dụng kiểu"
+    purpose: "Xây dựng hàm, interface và lớp linh hoạt theo tham số kiểu mà vẫn giữ kiểm tra tĩnh chặt chẽ."
+    objectives:
+      - "Tham số hóa kiểu cho hàm, đối tượng và lớp để bảo toàn liên kết giữa đầu vào và đầu ra."
+      - "Giới hạn phạm vi tham số kiểu bằng ràng buộc generic (extends) và toán tử keyof."
+      - "Nhận biết khi nào cần generic thay vì dùng union hoặc kiểu cụ thể."

@@ -1,0 +1,2471 @@
+menu:
+- slug: spatial-questions
+  title: Câu hỏi không gian
+  childs:
+  - slug: spatial-questions-001
+    title: Chuyển câu hỏi vùng nào thiếu dịch vụ thành bài toán dân cư, năng lực và thời gian tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-questions-002
+    title: Chọn đơn vị điểm, ô lưới, vùng hành chính hoặc vùng đi lại cho từng kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-questions-003
+    title: Phân biệt vị trí của đối tượng với vùng thống kê dùng để tổng hợp chỉ tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-questions-004
+    title: Tách phân bố số lượng quan sát khỏi mật độ dân số hoặc cơ hội phát sinh nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-questions-005
+    title: Xác định thời điểm của vị trí, địa giới và mạng đường trước khi ghép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-questions-006
+    title: Đặt tiêu chí so sánh khi thay đổi ranh giới hoặc cách đo khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-questions-007
+    title: Thiết kế chuỗi kiểm chứng từ tọa độ nguồn đến chênh lệch khả năng tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-questions-008
+    title: Phân biệt bằng chứng phân tích không gian với lựa chọn cách trình bày bản đồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coordinate-systems-and-measurement
+  title: Hệ tọa độ và phép đo
+  childs:
+  - slug: coordinate-systems-and-measurement-001
+    title: Kiểm tra hệ quy chiếu, đơn vị và thứ tự kinh vĩ độ trước khi ghép các lớp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-systems-and-measurement-002
+    title: Phân biệt gán nhãn hệ tọa độ với thực sự chuyển tọa độ sang hệ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-systems-and-measurement-003
+    title: Nhận diện vị trí lệch do đảo trục, sai dấu hoặc thiếu thông tin hệ quy chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-systems-and-measurement-004
+    title: Chọn phép chiếu phù hợp khi đo diện tích và khoảng cách trong địa bàn phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-systems-and-measurement-005
+    title: So sánh khoảng cách trắc địa với khoảng cách phẳng khi phạm vi vượt một khu vực nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-systems-and-measurement-006
+    title: Kiểm tra biến dạng khi dùng hệ tọa độ hiển thị để tính diện tích vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-systems-and-measurement-007
+    title: Xử lý địa bàn qua kinh tuyến đổi ngày hoặc gần cực trong các phép đo và nối lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-systems-and-measurement-008
+    title: Giữ đơn vị và phương pháp đo trong đầu ra để tránh nhầm độ, mét và kilômét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-systems-and-measurement-009
+    title: Đối chiếu một tập điểm chuẩn sau chuyển hệ trước khi chạy toàn bộ phép phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: location-quality
+  title: Chất lượng vị trí
+  childs:
+  - slug: location-quality-001
+    title: Phân biệt tọa độ lối vào, tòa nhà, thửa đất và tâm vùng đại diện cho một địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-quality-002
+    title: Lưu mức khớp và độ chính xác của kết quả mã hóa địa chỉ thay vì chỉ giữ cặp tọa độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-quality-003
+    title: Đánh giá tỷ lệ không mã hóa được theo vùng và nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-quality-004
+    title: Nhận diện nhiều địa chỉ bị gán chung một tâm hành chính hoặc vị trí mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-quality-005
+    title: Kiểm tra địa chỉ có nhiều ứng viên trước khi chọn vị trí duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-quality-006
+    title: Theo dõi thời điểm cập nhật địa chỉ khi cơ sở hoặc đối tượng đã chuyển nơi hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-quality-007
+    title: Lượng hóa tác động của sai số vị trí lên gán vùng và ngưỡng tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-quality-008
+    title: Giữ vị trí chưa đủ chính xác ngoài các kết luận cần phân biệt sát ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: location-quality-009
+    title: Đối chiếu mẫu vị trí theo nguồn độc lập trong phạm vi dữ liệu được phép sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: geometry-and-topology
+  title: Hình học và tô pô
+  childs:
+  - slug: geometry-and-topology-001
+    title: Kiểm tra đa giác tự cắt, vòng không khép và hình học rỗng trước khi chồng lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geometry-and-topology-002
+    title: Phân biệt lỗ hợp lệ trong vùng với khoảng thiếu do lỗi ghép địa giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geometry-and-topology-003
+    title: Phát hiện vùng chồng nhau hoặc để hở khi các đơn vị phải phủ kín một địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geometry-and-topology-004
+    title: Theo dõi đối tượng nhiều phần và phần đảo tách rời khi tính lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geometry-and-topology-005
+    title: Đánh giá ảnh hưởng của sửa hình học lên diện tích và phần dân số được gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geometry-and-topology-006
+    title: Chọn dung sai làm tròn hoặc bám biên có xét độ chính xác nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geometry-and-topology-007
+    title: Xử lý mảnh giao nhỏ mà không tùy tiện xóa phần số liệu đang được phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: geometry-and-topology-008
+    title: Đối chiếu tổng diện tích hợp và giao để phát hiện trùng trước khi tính độ phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: point-in-polygon-joins
+  title: Nối điểm với vùng
+  childs:
+  - slug: point-in-polygon-joins-001
+    title: Chọn quan hệ nằm trong, được phủ hoặc giao nhau phù hợp với cách xử lý điểm trên biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-in-polygon-joins-002
+    title: Nhận diện một điểm được nhiều vùng cùng nhận trước khi tổng hợp số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-in-polygon-joins-003
+    title: Thiết lập quy tắc gán duy nhất cho điểm biên bằng thông tin địa chỉ hoặc ưu tiên có thể giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-in-polygon-joins-004
+    title: Giữ trường hợp chưa xác định thay vì tự chọn vùng đầu tiên trong kết quả nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-in-polygon-joins-005
+    title: Phân biệt điểm ngoài phạm vi với điểm không gán được do sai hệ tọa độ hoặc lỗi hình học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-in-polygon-joins-006
+    title: Đánh giá sai số khi thay vị trí thực bằng tâm vùng trong phép nối không gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-in-polygon-joins-007
+    title: Dùng bộ lọc không gian sơ bộ cùng phép kiểm tra hình học chính xác để nối lượng điểm lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-in-polygon-joins-008
+    title: Đối chiếu số điểm đầu vào với số gán một vùng, nhiều vùng và không có vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: point-in-polygon-joins-009
+    title: Kiểm tra kết quả gán có đổi khi đảo thứ tự vùng hoặc thay dung sai xử lý biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: boundary-versions
+  title: Phiên bản địa giới
+  childs:
+  - slug: boundary-versions-001
+    title: Lưu mã vùng, hình học và ngày hiệu lực của từng phiên bản địa giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-versions-002
+    title: Liên kết vùng đổi mã, đổi tên, sáp nhập hoặc chia tách qua thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-versions-003
+    title: Phân biệt thay đổi ranh giới thực với sửa độ chính xác của cùng một đường biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-versions-004
+    title: Gán sự kiện vào địa giới tại lúc phát sinh hoặc địa giới so sánh theo đúng câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-versions-005
+    title: Giữ song song số liệu theo địa giới đã công bố và số quy đổi về địa giới thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-versions-006
+    title: Xử lý một phần vùng chuyển sang đơn vị khác mà không chuyển toàn bộ số dân theo mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-versions-007
+    title: Tái hiện phiên bản địa giới đã biết tại ngày báo cáo khi nguồn sửa lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-versions-008
+    title: Đối chiếu tổng phạm vi trước và sau thay đổi để nhận diện phần thêm hoặc bớt địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-boundary-allocation
+  title: Phân bổ qua ranh giới
+  childs:
+  - slug: cross-boundary-allocation-001
+    title: Dựng bảng trọng số từ vùng nguồn sang vùng đích bằng các phần giao hình học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-allocation-002
+    title: So sánh phân bổ theo diện tích với phân bổ theo dân số nằm trong phần giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-allocation-003
+    title: Dùng lớp dân cư hoặc khu ở để giảm giả định dân số phân bố đều trên mọi diện tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-allocation-004
+    title: Phân bổ số lượng cộng được và tính lại tỷ lệ từ tử số cùng mẫu số đã quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-allocation-005
+    title: Không phân bổ trực tiếp bình quân hoặc tỷ lệ theo cùng cách với tổng dân số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-allocation-006
+    title: Xử lý vùng nguồn không giao vùng đích và giữ phần dư ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-allocation-007
+    title: Kiểm tra tổng trọng số theo vùng nguồn cùng tính không âm của các phần phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-allocation-008
+    title: Đối chiếu tổng dân số trước sau khi quy đổi trong phạm vi được bảo toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-allocation-009
+    title: Theo dõi sai số làm tròn khi kết quả cần số nguyên mà vẫn giữ tổng số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-allocation-010
+    title: Đánh giá bất định khi lớp dân số dùng làm trọng số khác thời điểm số liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: population-and-denominators
+  title: Dân số và mẫu số nền
+  childs:
+  - slug: population-and-denominators-001
+    title: Chọn dân số cư trú, dân số ban ngày hoặc tập có nhu cầu dịch vụ làm mẫu số phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: population-and-denominators-002
+    title: Phân biệt dân số trong ô lưới với mật độ tính trên một đơn vị diện tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: population-and-denominators-003
+    title: Theo dõi độ mới và mức chi tiết của lớp dân số so với ngày đánh giá dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: population-and-denominators-004
+    title: Phân bổ dân số vùng lớn xuống ô nhỏ với thông tin phụ trợ và giả định được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: population-and-denominators-005
+    title: Tránh coi vùng không có bản ghi dân số là vùng chắc chắn không có người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: population-and-denominators-006
+    title: Đánh giá độ phủ dữ liệu dân cư khi khu mới phát triển chưa được cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: population-and-denominators-007
+    title: Giữ tổng dân số khi chuyển độ phân giải hoặc đổi lưới tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: population-and-denominators-008
+    title: Đối chiếu dân số phục vụ ước lượng với số dân của địa bàn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: population-and-denominators-009
+    title: Kiểm tra kết luận thiếu dịch vụ có đổi khi dùng dân số ban ngày thay cho dân số cư trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distances-and-representative-points
+  title: Khoảng cách và đại diện
+  childs:
+  - slug: distances-and-representative-points-001
+    title: So sánh khoảng cách thẳng, khoảng cách theo đường và thời gian di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distances-and-representative-points-002
+    title: Chọn lối vào thực tế thay vì tâm cơ sở khi đo khả năng tiếp cận theo mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distances-and-representative-points-003
+    title: Đánh giá sai số khi dùng tâm hình học của vùng thay cho nơi dân cư thực sự tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distances-and-representative-points-004
+    title: So sánh tâm theo dân số với nhiều điểm đại diện trong một vùng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distances-and-representative-points-005
+    title: Phân biệt khoảng cách từ nhà đến dịch vụ với chiều đi ngược lại trên mạng một chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distances-and-representative-points-006
+    title: Xử lý sông, đường cao tốc và vùng cấm đi khiến bán kính thẳng đánh giá quá cao tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distances-and-representative-points-007
+    title: Theo dõi độ chính xác khoảng cách quanh ngưỡng đủ điều kiện phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distances-and-representative-points-008
+    title: Kiểm tra đơn vị đo và cặp điểm đã biết trước khi tổng hợp ma trận khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: road-network-validation
+  title: Mạng đường hợp lệ
+  childs:
+  - slug: road-network-validation-001
+    title: Kiểm tra nút nối, cạnh đường và thành phần rời trong dữ liệu mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: road-network-validation-002
+    title: Phân biệt hai đường cắt trên hình với nút giao thực sự có thể chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: road-network-validation-003
+    title: Gắn điểm dân cư và cơ sở vào mạng theo lối tiếp cận hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: road-network-validation-004
+    title: Xử lý đường một chiều, hạn chế rẽ và giới hạn phương tiện theo nguồn được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: road-network-validation-005
+    title: Theo dõi cạnh bị đóng, đường mới và ngày hiệu lực của phiên bản mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: road-network-validation-006
+    title: Phát hiện đường tắt giả do bám điểm vào cạnh bên kia sông hoặc đường cao tốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: road-network-validation-007
+    title: Tách cặp không có tuyến đi khỏi cặp bị lỗi tính toán hoặc thiếu dữ liệu mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: road-network-validation-008
+    title: Đối chiếu một tập hành trình tham chiếu để khoanh vùng sai lệch tô pô và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: road-network-validation-009
+    title: Giữ phần mạng ngoài ranh giới hành chính khi tuyến đi thực tế cần vòng qua vùng lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: travel-times
+  title: Thời gian đi lại
+  childs:
+  - slug: travel-times-001
+    title: Tính thời gian theo tốc độ cạnh và các thành phần chờ hoặc chuyển tiếp có dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-times-002
+    title: So sánh điều kiện giờ cao điểm với ngoài cao điểm trên cùng cặp nguồn đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-times-003
+    title: Theo dõi phương thức đi bộ, xe cá nhân và giao thông công cộng như các khả năng tiếp cận khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-times-004
+    title: Đưa giờ khởi hành, lịch chuyến và thời gian chờ vào tiếp cận bằng phương tiện công cộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-times-005
+    title: Phân biệt thời gian trên xe với thời gian từ cửa đến cửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-times-006
+    title: Tính cả khoảng đi từ vị trí đại diện đến điểm bám mạng khi dữ liệu cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-times-007
+    title: Kiểm tra giả định tốc độ trên đường thiếu thông tin và cặp vùng ít được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-times-008
+    title: Giữ phiên bản ma trận thời gian theo mạng, phương thức và thời điểm đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-times-009
+    title: Đánh giá độ nhạy khi thời gian di chuyển quanh ngưỡng 15 hoặc 30 phút có sai số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: travel-time-catchments
+  title: Vùng đi lại
+  childs:
+  - slug: travel-time-catchments-001
+    title: Dựng tập vị trí có thể đến cơ sở trong giới hạn thời gian theo mạng đường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-time-catchments-002
+    title: So sánh vùng đi 15 phút với vùng trong bán kính thẳng trên cùng tập dân cư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-time-catchments-003
+    title: Phân biệt vùng đến được cơ sở với vùng cơ sở có thể đi ra phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-time-catchments-004
+    title: Đánh giá vùng phục vụ bị ngắt quãng bởi mạng rời hoặc điều kiện phương tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-time-catchments-005
+    title: Kiểm tra đa giác vùng đi lại có phủ nhầm dân cư ở khoảng giữa các tuyến không thể đi qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-time-catchments-006
+    title: Đếm dân số từ tập điểm hoặc ô được tiếp cận thay vì chỉ dựa vào hình bao đẹp mắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-time-catchments-007
+    title: Xử lý cơ sở có giờ mở khác nhau khi đánh giá tiếp cận tại một thời điểm cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-time-catchments-008
+    title: Giữ cùng ngưỡng và thời điểm xuất phát khi so sánh hai vị trí dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-time-catchments-009
+    title: Đối chiếu một mẫu vị trí trong và ngoài vùng với kết quả định tuyến trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coverage-without-double-counting
+  title: Độ phủ không đếm trùng
+  childs:
+  - slug: coverage-without-double-counting-001
+    title: Tính số dân tiếp cận ít nhất một cơ sở bằng hợp các tập dân cư được phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-without-double-counting-002
+    title: Tách dân số chỉ có một lựa chọn với dân số có nhiều cơ sở trong ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-without-double-counting-003
+    title: Đối chiếu phần giao vùng phục vụ để giải thích vì sao không cộng được dân số từng cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-without-double-counting-004
+    title: Tính dân số ngoài tất cả vùng phục vụ trên cùng tổng dân số địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-without-double-counting-005
+    title: Xử lý ô dân số bị cắt bởi nhiều vùng đi lại với quy tắc phân bổ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-without-double-counting-006
+    title: Phân biệt độ phủ của toàn mạng dịch vụ với quy mô vùng phục vụ riêng của một cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-without-double-counting-007
+    title: Theo dõi cơ sở ngoài địa bàn nhưng phục vụ được dân cư trong địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-without-double-counting-008
+    title: Kiểm chứng tổng dân số được phủ và chưa được phủ khớp mẫu số nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capacity-and-competition
+  title: Năng lực và cạnh tranh
+  childs:
+  - slug: capacity-and-competition-001
+    title: Phân biệt ở gần một cơ sở với có khả năng nhận được dịch vụ trong năng lực còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-competition-002
+    title: Gắn quy mô cung ứng và giờ phục vụ vào cơ sở thay vì đếm mọi điểm là một đơn vị như nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-competition-003
+    title: Ước lượng dân số cùng cạnh tranh năng lực tại mỗi điểm phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-competition-004
+    title: Tính tiếp cận theo hai bước vùng bắt giữ với giả định phân bổ nhu cầu được nêu rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-competition-005
+    title: Đánh giá hàm suy giảm theo thời gian đi lại thay cho ngưỡng có hoặc không tuyệt đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-competition-006
+    title: Ngăn phân bổ trùng nhu cầu khi cùng một người có nhiều cơ sở trong ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-competition-007
+    title: So sánh độ phủ hình học với chỉ số tiếp cận có tính năng lực và cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-competition-008
+    title: Kiểm tra độ nhạy theo giới hạn công suất, ngưỡng đi lại và mức suy giảm khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-competition-009
+    title: Nêu giới hạn khi không có dữ liệu lựa chọn cơ sở hoặc nhu cầu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: new-service-locations
+  title: Vị trí dịch vụ mới
+  childs:
+  - slug: new-service-locations-001
+    title: Đo số dân mới được tiếp cận khi thêm một cơ sở vào mạng đang tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-service-locations-002
+    title: Phân biệt mở rộng độ phủ với tăng lựa chọn cho dân cư vốn đã được phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-service-locations-003
+    title: So sánh vị trí theo mạng đường cùng ràng buộc phương tiện và giờ hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-service-locations-004
+    title: Đánh giá phương án giảm tổng thời gian đi lại với phương án phủ nhóm xa nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-service-locations-005
+    title: Đưa năng lực điểm mới và nhu cầu cạnh tranh vào giá trị tiếp cận tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-service-locations-006
+    title: So sánh chọn nhiều vị trí có tính phần dân số phục vụ trùng giữa các ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-service-locations-007
+    title: Kiểm tra vị trí tốt theo bán kính nhưng kém theo mạng vì hạn chế qua sông hoặc đường một chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-service-locations-008
+    title: Phân tích độ bền thứ hạng khi dân số, lối vào hoặc thời gian đi lại có sai số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-service-locations-009
+    title: Bàn giao tập phương án và đánh đổi thay vì coi một thứ hạng duy nhất là lựa chọn chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spatial-aggregation
+  title: Cách gộp vùng
+  childs:
+  - slug: spatial-aggregation-001
+    title: Tách ảnh hưởng quy mô vùng với ảnh hưởng cách vẽ ranh giới trong bài toán gộp đơn vị không gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-aggregation-002
+    title: So sánh chỉ tiêu trên phường xã, vùng lớn hơn và lưới có độ phân giải khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-aggregation-003
+    title: Dịch gốc lưới hoặc đổi cách chia ô để kiểm tra cụm có bám vào ranh giới tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-aggregation-004
+    title: Theo dõi tỷ lệ tiếp cận thay đổi khi gộp vùng có mức dân số và công suất khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-aggregation-005
+    title: Phân biệt kết luận ở cấp vùng với quan hệ ở cấp cá nhân để tránh suy diễn sinh thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-aggregation-006
+    title: Giữ tổng tử số cùng mẫu số khi tái tính tỷ lệ ở các cấp gộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-aggregation-007
+    title: Kiểm tra thứ hạng vùng thiếu dịch vụ có ổn định qua các phương án phân vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-aggregation-008
+    title: Công bố độ nhạy theo ranh giới như một phần kết luận thay vì chỉ chọn cách chia thuận lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spatial-neighborhoods
+  title: Quan hệ lân cận
+  childs:
+  - slug: spatial-neighborhoods-001
+    title: Chọn lân cận chung cạnh, chung điểm hoặc trong một ngưỡng khoảng cách theo câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-neighborhoods-002
+    title: So sánh lân cận số lượng gần nhất với lân cận theo khoảng cách cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-neighborhoods-003
+    title: Đánh giá quan hệ theo mạng đi lại khi gần trên bản đồ không đồng nghĩa kết nối thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-neighborhoods-004
+    title: Xử lý vùng đảo hoặc vùng không có láng giềng mà không tự nối tùy tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-neighborhoods-005
+    title: Phân biệt ma trận đối xứng với quan hệ có hướng và lựa chọn chuẩn hóa theo hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-neighborhoods-006
+    title: Kiểm tra đường chéo, tổng trọng số và thứ tự mã vùng của ma trận lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-neighborhoods-007
+    title: Theo dõi thay đổi quan hệ khi địa giới được chia tách hoặc hình học được sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-neighborhoods-008
+    title: Đánh giá kết luận có phụ thuộc mạnh vào một ngưỡng hoặc một quy tắc lân cận duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: global-spatial-autocorrelation
+  title: Tự tương quan toàn cục
+  childs:
+  - slug: global-spatial-autocorrelation-001
+    title: Đo Moran I trên chỉ tiêu vùng với ma trận lân cận đã được kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-spatial-autocorrelation-002
+    title: Phân biệt cụm giá trị giống nhau với tương quan giữa hai biến trên cùng vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-spatial-autocorrelation-003
+    title: Chọn phép hoán vị phù hợp với giả thuyết không gian đang kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-spatial-autocorrelation-004
+    title: Đánh giá tác động của mẫu số dân số rất nhỏ lên tự tương quan của tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-spatial-autocorrelation-005
+    title: Kiểm tra ảnh hưởng của xu hướng không gian lớn trước khi diễn giải kết quả cụm cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-spatial-autocorrelation-006
+    title: So sánh kết quả giữa các ngưỡng khoảng cách và cách chuẩn hóa trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-spatial-autocorrelation-007
+    title: Phân biệt ý nghĩa thống kê với độ lớn và khả năng sử dụng của cấu trúc không gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-spatial-autocorrelation-008
+    title: Nêu giới hạn khi đơn vị vùng có kích thước rất khác nhau hoặc địa bàn không được phủ đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-clusters-and-outliers
+  title: Cụm và ngoại lệ cục bộ
+  childs:
+  - slug: local-clusters-and-outliers-001
+    title: Dùng Moran cục bộ để phân biệt vùng giá trị cao cạnh vùng cao với ngoại lệ cao giữa vùng thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-clusters-and-outliers-002
+    title: Phân biệt cụm của giá trị chỉ tiêu với điểm nóng theo thống kê Getis Ord
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-clusters-and-outliers-003
+    title: Kiểm soát nhiều phép kiểm tra khi tìm cụm cho toàn bộ vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-clusters-and-outliers-004
+    title: Kiểm tra cụm có còn sau điều chỉnh mật độ dân số hoặc cơ hội phát sinh nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-clusters-and-outliers-005
+    title: Đánh giá vùng sát rìa địa bàn thiếu láng giềng ngoài phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-clusters-and-outliers-006
+    title: Theo dõi độ ổn định nhãn cụm qua phiên bản ranh giới và ngưỡng lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-clusters-and-outliers-007
+    title: Phân biệt vùng không đủ bằng chứng tạo cụm với vùng được chứng minh không có vấn đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-clusters-and-outliers-008
+    title: Truy nguyên cụm bất thường về mẫu số, chất lượng vị trí và nguồn ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-clusters-and-outliers-009
+    title: Bảo vệ vùng ít đối tượng khi kết quả cục bộ có thể làm lộ vị trí hoặc nhóm nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: density-and-point-patterns
+  title: Mật độ và mẫu điểm
+  childs:
+  - slug: density-and-point-patterns-001
+    title: Phân biệt mật độ sự kiện với tỷ lệ sự kiện trên dân số có nguy cơ hoặc tập có cơ hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: density-and-point-patterns-002
+    title: Đánh giá khoảng cách láng giềng gần nhất có tính hình dạng địa bàn quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: density-and-point-patterns-003
+    title: Chọn băng thông mật độ hạt nhân và kiểm tra cụm do lựa chọn độ làm trơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: density-and-point-patterns-004
+    title: Xử lý hiệu ứng rìa khi điểm ngoài phạm vi không được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: density-and-point-patterns-005
+    title: Phân biệt nhiều điểm trùng thật tại cùng địa chỉ với vị trí bị làm tròn hoặc gán mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: density-and-point-patterns-006
+    title: Kiểm tra cụm trên mạng đường thay vì giả định sự kiện phân bố trên mọi diện tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: density-and-point-patterns-007
+    title: Đánh giá mẫu ghi nhận thiên lệch về vùng có nhiều người dùng hoặc thiết bị theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: density-and-point-patterns-008
+    title: So sánh mẫu điểm với nền dân số không đồng nhất thay vì dùng nền ngẫu nhiên đồng đều mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: small-area-rates
+  title: Tỷ lệ vùng nhỏ
+  childs:
+  - slug: small-area-rates-001
+    title: Ước lượng bất định của tỷ lệ khi vùng có ít dân cư hoặc ít sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-rates-002
+    title: Phân biệt không có sự kiện được ghi nhận với rủi ro thực sự bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-rates-003
+    title: So sánh tỷ lệ thô với tỷ lệ được làm trơn bằng thông tin toàn bộ địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-rates-004
+    title: Đánh giá làm trơn theo láng giềng có che khuất ngoại lệ địa phương quan trọng hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-rates-005
+    title: Giữ tử số và mẫu số gốc để đối chiếu sau bước ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-rates-006
+    title: Tránh xếp hạng chắc chắn những vùng có khoảng bất định chồng lấn rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-rates-007
+    title: Theo dõi ngưỡng công bố và cách gộp vùng để bảo vệ số lượng nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-rates-008
+    title: Công bố mức ước lượng cùng giả định làm trơn thay vì trình bày như số đếm trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: grids-and-interpolation
+  title: Ô lưới và nội suy
+  childs:
+  - slug: grids-and-interpolation-001
+    title: Phân biệt giá trị tại điểm, giá trị bình quân ô và tổng số lượng trong ô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grids-and-interpolation-002
+    title: Chọn cách đổi độ phân giải phù hợp với dữ liệu mật độ, số lượng hoặc loại sử dụng đất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grids-and-interpolation-003
+    title: Giữ tổng dân số khi đổi lưới thay vì dùng nội suy ảnh cho dữ liệu số đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grids-and-interpolation-004
+    title: Kiểm tra căn chỉnh gốc lưới và kích thước ô trước khi tính chồng lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grids-and-interpolation-005
+    title: Phân biệt giá trị không có dữ liệu với số không hoặc vùng bị loại khỏi phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grids-and-interpolation-006
+    title: Đánh giá độ nhạy của dân số nằm trong vùng đi lại khi ô bị cắt ở ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grids-and-interpolation-007
+    title: Kiểm chứng nội suy từ điểm bằng vị trí giữ lại có khoảng cách không gian phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grids-and-interpolation-008
+    title: Không ngoại suy chắc chắn vào vùng ngoài độ phủ quan sát hoặc qua rào cản địa lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spatial-dependence-models
+  title: Mô hình có phụ thuộc vùng
+  childs:
+  - slug: spatial-dependence-models-001
+    title: Kiểm tra tự tương quan phần dư sau mô hình giải thích chênh lệch tiếp cận giữa vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-dependence-models-002
+    title: Phân biệt phụ thuộc của kết quả vùng lân cận với sai số có cấu trúc không gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-dependence-models-003
+    title: Chọn mô hình trễ không gian, sai số không gian hoặc hiệu ứng vùng theo câu hỏi và giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-dependence-models-004
+    title: Đánh giá đồng biến giữa khoảng cách, dân số và đặc điểm kinh tế của địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-dependence-models-005
+    title: Phân biệt hiệu ứng trực tiếp với lan truyền qua vùng lân cận khi mô hình có tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-dependence-models-006
+    title: Kiểm tra hệ số thay đổi theo vị trí có phản ánh đủ dữ liệu hay chỉ nhiễu cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-dependence-models-007
+    title: Ngăn diễn giải quan hệ vùng thành tác động nhân quả của việc đặt cơ sở dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-dependence-models-008
+    title: So sánh kết luận mô hình với bảng nhóm và phép đo tiếp cận có thể truy nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-dependence-models-009
+    title: Công bố độ nhạy với ma trận lân cận và các biến nền chưa được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spatial-validation
+  title: Kiểm chứng không gian
+  childs:
+  - slug: spatial-validation-001
+    title: Chia khối kiểm chứng để điểm gần nhau không đồng thời nằm ở tập học và tập đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-validation-002
+    title: Chọn khoảng đệm giữa hai tập theo tầm phụ thuộc không gian cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-validation-003
+    title: So sánh dự báo vùng mới với nội suy giữa các điểm quen thuộc như hai bài toán khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-validation-004
+    title: Giữ các phiên bản vị trí và thời gian của cùng đối tượng trong cùng quy tắc chia tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-validation-005
+    title: Thực hiện chọn đặc trưng và điều chỉnh tham số trong dữ liệu huấn luyện của từng lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-validation-006
+    title: Đánh giá sai số theo vùng xa nguồn dữ liệu và mức mật độ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-validation-007
+    title: Kiểm tra kết quả khi giữ lại cả địa bàn hoặc giai đoạn mạng đường thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-validation-008
+    title: Ngăn dùng thông tin dân số hoặc vị trí cơ sở được cập nhật sau thời điểm dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spatial-change-over-time
+  title: Biến động theo thời gian
+  childs:
+  - slug: spatial-change-over-time-001
+    title: Phân biệt chỉ tiêu thay đổi do dân số dịch chuyển với thay đổi do mở thêm dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-change-over-time-002
+    title: Căn chỉnh phiên bản mạng và địa giới khi so sánh tiếp cận qua nhiều năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-change-over-time-003
+    title: Giữ cùng cách mã hóa địa chỉ để tránh coi cải thiện định vị là cải thiện tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-change-over-time-004
+    title: Đối chiếu thay đổi độ phủ với cơ sở mở, đóng hoặc đổi giờ hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-change-over-time-005
+    title: Tách tác động ngày thường, cuối tuần và giờ cao điểm trên cùng địa bàn dân cư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-change-over-time-006
+    title: Theo dõi sự kiện lặp theo vị trí mà không coi mọi bản ghi là địa điểm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-change-over-time-007
+    title: Đánh giá thay đổi vùng thiếu dịch vụ sau khi quy đổi số liệu về cùng địa giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spatial-change-over-time-008
+    title: Kiểm tra kết luận còn giữ khi dùng thời điểm dân số và mạng đường khác nhau trong phạm vi hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: uncertainty-and-sensitivity
+  title: Sai số và độ nhạy
+  childs:
+  - slug: uncertainty-and-sensitivity-001
+    title: Lập các phương án thay thế cho hệ đo khoảng cách, ranh giới và quan hệ lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensitivity-002
+    title: Mô phỏng nhiễu vị trí trong phạm vi sai số được nguồn cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensitivity-003
+    title: Theo dõi xác suất một điểm đổi vùng hoặc đổi trạng thái đủ ngưỡng tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensitivity-004
+    title: Kết hợp bất định dân số với bất định thời gian đi lại khi so sánh vị trí dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensitivity-005
+    title: Đánh giá độ nhạy theo trọng số diện tích, trọng số dân số và lớp khu dân cư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensitivity-006
+    title: Phân biệt thứ hạng ứng viên ổn định với thứ hạng đổi mạnh theo một giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensitivity-007
+    title: Xác định ngưỡng tốc độ hoặc số dân làm đảo chiều lựa chọn vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensitivity-008
+    title: Báo cáo phần kết luận bền vững cùng các vùng chưa đủ căn cứ phân biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensitivity-009
+    title: Giữ giả định mô phỏng tách khỏi mức chính xác thực sự được nguồn dữ liệu xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reproducibility-and-reconciliation
+  title: Tái lập và đối soát
+  childs:
+  - slug: reproducibility-and-reconciliation-001
+    title: Lưu phiên bản tọa độ, địa giới, dân số và mạng đường cho mỗi lần phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-reconciliation-002
+    title: Dùng chỉ mục không gian để lọc ứng viên mà vẫn giữ phép kiểm tra quan hệ chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-reconciliation-003
+    title: Kiểm tra chia lô dữ liệu không làm mất điểm nằm ở biên hoặc đếm lại phần giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-reconciliation-004
+    title: Đối chiếu số lượng điểm và tổng dân số sau mọi bước nối hoặc chồng lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-reconciliation-005
+    title: Kiểm chứng chỉ chuyển nội bộ giữa vùng không làm thay đổi tổng số trong phạm vi đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-reconciliation-006
+    title: Kiểm tra thêm một cơ sở hợp lệ không làm giảm số dân tiếp cận ít nhất một cơ sở khi giữ các giả định khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-reconciliation-007
+    title: Tái lập ma trận thời gian và vùng đi lại từ cấu hình nguồn đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-reconciliation-008
+    title: Phân tách lỗi hình học, lỗi nguồn và giả định phân bổ trong bảng ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-reconciliation-009
+    title: Bàn giao bảng chỉ tiêu cùng nguồn gốc và giới hạn đo lường để sử dụng trong công cụ BI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: validation-cases
+  title: Tình huống đối chiếu
+  childs:
+  - slug: validation-cases-001
+    title: Đề bài hai vùng phục vụ 600 và 500 người có 200 người giao nhau trên địa bàn 1.200 người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-002
+    title: Đề bài điểm đúng trên biên bị hai vùng cùng nhận và làm tăng tổng số địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-003
+    title: Đề bài chuyển địa giới bằng trọng số diện tích làm lệch dân số vì một phần giao chủ yếu là hồ nước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-004
+    title: Đề bài tọa độ được gán nhãn sai hệ làm cơ sở gần nhất đổi sang địa bàn khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-005
+    title: Đề bài bán kính phủ được khu dân cư nhưng mạng đường phải vòng qua cầu xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-006
+    title: Đề bài vùng đi lại phủ rộng nhưng công suất một cơ sở nhỏ bị nhiều vùng cùng cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-007
+    title: Đề bài cụm sự kiện biến mất sau khi dùng mẫu số dân số và điều chỉnh rìa địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-008
+    title: Đề bài xếp hạng vùng thiếu dịch vụ đảo chiều khi đổi lưới hoặc dịch ranh giới ô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-009
+    title: Đề bài mô hình có sai số thấp khi chia ngẫu nhiên nhưng sai lớn khi dự báo một địa bàn mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: boundary-change-project
+  title: Dự án đổi địa giới
+  childs:
+  - slug: boundary-change-project-001
+    title: Đặt đề bài tái lập chỉ tiêu theo địa giới mới và lượng hóa sai lệch do trọng số phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-change-project-002
+    title: Chuẩn bị hai phiên bản địa giới cùng số liệu nguồn và lớp dân số phụ trợ có thời điểm rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-change-project-003
+    title: Kiểm tra hệ tọa độ, hình học và phần giao trước khi dựng bảng quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-change-project-004
+    title: Lập bảng trọng số từ vùng nguồn sang vùng đích theo diện tích, dân số và thông tin khu dân cư nếu có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-change-project-005
+    title: Phân bổ tử số cùng mẫu số rồi tính lại tỷ lệ trên từng vùng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-change-project-006
+    title: Xuất bảng tổng đã phân bổ, phần ngoài phạm vi và phần chưa phân bổ để đối chiếu với tổng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-change-project-007
+    title: So sánh thứ hạng vùng và độ nhạy trước sai số vị trí hoặc mảnh giao nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boundary-change-project-008
+    title: Bàn giao bảng chỉ tiêu tái lập được cùng chênh lệch do dùng trọng số dân số thay diện tích, khoảng bất định và
+      điều kiện sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-location-project
+  title: Dự án điểm dịch vụ
+  childs:
+  - slug: service-location-project-001
+    title: Đặt đề bài so sánh hai vị trí mở dịch vụ theo dân số mới tiếp cận được bằng mạng đường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-location-project-002
+    title: Chuẩn bị điểm dân cư, cơ sở hiện có, ứng viên và mạng đi lại đã kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-location-project-003
+    title: Dựng ma trận thời gian cho phương thức và khung giờ phục vụ được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-location-project-004
+    title: So sánh độ phủ theo bán kính thẳng với vùng đến được trong giới hạn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-location-project-005
+    title: Tính hợp vùng phục vụ và loại đếm trùng dân cư đã tiếp cận cơ sở cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-location-project-006
+    title: Đánh giá tiếp cận tăng thêm khi đưa năng lực và cạnh tranh nhu cầu vào phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-location-project-007
+    title: Kiểm tra độ bền lựa chọn theo vị trí lối vào, thời gian đi và phiên bản dân số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-location-project-008
+    title: Bàn giao đánh đổi giữa hai vị trí cùng nhóm dân cư được lợi và phần chưa đủ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regional-disparities-project
+  title: Dự án chênh lệch vùng
+  childs:
+  - slug: regional-disparities-project-001
+    title: Đặt đề bài xác định vùng tiếp cận dịch vụ thấp có ổn định qua cách gộp địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-disparities-project-002
+    title: Chuẩn bị chỉ tiêu tiếp cận trên vùng hành chính và nhiều độ phân giải ô lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-disparities-project-003
+    title: Xây các ma trận lân cận theo ranh giới và thời gian đi lại có thể giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-disparities-project-004
+    title: Đo tự tương quan toàn cục và cụm cục bộ có kiểm soát nhiều phép kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-disparities-project-005
+    title: Đối chiếu kết quả với mẫu số dân cư, hiệu ứng rìa và độ phủ nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-disparities-project-006
+    title: Phân tích vùng nào giữ kết luận qua thay đổi ranh giới, lưới và ngưỡng lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-disparities-project-007
+    title: Kiểm chứng mô hình hỗ trợ trên khối địa lý giữ lại nếu sử dụng ước lượng dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-disparities-project-008
+    title: Bàn giao kết luận chênh lệch vùng kèm bất định, bảo vệ nhóm nhỏ và giới hạn suy diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

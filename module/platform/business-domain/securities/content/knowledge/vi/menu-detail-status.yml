@@ -1,0 +1,3811 @@
+menu:
+- slug: securities-market-ecosystem
+  title: Hệ sinh thái
+  childs:
+  - slug: securities-market-ecosystem-001
+    title: Chuỗi giá trị từ lệnh nhà đầu tư đến ghi nhận sở hữu chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-market-ecosystem-002
+    title: Vai trò công ty chứng khoán trong môi giới, tự doanh và dịch vụ tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-market-ecosystem-003
+    title: Trách nhiệm của sở giao dịch trong xác lập kết quả giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-market-ecosystem-004
+    title: Vai trò VSDC, thành viên lưu ký và thành viên bù trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-market-ecosystem-005
+    title: Phân biệt ngân hàng thanh toán với ngân hàng quản lý tiền khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-market-ecosystem-006
+    title: Tài khoản nhà đầu tư, tài khoản thành viên và tài khoản tại hạ tầng thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-market-ecosystem-007
+    title: Thị trường sơ cấp, thứ cấp, niêm yết và đăng ký giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-market-ecosystem-008
+    title: Phân định dữ liệu gốc giữa sở giao dịch, công ty chứng khoán và tổ chức lưu ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-market-ecosystem-009
+    title: Bản đồ trách nhiệm khi lệnh đúng nhưng tài sản sau giao dịch bị lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: financial-instruments
+  title: Sản phẩm
+  childs:
+  - slug: financial-instruments-001
+    title: Thuộc tính cổ phiếu thường và cổ phiếu ưu đãi trong hệ thống giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-instruments-002
+    title: Phân biệt chứng chỉ quỹ ETF, quỹ đóng và quỹ mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-instruments-003
+    title: Đặc tính trái phiếu Chính phủ và trái phiếu doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-instruments-004
+    title: Chứng quyền có bảo đảm và quan hệ với chứng khoán cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-instruments-005
+    title: Hợp đồng tương lai và sự khác nhau giữa vị thế phái sinh với sở hữu cổ phiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-instruments-006
+    title: Đơn vị giao dịch, đơn vị yết giá và đơn vị tính giá trị theo sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-instruments-007
+    title: Phân loại sản phẩm theo cơ chế đặt lệnh, lưu ký và thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-instruments-008
+    title: Vòng đời sản phẩm từ đăng ký mã đến đáo hạn hoặc hủy giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-instruments-009
+    title: Quyền lợi, nghĩa vụ và rủi ro nghiệp vụ của người nắm giữ từng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-instruments-010
+    title: Ma trận dịch vụ được phép cung cấp theo loại sản phẩm và loại khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-rules
+  title: Quy tắc thị trường
+  childs:
+  - slug: market-rules-001
+    title: Chọn phiên bản quy chế HOSE, HNX và UPCoM theo ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-002
+    title: Phân biệt quy tắc của sở giao dịch với chính sách công ty chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-003
+    title: Ma trận loại lệnh theo thị trường, sản phẩm và giai đoạn phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-004
+    title: Ma trận biên độ giá và cách xác định giá tham chiếu theo thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-005
+    title: Quy tắc bước giá và lô giao dịch theo thị trường tại thời điểm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-006
+    title: Điều kiện sửa, hủy và thay đổi ưu tiên lệnh theo từng quy chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-007
+    title: Quy tắc giao dịch lô lẻ và lô chẵn theo thị trường áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-008
+    title: Điều kiện giao dịch thỏa thuận và xác nhận giữa hai bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-009
+    title: Quy tắc giao dịch của mã cảnh báo, hạn chế, tạm ngừng hoặc đình chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-010
+    title: Xác định nguồn và ngày hiệu lực khi thay đổi chu kỳ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-rules-011
+    title: Bộ hồ sơ chứng minh một giao dịch tuân thủ đúng quy tắc có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: securities-reference-data
+  title: Dữ liệu chứng khoán
+  childs:
+  - slug: securities-reference-data-001
+    title: Mã chứng khoán, ISIN và quan hệ với tổ chức phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reference-data-002
+    title: Thuộc tính thị trường, loại sản phẩm và trạng thái được phép giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reference-data-003
+    title: Quản lý giá tham chiếu, giá trần và giá sàn theo ngày giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reference-data-004
+    title: Lịch sử bước giá, lô giao dịch và tham số hiệu lực theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reference-data-005
+    title: Dữ liệu chứng khoán được giao dịch ký quỹ và tỷ lệ tài sản bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reference-data-006
+    title: Dữ liệu giới hạn sở hữu nước ngoài và khối lượng còn được mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reference-data-007
+    title: Thông tin ngày giao dịch không hưởng quyền và ngày đăng ký cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reference-data-008
+    title: Quản lý ngày đáo hạn, ngày giao dịch cuối cùng và tỷ lệ chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reference-data-009
+    title: Xử lý đổi mã, chuyển sàn và thay đổi thuộc tính giữa hai ngày giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reference-data-010
+    title: Kiểm chứng lệnh đang chờ khi dữ liệu mã chứng khoán được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-calendar-and-sessions
+  title: Lịch và phiên
+  childs:
+  - slug: trading-calendar-and-sessions-001
+    title: Phân biệt ngày giao dịch, ngày nghiệp vụ và ngày thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-calendar-and-sessions-002
+    title: Lịch nghỉ giao dịch, nghỉ thanh toán và ngày làm việc của các bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-calendar-and-sessions-003
+    title: Mô hình trạng thái phiên từ trước mở cửa đến kết thúc giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-calendar-and-sessions-004
+    title: Chuyển tiếp giữa khớp định kỳ, khớp liên tục và giao dịch sau phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-calendar-and-sessions-005
+    title: Xử lý lệnh tại đúng thời điểm chuyển phiên và thời điểm đóng cửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-calendar-and-sessions-006
+    title: Khởi tạo đầu ngày và hết hiệu lực cuối ngày của lệnh theo thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-calendar-and-sessions-007
+    title: Ảnh hưởng tạm ngừng giao dịch một mã đến lệnh còn trên sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-calendar-and-sessions-008
+    title: Xác định ngày thanh toán qua kỳ nghỉ và lịch thay đổi đột xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-calendar-and-sessions-009
+    title: Kiểm chứng đồng hồ sự kiện và thứ tự nghiệp vụ khi nhiều hệ thống ghi khác giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-account-opening
+  title: Mở tài khoản
+  childs:
+  - slug: trading-account-opening-001
+    title: Hồ sơ mở tài khoản cá nhân trong nước và thông tin định danh bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-002
+    title: Hồ sơ khách hàng tổ chức và người đại diện giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-003
+    title: Luồng mở tài khoản trực tuyến và xử lý định danh không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-004
+    title: Đối chiếu hồ sơ khách hàng với thông tin đăng ký tài khoản lưu ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-005
+    title: Quan hệ khách hàng, tài khoản chứng khoán và các tiểu khoản dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-006
+    title: Điều kiện kích hoạt tài khoản sau ký hợp đồng và xác minh hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-007
+    title: Liên kết tài khoản ngân hàng nhận và chuyển tiền của nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-008
+    title: Đăng ký dịch vụ giao dịch trực tuyến, ứng trước và ký quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-009
+    title: Thay đổi giấy tờ định danh mà vẫn bảo toàn lịch sử tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-010
+    title: Tạm khóa, tái kích hoạt và đóng tài khoản còn nghĩa vụ hoặc quyền chờ nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-account-opening-011
+    title: Nghiệm thu mở tài khoản bị gián đoạn và gửi lại hồ sơ trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-permissions
+  title: Quyền giao dịch
+  childs:
+  - slug: trading-permissions-001
+    title: Chủ tài khoản, người được ủy quyền và phạm vi thao tác chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-permissions-002
+    title: Ủy quyền đặt lệnh khác với ủy quyền rút tiền và chuyển tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-permissions-003
+    title: Hiệu lực, hết hạn và thu hồi ủy quyền khi còn lệnh chưa khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-permissions-004
+    title: Phân quyền giao dịch theo tiểu khoản, thị trường và sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-permissions-005
+    title: Khóa mua, khóa bán và khóa toàn bộ tài khoản theo lý do nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-permissions-006
+    title: Xác thực yêu cầu lệnh trên ứng dụng, tổng đài và quầy giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-permissions-007
+    title: Lưu bằng chứng chấp thuận khi nhân viên nhận lệnh thay khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-permissions-008
+    title: Phê duyệt thao tác tiền hoặc chứng khoán có yêu cầu kiểm soát kép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-permissions-009
+    title: Kiểm chứng quyền truy cập khi thay đổi người đại diện của tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-cash-accounts
+  title: Tài khoản tiền
+  childs:
+  - slug: trading-cash-accounts-001
+    title: Mô hình số dư tiền thực có, khả dụng, phong tỏa và chờ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-cash-accounts-002
+    title: Phân biệt tiền bán chờ về với tiền được rút và tiền được tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-cash-accounts-003
+    title: Ghi nhận tiền nộp từ ngân hàng và xử lý khoản chuyển chưa nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-cash-accounts-004
+    title: Rút tiền khi tồn tại lệnh mua chờ khớp hoặc nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-cash-accounts-005
+    title: Chuyển tiền giữa tiểu khoản thường và tiểu khoản ký quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-cash-accounts-006
+    title: Giữ chỗ tiền mua và khoản dự phòng phí trước khi gửi lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-cash-accounts-007
+    title: Chuyển tiền phong tỏa sang nghĩa vụ khi phát sinh từng lần khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-cash-accounts-008
+    title: Giải tỏa tiền thừa sau sửa giá, hủy phần còn lại hoặc lệnh hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-cash-accounts-009
+    title: Đảo giao dịch tiền sai và giữ liên kết với bút toán gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-cash-accounts-010
+    title: Bảng biến động số dư tiền qua một ngày có mua, bán, nộp và rút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: securities-positions
+  title: Vị thế chứng khoán
+  childs:
+  - slug: securities-positions-001
+    title: Số dư sở hữu, khả dụng để bán, chờ về và chờ chuyển giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-002
+    title: Phân biệt vị thế chứng khoán cơ sở với vị thế hợp đồng phái sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-003
+    title: Phân loại chứng khoán tự do, hạn chế chuyển nhượng và phong tỏa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-004
+    title: Giữ chỗ chứng khoán cho lệnh bán và giải tỏa phần không khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-005
+    title: Ghi nhận từng lần khớp mua vào chứng khoán chờ nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-006
+    title: Ghi nhận từng lần khớp bán mà không ghi giảm sở hữu hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-007
+    title: Chuyển trạng thái chứng khoán khi hoàn tất thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-008
+    title: Theo dõi cùng một mã trên nhiều tiểu khoản và thành viên lưu ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-009
+    title: Giá vốn và lãi lỗ tham khảo tách khỏi số lượng dùng thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-010
+    title: Điều chỉnh số dư chứng khoán có nguồn chứng từ và ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-positions-011
+    title: Kiểm chứng bảo toàn số lượng qua mua, bán, chuyển khoản và nhận quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: buying-power
+  title: Sức mua
+  childs:
+  - slug: buying-power-001
+    title: Các thành phần sức mua trên tài khoản tiền mặt và tài khoản ký quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-002
+    title: Công thức sức mua gắn với giả định sản phẩm và chính sách được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-003
+    title: Phân biệt sức mua hiển thị với số tiền có thể rút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-004
+    title: Khấu trừ tiền cho lệnh mua chưa khớp và phí dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-005
+    title: Ảnh hưởng tiền bán chờ về và dịch vụ ứng trước đến sức mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-006
+    title: Tính khối lượng mua tối đa theo giá đặt, lô giao dịch và phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-007
+    title: Điều chỉnh sức mua khi một lệnh khớp nhiều mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-008
+    title: Phục hồi sức mua khi sở xác nhận hủy phần chưa khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-009
+    title: Đánh giá lại sức mua khi khách hàng sửa tăng giá hoặc khối lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-010
+    title: Tách hạn mức khách hàng, hạn mức sản phẩm và hạn mức toàn công ty
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-011
+    title: Kiểm chứng hai lệnh mua cạnh tranh cùng một khoản tiền khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buying-power-012
+    title: Bảng kiểm sức mua trước lệnh, sau từng khớp và sau thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: margin-trading
+  title: Ký quỹ
+  childs:
+  - slug: margin-trading-001
+    title: Điều kiện sử dụng tài khoản ký quỹ và hợp đồng cấp tín dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-002
+    title: Danh mục tài sản bảo đảm, giá tính và tỷ lệ cho vay theo ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-003
+    title: Phân biệt tài sản ròng, dư nợ, hạn mức và sức mua ký quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-004
+    title: Giải ngân khoản vay từ giao dịch mua đã khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-005
+    title: Tính lãi vay, thời điểm ghi nhận và thứ tự thu nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-006
+    title: Thu nợ từ tiền nộp, tiền bán và các khoản quyền bằng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-007
+    title: Đánh giá tỷ lệ an toàn khi giá tài sản bảo đảm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-008
+    title: Luồng cảnh báo và yêu cầu bổ sung tài sản ký quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-009
+    title: Xử lý bán giải chấp, lệnh khách hàng và ưu tiên thu hồi nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-010
+    title: Loại mã khỏi danh mục ký quỹ khi còn dư nợ và lệnh đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: margin-trading-011
+    title: Nghiệm thu biến động tỷ lệ an toàn qua nhiều phiên giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-order-entry
+  title: Tiếp nhận lệnh
+  childs:
+  - slug: trade-order-entry-001
+    title: Thông tin tối thiểu của yêu cầu mua hoặc bán chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-002
+    title: Phân biệt yêu cầu người dùng, lệnh nội bộ và lệnh được sở chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-003
+    title: Mã yêu cầu, mã lệnh công ty chứng khoán và mã lệnh sở giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-004
+    title: Luồng nhận lệnh từ ứng dụng, website, tổng đài và quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-005
+    title: Xác nhận nhà đầu tư trước khi chuyển lệnh vào hệ thống xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-006
+    title: Tiếp nhận lệnh ngoài giờ và điều kiện chuyển thành lệnh trong phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-007
+    title: Phân biệt lệnh điều kiện của công ty chứng khoán với lệnh trên sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-008
+    title: Ngăn đặt trùng khi nhà đầu tư bấm lại hoặc kết nối bị ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-009
+    title: Trạng thái chờ gửi khi chưa biết sở đã nhận lệnh hay chưa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-010
+    title: Trả thông báo nghiệp vụ khi lệnh bị chặn tại từng điểm kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-entry-011
+    title: Nghiệm thu cùng một yêu cầu được gửi lại từ hai kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pre-trade-checks
+  title: Kiểm tra trước lệnh
+  childs:
+  - slug: pre-trade-checks-001
+    title: Kiểm tra hiệu lực tài khoản, ủy quyền và quyền giao dịch sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-trade-checks-002
+    title: Kiểm tra mã, phiên và trạng thái chứng khoán được phép đặt lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-trade-checks-003
+    title: Kiểm tra giá đặt với biên độ và bước giá hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-trade-checks-004
+    title: Kiểm tra khối lượng đặt với lô, giới hạn và phần chứng khoán khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-trade-checks-005
+    title: Kiểm tra sức mua sau giữ chỗ cho các lệnh đã tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-trade-checks-006
+    title: Kiểm tra hạn mức ký quỹ theo khách hàng và theo mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-trade-checks-007
+    title: Kiểm tra điều kiện sở hữu nước ngoài trước lệnh mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-trade-checks-008
+    title: Thứ tự kiểm tra và lý do từ chối khi lệnh vi phạm nhiều điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-trade-checks-009
+    title: Giữ hiệu lực kết quả kiểm tra khi dữ liệu tài sản thay đổi trong lúc gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-trade-checks-010
+    title: Bảng quyết định chấp nhận hoặc từ chối lệnh tại các giá trị biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-order-lifecycle
+  title: Vòng đời lệnh
+  childs:
+  - slug: trade-order-lifecycle-001
+    title: Mô hình trạng thái lệnh từ tiếp nhận đến kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-002
+    title: Phân biệt trạng thái nghiệp vụ với trạng thái truyền nhận thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-003
+    title: Lệnh được chấp nhận, từ chối và chưa xác định kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-004
+    title: Trạng thái khớp một phần và ý nghĩa khối lượng còn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-005
+    title: Lệnh khớp hết và điều kiện kết thúc giữ chỗ tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-006
+    title: Trạng thái chờ sửa, chờ hủy và kết quả khớp xen giữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-007
+    title: Lệnh hết hiệu lực, bị rút khỏi sổ hoặc bị sở đình chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-008
+    title: Chuyển trạng thái theo sự kiện xác nhận thay vì thao tác trên giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-009
+    title: Liên kết chuỗi phiên bản của một lệnh đã sửa nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-010
+    title: Đối chiếu ma trận trạng thái FIX với quy tắc của thị trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-lifecycle-011
+    title: Bộ bất biến khối lượng đặt, khớp lũy kế, hủy và còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-book
+  title: Sổ lệnh
+  childs:
+  - slug: order-book-001
+    title: Phân biệt sổ lệnh thị trường với danh sách lệnh của nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-002
+    title: Cấu trúc mức giá, hàng đợi và khối lượng tại từng mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-003
+    title: Ưu tiên giá và thời gian theo cơ chế thị trường được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-004
+    title: Thêm lệnh không giao cắt và cập nhật độ sâu thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-005
+    title: Giảm khối lượng trên sổ khi phát sinh từng lần khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-006
+    title: Thay đổi vị trí hàng đợi khi sửa giá hoặc khối lượng theo quy chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-007
+    title: Gỡ phần còn lại khi hủy được xác nhận hoặc lệnh hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-008
+    title: Phân biệt ảnh chụp sổ lệnh với chuỗi thay đổi giữa hai ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-009
+    title: Khôi phục sổ lệnh khi thiếu một đoạn dữ liệu thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-book-010
+    title: Thực hành dựng sổ lệnh từ chuỗi đặt, khớp, sửa và hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: continuous-matching
+  title: Khớp liên tục
+  childs:
+  - slug: continuous-matching-001
+    title: Điều kiện giá mua và giá bán giao cắt trong phiên liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-002
+    title: Chọn lệnh đối ứng theo ưu tiên của thị trường áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-003
+    title: Một lệnh mua khớp nhiều lệnh bán tại cùng mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-004
+    title: Một lệnh quét qua nhiều mức giá và tạo nhiều lần khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-005
+    title: Khớp một phần khi lượng đối ứng nhỏ hơn khối lượng đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-006
+    title: Phần còn lại tiếp tục nằm trên sổ theo hiệu lực của loại lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-007
+    title: Cơ chế loại lệnh thị trường và phần không thực hiện theo quy chế từng sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-008
+    title: Xác định giá từng lần khớp khác với giá giới hạn và giá bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-009
+    title: Kiểm chứng sổ lệnh hai bên sau một chuỗi khớp liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-010
+    title: Đối chiếu tiền phong tỏa với giá trị khớp thực tế và phần chưa khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-matching-011
+    title: Tình huống thực hành một lệnh mua khớp ba mức giá rồi hủy phần dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: call-auctions
+  title: Khớp định kỳ
+  childs:
+  - slug: call-auctions-001
+    title: Mục tiêu xác định một mức giá khớp trong phiên đấu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-002
+    title: Tổng hợp khối lượng mua và bán tích lũy tại các mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-003
+    title: Lựa chọn giá khớp theo bộ tiêu chí có hiệu lực của thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-004
+    title: Phân bổ khối lượng được khớp giữa các lệnh cùng phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-005
+    title: Vai trò lệnh giới hạn và lệnh đặc thù trong phiên định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-006
+    title: Xử lý lệnh không được khớp khi chuyển sang giai đoạn tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-007
+    title: Hiển thị giá và khối lượng dự kiến trong thời gian nhận lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-008
+    title: Điều kiện sửa hoặc hủy lệnh trong phiên định kỳ theo quy chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-009
+    title: Tạm ngừng hoặc kéo dài phiên và ảnh hưởng đến yêu cầu nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: call-auctions-010
+    title: Thực hành tính giá đấu giá từ sổ lệnh có nhiều mức giá ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-order-amendments
+  title: Sửa lệnh
+  childs:
+  - slug: trade-order-amendments-001
+    title: Phân biệt yêu cầu sửa của nhà đầu tư và lệnh sửa được sở xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-002
+    title: Xác định trường được phép sửa theo thị trường và giai đoạn phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-003
+    title: Sửa giá phần chưa khớp khi đã có nhiều lần khớp trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-004
+    title: Sửa giảm khối lượng với ràng buộc khối lượng đã khớp lũy kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-005
+    title: Sửa tăng khối lượng và kiểm tra bổ sung tiền hoặc chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-006
+    title: Ảnh hưởng sửa lệnh đến thứ tự ưu tiên theo quy chế áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-007
+    title: Giữ và giải tỏa chênh lệch tiền khi thay đổi giá giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-008
+    title: Khớp tiếp trong lúc chờ sửa và tính lại phần còn có thể sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-009
+    title: Từ chối yêu cầu sửa khi lệnh đã khớp hết hoặc không còn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-010
+    title: Liên kết phiên bản cũ và mới để tránh cộng trùng khối lượng đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-amendments-011
+    title: Nghiệm thu sửa giá sau khớp một phần bằng sổ lệnh, tiền và vị thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-order-cancellation
+  title: Hủy lệnh
+  childs:
+  - slug: trade-order-cancellation-001
+    title: Điều kiện hủy lệnh theo thị trường, loại lệnh và thời điểm trong phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-cancellation-002
+    title: Hủy toàn bộ lệnh chưa khớp và hủy phần còn lại của lệnh khớp một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-cancellation-003
+    title: Yêu cầu hủy được tiếp nhận khác với phần còn lại đã được hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-cancellation-004
+    title: Tiếp nhận khớp phát sinh trong khi đang chờ xác nhận hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-cancellation-005
+    title: Từ chối hủy do lệnh đã khớp hết trước khi yêu cầu có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-cancellation-006
+    title: Giải tỏa tiền và chứng khoán đúng khối lượng hủy được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-cancellation-007
+    title: Hủy hàng loạt theo tài khoản và xử lý kết quả riêng của từng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-cancellation-008
+    title: Hủy do hết hiệu lực hoặc do sở xử lý khác với hủy theo nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-cancellation-009
+    title: Tra soát yêu cầu hủy mất phản hồi mà vẫn nhận được kết quả khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-order-cancellation-010
+    title: Nghiệm thu khớp một phần, hủy phần dư và số dư tài sản cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrent-trade-orders
+  title: Lệnh đồng thời
+  childs:
+  - slug: concurrent-trade-orders-001
+    title: Hai lệnh mua cùng cạnh tranh một số dư tiền khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-002
+    title: Hai lệnh bán cùng cạnh tranh một vị thế chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-003
+    title: Lệnh đặt và yêu cầu rút tiền đến đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-004
+    title: Lệnh bán và yêu cầu chuyển khoản chứng khoán đến đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-005
+    title: Lệnh sửa tăng khối lượng cạnh tranh với lệnh mới cùng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-006
+    title: Yêu cầu hủy và kết quả khớp giao nhau tại ranh giới xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-007
+    title: Yêu cầu sửa và yêu cầu hủy cùng nhắm đến một phiên bản lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-008
+    title: Lệnh từ hai kênh giao dịch dùng chung hạn mức ký quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-009
+    title: Kết quả khớp trùng, sai thứ tự và đến sau trạng thái kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-010
+    title: Xác định thứ tự có thẩm quyền khi thời gian ghi nhận giữa các bên khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-trade-orders-011
+    title: Thực hành bảng sự kiện chứng minh không sử dụng tài sản hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-executions
+  title: Kết quả khớp
+  childs:
+  - slug: trade-executions-001
+    title: Định danh từng lần khớp và liên kết với lệnh gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-executions-002
+    title: Dữ liệu giá, khối lượng, thời gian và bên giao dịch của một lần khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-executions-003
+    title: Tính khối lượng khớp lũy kế và giá bình quân có trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-executions-004
+    title: Phân biệt xác nhận khớp với xác nhận nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-executions-005
+    title: Phân bổ khớp cho tài khoản hoặc tiểu khoản theo nghiệp vụ được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-executions-006
+    title: Xử lý kết quả khớp gửi lại mà không tăng vị thế hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-executions-007
+    title: Tiếp nhận hủy hoặc sửa kết quả giao dịch có thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-executions-008
+    title: Ảnh hưởng điều chỉnh một lần khớp đến phí, tiền và chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-executions-009
+    title: Bảng truy vết một lệnh qua từng lần khớp đến các nghĩa vụ phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-fees-and-taxes
+  title: Phí và thuế
+  childs:
+  - slug: trading-fees-and-taxes-001
+    title: Phân biệt phí giao dịch, phí lưu ký, lãi vay và phí dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-fees-and-taxes-002
+    title: Phiên bản biểu phí theo tài khoản, kênh giao dịch và thời điểm hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-fees-and-taxes-003
+    title: Dự phòng phí trước đặt lệnh và tính phí từ giá trị thực khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-fees-and-taxes-004
+    title: Tính phí theo từng lần khớp so với tổng hợp theo lệnh hoặc ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-fees-and-taxes-005
+    title: Quy tắc làm tròn tiền và cộng dồn sai số qua nhiều lần khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-fees-and-taxes-006
+    title: Khấu trừ thuế theo đối tượng, loại thu nhập và quy định áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-fees-and-taxes-007
+    title: Phí ứng trước tiền bán và mốc thời gian tính dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-fees-and-taxes-008
+    title: Điều chỉnh phí và thuế khi kết quả giao dịch bị sửa hoặc hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-fees-and-taxes-009
+    title: Đối chiếu tiền mua phải trả và tiền bán thực nhận trên sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-fees-and-taxes-010
+    title: Nghiệm thu biểu phí đổi hiệu lực khi còn giao dịch chờ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-trade-processing
+  title: Hậu giao dịch
+  childs:
+  - slug: post-trade-processing-001
+    title: Tiếp nhận kết quả giao dịch có thẩm quyền từ sở giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-processing-002
+    title: Đối chiếu lệnh công ty chứng khoán với kết quả giao dịch của sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-processing-003
+    title: Tách kết quả giao dịch, phân bổ tài khoản và nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-processing-004
+    title: Xác định tài khoản lưu ký và thành viên chịu trách nhiệm thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-processing-005
+    title: Chấp thuận hoặc tra soát kết quả theo cửa sổ nghiệp vụ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-processing-006
+    title: Phân loại lỗi tài khoản, mã, khối lượng và thông tin thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-processing-007
+    title: Luồng sửa lỗi sau giao dịch với thẩm quyền phê duyệt và chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-processing-008
+    title: Điều chỉnh giao dịch sau khi đã thông báo cho nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-processing-009
+    title: Khóa dữ liệu đã xác nhận và quản lý điều chỉnh sau mốc chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-trade-processing-010
+    title: Bộ dữ liệu chuyển giao từ hệ thống lệnh sang bù trừ và sổ tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-clearing
+  title: Bù trừ
+  childs:
+  - slug: trade-clearing-001
+    title: Nghĩa vụ giao tiền và giao chứng khoán của từng kết quả giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-002
+    title: Phân biệt bù trừ song phương, đa phương và thanh toán từng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-003
+    title: Phạm vi gộp nghĩa vụ theo ngày thanh toán, thành viên và loại tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-004
+    title: Bù trừ tiền giữa các giao dịch mua và bán đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-005
+    title: Bù trừ chứng khoán theo từng mã và phạm vi tài khoản áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-006
+    title: Phân biệt nghĩa vụ khách hàng với nghĩa vụ ròng của thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-007
+    title: Quan hệ giữa giao dịch gốc, kết quả bù trừ và chỉ thị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-008
+    title: Tính lại nghĩa vụ khi giao dịch được sửa lỗi trước thời điểm chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-009
+    title: Đối chiếu tổng nghĩa vụ gộp, nghĩa vụ ròng và khoản chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-010
+    title: Vai trò đối tác bù trừ trung tâm theo mô hình sản phẩm và thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-clearing-011
+    title: Thực hành bảng bù trừ nhiều khách hàng, nhiều mã và nhiều ngày thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: securities-settlement
+  title: Thanh toán
+  childs:
+  - slug: securities-settlement-001
+    title: Xác định ngày đến hạn theo sản phẩm, thị trường và phiên bản chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-002
+    title: Nguyên tắc giao chứng khoán đồng thời với thanh toán tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-003
+    title: Chuẩn bị tiền tại thành viên và ngân hàng thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-004
+    title: Chuẩn bị chứng khoán tại tài khoản lưu ký và tài khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-005
+    title: Chỉ thị, xác nhận và trạng thái thực hiện nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-006
+    title: Phân biệt đang xử lý, đã chuyển tài sản và hoàn tất có hiệu lực cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-007
+    title: Ghi giảm tiền chờ thanh toán và ghi tăng chứng khoán đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-008
+    title: Ghi giảm chứng khoán phải giao và ghi tăng tiền bán đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-009
+    title: Chuyển chứng khoán chờ về sang khả dụng theo quy định áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-010
+    title: Quyền rút tiền hoặc tái giao dịch sau khi các bên xác nhận thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-011
+    title: Đối chiếu thanh toán cấp nhà đầu tư với kết quả cấp thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-settlement-012
+    title: Nghiệm thu chuỗi mua và bán có ngày thanh toán đi qua kỳ nghỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: settlement-failures
+  title: Lỗi thanh toán
+  childs:
+  - slug: settlement-failures-001
+    title: Phân loại thiếu tiền, thiếu chứng khoán và thiếu thông tin thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: settlement-failures-002
+    title: Phát hiện nguy cơ thiếu tài sản trước thời hạn đáp ứng nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: settlement-failures-003
+    title: Luồng bổ sung tiền và xác nhận khả năng thanh toán của thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: settlement-failures-004
+    title: Biện pháp hỗ trợ thiếu chứng khoán theo cơ chế được thị trường cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: settlement-failures-005
+    title: Chuyển nghĩa vụ thanh toán theo đối tượng và điều kiện được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: settlement-failures-006
+    title: Lùi thời hạn hoặc loại bỏ thanh toán theo quy định có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: settlement-failures-007
+    title: Xử lý khách hàng đã thấy khớp nhưng giao dịch chưa hoàn tất thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: settlement-failures-008
+    title: Điều chỉnh sổ tiền và vị thế khi nhận kết quả xử lý ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: settlement-failures-009
+    title: Phân bổ trách nhiệm, chi phí và thông báo trong sự cố thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: settlement-failures-010
+    title: Nghiệm thu một giao dịch thiếu tài sản đến khi đóng hết nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: securities-custody
+  title: Lưu ký
+  childs:
+  - slug: securities-custody-001
+    title: Phân biệt đăng ký sở hữu, lưu ký và niêm yết chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-custody-002
+    title: Tài khoản lưu ký của nhà đầu tư và tài khoản thành viên tại VSDC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-custody-003
+    title: Luồng nhận chứng khoán từ hồ sơ đăng ký hoặc chứng nhận sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-custody-004
+    title: Kiểm tra thông tin chủ sở hữu trước khi ghi tăng chứng khoán lưu ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-custody-005
+    title: Ghi nhận chứng khoán chưa được phép giao dịch sau khi lưu ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-custody-006
+    title: Rút chứng khoán hoặc hủy lưu ký theo điều kiện sản phẩm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-custody-007
+    title: Đối chiếu chứng khoán lưu ký giữa sổ khách hàng và sổ thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-custody-008
+    title: Điều chỉnh thông tin người sở hữu và bảo toàn lịch sử tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-custody-009
+    title: Quản lý chứng khoán hạn chế chuyển nhượng qua các mốc giải hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-custody-010
+    title: Nghiệm thu sai thông tin chủ sở hữu và ghi nhận lưu ký bị trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: securities-transfers-and-holds
+  title: Chuyển và phong tỏa
+  childs:
+  - slug: securities-transfers-and-holds-001
+    title: Chuyển chứng khoán giữa các tiểu khoản của cùng khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-transfers-and-holds-002
+    title: Chuyển khoản lưu ký giữa hai thành viên không thay đổi chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-transfers-and-holds-003
+    title: Chuyển quyền sở hữu ngoài giao dịch sở theo căn cứ được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-transfers-and-holds-004
+    title: Kiểm tra lượng khả dụng trước yêu cầu chuyển chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-transfers-and-holds-005
+    title: Phong tỏa tài sản theo yêu cầu chủ tài khoản hoặc cơ quan có thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-transfers-and-holds-006
+    title: Cầm cố, đăng ký biện pháp bảo đảm và tác động đến quyền bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-transfers-and-holds-007
+    title: Giải tỏa một phần hoặc toàn bộ tài sản có đối chiếu căn cứ gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-transfers-and-holds-008
+    title: Chuyển tài khoản khi còn lệnh, dư nợ hoặc quyền chờ phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-transfers-and-holds-009
+    title: Hoàn trả yêu cầu chuyển bị từ chối hoặc chưa có kết quả cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-transfers-and-holds-010
+    title: Nghiệm thu chuyển chứng khoán đồng thời với lệnh bán và ghi nhận quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shareholder-rights
+  title: Quyền cổ đông
+  childs:
+  - slug: shareholder-rights-001
+    title: Vòng đời sự kiện quyền từ thông báo đến hoàn tất phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-002
+    title: Ngày giao dịch không hưởng quyền, ngày đăng ký cuối cùng và ngày chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-003
+    title: Xác định người hưởng quyền từ sở hữu đã được ghi nhận đúng mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-004
+    title: Phân biệt quyền phát sinh từ giao dịch đã khớp và sở hữu sau thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-005
+    title: Lập danh sách hưởng cổ tức bằng tiền và đối chiếu tổng chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-006
+    title: Phân phối cổ tức bằng cổ phiếu và theo dõi chứng khoán chờ giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-007
+    title: Quy tắc làm tròn, phần lẻ và tiền xử lý phần lẻ theo phương án phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-008
+    title: Quyền dự họp, biểu quyết và ủy quyền tham dự đại hội cổ đông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-009
+    title: Khấu trừ thuế và ghi nhận tiền thực nhận từ sự kiện quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-010
+    title: Điều chỉnh danh sách hưởng quyền sau tra soát sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shareholder-rights-011
+    title: Nghiệm thu chuyển khoản lưu ký gần ngày chốt danh sách cổ đông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscription-rights
+  title: Quyền mua
+  childs:
+  - slug: subscription-rights-001
+    title: Xác định tỷ lệ phân bổ và số lượng quyền mua của nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-rights-002
+    title: Mã quyền mua, thời hạn hiệu lực và trạng thái được phép chuyển nhượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-rights-003
+    title: Chuyển nhượng quyền mua và giới hạn theo phương án được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-rights-004
+    title: Đăng ký thực hiện quyền mua một phần hoặc toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-rights-005
+    title: Kiểm tra và phong tỏa tiền đăng ký mua chứng khoán phát hành thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-rights-006
+    title: Hủy hoặc điều chỉnh đăng ký trước thời hạn theo điều kiện cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-rights-007
+    title: Nộp tiền thực hiện quyền và đối chiếu với danh sách đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-rights-008
+    title: Quyền mua hết hạn, quyền không thực hiện và xử lý tiền dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-rights-009
+    title: Phân phối chứng khoán mua thêm và thời điểm được phép giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-rights-010
+    title: Nghiệm thu quyền mua đã chuyển nhượng nhưng chưa đối chiếu xong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capital-changes-and-corporate-actions
+  title: Biến động vốn
+  childs:
+  - slug: capital-changes-and-corporate-actions-001
+    title: Chia tách và gộp cổ phiếu trên số lượng, giá vốn và dữ liệu thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capital-changes-and-corporate-actions-002
+    title: Phát hành cổ phiếu thưởng và đối chiếu tỷ lệ phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capital-changes-and-corporate-actions-003
+    title: Hoán đổi chứng khoán khi sáp nhập hoặc tái cấu trúc doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capital-changes-and-corporate-actions-004
+    title: Chuyển đổi trái phiếu thành cổ phiếu theo điều kiện phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capital-changes-and-corporate-actions-005
+    title: Thay đổi mệnh giá và quan hệ giữa giá trị danh nghĩa với số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capital-changes-and-corporate-actions-006
+    title: Hủy đăng ký, hủy niêm yết và chuyển thị trường giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capital-changes-and-corporate-actions-007
+    title: Xử lý lệnh, tài sản bảo đảm và số dư khi mã cũ bị thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capital-changes-and-corporate-actions-008
+    title: Đối chiếu tổng lượng chứng khoán trước và sau sự kiện vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capital-changes-and-corporate-actions-009
+    title: Nghiệm thu phần lẻ và tài sản bị phong tỏa trong đợt hoán đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bonds
+  title: Trái phiếu
+  childs:
+  - slug: bonds-001
+    title: Thuộc tính mệnh giá, kỳ hạn, lãi suất và lịch trả gốc lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bonds-002
+    title: Phân biệt giá sạch, lãi tích lũy và giá thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bonds-003
+    title: Tính giá trị giao dịch trái phiếu từ đơn vị yết giá và khối lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bonds-004
+    title: Luồng giao dịch thỏa thuận và xác nhận điều khoản giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bonds-005
+    title: Điều kiện nhà đầu tư và kiểm tra hồ sơ theo loại trái phiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bonds-006
+    title: Thanh toán công cụ nợ, trái phiếu niêm yết và trái phiếu riêng lẻ theo thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bonds-007
+    title: Xác định danh sách người nhận lãi và hoàn trả gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bonds-008
+    title: Mua lại trước hạn, chuyển đổi và thay đổi lịch thanh toán của tổ chức phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bonds-009
+    title: Xử lý khoản gốc hoặc lãi đến hạn chưa được chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bonds-010
+    title: Nghiệm thu mua trái phiếu quanh ngày chốt quyền nhận lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fund-units-and-etfs
+  title: Chứng chỉ quỹ
+  childs:
+  - slug: fund-units-and-etfs-001
+    title: Giao dịch ETF trên sở và nghiệp vụ hoán đổi với quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fund-units-and-etfs-002
+    title: Phân biệt lệnh giao dịch chứng chỉ quỹ niêm yết với lệnh mua quỹ mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fund-units-and-etfs-003
+    title: Ngày giao dịch quỹ, thời hạn nhận lệnh và ngày định giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fund-units-and-etfs-004
+    title: Giá trị tài sản ròng và cách xác định số lượng được phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fund-units-and-etfs-005
+    title: Luồng mua, bán lại và chuyển đổi chứng chỉ quỹ mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fund-units-and-etfs-006
+    title: Phí phát hành, phí mua lại và số tiền thực nhận của nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fund-units-and-etfs-007
+    title: Phân phối lợi nhuận và các sự kiện quyền của chứng chỉ quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fund-units-and-etfs-008
+    title: Xử lý lệnh quỹ bị treo, phân bổ một phần hoặc hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fund-units-and-etfs-009
+    title: Nghiệm thu đối chiếu tiền đặt mua với kết quả phân bổ chứng chỉ quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: warrants
+  title: Chứng quyền
+  childs:
+  - slug: warrants-001
+    title: Thuộc tính chứng quyền, tài sản cơ sở, tỷ lệ chuyển đổi và giá thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warrants-002
+    title: Vai trò tổ chức phát hành và hoạt động tạo lập thị trường chứng quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warrants-003
+    title: Kiểm tra điều kiện giao dịch và lịch sử trạng thái chứng quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warrants-004
+    title: Số dư chứng quyền mua bán trên sở và nghĩa vụ thanh toán giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warrants-005
+    title: Ngày giao dịch cuối cùng, ngày đáo hạn và giá thanh toán theo quy chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warrants-006
+    title: Xác định quyền thực hiện và khoản thanh toán tại đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warrants-007
+    title: Điều chỉnh điều khoản chứng quyền khi chứng khoán cơ sở có sự kiện vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warrants-008
+    title: Phân biệt tiền bán chứng quyền với tiền nhận do thực hiện chứng quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: warrants-009
+    title: Nghiệm thu chứng quyền đáo hạn có điều chỉnh tỷ lệ chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: derivatives
+  title: Phái sinh
+  childs:
+  - slug: derivatives-001
+    title: Tài khoản phái sinh và quan hệ với tài khoản giao dịch cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-002
+    title: Mã hợp đồng, hệ số nhân, tháng đáo hạn và giới hạn vị thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-003
+    title: Phân biệt lệnh mở vị thế, đóng vị thế và khối lượng khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-004
+    title: Ký quỹ ban đầu, ký quỹ duy trì và tài sản được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-005
+    title: Tính lãi lỗ vị thế theo giá thanh toán của sản phẩm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-006
+    title: Thanh toán lãi lỗ hằng ngày khác với thanh toán đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-007
+    title: Gọi bổ sung ký quỹ và xử lý đóng vị thế bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-008
+    title: Quản lý tiền nộp rút giữa tài khoản giao dịch và tài khoản ký quỹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-009
+    title: Thanh toán bằng tiền hoặc chuyển giao tài sản theo từng hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-010
+    title: Đối chiếu vị thế khách hàng với thành viên bù trừ sau điều chỉnh giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: derivatives-011
+    title: Nghiệm thu mở rồi đóng một phần vị thế qua nhiều ngày thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: foreign-investors
+  title: Nhà đầu tư nước ngoài
+  childs:
+  - slug: foreign-investors-001
+    title: Hồ sơ, mã số giao dịch và quan hệ với tài khoản lưu ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-investors-002
+    title: Vai trò công ty chứng khoán đặt lệnh và ngân hàng lưu ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-investors-003
+    title: Giới hạn sở hữu và lượng còn được mua theo mã chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-investors-004
+    title: Ảnh hưởng lệnh chờ và kết quả khớp đến kiểm soát giới hạn nước ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-investors-005
+    title: Phân biệt tài khoản tiền đầu tư với tài khoản giao dịch chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-investors-006
+    title: Xác nhận giao dịch và trách nhiệm thanh toán giữa các bên tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-investors-007
+    title: Giao dịch không yêu cầu có đủ tiền trước lệnh khi đáp ứng điều kiện áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-investors-008
+    title: Xử lý không đáp ứng nghĩa vụ thanh toán theo cơ chế thị trường có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-investors-009
+    title: Nghiệm thu nhiều lệnh nước ngoài cạnh tranh phần giới hạn còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: securities-reconciliation
+  title: Đối soát
+  childs:
+  - slug: securities-reconciliation-001
+    title: Đối soát lệnh nội bộ với lệnh và kết quả giao dịch từ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-002
+    title: Đối soát từng lần khớp với khối lượng khớp lũy kế của lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-003
+    title: Đối soát tiền thực có, tiền giữ chỗ, tiền chờ và nghĩa vụ phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-004
+    title: Đối soát vị thế chứng khoán theo trạng thái khả dụng, chờ về và phong tỏa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-005
+    title: Đối soát giao dịch gốc với kết quả bù trừ và nghĩa vụ ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-006
+    title: Đối soát tiền với ngân hàng và chứng khoán với thành viên lưu ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-007
+    title: Đối soát phí, thuế và tiền thực nhận trên sao kê nhà đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-008
+    title: Đối soát danh sách hưởng quyền với tiền hoặc chứng khoán đã phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-009
+    title: Phân loại chênh lệch do thời điểm, thiếu sự kiện, trùng sự kiện và sai dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-010
+    title: Luồng tra soát, bút toán điều chỉnh và xác nhận đóng chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: securities-reconciliation-011
+    title: Thực hành tìm nguyên nhân lệch tiền sau một lệnh khớp ba lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-operations
+  title: Vận hành
+  childs:
+  - slug: trading-operations-001
+    title: Chuẩn bị đầu ngày về lịch, tham số thị trường, số dư và hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-operations-002
+    title: Kiểm soát chuyển phiên và đồng bộ trạng thái giao dịch giữa các hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-operations-003
+    title: Xử lý mất kết nối khi chưa biết lệnh đã được sở chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-operations-004
+    title: Khôi phục sau gián đoạn và đối chiếu sự kiện phát sinh trong thời gian mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-operations-005
+    title: Nhận kết quả khớp đến muộn sau khi giao diện báo lỗi gửi lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-operations-006
+    title: Kết thúc ngày và khóa sổ tiền, chứng khoán, lệnh và nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-operations-007
+    title: Mở lại ngày nghiệp vụ khi có điều chỉnh được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-operations-008
+    title: Thông báo cho nhà đầu tư về lệnh, tài sản và sự cố có ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-operations-009
+    title: Tiếp nhận khiếu nại khớp sai, hủy không thành công và chậm nhận tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-operations-010
+    title: Chuyển quy tắc giao dịch mới vào vận hành với bộ dữ liệu trước và sau hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-controls
+  title: Kiểm soát nghiệp vụ
+  childs:
+  - slug: trading-controls-001
+    title: Tách tài sản khách hàng khỏi tài sản tự doanh trong sổ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-controls-002
+    title: Giới hạn thao tác điều chỉnh số dư và phê duyệt ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-controls-003
+    title: Dấu vết lệnh từ người yêu cầu đến người duyệt và bên xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-controls-004
+    title: Lưu bằng chứng đặt lệnh, xác thực, khớp và thanh toán phục vụ tra soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-controls-005
+    title: Dữ liệu nhận diện giao dịch bất thường và hành vi có dấu hiệu thao túng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-controls-006
+    title: Kiểm soát lệnh của người nội bộ và đối tượng chịu hạn chế theo quy định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-controls-007
+    title: Kiểm soát thay đổi dữ liệu chủ sở hữu, tài khoản ngân hàng và người được ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-controls-008
+    title: Báo cáo giao dịch, tài sản và nghĩa vụ theo đối tượng tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-controls-009
+    title: Đánh giá ảnh hưởng nghiệp vụ khi thay đổi quy chế hoặc chính sách sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-acceptance-scenarios
+  title: Thực hành nghiệm thu
+  childs:
+  - slug: trading-acceptance-scenarios-001
+    title: Bộ dữ liệu nền có tài khoản, sổ lệnh, sổ tiền và vị thế chứng khoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-002
+    title: Đối chiếu sức mua được giải tỏa khi hủy phần chưa khớp của lệnh mua qua nhiều mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-003
+    title: Kiểm tra vị thế khả dụng khi sửa giá và giảm khối lượng lệnh bán đã khớp một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-004
+    title: Xử lý lệnh khớp hết trong lúc chờ xác nhận hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-005
+    title: Tình huống hai lệnh mua đến đồng thời và chỉ đủ tiền cho một lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-006
+    title: Tình huống bán và chuyển lưu ký đồng thời trên cùng một vị thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-007
+    title: Tình huống kết quả khớp bị trùng và đến sai thứ tự sau mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-008
+    title: Tình huống phí làm tròn gây lệch giữa tiền phong tỏa và nghĩa vụ cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-009
+    title: Tình huống thiếu tài sản thanh toán và điều chỉnh sau tra soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-010
+    title: Tình huống cổ tức và quyền mua khi có chuyển khoản gần ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-011
+    title: Tiêu chí nghiệm thu bảo toàn khối lượng, tiền và liên kết nghĩa vụ xuyên suốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-acceptance-scenarios-012
+    title: Hồ sơ nghiệm thu gồm số dư đầu, chuỗi sự kiện, kết quả kỳ vọng và số dư cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

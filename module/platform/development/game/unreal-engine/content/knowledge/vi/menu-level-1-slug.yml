@@ -1,0 +1,145 @@
+menu:
+  - title: "Nền tảng Unreal Engine"
+    slug: unreal-engine-fundamentals
+    index: 0
+  - title: "Unreal Editor"
+    slug: unreal-editor
+    index: 1
+  - title: "Quản lý dự án"
+    slug: project-management
+    index: 2
+  - title: "Actor"
+    slug: actors
+    index: 3
+  - title: "Component"
+    slug: components
+    index: 4
+  - title: "Blueprint căn bản"
+    slug: blueprint-basics
+    index: 5
+  - title: "Giao tiếp Blueprint"
+    slug: blueprint-communication
+    index: 6
+  - title: "C++ trong Unreal"
+    slug: unreal-cpp
+    index: 7
+  - title: "UObject và bộ nhớ"
+    slug: uobjects-and-memory
+    index: 8
+  - title: "Gameplay Framework"
+    slug: gameplay-framework
+    index: 9
+  - title: "Input và camera"
+    slug: input-and-camera
+    index: 10
+  - title: "Dữ liệu gameplay"
+    slug: gameplay-data
+    index: 11
+  - title: "Va chạm và truy vấn"
+    slug: collision-and-traces
+    index: 12
+  - title: "Vật lý Chaos"
+    slug: chaos-physics
+    index: 13
+  - title: "AI và điều hướng"
+    slug: ai-and-navigation
+    index: 14
+  - title: "Thiết kế màn chơi"
+    slug: level-design
+    index: 15
+  - title: "Thế giới và streaming"
+    slug: world-streaming
+    index: 16
+  - title: "Sinh môi trường với PCG"
+    slug: procedural-content-generation
+    index: 17
+  - title: "Nhập tài nguyên"
+    slug: asset-import
+    index: 18
+  - title: "Vật liệu"
+    slug: materials
+    index: 19
+  - title: "Ánh sáng và kết xuất"
+    slug: lighting-and-rendering
+    index: 20
+  - title: "Hoạt ảnh nhân vật"
+    slug: character-animation
+    index: 21
+  - title: "Rig và retargeting"
+    slug: rigging-and-retargeting
+    index: 22
+  - title: "Motion Matching"
+    slug: motion-matching
+    index: 23
+  - title: "Cinematic"
+    slug: cinematics
+    index: 24
+  - title: "Niagara"
+    slug: niagara-effects
+    index: 25
+  - title: "Âm thanh"
+    slug: audio
+    index: 26
+  - title: "Giao diện UMG"
+    slug: umg-interfaces
+    index: 27
+  - title: "Tiếp cận và bản địa hóa"
+    slug: accessibility-and-localization
+    index: 28
+  - title: "Lưu trữ và thiết lập"
+    slug: save-games-and-settings
+    index: 29
+  - title: "Replication"
+    slug: replication
+    index: 30
+  - title: "Gameplay nhiều người"
+    slug: multiplayer-gameplay
+    index: 31
+  - title: "Kiến trúc và plugin"
+    slug: architecture-and-plugins
+    index: 32
+  - title: "Gameplay Ability System"
+    slug: gameplay-ability-system
+    index: 33
+  - title: "Kiểm thử và gỡ lỗi"
+    slug: testing-and-debugging
+    index: 34
+  - title: "Đo và tối ưu"
+    slug: profiling-and-optimization
+    index: 35
+  - title: "Đám đông với Mass Entity"
+    slug: mass-entity-crowds
+    index: 36
+  - title: "Nền tảng và đóng gói"
+    slug: platforms-and-packaging
+    index: 37
+  - title: "Làm việc nhóm và CI"
+    slug: collaboration-and-ci
+    index: 38
+  - title: "Tự động hóa Editor"
+    slug: editor-automation
+    index: 39
+  - title: "Mẫu gameplay Unreal"
+    slug: gameplay-patterns
+    index: 40
+  - title: "Mẫu chơi mạng Unreal"
+    slug: multiplayer-patterns
+    index: 41
+  - title: "Chuyên đề Unreal tự chọn"
+    slug: optional-engine-features
+    index: 42
+  - title: "Màn đi cảnh với Paper 2D"
+    slug: paper-2d-platformer
+    index: 43
+  - title: "Tương tác với OpenXR"
+    slug: openxr-interactions
+    index: 44
+  - title: "Kết xuất với RDG"
+    slug: render-dependency-graph
+    index: 45
+  - title: "Sản xuất phim trường ảo"
+    slug: virtual-production
+    index: 46
+  - title: "Dự án hoàn chỉnh"
+    slug: capstone-projects
+    index: 47

@@ -1,0 +1,115 @@
+menu:
+  - title: "Dịch vụ và hệ thống"
+    slug: telecom-services-and-systems
+    index: 0
+  - title: "Đối tượng nghiệp vụ"
+    slug: subscriber-entities-and-identifiers
+    index: 1
+  - title: "Vòng đời thuê bao"
+    slug: subscriber-lifecycle
+    index: 2
+  - title: "Khách hàng và hợp đồng"
+    slug: customers-and-service-contracts
+    index: 3
+  - title: "Danh mục và biểu giá"
+    slug: service-catalog-and-tariffs
+    index: 4
+  - title: "Tài khoản cước"
+    slug: billing-accounts
+    index: 5
+  - title: "Quản lý kho số"
+    slug: phone-number-inventory
+    index: 6
+  - title: "SIM và eSIM"
+    slug: sim-and-esim
+    index: 7
+  - title: "Đăng ký dịch vụ"
+    slug: service-registration
+    index: 8
+  - title: "Kích hoạt và cấu hình"
+    slug: activation-and-provisioning
+    index: 9
+  - title: "Thay đổi thuê bao"
+    slug: subscription-changes
+    index: 10
+  - title: "Chuyển mạng giữ số"
+    slug: mobile-number-portability
+    index: 11
+  - title: "Gói cước và quyền lợi"
+    slug: rate-plans-and-allowances
+    index: 12
+  - title: "Đổi gói giữa kỳ"
+    slug: mid-cycle-plan-changes
+    index: 13
+  - title: "Gia hạn gói cước"
+    slug: rate-plan-renewals
+    index: 14
+  - title: "Thoại và tin nhắn"
+    slug: voice-and-messaging
+    index: 15
+  - title: "Dữ liệu và chính sách mạng"
+    slug: mobile-data-and-network-policies
+    index: 16
+  - title: "Chuyển vùng quốc tế"
+    slug: international-roaming
+    index: 17
+  - title: "Cấu trúc bản ghi sử dụng"
+    slug: cdr-structure
+    index: 18
+  - title: "Thu thập và chuẩn hóa CDR"
+    slug: cdr-collection-and-normalization
+    index: 19
+  - title: "CDR trùng và đến muộn"
+    slug: duplicate-and-late-cdrs
+    index: 20
+  - title: "Quy tắc tính cước"
+    slug: rating-and-charging-rules
+    index: 21
+  - title: "Số dư và hạn mức sử dụng"
+    slug: balances-and-usage-limits
+    index: 22
+  - title: "Tính cước trả trước"
+    slug: prepaid-charging
+    index: 23
+  - title: "Nạp tiền và khuyến mại"
+    slug: top-ups-and-promotions
+    index: 24
+  - title: "Tính cước trả sau"
+    slug: postpaid-charging
+    index: 25
+  - title: "Kỳ cước và chốt cước"
+    slug: billing-cycles-and-cutoff
+    index: 26
+  - title: "Lập và phát hành hóa đơn"
+    slug: telecom-invoice-generation
+    index: 27
+  - title: "Thanh toán và công nợ"
+    slug: bill-payments-and-arrears
+    index: 28
+  - title: "Điều chỉnh cước và hoàn tiền"
+    slug: charge-adjustments-and-refunds
+    index: 29
+  - title: "Khiếu nại và chăm sóc"
+    slug: subscriber-care-and-complaints
+    index: 30
+  - title: "Khóa và khôi phục dịch vụ"
+    slug: service-suspension-and-restoration
+    index: 31
+  - title: "Chấm dứt dịch vụ"
+    slug: service-termination
+    index: 32
+  - title: "Thuê bao nhóm và doanh nghiệp"
+    slug: group-and-enterprise-subscriptions
+    index: 33
+  - title: "Đối soát và bảo đảm doanh thu"
+    slug: reconciliation-and-revenue-assurance
+    index: 34
+  - title: "Liên thông dữ liệu nghiệp vụ"
+    slug: telecom-data-interoperability
+    index: 35
+  - title: "Dữ liệu nhạy cảm và gian lận"
+    slug: sensitive-data-and-telecom-fraud
+    index: 36
+  - title: "Thực hành vòng đời thuê bao"
+    slug: subscriber-lifecycle-case-study
+    index: 37

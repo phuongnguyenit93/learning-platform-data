@@ -1,0 +1,52 @@
+references:
+  - title: "CSS: Cascading Style Sheets — MDN Web Docs"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS"
+    description: "Trang tham chiếu trung tâm của MDN về bộ chọn, thuộc tính, at-rule và khái niệm nền tảng CSS."
+
+  - title: "Introducing the CSS Cascade — MDN Web Docs"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Cascade"
+    description: "Giải thích thuật toán cascade, nguồn gốc khai báo, `@layer` và cách giải quyết xung đột CSS."
+
+  - title: "Introduction to the CSS box model — MDN Web Docs"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_box_model/Introduction_to_the_CSS_box_model"
+    description: "Hướng dẫn về nội dung, padding, border, margin và chế độ `box-sizing` trong mô hình hộp."
+
+  - title: "Basic concepts of flexbox — MDN Web Docs"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_flexible_box_layout/Basic_concepts_of_flexbox"
+    description: "Khái niệm trục chính, trục phụ, căn chỉnh và co giãn phần tử với CSS Flexbox."
+
+  - title: "Basic concepts of grid layout — MDN Web Docs"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Basic_concepts_of_grid_layout"
+    description: "Nguyên lý bố cục lưới hai chiều gồm track, line, cell, area và khoảng cách trong CSS Grid."
+
+  - title: "CSS container queries — MDN Web Docs"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries"
+    description: "Cách dùng `@container` để thành phần tự thay đổi giao diện theo kích thước vùng chứa."
+
+  - title: "Printing — CSS Media Queries (MDN Web Docs)"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_media_queries/Printing"
+    description: "Hướng dẫn thiết kế stylesheet khi in ấn bằng `@media print`, `@page` và kiểm soát ngắt trang."
+
+  - title: "CSS and JavaScript animation performance — MDN Web Docs"
+    url: "https://developer.mozilla.org/en-US/docs/Web/Performance/CSS_JavaScript_animation_performance"
+    description: "Phân tích đường ống kết xuất Layout, Paint, Composite và cách tối ưu mượt mà chuyển động CSS."
+
+  - title: "MDN — Customizable select elements"
+    url: "https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Forms/Customizable_select"
+    description: "Cách áp dụng appearance: base-select cho select và ::picker(select), kèm ví dụ giữ điều khiển gốc trên trình duyệt chưa hỗ trợ."
+
+  - title: "MDN — scroll-padding"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/scroll-padding"
+    description: "Cách xác định phần vùng cuộn có thể nhìn thấy khi thanh công cụ hoặc tiêu đề chiếm chỗ."
+
+  - title: "MDN — touch-action"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/touch-action"
+    description: "Các giá trị điều khiển thao tác cuộn và phóng to bằng cảm ứng cùng ảnh hưởng tới khả năng tiếp cận."
+
+  - title: "MDN — prefers-contrast"
+    url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@media/prefers-contrast"
+    description: "Cách điều chỉnh giao diện theo mức tương phản người dùng yêu cầu và quan hệ với chế độ màu cưỡng bức."
+
+  - title: "W3C WAI — Target Size (Minimum)"
+    url: "https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html"
+    description: "Giải thích tiêu chí WCAG 2.2 về kích thước đích tương tác, cách đánh giá khoảng cách và các ngoại lệ."

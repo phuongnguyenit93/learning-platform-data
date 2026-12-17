@@ -1,0 +1,63 @@
+roadmap:
+  - id: quy-trinh-va-tac-tu
+    title: "Quy trình và tác tử"
+    purpose: "Chọn cách giải quyết phù hợp trước khi thêm khả năng tự điều phối."
+    objectives:
+      - "Phân biệt workflow có luồng cố định với tác tử tự chọn bước tiếp theo."
+      - "Xác định mục tiêu, đầu vào và bằng chứng hoàn thành một nhiệm vụ."
+      - "Phân biệt mô hình, harness và công cụ."
+  - id: mot-cong-cu-an-toan
+    title: "Một công cụ an toàn"
+    purpose: "Chạy vòng gọi công cụ đầu tiên với dữ liệu và quyền được giới hạn."
+    objectives:
+      - "Tạo công cụ tra cứu chỉ đọc với hợp đồng đầu vào và đầu ra rõ ràng."
+      - "Kiểm tra đối số và quyền truy cập trước khi gọi công cụ."
+      - "Thực thi công cụ và xác minh kết quả trả về."
+      - "Nối lời gọi công cụ với kết quả rồi cập nhật lượt gọi mô hình tiếp theo."
+  - id: harness-co-gioi-han
+    title: "Harness có giới hạn"
+    purpose: "Điều khiển tác tử bằng mã chương trình và các ràng buộc có thể kiểm tra."
+    objectives:
+      - "Quản lý ngữ cảnh cùng trạng thái của vòng thực thi."
+      - "Giới hạn quyền, số bước, thời gian và chi phí cho một nhiệm vụ."
+      - "Dừng theo bằng chứng hoàn thành hoặc chuyển cho người dùng khi cần phê duyệt."
+      - "Dùng phản hồi kiểm thử để sửa lỗi trong phạm vi được giao."
+  - id: ket-noi-mcp
+    title: "Kết nối MCP"
+    purpose: "Cho tác tử dùng công cụ MCP với ranh giới dữ liệu và quyền rõ ràng."
+    objectives:
+      - "Phân biệt host, client, server và vai trò của tools, resources, prompts."
+      - "Kết nối một server và kiểm tra hợp đồng cùng khả năng được hỗ trợ."
+      - "Xác minh nguồn, phạm vi quyền và dữ liệu trước khi thực hiện hành động."
+      - "Kiểm tra nội dung trả về và phát hiện chỉ dẫn không đáng tin trong mô tả công cụ."
+  - id: bo-nho-va-tiep-tuc
+    title: "Bộ nhớ và khôi phục phiên"
+    purpose: "Giữ tiến độ và tiếp tục nhiệm vụ từ trạng thái đã được xác minh."
+    objectives:
+      - "Tách trạng thái phiên, bộ nhớ dài hạn và dữ liệu không đáng tin cậy."
+      - "Lưu điểm kiểm tra cùng bằng chứng để bàn giao qua phiên."
+      - "Tiếp tục sau gián đoạn và tránh lặp lại hành động đã hoàn tất."
+  - id: phoi-hop-nhieu-tac-tu
+    title: "Phối hợp nhiều tác tử"
+    purpose: "Chia việc giữa các tác tử khi có lợi hơn một tác tử."
+    objectives:
+      - "Phân vai điều phối và worker với hợp đồng bàn giao cụ thể."
+      - "Cho hai tác tử tra cứu và kiểm chứng nguồn bằng công cụ LlamaIndex có sẵn."
+      - "Tách trạng thái chung và riêng rồi xử lý kết quả mâu thuẫn hoặc worker lỗi."
+      - "Hợp nhất bằng chứng và xác định lúc dừng hoặc yêu cầu trợ giúp."
+  - id: skills-va-tac-tu-lap-trinh
+    title: "Skills và tác tử lập trình"
+    purpose: "Đóng gói cách làm việc và áp dụng tác tử để sửa mã có giới hạn."
+    objectives:
+      - "Tạo Agent Skills bằng SKILL.md và tài nguyên hỗ trợ."
+      - "Chọn skill phù hợp và nạp dần chỉ dẫn trong phạm vi quyền đã cấp."
+      - "Đọc kho mã, xác định thay đổi và giới hạn vùng được sửa."
+      - "Chạy kiểm thử, xem diff và bàn giao kèm bằng chứng."
+  - id: danh-gia-ket-qua-thuc
+    title: "Đánh giá kết quả thực"
+    purpose: "Kiểm chứng cả chuỗi hành động lẫn kết quả cuối của nhiệm vụ."
+    objectives:
+      - "Xây tập nhiệm vụ, môi trường thử và phép chấm độc lập."
+      - "Kiểm tra quyền, lời gọi công cụ, trạng thái cuối và sản phẩm tạo ra."
+      - "Chạy lặp để đo độ ổn định, số bước, thời gian và chi phí."
+      - "So sánh cách dùng một tác tử và nhiều tác tử cho cùng nhiệm vụ, tách ảnh hưởng của mô hình và harness."

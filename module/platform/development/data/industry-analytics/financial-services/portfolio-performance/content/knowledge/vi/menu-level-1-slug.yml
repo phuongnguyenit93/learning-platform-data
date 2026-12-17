@@ -1,0 +1,97 @@
+menu:
+  - title: "Quyết định hiệu quả"
+    slug: performance-decision-framework
+    index: 0
+  - title: "Dữ liệu đã đối soát"
+    slug: reconciled-portfolio-data
+    index: 1
+  - title: "Ranh giới dòng tiền"
+    slug: external-cash-flow-boundaries
+    index: 2
+  - title: "Lịch định giá"
+    slug: valuation-timing
+    index: 3
+  - title: "Cầu nối giá trị"
+    slug: portfolio-value-bridge
+    index: 4
+  - title: "Lợi suất kỳ con"
+    slug: subperiod-returns
+    index: 5
+  - title: "Liên kết theo thời gian"
+    slug: time-weighted-return-linking
+    index: 6
+  - title: "Lợi suất theo dòng tiền"
+    slug: money-weighted-returns
+    index: 7
+  - title: "Xấp xỉ khi thiếu giá trị"
+    slug: return-approximation
+    index: 8
+  - title: "Thu nhập và quyền"
+    slug: corporate-actions-and-income
+    index: 9
+  - title: "Phí và thuế"
+    slug: fees-and-taxes
+    index: 10
+  - title: "Lợi suất đa tiền tệ"
+    slug: multicurrency-returns
+    index: 11
+  - title: "Chọn chuẩn so sánh"
+    slug: benchmark-selection
+    index: 12
+  - title: "Phiên bản chuẩn"
+    slug: benchmark-versioning
+    index: 13
+  - title: "Đóng góp tài sản"
+    slug: asset-return-contributions
+    index: 14
+  - title: "Giao dịch và tái cân bằng"
+    slug: trading-and-rebalancing
+    index: 15
+  - title: "Phân bổ và lựa chọn"
+    slug: allocation-and-selection
+    index: 16
+  - title: "Trường hợp lệch chuẩn"
+    slug: off-benchmark-attribution
+    index: 17
+  - title: "Phân rã tiền tệ"
+    slug: currency-attribution
+    index: 18
+  - title: "Liên kết phân rã"
+    slug: multiperiod-attribution-linking
+    index: 19
+  - title: "Hệ phân cấp danh mục"
+    slug: portfolio-attribution-hierarchy
+    index: 20
+  - title: "Công cụ đặc thù"
+    slug: instrument-specific-returns
+    index: 21
+  - title: "Rủi ro và bám chuẩn"
+    slug: risk-and-tracking-error
+    index: 22
+  - title: "Độ bền của kết quả"
+    slug: performance-persistence
+    index: 23
+  - title: "So sánh nhiều tài khoản"
+    slug: multi-account-comparisons
+    index: 24
+  - title: "Định giá thưa"
+    slug: infrequent-valuations
+    index: 25
+  - title: "Sai lệch và phần dư"
+    slug: attribution-residual-diagnostics
+    index: 26
+  - title: "Kiểm chứng phép tính"
+    slug: return-calculation-validation
+    index: 27
+  - title: "Điều hành báo cáo"
+    slug: performance-reporting
+    index: 28
+  - title: "Tình huống đối chiếu"
+    slug: performance-reconciliation-cases
+    index: 29
+  - title: "Dự án chuỗi lợi suất"
+    slug: return-series-project
+    index: 30
+  - title: "Dự án phân rã"
+    slug: performance-attribution-project
+    index: 31

@@ -1,0 +1,79 @@
+menu:
+  - title: "Nền tảng Blazor"
+    slug: blazor-fundamentals
+    index: 0
+  - title: "Cú pháp Razor"
+    slug: razor-syntax
+    index: 1
+  - title: "Hợp đồng component"
+    slug: component-contracts
+    index: 2
+  - title: "Component tái sử dụng"
+    slug: reusable-components
+    index: 3
+  - title: "Sự kiện và binding"
+    slug: events-and-binding
+    index: 4
+  - title: "Vòng đời component"
+    slug: component-lifecycle
+    index: 5
+  - title: "Định tuyến và điều hướng"
+    slug: routing-and-navigation
+    index: 6
+  - title: "Dịch vụ và phạm vi sống"
+    slug: services-and-lifetimes
+    index: 7
+  - title: "Chế độ kết xuất"
+    slug: render-modes
+    index: 8
+  - title: "Prerender và khởi tạo"
+    slug: prerendering-and-initialization
+    index: 9
+  - title: "Interactive Server"
+    slug: interactive-server
+    index: 10
+  - title: "WebAssembly và Auto"
+    slug: webassembly-and-auto
+    index: 11
+  - title: "Quản lý trạng thái"
+    slug: state-management
+    index: 12
+  - title: "Biểu mẫu và EditContext"
+    slug: forms-and-editcontext
+    index: 13
+  - title: "Kiểm tra dữ liệu nhập"
+    slug: input-validation
+    index: 14
+  - title: "Dữ liệu và API"
+    slug: data-and-apis
+    index: 15
+  - title: "Xác thực và phân quyền"
+    slug: authentication-and-authorization
+    index: 16
+  - title: "JavaScript interop"
+    slug: javascript-interop
+    index: 17
+  - title: "Giải phóng tài nguyên"
+    slug: resource-disposal
+    index: 18
+  - title: "Trải nghiệm giao diện"
+    slug: user-experience
+    index: 19
+  - title: "Hiệu năng và quy mô"
+    slug: performance-and-scaling
+    index: 20
+  - title: "Kiểm thử component"
+    slug: component-testing
+    index: 21
+  - title: "Kiểm thử trình duyệt"
+    slug: browser-testing
+    index: 22
+  - title: "Chẩn đoán và xử lý lỗi"
+    slug: diagnostics-and-error-handling
+    index: 23
+  - title: "Triển khai và vận hành"
+    slug: deployment-and-operations
+    index: 24
+  - title: "Dự án theo dõi đơn hàng"
+    slug: order-tracking-project
+    index: 25

@@ -1,0 +1,115 @@
+menu:
+  - title: "Hệ sinh thái dịch vụ"
+    slug: streaming-ecosystem
+    index: 0
+  - title: "Tác phẩm và phiên bản"
+    slug: media-titles-and-versions
+    index: 1
+  - title: "Tiếp nhận nội dung"
+    slug: content-ingestion
+    index: 2
+  - title: "Biên tập và bản địa hóa"
+    slug: editing-and-localization
+    index: 3
+  - title: "Chất lượng đầu vào"
+    slug: media-quality-checks
+    index: 4
+  - title: "Danh mục và khám phá"
+    slug: catalog-and-discovery
+    index: 5
+  - title: "Hợp đồng khai thác"
+    slug: content-licensing-agreements
+    index: 6
+  - title: "Lãnh thổ và kênh phát"
+    slug: territories-and-distribution-channels
+    index: 7
+  - title: "Cửa sổ bản quyền"
+    slug: licensing-windows
+    index: 8
+  - title: "Lịch phát hành"
+    slug: release-scheduling
+    index: 9
+  - title: "Gỡ và thu hồi nội dung"
+    slug: content-takedown-and-revocation
+    index: 10
+  - title: "Gói dịch vụ"
+    slug: streaming-plans
+    index: 11
+  - title: "Vòng đời thuê bao"
+    slug: subscription-lifecycle
+    index: 12
+  - title: "Thuê và mua lẻ"
+    slug: rentals-and-purchases
+    index: 13
+  - title: "Giá và ưu đãi"
+    slug: subscription-pricing-and-offers
+    index: 14
+  - title: "Thanh toán và gia hạn"
+    slug: billing-and-renewals
+    index: 15
+  - title: "Đổi gói và chấm dứt"
+    slug: plan-changes-and-cancellation
+    index: 16
+  - title: "Kênh bán đối tác"
+    slug: partner-sales-channels
+    index: 17
+  - title: "Tài khoản và hồ sơ"
+    slug: accounts-and-viewer-profiles
+    index: 18
+  - title: "Thiết bị và phiên xem"
+    slug: devices-and-viewing-sessions
+    index: 19
+  - title: "Quyết định quyền xem"
+    slug: viewing-entitlements
+    index: 20
+  - title: "Xem ngoại tuyến"
+    slug: offline-viewing
+    index: 21
+  - title: "Hành trình phát"
+    slug: playback-journey
+    index: 22
+  - title: "Sự kiện trực tiếp"
+    slug: live-streaming
+    index: 23
+  - title: "Kênh tuyến tính và xem lại"
+    slug: linear-tv-and-catch-up
+    index: 24
+  - title: "Quảng cáo trong luồng"
+    slug: in-stream-advertising
+    index: 25
+  - title: "Phân phối và cam kết"
+    slug: content-delivery-and-service-levels
+    index: 26
+  - title: "Bảo vệ nội dung"
+    slug: content-protection
+    index: 27
+  - title: "Âm nhạc và âm thanh"
+    slug: music-and-audio-streaming
+    index: 28
+  - title: "Tiếp cận và lựa chọn phát"
+    slug: accessibility-and-playback-options
+    index: 29
+  - title: "Ghi nhận sử dụng"
+    slug: streaming-usage-tracking
+    index: 30
+  - title: "Chất lượng số liệu"
+    slug: viewership-data-quality
+    index: 31
+  - title: "Doanh thu và phần chia"
+    slug: revenue-sharing
+    index: 32
+  - title: "Đối soát đối tác"
+    slug: media-partner-reconciliation
+    index: 33
+  - title: "Báo cáo dịch vụ"
+    slug: streaming-service-reports
+    index: 34
+  - title: "Hỗ trợ và sự cố"
+    slug: viewer-support-and-incidents
+    index: 35
+  - title: "Kiểm soát vận hành"
+    slug: streaming-operations-controls
+    index: 36
+  - title: "Thực hành dịch vụ Sao Mai"
+    slug: streaming-service-case-study
+    index: 37

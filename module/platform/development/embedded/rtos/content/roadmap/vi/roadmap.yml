@@ -1,0 +1,60 @@
+roadmap:
+  - id: yeu-cau-thoi-gian
+    title: "Yêu cầu thời gian"
+    purpose: "Mô hình hóa công việc và thời hạn trước khi chia ứng dụng thành tác vụ."
+    objectives:
+      - "Phân biệt chu kỳ, thời gian thực thi, độ trễ phản hồi và thời hạn."
+      - "Xác định hậu quả trễ hạn của từng công việc trong bộ ghi cảm biến."
+      - "Chọn giả định một lõi và ghi rõ nguồn ngắt, tài nguyên dùng chung."
+  - id: tac-vu-lap-lich
+    title: "Tác vụ và lập lịch"
+    purpose: "Dựng ứng dụng FreeRTOS với trạng thái và mức ưu tiên có chủ đích."
+    objectives:
+      - "Chọn port phù hợp và cấu hình kernel, tick cùng bộ nhớ trong FreeRTOSConfig.h."
+      - "Giải thích trạng thái Ready, Running, Blocked và Suspended của tác vụ."
+      - "Liên hệ ưu tiên, quyền chiếm CPU và chia lát thời gian với thứ tự thực thi."
+      - "Tổ chức tác vụ định kỳ bằng mốc thời gian thay vì chờ bận."
+  - id: giao-tiep-tac-vu
+    title: "Giao tiếp tác vụ"
+    purpose: "Truyền số đo và sự kiện giữa tác vụ với bộ đệm có giới hạn."
+    objectives:
+      - "Chọn queue, semaphore hoặc task notification theo dữ liệu và đối tượng nhận."
+      - "Phân biệt sao chép bản ghi với truyền con trỏ và quyền sử dụng bộ đệm."
+      - "Đặt timeout và chính sách xử lý khi hàng đợi đầy hoặc đầu ra chậm."
+  - id: dong-bo-tai-nguyen
+    title: "Đồng bộ tài nguyên"
+    purpose: "Bảo vệ dữ liệu dùng chung và kiểm soát thời gian chờ tài nguyên."
+    objectives:
+      - "Phân biệt mutex bảo vệ tài nguyên với semaphore báo sự kiện."
+      - "Phân tích đảo ngược ưu tiên và giới hạn của cơ chế kế thừa ưu tiên."
+      - "Rút ngắn thời gian giữ khóa và đặt thứ tự lấy khóa để tránh deadlock."
+  - id: ngat-va-timer
+    title: "Ngắt và timer"
+    purpose: "Chuyển công việc từ ngắt sang tác vụ mà vẫn kiểm soát độ trễ."
+    objectives:
+      - "Dùng API FromISR và yêu cầu chuyển ngữ cảnh theo port FreeRTOS."
+      - "Kiểm tra mức ưu tiên ngắt được phép gọi kernel trên vi điều khiển đích."
+      - "Giữ ISR ngắn và chuyển xử lý dài sang tác vụ phù hợp."
+      - "Phân biệt timer phần cứng với software timer và tránh chặn callback dịch vụ timer."
+  - id: bo-nho-chan-doan
+    title: "Bộ nhớ và chẩn đoán"
+    purpose: "Cấp đủ tài nguyên cho kernel và phát hiện lỗi khi ứng dụng chịu tải."
+    objectives:
+      - "Lập ngân sách stack từng tác vụ, hàng đợi và vùng nhớ của kernel."
+      - "So sánh cấp phát tĩnh với động và xử lý trường hợp cấp phát thất bại."
+      - "Dùng assertion, kiểm tra stack và thống kê thực thi để phát hiện bất thường."
+  - id: do-tre-thoi-han
+    title: "Độ trễ và thời hạn"
+    purpose: "Đánh giá khả năng đáp ứng thời hạn của bộ ghi bằng phân tích và đo kiểm."
+    objectives:
+      - "Phân tích thời gian phản hồi từ thời gian chạy, chờ khóa và sự can thiệp của tác vụ hoặc ngắt."
+      - "Đo biến thiên chu kỳ, độ trễ đánh thức và thời gian xử lý bằng trace hoặc tín hiệu GPIO."
+      - "Đối chiếu số liệu với thời hạn và phân biệt cực đại quan sát với giới hạn xấu nhất."
+      - "Thử tải cao, khóa tranh chấp và hàng đợi đầy để kiểm tra chính sách quá tải."
+  - id: doi-chieu-zephyr
+    title: "Đối chiếu Zephyr"
+    purpose: "Vận dụng cùng yêu cầu thời gian khi chuyển thiết kế sang Zephyr."
+    objectives:
+      - "Đối chiếu tác vụ FreeRTOS với thread Zephyr, quy ước ưu tiên và chế độ lập lịch."
+      - "Chọn message queue, mutex hoặc workqueue theo mô hình thực thi của Zephyr."
+      - "Dựng lại luồng bộ ghi và đo cùng chỉ tiêu độ trễ, bộ nhớ, mất mẫu."

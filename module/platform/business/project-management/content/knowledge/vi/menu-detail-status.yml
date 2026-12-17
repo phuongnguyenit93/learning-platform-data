@@ -1,0 +1,3235 @@
+menu:
+- slug: project-fundamentals
+  title: Nền tảng dự án
+  childs:
+  - slug: project-fundamentals-001
+    title: Khái niệm dự án, quản lý dự án và vòng đời dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-fundamentals-002
+    title: Phân biệt dự án, vận hành, chương trình và danh mục dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-fundamentals-003
+    title: Mối liên hệ giữa mục tiêu, phạm vi, thời gian, chi phí và chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-fundamentals-004
+    title: Vai trò của nhà tài trợ, quản lý dự án, khách hàng và đội dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-fundamentals-005
+    title: Lựa chọn phương pháp dự báo, linh hoạt hoặc kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-fundamentals-006
+    title: Tiêu chí thành công, giá trị tạo ra và các giới hạn của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-fundamentals-007
+    title: Thuật ngữ, biểu mẫu và bộ hồ sơ quản lý dự án cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-fundamentals-008
+    title: Các nguyên nhân thất bại thường gặp và nguyên tắc phòng tránh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-initiation
+  title: Khởi tạo
+  childs:
+  - slug: project-initiation-001
+    title: Xác định vấn đề, cơ hội và nhu cầu hình thành dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-initiation-002
+    title: Xây dựng mục tiêu dự án và kết quả kỳ vọng có thể đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-initiation-003
+    title: Phân tích phương án, tính khả thi và luận chứng đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-initiation-004
+    title: Ước lượng sơ bộ quy mô, thời gian, ngân sách và nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-initiation-005
+    title: Nhận diện giả định, ràng buộc và các phụ thuộc ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-initiation-006
+    title: Xác lập phạm vi sơ bộ, sản phẩm đầu ra và các nội dung loại trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-initiation-007
+    title: Soạn thảo và phê duyệt điều lệ dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-initiation-008
+    title: Bổ nhiệm quản lý dự án và trao quyền điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-initiation-009
+    title: Tổ chức cuộc họp khởi động và thống nhất cam kết thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: governance
+  title: Quản trị
+  childs:
+  - slug: governance-001
+    title: Thiết kế cơ cấu quản trị và cơ chế ra quyết định của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-002
+    title: Phân định thẩm quyền, trách nhiệm và ma trận RACI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-003
+    title: Thiết lập ban chỉ đạo và vai trò bảo trợ của nhà tài trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-004
+    title: Quy định các cổng phê duyệt và điều kiện chuyển giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-005
+    title: Thiết lập ngưỡng dung sai và tuyến báo cáo vượt thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-006
+    title: Quản lý yêu cầu pháp lý, tuân thủ, bảo mật và đạo đức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-007
+    title: Quản lý xung đột lợi ích và tính minh bạch trong quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-008
+    title: Tổ chức rà soát độc lập và đánh giá sức khỏe dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-009
+    title: Xử lý quyết định tạm dừng, điều chỉnh hoặc chấm dứt dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stakeholder-management
+  title: Bên liên quan
+  childs:
+  - slug: stakeholder-management-001
+    title: Nhận diện và lập danh sách các bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-002
+    title: Phân tích mức ảnh hưởng, quyền lực, lợi ích và kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-003
+    title: Đánh giá mức độ ủng hộ và khả năng tác động đến dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-004
+    title: Lập kế hoạch tham gia của các bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-005
+    title: Thống nhất mục tiêu và xử lý kỳ vọng khác biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-006
+    title: Quản lý quan hệ với nhà tài trợ, khách hàng và người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-007
+    title: Tham vấn các nhóm bị ảnh hưởng và tiếp nhận phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-008
+    title: Theo dõi sự thay đổi của các bên liên quan trong vòng đời dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: requirements-management
+  title: Yêu cầu
+  childs:
+  - slug: requirements-management-001
+    title: Lập kế hoạch thu thập và quản lý yêu cầu dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-management-002
+    title: Khai thác yêu cầu qua phỏng vấn, khảo sát và hội thảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-management-003
+    title: Phân loại yêu cầu nghiệp vụ, chức năng, phi chức năng và chuyển giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-management-004
+    title: Viết yêu cầu rõ ràng, có thể kiểm chứng và có chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-management-005
+    title: Ưu tiên yêu cầu theo giá trị, rủi ro và mức độ cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-management-006
+    title: Xác định tiêu chí chấp nhận và phương pháp xác minh yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-management-007
+    title: Lập ma trận truy vết từ yêu cầu đến sản phẩm và nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-management-008
+    title: Xử lý yêu cầu mâu thuẫn, thiếu thông tin hoặc chưa thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-management-009
+    title: Phê duyệt đường cơ sở yêu cầu và quản lý phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scope-management
+  title: Phạm vi
+  childs:
+  - slug: scope-management-001
+    title: Xây dựng tuyên bố phạm vi và ranh giới trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-management-002
+    title: Xác định sản phẩm bàn giao và cấu phần công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-management-003
+    title: Phân rã công việc bằng cấu trúc WBS và từ điển WBS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-management-004
+    title: Xác định gói công việc, chủ sở hữu và điều kiện hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-management-005
+    title: Kiểm tra tính đầy đủ của phạm vi và ngăn bỏ sót công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-management-006
+    title: Phê duyệt đường cơ sở phạm vi dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-management-007
+    title: Kiểm soát phát sinh phạm vi và công việc ngoài cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-management-008
+    title: Xác minh phạm vi đã hoàn thành theo từng đợt bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-planning
+  title: Kế hoạch tổng thể
+  childs:
+  - slug: project-planning-001
+    title: Xây dựng kế hoạch quản lý dự án tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-planning-002
+    title: Liên kết kế hoạch phạm vi, tiến độ, chi phí, chất lượng và nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-planning-003
+    title: Lập kế hoạch theo giai đoạn và chi tiết hóa cuốn chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-planning-004
+    title: Xác định các mốc quyết định và mốc bàn giao chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-planning-005
+    title: Quản lý giả định, ràng buộc và điều kiện tiên quyết trong kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-planning-006
+    title: Liên kết các kế hoạch phụ thuộc của phòng ban và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-planning-007
+    title: Thiết lập dự phòng và các kịch bản thực hiện thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-planning-008
+    title: Rà soát tính khả thi và phê duyệt kế hoạch tổng thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-planning-009
+    title: Duy trì đường cơ sở và điều kiện lập lại kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduling
+  title: Tiến độ
+  childs:
+  - slug: scheduling-001
+    title: Xác định hoạt động và trình tự thực hiện công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-002
+    title: Thiết lập quan hệ phụ thuộc, độ trễ và các mốc tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-003
+    title: Ước lượng khối lượng, nỗ lực và thời lượng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-004
+    title: Áp dụng ước lượng tương tự, tham số và ba điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-005
+    title: Xây dựng sơ đồ mạng, biểu đồ Gantt và lịch làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-006
+    title: Phân tích đường găng, độ dự trữ và rủi ro tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-007
+    title: Cân bằng nguồn lực và xử lý xung đột lịch thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-008
+    title: Thiết lập đường cơ sở tiến độ và quy tắc cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-009
+    title: Đo lường tiến độ thực tế và dự báo ngày hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-010
+    title: Xử lý chậm tiến độ bằng điều chỉnh trình tự và bổ sung nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-011
+    title: Kiểm soát tiến độ các mốc liên kết với đối tác bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: budgeting
+  title: Ngân sách
+  childs:
+  - slug: budgeting-001
+    title: Xây dựng cấu trúc chi phí gắn với phạm vi và gói công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-002
+    title: Ước lượng chi phí nhân sự, thiết bị, vật tư và dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-003
+    title: Xác định cơ sở ước lượng và mức độ chính xác của dự toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-004
+    title: Phân biệt dự phòng rủi ro và dự phòng quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-005
+    title: Lập ngân sách theo giai đoạn và đường cơ sở chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-006
+    title: Lập kế hoạch dòng tiền, nguồn vốn và lịch giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-007
+    title: Theo dõi chi phí thực tế, chi phí cam kết và nghĩa vụ chưa thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-008
+    title: Phân tích chênh lệch ngân sách và nguyên nhân vượt chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-009
+    title: Dự báo chi phí hoàn thành và ngân sách còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-010
+    title: Kiểm soát đề nghị chi, tạm ứng, thanh toán và quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: budgeting-011
+    title: Đánh giá tác động của tỷ giá, thuế và biến động giá đến ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-planning
+  title: Nguồn lực
+  childs:
+  - slug: resource-planning-001
+    title: Xác định nhu cầu nhân sự, thiết bị, vật tư và hạ tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-planning-002
+    title: Lập ma trận kỹ năng và tiêu chuẩn năng lực theo vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-planning-003
+    title: Ước lượng công suất và lập kế hoạch phân bổ nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-planning-004
+    title: Huy động nguồn lực nội bộ, thuê ngoài và chuyên gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-planning-005
+    title: Thống nhất mức cam kết với quản lý chức năng và đơn vị cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-planning-006
+    title: Quản lý nguồn lực dùng chung và xử lý phân bổ vượt công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-planning-007
+    title: Theo dõi mức sử dụng, năng suất và tính sẵn sàng của nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-planning-008
+    title: Lập kế hoạch thay thế nhân sự và duy trì tri thức thiết yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-planning-009
+    title: Điều chuyển và giải phóng nguồn lực theo tiến độ dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-teams
+  title: Đội dự án
+  childs:
+  - slug: project-teams-001
+    title: Thành lập đội và thống nhất quy tắc phối hợp làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-teams-002
+    title: Phân công trách nhiệm, giao quyền và xác lập cam kết công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-teams-003
+    title: Xây dựng niềm tin, động lực và văn hóa phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-teams-004
+    title: Hướng dẫn nhân sự mới và phát triển năng lực đội dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-teams-005
+    title: Điều phối đội liên phòng ban, phân tán và làm việc từ xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-teams-006
+    title: Quản lý xung đột và thương lượng trong đội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-teams-007
+    title: Đánh giá hiệu quả làm việc và hỗ trợ cải thiện năng suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-teams-008
+    title: Phòng ngừa quá tải và duy trì nhịp độ làm việc bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-teams-009
+    title: Quản lý thay đổi nhân sự và bàn giao trách nhiệm trong đội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: communication
+  title: Giao tiếp
+  childs:
+  - slug: communication-001
+    title: Xác định nhu cầu thông tin của từng nhóm bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communication-002
+    title: Lập ma trận giao tiếp, kênh trao đổi và tần suất cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communication-003
+    title: Thiết lập lịch họp điều hành, họp chuyên môn và họp rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communication-004
+    title: Chuẩn bị nội dung họp, biên bản và theo dõi việc cần làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communication-005
+    title: Quản lý quyết định, cam kết và thông tin cần xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communication-006
+    title: Trình bày vấn đề và đề xuất quyết định cho người có thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communication-007
+    title: Truyền thông khi xảy ra sự cố, chậm trễ hoặc thay đổi lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communication-008
+    title: Đánh giá hiệu quả giao tiếp và khắc phục khoảng trống thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quality-management
+  title: Chất lượng
+  childs:
+  - slug: quality-management-001
+    title: Xác định tiêu chuẩn chất lượng cho sản phẩm và quá trình thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-management-002
+    title: Lập kế hoạch bảo đảm chất lượng và kiểm soát chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-management-003
+    title: Thiết lập chỉ số chất lượng và các ngưỡng chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-management-004
+    title: Xây dựng kế hoạch kiểm tra, thử nghiệm và lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-management-005
+    title: Rà soát thiết kế, tài liệu và sản phẩm theo từng giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-management-006
+    title: Quản lý lỗi, điểm không phù hợp và hành động khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-management-007
+    title: Phân tích nguyên nhân gốc và ngăn lỗi tái diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-management-008
+    title: Đánh giá chi phí phòng ngừa, kiểm tra và sai lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-management-009
+    title: Kiểm soát chất lượng đầu ra của nhà cung cấp và nhà thầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-management-010
+    title: Tổ chức đánh giá chất lượng độc lập và cải tiến quy trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: risk-management
+  title: Rủi ro
+  childs:
+  - slug: risk-management-001
+    title: Xây dựng phương pháp, thang đo và khẩu vị rủi ro dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-management-002
+    title: Nhận diện rủi ro, nguyên nhân, sự kiện và tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-management-003
+    title: Lập sổ đăng ký rủi ro và chỉ định chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-management-004
+    title: Đánh giá xác suất, mức ảnh hưởng và ưu tiên rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-management-005
+    title: Phân tích định lượng và mô phỏng rủi ro khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-management-006
+    title: Lựa chọn biện pháp tránh, giảm thiểu, chuyển giao hoặc chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-management-007
+    title: Khai thác cơ hội và các tác động tích cực đến mục tiêu dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-management-008
+    title: Lập phương án dự phòng, tín hiệu kích hoạt và ngân sách ứng phó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-management-009
+    title: Theo dõi rủi ro tồn dư, rủi ro thứ cấp và rủi ro mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risk-management-010
+    title: Rà soát hiệu quả ứng phó và báo cáo mức phơi nhiễm rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: issue-management
+  title: Vấn đề
+  childs:
+  - slug: issue-management-001
+    title: Phân biệt vấn đề đã xảy ra, rủi ro và yêu cầu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issue-management-002
+    title: Ghi nhận vấn đề, mức độ nghiêm trọng và tác động thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issue-management-003
+    title: Phân loại, ưu tiên và phân công người chịu trách nhiệm xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issue-management-004
+    title: Phân tích nguyên nhân và lựa chọn phương án giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issue-management-005
+    title: Theo dõi hành động, thời hạn và bằng chứng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issue-management-006
+    title: Chuyển cấp vấn đề vượt thẩm quyền hoặc quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issue-management-007
+    title: Điều phối xử lý sự cố và phục hồi hoạt động dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issue-management-008
+    title: Xác nhận đóng vấn đề và lưu bài học phòng ngừa tái diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: change-control
+  title: Thay đổi
+  childs:
+  - slug: change-control-001
+    title: Thiết lập quy trình kiểm soát thay đổi tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-control-002
+    title: Tiếp nhận, phân loại và ghi nhận yêu cầu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-control-003
+    title: Phân tích tác động đến phạm vi, tiến độ, chi phí và chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-control-004
+    title: Đánh giá tác động đến hợp đồng, nguồn lực, rủi ro và lợi ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-control-005
+    title: Tổ chức hội đồng kiểm soát thay đổi và xác định quyền phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-control-006
+    title: Phê duyệt, từ chối hoặc hoãn yêu cầu thay đổi có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-control-007
+    title: Xử lý thay đổi khẩn cấp và bổ sung phê duyệt theo quy trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-control-008
+    title: Cập nhật đường cơ sở, hồ sơ và kế hoạch sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-control-009
+    title: Truyền thông quyết định và kiểm tra việc thực hiện thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-control-010
+    title: Theo dõi thay đổi tích lũy và ngăn phát sinh ngoài kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: procurement
+  title: Mua sắm
+  childs:
+  - slug: procurement-001
+    title: Phân tích tự thực hiện hay mua ngoài theo nhu cầu dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-002
+    title: Xây dựng chiến lược mua sắm và kế hoạch lựa chọn nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-003
+    title: Xác định đặc tả kỹ thuật, phạm vi dịch vụ và điều kiện cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-004
+    title: Chuẩn bị hồ sơ mời chào giá, đề xuất hoặc dự thầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-005
+    title: Xây dựng tiêu chí đánh giá kỹ thuật, tài chính và tổng chi phí sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-006
+    title: Tổ chức làm rõ hồ sơ và quản lý trao đổi với bên dự thầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-007
+    title: Đánh giá phương án, thẩm định năng lực và lựa chọn nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-008
+    title: Thương lượng giá, tiến độ, trách nhiệm và điều kiện thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-009
+    title: Quản lý thời gian mua sắm, logistics và các hạng mục có thời gian cung ứng dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vendor-management
+  title: Nhà cung cấp
+  childs:
+  - slug: vendor-management-001
+    title: Thiết lập cơ chế phối hợp với nhà cung cấp và nhà thầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendor-management-002
+    title: Thống nhất kế hoạch thực hiện, giao nhận và các mốc kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendor-management-003
+    title: Theo dõi hiệu suất cung ứng theo chỉ số và mức dịch vụ cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendor-management-004
+    title: Kiểm soát đầu vào, chất lượng hàng hóa và sản phẩm dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendor-management-005
+    title: Quản lý nhà thầu phụ và các giao diện giữa nhiều đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendor-management-006
+    title: Xử lý giao hàng trễ, thiếu hụt và sản phẩm không đạt yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendor-management-007
+    title: Đánh giá rủi ro phụ thuộc, gián đoạn cung ứng và phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendor-management-008
+    title: Tổ chức rà soát nhà cung cấp và thống nhất kế hoạch cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendor-management-009
+    title: Đánh giá kết quả hợp tác và đóng hồ sơ nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contracts
+  title: Hợp đồng
+  childs:
+  - slug: contracts-001
+    title: Lựa chọn loại hợp đồng và nguyên tắc phân bổ rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contracts-002
+    title: Xác định phạm vi, sản phẩm, tiêu chí nghiệm thu và nghĩa vụ hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contracts-003
+    title: Quy định bảo lãnh, bảo hiểm, bảo hành và trách nhiệm bồi thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contracts-004
+    title: Theo dõi nghĩa vụ, thông báo và các mốc hiệu lực hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contracts-005
+    title: Kiểm soát khối lượng, hồ sơ thanh toán và điều kiện chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contracts-006
+    title: Quản lý phụ lục, phát sinh và điều chỉnh giá hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contracts-007
+    title: Ghi nhận bằng chứng và xử lý khiếu nại hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contracts-008
+    title: Giải quyết tranh chấp theo cơ chế đã thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contracts-009
+    title: Thực hiện thanh lý, chấm dứt và hoàn tất nghĩa vụ còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-and-coordination
+  title: Điều phối thực hiện
+  childs:
+  - slug: execution-and-coordination-001
+    title: Chuyển kế hoạch thành nhiệm vụ và cam kết thực hiện hằng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-and-coordination-002
+    title: Giao việc theo gói công việc, kết quả đầu ra và thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-and-coordination-003
+    title: Quản lý hàng đợi công việc, mức ưu tiên và giới hạn việc đang làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-and-coordination-004
+    title: Theo dõi tình trạng nhiệm vụ và xác nhận kết quả hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-and-coordination-005
+    title: Điều phối các điểm bàn giao giữa đội, phòng ban và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-and-coordination-006
+    title: Phát hiện điểm nghẽn và giải quyết trở ngại thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-and-coordination-007
+    title: Quản lý phụ thuộc với dự án khác và hoạt động vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-and-coordination-008
+    title: Thực hiện hành động khắc phục và phòng ngừa theo quyết định đã duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-and-coordination-009
+    title: Duy trì nhịp kiểm tra, phản hồi và điều chỉnh công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: agile-project-management
+  title: Linh hoạt
+  childs:
+  - slug: agile-project-management-001
+    title: Xác định điều kiện áp dụng quản lý dự án linh hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-002
+    title: Tổ chức vai trò và trách nhiệm trong đội Scrum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-003
+    title: Xây dựng tầm nhìn sản phẩm, lộ trình và kế hoạch phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-004
+    title: Quản lý backlog, viết user story và sắp xếp ưu tiên theo giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-005
+    title: Ước lượng tương đối, năng lực đội và dự báo khả năng hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-006
+    title: Lập kế hoạch sprint, họp hằng ngày và theo dõi mục tiêu sprint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-007
+    title: Thống nhất điều kiện sẵn sàng và định nghĩa hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-008
+    title: Tổ chức sprint review, tiếp nhận phản hồi và retrospective
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-009
+    title: Áp dụng Kanban, giới hạn công việc và đo thời gian chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-010
+    title: Kéo việc mới theo năng lực kiểm thử và thống nhất cách xử lý khi hàng chờ đã đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-011
+    title: Chốt mốc tích hợp liên nhóm và diễn tập bàn giao khi hai đội chạy sprint lệch lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agile-project-management-012
+    title: Kết hợp nhịp linh hoạt với cổng phê duyệt, ngân sách và hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-records
+  title: Hồ sơ dự án
+  childs:
+  - slug: project-records-001
+    title: Thiết kế cấu trúc lưu trữ và danh mục hồ sơ dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-records-002
+    title: Quy định mã tài liệu, tên tệp, siêu dữ liệu và chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-records-003
+    title: Quản lý phiên bản, luồng rà soát và phê duyệt tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-records-004
+    title: Thiết lập danh mục cấu hình và đường cơ sở sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-records-005
+    title: Kiểm soát quyền truy cập, chia sẻ và thông tin nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-records-006
+    title: Duy trì sổ quyết định, giả định, hành động và bài học kinh nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-records-007
+    title: Bảo đảm tính truy vết giữa công việc, thay đổi và bằng chứng nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-records-008
+    title: Sao lưu, phục hồi, lưu trữ và hủy hồ sơ theo thời hạn áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-templates
+  title: Biểu mẫu dự án
+  childs:
+  - slug: project-templates-001
+    title: Điền Project Charter cho dự án thay hệ thống nhận thưởng, ghi rõ mục tiêu và quyền quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-templates-002
+    title: Lập từ điển WBS với mã gói công việc, sản phẩm bàn giao và tiêu chí hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-templates-003
+    title: Dùng ma trận RACI để xử lý trường hợp cả đội nội bộ và nhà cung cấp cùng chờ bên kia duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-templates-004
+    title: Lập RAID Log liên kết rủi ro, giả định, vấn đề và phụ thuộc với người theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-templates-005
+    title: Chuyển rủi ro thành vấn đề thực tế và cập nhật sổ rủi ro mà vẫn giữ lịch sử xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-templates-006
+    title: Soạn phiếu yêu cầu thay đổi có tác động đến phạm vi, tiến độ, chi phí và phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-templates-007
+    title: Lập báo cáo trạng thái một trang tách việc cần quyết định khỏi thông tin để theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-templates-008
+    title: Nối yêu cầu với ca UAT, kết quả kiểm thử lại và chữ ký chấp nhận trong bộ hồ sơ bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-management-tools
+  title: Công cụ
+  childs:
+  - slug: project-management-tools-001
+    title: Xác định nhu cầu và tiêu chí lựa chọn công cụ quản lý dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-tools-002
+    title: Thiết lập không gian làm việc, cấu trúc dự án và phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-tools-003
+    title: Cấu hình bảng công việc, lịch, biểu đồ tiến độ và báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-tools-004
+    title: Liên kết dữ liệu công việc với chấm công, chi phí và tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-tools-005
+    title: Tích hợp công cụ giữa đội dự án, nhà cung cấp và hệ thống doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-tools-006
+    title: Tự động hóa nhắc việc, phê duyệt và cập nhật trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-tools-007
+    title: Kiểm tra chất lượng dữ liệu, độ đầy đủ và tính nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-tools-008
+    title: Đào tạo người dùng và theo dõi mức độ sử dụng công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-tool-workshops
+  title: Thực hành công cụ dự án
+  childs:
+  - slug: project-tool-workshops-001
+    title: Dựng lịch Microsoft Project với quan hệ phụ thuộc, lịch nghỉ và nguồn lực dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-tool-workshops-002
+    title: Lưu đường cơ sở trong Project desktop và đọc chênh lệch khi đổi ngày hoàn thành thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-tool-workshops-003
+    title: Cấu hình bảng Jira có trạng thái chờ kiểm thử, quy tắc chuyển việc và giới hạn việc đang làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-tool-workshops-004
+    title: Đọc Control Chart của Jira sau khi chọn trạng thái bắt đầu và kết thúc chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-tool-workshops-005
+    title: Theo dõi hạn giao giữa các đội bằng Asana và kiểm tra tác động khi công việc trước bị trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-tool-workshops-006
+    title: Dùng Trello cho đợt nghiệm thu nhỏ và quy định bằng chứng cần có trước khi chuyển thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-tool-workshops-007
+    title: Lập danh sách bàn giao trên ClickUp với người nhận, ngày hẹn và trạng thái chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-tool-workshops-008
+    title: Đối chiếu chi phí thực tế với ngân sách từng gói việc bằng PivotTable trong Excel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-tool-workshops-009
+    title: Liên kết báo cáo tuần trên Confluence với truy vấn Jira và biên bản quyết định đúng phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-monitoring
+  title: Giám sát
+  childs:
+  - slug: project-monitoring-001
+    title: Thiết lập hệ thống chỉ số và nguồn dữ liệu theo mục tiêu dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-monitoring-002
+    title: Xác định chu kỳ cập nhật, ngày chốt số liệu và trách nhiệm xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-monitoring-003
+    title: Đo khối lượng hoàn thành và độ tin cậy của tiến độ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-monitoring-004
+    title: Phân tích giá trị thu được với PV, EV và AC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-monitoring-005
+    title: Tính và diễn giải chênh lệch tiến độ, chi phí cùng chỉ số SPI, CPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-monitoring-006
+    title: Dự báo EAC, ETC và nhu cầu hiệu suất còn lại TCPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-monitoring-007
+    title: Phân tích xu hướng, ngưỡng cảnh báo và khả năng đạt mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-monitoring-008
+    title: Rà soát tuân thủ đường cơ sở và hiệu quả hành động điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-monitoring-009
+    title: Đánh giá sức khỏe tổng thể và đề xuất quyết định phục hồi dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecasting-exercises
+  title: Thực hành dự báo
+  childs:
+  - slug: forecasting-exercises-001
+    title: Ước lượng ba điểm cho công việc tích hợp khi thời gian phản hồi của đối tác chưa chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-exercises-002
+    title: Tính công suất còn lại sau lịch nghỉ, trực hỗ trợ và phần thời gian chia cho dự án khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-exercises-003
+    title: Tách thời gian chờ khỏi thời gian thực hiện bằng lịch sử chuyển trạng thái của từng đầu việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-exercises-004
+    title: Đo thông lượng từng tuần và tuổi các việc đang mở để phát hiện hàng chờ kiểm thử tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-exercises-005
+    title: Tính kỳ vọng mức dịch vụ SLE từ thời gian chu kỳ và so với tuổi của việc chưa đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-exercises-006
+    title: Lấy mẫu lại thông lượng lịch sử để dự báo khoảng ngày hoàn thành cho 30 việc còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-exercises-007
+    title: Kiểm tra độ nhạy của dự báo khi bổ sung phạm vi hoặc thay đổi cơ cấu đội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-exercises-008
+    title: Tính CPI và SPI tại ngày chốt với PV 500 triệu, EV 400 triệu và AC 450 triệu đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-exercises-009
+    title: So sánh EAC của ngân sách 900 triệu khi phần vượt chi chỉ xảy ra một lần hoặc tiếp diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-exercises-010
+    title: Đối chiếu dự báo với kết quả cuối kỳ và giải thích sai số do giả định, phạm vi hay dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-reporting
+  title: Báo cáo
+  childs:
+  - slug: project-reporting-001
+    title: Thiết kế báo cáo trạng thái theo nhu cầu người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-reporting-002
+    title: Xây dựng bảng điều khiển tiến độ, ngân sách, rủi ro và chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-reporting-003
+    title: Trình bày mốc đạt được, sai lệch và dự báo giai đoạn tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-reporting-004
+    title: Báo cáo vấn đề trọng yếu, yêu cầu thay đổi và quyết định cần phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-reporting-005
+    title: Tổng hợp báo cáo từ các nhóm và kiểm tra tính nhất quán số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-reporting-006
+    title: Chuẩn bị báo cáo cho ban chỉ đạo và các cuộc họp cổng giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-reporting-007
+    title: Giải thích mức độ tin cậy, giả định và giới hạn của dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-reporting-008
+    title: Theo dõi cam kết phát sinh từ báo cáo và các cuộc rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ai-for-project-coordination
+  title: AI hỗ trợ điều phối dự án
+  childs:
+  - slug: ai-for-project-coordination-001
+    title: Chuẩn bị biên bản đã loại thông tin nhạy cảm và xác định dữ liệu được phép đưa vào công cụ AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-project-coordination-002
+    title: Trích quyết định, đầu việc, người phụ trách và hạn hoàn thành kèm đoạn nguồn tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-project-coordination-003
+    title: Phát hiện người phụ trách bị gán nhầm và yêu cầu xác nhận đầu việc chưa có hạn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-project-coordination-004
+    title: Tạo bản nháp báo cáo tuần từ mốc chốt Jira và bảng chi phí đã đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-project-coordination-005
+    title: Kiểm tra nhận định tiến độ của AI khi việc đã đóng bị mở lại sau ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-project-coordination-006
+    title: Đặt điều kiện chuyển cảnh báo cho người phụ trách và tránh gửi nhắc việc trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-project-coordination-007
+    title: Ghi nguồn số liệu, thay đổi của người rà soát và bước phê duyệt trước khi công bố báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deliverable-acceptance
+  title: Nghiệm thu
+  childs:
+  - slug: deliverable-acceptance-001
+    title: Lập kế hoạch nghiệm thu theo sản phẩm, giai đoạn và toàn dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deliverable-acceptance-002
+    title: Thống nhất tiêu chí, thẩm quyền và hồ sơ nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deliverable-acceptance-003
+    title: Chuẩn bị môi trường, dữ liệu và điều kiện kiểm tra chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deliverable-acceptance-004
+    title: Tổ chức kiểm thử chấp nhận và kiểm tra sản phẩm thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deliverable-acceptance-005
+    title: Đối chiếu kết quả với yêu cầu, phạm vi và điều khoản hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deliverable-acceptance-006
+    title: Quản lý danh sách tồn đọng, sai lỗi và các nội dung cần bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deliverable-acceptance-007
+    title: Xử lý trường hợp từ chối nghiệm thu hoặc chấp nhận có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deliverable-acceptance-008
+    title: Lập biên bản, thu thập bằng chứng và xác nhận nghiệm thu chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deliverable-acceptance-009
+    title: Phân biệt nghiệm thu sản phẩm, kết thúc dự án và hoàn tất hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: handover
+  title: Bàn giao
+  childs:
+  - slug: handover-001
+    title: Lập kế hoạch bàn giao và xác định đơn vị tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-002
+    title: Đánh giá mức sẵn sàng vận hành và điều kiện đưa vào sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-003
+    title: Chuẩn bị tài liệu vận hành, hướng dẫn sử dụng và hồ sơ kỹ thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-004
+    title: Đào tạo người sử dụng, đội hỗ trợ và nhân sự vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-005
+    title: Chuyển giao tài sản, quyền truy cập, giấy phép và cấu hình liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-006
+    title: Lập phương án chuyển đổi, triển khai chính thức và quay lui khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-007
+    title: Tổ chức hỗ trợ tăng cường sau bàn giao và theo dõi giai đoạn ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-008
+    title: Thống nhất cơ chế bảo hành, bảo trì và xử lý yêu cầu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-009
+    title: Xác nhận hoàn tất bàn giao và chuyển trách nhiệm sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: organizational-change
+  title: Thay đổi tổ chức
+  childs:
+  - slug: organizational-change-001
+    title: Đánh giá tác động của kết quả dự án đến quy trình và con người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-change-002
+    title: Xác định mức sẵn sàng thay đổi và các nhóm cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-change-003
+    title: Lập kế hoạch truyền thông, đào tạo và thúc đẩy tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-change-004
+    title: Huy động lãnh đạo bảo trợ và mạng lưới hỗ trợ thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-change-005
+    title: Xử lý phản đối và các rào cản áp dụng cách làm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-change-006
+    title: Cập nhật quy trình, vai trò và hướng dẫn làm việc sau dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-change-007
+    title: Đo mức độ sử dụng, năng lực thực hiện và phản hồi người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-change-008
+    title: Duy trì thay đổi và chuyển hoạt động hỗ trợ sang đơn vị vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-closure
+  title: Kết thúc
+  childs:
+  - slug: project-closure-001
+    title: Xác định điều kiện và danh sách kiểm tra kết thúc dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-closure-002
+    title: Xác nhận hoàn thành phạm vi và xử lý nghĩa vụ tồn đọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-closure-003
+    title: Đối soát chi phí, hoàn tất thanh toán và quyết toán ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-closure-004
+    title: Xác nhận đóng hợp đồng và bàn giao nghĩa vụ bảo hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-closure-005
+    title: Đánh giá kết quả so với mục tiêu và đường cơ sở được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-closure-006
+    title: Tổ chức tổng kết, thu thập bài học và đề xuất cải tiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-closure-007
+    title: Hoàn thiện báo cáo kết thúc và phê duyệt đóng dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-closure-008
+    title: Lưu trữ hồ sơ, thu hồi quyền truy cập và giải phóng nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-closure-009
+    title: Thực hiện thủ tục kết thúc khi dự án bị hủy hoặc chấm dứt sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: benefits-realization
+  title: Lợi ích
+  childs:
+  - slug: benefits-realization-001
+    title: Xác định lợi ích hữu hình, vô hình và tác động ngoài dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefits-realization-002
+    title: Thiết lập đường cơ sở, chỉ số đo và mục tiêu hiện thực hóa lợi ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefits-realization-003
+    title: Chỉ định chủ sở hữu lợi ích và trách nhiệm sau khi dự án đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefits-realization-004
+    title: Lập kế hoạch theo dõi lợi ích trong và sau quá trình bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefits-realization-005
+    title: Đánh giá mức sử dụng kết quả dự án và giá trị thực tế tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefits-realization-006
+    title: So sánh hiệu quả thực tế với luận chứng đầu tư ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefits-realization-007
+    title: Phân tích chênh lệch lợi ích và đề xuất hành động bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefits-realization-008
+    title: Chuyển bài học về giá trị dự án vào quyết định đầu tư tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: programs-and-portfolios
+  title: Chương trình và danh mục
+  childs:
+  - slug: programs-and-portfolios-001
+    title: Xác định lợi ích chung của chương trình, dự án đóng góp vào từng lợi ích và người chịu trách nhiệm đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-002
+    title: Lập bản đồ phụ thuộc liên dự án theo sản phẩm bàn giao, dữ liệu, quyết định và đơn vị chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-003
+    title: Đối chiếu nhu cầu nguồn lực dùng chung với năng lực thực tế rồi giải quyết xung đột cam kết giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-004
+    title: Thiết lập mốc tích hợp, điều kiện bàn giao và tiêu chí sẵn sàng chung khi từng dự án có lịch phát hành riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-005
+    title: Đánh giá rủi ro lan truyền và phương án điều chỉnh trình tự khi một dự án đầu nguồn trễ hoặc thiếu ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-006
+    title: Phân định thẩm quyền giữa quản lý dự án, quản lý chương trình và hội đồng danh mục để xử lý ưu tiên xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-007
+    title: Kiểm soát thay đổi liên dự án bằng đánh giá tác động đến mốc tích hợp, lợi ích chung và cam kết của các nhóm bị
+      ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-008
+    title: Tổng hợp tiến độ, ngân sách, năng lực và lợi ích theo cùng kỳ báo cáo để tránh tính trùng hoặc che khuất phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-009
+    title: Rà soát danh mục để ưu tiên, tạm dừng hoặc ngừng dự án theo lợi ích còn khả thi, rủi ro và giới hạn nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-010
+    title: Xử lý tác động khi ngừng một dự án đến hợp đồng, tài sản dùng lại và dự án phụ thuộc trước khi điều chuyển nguồn
+      lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: programs-and-portfolios-011
+    title: Thực hành sắp xếp lại ba dự án dùng chung nhóm dữ liệu khi mốc tích hợp bị trễ và ngân sách bị cắt giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: software-projects
+  title: Dự án phần mềm
+  childs:
+  - slug: software-projects-001
+    title: Chuyển yêu cầu cải tiến nhận thưởng Hành Trình Sao thành phạm vi dự án và tiêu chí thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-projects-002
+    title: Cùng Product Manager chia luồng xem trạng thái, gửi lại và đối soát thành các đợt giao có thể nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-projects-003
+    title: Lập kế hoạch tích hợp ứng dụng, dịch vụ nhận thưởng và báo cáo theo phụ thuộc giữa ba đội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-projects-004
+    title: Phân bổ người kiểm thử và môi trường dùng chung cho từng sprint trước mốc mở mùa M01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-projects-005
+    title: Đặt điều kiện qua các môi trường phát triển, kiểm thử, UAT và vận hành chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-projects-006
+    title: Điều phối xử lý lỗi chặn phát hành khi bản ứng viên vẫn cộng thưởng hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-projects-007
+    title: Diễn tập chuyển đổi và quay lui với yêu cầu nhận thưởng còn đang chờ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: software-projects-008
+    title: Bàn giao lịch hỗ trợ sau phát hành và chốt đầu mối theo dõi lợi ích với Product Manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: outsourcing-and-implementation
+  title: Dự án thuê ngoài và triển khai
+  childs:
+  - slug: outsourcing-and-implementation-001
+    title: Lập phạm vi thuê ngoài cho dịch vụ quà tặng và xác định phần tích hợp đội nội bộ chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outsourcing-and-implementation-002
+    title: Chấm hai đề xuất bằng ma trận có trọng số và kiểm tra khi thay đổi mức ưu tiên chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outsourcing-and-implementation-003
+    title: Chuyển cam kết dịch vụ thành tiêu chí đo, mốc nghiệm thu và điều kiện thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outsourcing-and-implementation-004
+    title: Lập lịch bàn giao dữ liệu mẫu, môi trường thử và đầu mối xử lý lỗi tại hai bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outsourcing-and-implementation-005
+    title: Chạy thử chuyển đổi, đối chiếu số dư và xác định điều kiện phải dừng hoặc quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outsourcing-and-implementation-006
+    title: Tổ chức UAT với bên sử dụng và lập biên bản từ chối phần bàn giao thiếu bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outsourcing-and-implementation-007
+    title: Chốt hạng mục cần khắc phục, thời hạn bảo hành và đánh giá nhà cung cấp sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: schedule-recovery
+  title: Phục hồi dự án trễ
+  childs:
+  - slug: schedule-recovery-001
+    title: Tiếp nhận thông báo nhà cung cấp giao muộn hai tuần trước đợt mở mùa M01 đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-recovery-002
+    title: Tính tác động lên đường găng khi đối tác trễ 10 ngày làm việc và nhánh tích hợp có 3 ngày dự trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-recovery-003
+    title: Kiểm tra nguyên nhân chậm từ lịch bàn giao, hàng chờ kiểm thử và thay đổi ngoài kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-recovery-004
+    title: So sánh lùi lịch, giảm phạm vi và tăng nguồn lực theo chi phí cùng rủi ro chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-recovery-005
+    title: Thương lượng với Product Manager về tính năng có thể hoãn và tiêu chí nhận thưởng bắt buộc phải giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-recovery-006
+    title: Trình phương án phục hồi cho người có thẩm quyền và lưu đường cơ sở cũ khi kế hoạch mới được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-recovery-007
+    title: Lập lịch bù với mốc kiểm chứng ngắn, người xử lý và ngưỡng phải báo cáo vượt cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-recovery-008
+    title: Cập nhật dự báo sau tuần phục hồi đầu tiên và quyết định có tiếp tục phương án đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-recovery-009
+    title: Tổng kết sai lệch khi nghiệm thu rồi cập nhật cách theo dõi phụ thuộc cho dự án kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-management-careers
+  title: Nghề quản lý dự án
+  childs:
+  - slug: project-management-careers-001
+    title: Chọn minh chứng năng lực khi chuyển từ Project Coordinator sang Project Manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-careers-002
+    title: Phân định quyền quyết định của Project Manager, Program Manager và Portfolio Manager khi hai dự án tranh nguồn
+      lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-careers-003
+    title: Xác định dịch vụ PMO cần cung cấp khi các nhóm báo cáo tiến độ theo cách khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-careers-004
+    title: Đối chiếu mục tiêu học CAPM, PMP và PRINCE2 với kinh nghiệm cùng môi trường dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-careers-005
+    title: Chọn cách tổ chức linh hoạt, theo kế hoạch hoặc kết hợp cho một dự án có mốc giao cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-careers-006
+    title: Ẩn thông tin nội bộ khi đưa kế hoạch, báo cáo sai lệch và biên bản thay đổi vào hồ sơ cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-careers-007
+    title: Luyện phỏng vấn về quyết định từ chối nghiệm thu và xử lý xung đột với nhà tài trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

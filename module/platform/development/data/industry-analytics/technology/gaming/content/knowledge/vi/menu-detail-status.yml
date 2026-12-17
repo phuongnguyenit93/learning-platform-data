@@ -1,0 +1,2810 @@
+menu:
+- slug: progression-decision-framework
+  title: Quyết định tiến độ
+  childs:
+  - slug: progression-decision-framework-001
+    title: Chuyển câu hỏi về màn khó thành phân tích cơ hội tiếp cận, lượt thử và khả năng vượt màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-decision-framework-002
+    title: Phân biệt tiến độ người chơi với số phiên và số lượt chơi đã phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-decision-framework-003
+    title: Đặt cùng phạm vi phiên bản, chế độ và mùa sự kiện trước khi so sánh kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-decision-framework-004
+    title: Nối điểm gián đoạn tiến độ với khả năng tiếp tục chơi bằng chỉ số giữ chân đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-decision-framework-005
+    title: Đánh giá cân bằng tài nguyên bằng nguồn tạo, tiêu hao và số dư thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-decision-framework-006
+    title: Tách biến động do người chơi tiến bộ khỏi tác động của bản điều chỉnh trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-decision-framework-007
+    title: Thiết kế chuỗi kiểm chứng từ lượt thử và giao dịch vật phẩm đến kết luận về phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: player-identity
+  title: Người chơi và danh tính
+  childs:
+  - slug: player-identity-001
+    title: Liên kết tài khoản khách, tài khoản đăng nhập và thiết bị với cùng người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-identity-002
+    title: Phân biệt tài khoản, nhân vật và hồ sơ lưu khi một người có nhiều tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-identity-003
+    title: Theo dõi chuyển thiết bị mà không tạo thêm người mới hoặc mất lịch sử vượt màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-identity-004
+    title: Xử lý hợp nhất tài khoản có số dư và tiến độ khác nhau theo kết quả nguồn đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-identity-005
+    title: Nhận diện tài khoản thử nghiệm và tài khoản nội bộ trong số liệu trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-identity-006
+    title: Phân biệt người quay lại sau thời gian dài với người bắt đầu tiến trình mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-identity-007
+    title: Giữ lịch sử phân nhóm người chơi thay vì gán thông tin cuối kỳ cho mọi lượt thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-identity-008
+    title: Đánh giá độ tin cậy của chỉ số theo người khi liên kết danh tính còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attempts-and-outcomes
+  title: Lượt thử và kết quả
+  childs:
+  - slug: attempts-and-outcomes-001
+    title: Thiết kế định danh lượt thử gắn với người chơi, màn, chế độ và lần khởi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempts-and-outcomes-002
+    title: Ghép bắt đầu, kết thúc và nhận kết quả khi sự kiện đến khác thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempts-and-outcomes-003
+    title: Phân biệt thất bại trong màn, chủ động thoát và gián đoạn do lỗi kỹ thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempts-and-outcomes-004
+    title: Xử lý lượt chưa có kết quả tại ngày chốt thay vì tự động coi là thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempts-and-outcomes-005
+    title: Tách chơi lại sau khi đã vượt khỏi các lượt đang cố mở khóa màn tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempts-and-outcomes-006
+    title: Theo dõi lần thử nối tiếp sau hồi sinh hoặc tiếp tục theo định nghĩa lượt được thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempts-and-outcomes-007
+    title: Phân biệt lượt thực sự bắt đầu với lần mở giao diện hoặc gửi yêu cầu tải màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempts-and-outcomes-008
+    title: Xử lý trò chơi ngoại tuyến có lượt thử được gửi lên nhiều lần khi đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempts-and-outcomes-009
+    title: Đối chiếu số lượt bắt đầu, kết thúc và chưa xác định kết quả của từng màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-version-and-configuration
+  title: Phiên bản và cấu hình
+  childs:
+  - slug: game-version-and-configuration-001
+    title: Gắn lượt thử với cấu hình màn có hiệu lực thay vì chỉ dùng phiên bản ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-version-and-configuration-002
+    title: Lưu lịch sử điều chỉnh từ xa, bản vá và thời điểm triển khai theo nhóm máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-version-and-configuration-003
+    title: Theo dõi màn đổi mã hoặc đổi vị trí trong lộ trình qua các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-version-and-configuration-004
+    title: Phân biệt thay đổi nội dung màn với thay đổi công cụ đo sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-version-and-configuration-005
+    title: Xử lý người chơi đang ở giữa lượt khi cấu hình mới bắt đầu được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-version-and-configuration-006
+    title: Theo dõi phiên bản phần thưởng và chi phí tài nguyên đi cùng một lượt chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-version-and-configuration-007
+    title: Giữ thông tin cấu hình đã biết tại thời điểm phân tích để tránh dùng sửa đổi về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-version-and-configuration-008
+    title: Đối chiếu nhóm thực sự nhận cấu hình với nhóm được chỉ định trong đợt thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-version-and-configuration-009
+    title: Khoanh vùng khoảng triển khai pha trộn khiến so sánh trước sau không còn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-event-quality
+  title: Chất lượng sự kiện
+  childs:
+  - slug: game-event-quality-001
+    title: Kiểm tra tính đầy đủ của sự kiện lượt thử và giao dịch tài nguyên theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-event-quality-002
+    title: Phát hiện trùng do gửi lại dữ liệu mà không loại nhầm các lượt chơi hợp lệ liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-event-quality-003
+    title: Đối chiếu thời gian thiết bị với thời gian máy chủ khi người chơi đổi giờ hoặc chơi ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-event-quality-004
+    title: Nhận diện lượt hoàn tất không có bắt đầu và phần thưởng không có sự kiện nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-event-quality-005
+    title: Kiểm tra cập nhật lược đồ làm thay đổi cách ghi thắng, thua hoặc tiêu hao vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-event-quality-006
+    title: Phân biệt người không chơi tiếp với người mất dấu do lỗi thu thập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-event-quality-007
+    title: Theo dõi dữ liệu đến muộn và tác động đến số đã công bố cho ngày hoặc mùa trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-event-quality-008
+    title: Đặt phạm vi tin cậy khi một nền tảng hoặc máy chủ thiếu sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: level-access-opportunities
+  title: Cơ hội tiếp cận màn
+  childs:
+  - slug: level-access-opportunities-001
+    title: Xác định tập người đã mở khóa và có cơ hội bắt đầu màn trong cửa sổ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-access-opportunities-002
+    title: Phân biệt đã nhìn thấy màn, đủ điều kiện tham gia và thực sự bắt đầu lượt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-access-opportunities-003
+    title: Tách không vào màn do thiếu năng lượng, chưa tải nội dung hoặc chưa đến giờ mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-access-opportunities-004
+    title: Đối chiếu số người tiếp cận giữa các phiên bản có điều kiện mở khóa khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-access-opportunities-005
+    title: Xử lý màn theo nhánh lựa chọn để tránh coi nhánh không chọn là điểm rơi bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-access-opportunities-006
+    title: Theo dõi người đã mở khóa trước bản cập nhật và người mới mở khóa sau cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-access-opportunities-007
+    title: Chọn thời gian theo dõi từ lần đầu đủ điều kiện thay vì chỉ theo ngày cài trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-access-opportunities-008
+    title: Giữ người chưa bắt đầu trong đúng chỉ số tiếp cận mà không đưa họ vào mẫu số vượt theo lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-access-opportunities-009
+    title: Kiểm tra thay đổi khả năng tiếp cận làm sai kết luận về độ khó của màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attempt-level-difficulty
+  title: Độ khó theo lượt
+  childs:
+  - slug: attempt-level-difficulty-001
+    title: Tính tỷ lệ vượt màn theo lượt với tập lượt có kết quả hợp lệ được định nghĩa rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-level-difficulty-002
+    title: Tách tỷ lệ vượt ở lượt đầu khỏi tỷ lệ của toàn bộ lượt chơi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-level-difficulty-003
+    title: So sánh cơ cấu lượt đầu và lượt thử lại trước khi kết luận màn dễ hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-level-difficulty-004
+    title: Đánh giá tỷ lệ vượt theo thứ tự lượt thử trong cùng một tiến trình chưa hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-level-difficulty-005
+    title: Phân biệt xác suất vượt ở lượt thứ ba với tỷ lệ vượt tích lũy sau ba lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-level-difficulty-006
+    title: Đối chiếu lượt thất bại với thoát giữa chừng và lỗi tải màn theo từng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-level-difficulty-007
+    title: Theo dõi phân bố kết quả theo điều kiện bắt đầu thay vì gộp mọi lượt của cùng màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-level-difficulty-008
+    title: Ước lượng bất định có tính nhiều lượt thuộc cùng một người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: player-level-completion
+  title: Vượt màn theo người
+  childs:
+  - slug: player-level-completion-001
+    title: Tính tỷ lệ từng vượt màn trên tập người đã bắt đầu hoặc đã tiếp cận theo đúng câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-level-completion-002
+    title: Giữ mỗi người một kết quả vượt tích lũy dù họ thành công nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-level-completion-003
+    title: Đo tỷ lệ vượt trong số lượt hoặc số ngày cố định kể từ lần bắt đầu đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-level-completion-004
+    title: Phân biệt người chưa vượt với người chưa có đủ thời gian theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-level-completion-005
+    title: Giữ người dừng thử trong mẫu so sánh thay vì chỉ chọn người tiếp tục chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-level-completion-006
+    title: So sánh người vượt ngay, người vượt sau nhiều lượt và người chưa vượt trong cùng cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-level-completion-007
+    title: Đối chiếu tỷ lệ theo người với tỷ lệ theo lượt để giải thích ảnh hưởng của chơi lại nhiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-level-completion-008
+    title: Xử lý người đổi nhân vật hoặc tiến trình khi cùng một màn được chơi ở nhiều hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-level-completion-009
+    title: Kiểm tra thay đổi cơ cấu người chơi khiến tỷ lệ vượt theo người và theo lượt đi ngược chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: completion-time-and-attempts
+  title: Thời gian và số lần thử
+  childs:
+  - slug: completion-time-and-attempts-001
+    title: Đo số lượt cần để vượt mà không loại người chưa hoàn thành tại ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-time-and-attempts-002
+    title: Phân biệt số lượt trung bình của người đã vượt với số lượt cần thiết của toàn tập bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-time-and-attempts-003
+    title: Ước lượng khả năng vượt theo lượt tiếp theo khi người chơi có thời gian theo dõi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-time-and-attempts-004
+    title: Tách thời gian chơi thực tế khỏi thời gian lịch từ lúc bắt đầu đến lúc vượt màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-time-and-attempts-005
+    title: Theo dõi khoảng nghỉ giữa các lượt và thời gian chờ hồi năng lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-time-and-attempts-006
+    title: Phân biệt dừng thử tạm thời với rời tiến trình trong cửa sổ được quy định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-time-and-attempts-007
+    title: Kiểm tra giả định khi người dừng chơi có độ khó cảm nhận khác người tiếp tục thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-time-and-attempts-008
+    title: So sánh phân bố thời gian vượt ở cùng điểm khởi đầu và cùng mức tiến độ trước màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-time-and-attempts-009
+    title: Công bố giới hạn của ước lượng khi số người chưa vượt còn lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-unlock-paths
+  title: Lộ trình mở khóa
+  childs:
+  - slug: content-unlock-paths-001
+    title: Dựng các mốc tiến độ từ điều kiện mở khóa đã được trò chơi cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-unlock-paths-002
+    title: Phân biệt tiến độ theo chương, màn và nhiệm vụ khi các lộ trình có thể diễn ra song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-unlock-paths-003
+    title: Theo dõi số người đi qua từng mốc với mẫu số đủ điều kiện ở mốc trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-unlock-paths-004
+    title: Xử lý mở khóa bằng nhiều con đường mà không ép thành một phễu tuyến tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-unlock-paths-005
+    title: Đo thời gian giữa các mốc có tính khoảng chờ theo lịch của nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-unlock-paths-006
+    title: Tách quay lại màn cũ để lấy tài nguyên khỏi tiến bộ sang nội dung mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-unlock-paths-007
+    title: Đối chiếu lộ trình trước và sau khi phiên bản thêm, bỏ hoặc đổi thứ tự màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-unlock-paths-008
+    title: Kiểm tra người đạt cấp cao bằng đường khác trước khi dùng cấp làm đại diện cho tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: progression-bottlenecks
+  title: Điểm gián đoạn tiến độ
+  childs:
+  - slug: progression-bottlenecks-001
+    title: Xác định màn có nhiều người dừng tiến bộ sau khi đã đủ điều kiện tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottlenecks-002
+    title: Tách gián đoạn tại màn khỏi gián đoạn vì thiếu tài nguyên hoặc hết nội dung tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottlenecks-003
+    title: Liên kết số lượt thất bại với xác suất quay lại thử theo chỉ số giữ chân đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottlenecks-004
+    title: Đánh giá tác động của nhiều màn liên tiếp khó thay vì chỉ một màn riêng lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottlenecks-005
+    title: Theo dõi người vượt màn nhưng không bắt đầu màn tiếp theo trong cùng cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottlenecks-006
+    title: Phân biệt điểm nghẽn phổ biến với ảnh hưởng của một nhóm người chơi chiếm tỷ trọng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottlenecks-007
+    title: Xếp mức ưu tiên rà soát theo số người bị ảnh hưởng và độ chắc chắn của bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottlenecks-008
+    title: Kiểm tra điểm nghẽn còn tồn tại sau khi chuẩn hóa tiến độ và điều kiện bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: progress-matched-cohorts
+  title: Nhóm cùng tiến độ
+  childs:
+  - slug: progress-matched-cohorts-001
+    title: Tạo nhóm theo tiến độ và tài nguyên đã có trước khi bản điều chỉnh được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-matched-cohorts-002
+    title: So sánh người mới đến màn với người đã mắc lại ở màn từ phiên bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-matched-cohorts-003
+    title: Chuẩn hóa khác biệt kinh nghiệm theo số màn đã vượt và lịch sử lượt thử trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-matched-cohorts-004
+    title: Tách ảnh hưởng của nhóm quay lại sau nghỉ dài với nhóm chơi liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-matched-cohorts-005
+    title: Đối chiếu cơ cấu nền tảng và hiệu năng thiết bị khi so sánh tỷ lệ vượt màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-matched-cohorts-006
+    title: Giữ đặc điểm trước can thiệp thay vì phân nhóm bằng số dư hoặc cấp đạt được sau cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-matched-cohorts-007
+    title: Phân tích tỷ lệ vượt theo nhóm tiến độ để phát hiện tổng tỷ lệ bị thay đổi bởi cơ cấu người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-matched-cohorts-008
+    title: Xử lý nhóm ít người và nhóm thiếu điều kiện so sánh tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progress-matched-cohorts-009
+    title: Đánh giá độ nhạy kết luận khi tiến độ quan sát chưa phản ánh đầy đủ kỹ năng người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attempt-starting-conditions
+  title: Điều kiện lượt thử
+  childs:
+  - slug: attempt-starting-conditions-001
+    title: Gắn lượt thử với trang bị, năng lượng và vật phẩm hỗ trợ thực sự có lúc bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-starting-conditions-002
+    title: Phân biệt điều kiện khởi đầu với tài nguyên được nhận hoặc mua sau khi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-starting-conditions-003
+    title: So sánh kết quả trong cùng biến thể màn và điều kiện ngẫu nhiên đã được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-starting-conditions-004
+    title: Đánh giá ảnh hưởng của độ trễ và lỗi kết nối lên kết quả được ghi là thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-starting-conditions-005
+    title: Theo dõi tỷ lệ sử dụng hỗ trợ theo số lần đã thất bại trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-starting-conditions-006
+    title: Phân biệt người dùng hỗ trợ có kết quả tốt hơn với tác động thực sự của việc hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-starting-conditions-007
+    title: Đối chiếu độ khó quan sát khi bản vá đồng thời thay màn và thay điều kiện khởi đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attempt-starting-conditions-008
+    title: Công bố giới hạn so sánh khi dữ liệu thiếu cấu hình hoặc vật phẩm đã dùng trong lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-transaction-ledger
+  title: Sổ tài nguyên
+  childs:
+  - slug: resource-transaction-ledger-001
+    title: Thiết kế giao dịch vật phẩm theo người chơi, loại tài nguyên, số lượng và sự kiện nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-transaction-ledger-002
+    title: Phân biệt vật phẩm được tạo mới, được chuyển đến và được đổi từ tài nguyên khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-transaction-ledger-003
+    title: Lưu phiên bản thuộc tính vật phẩm khi thay đổi khả năng giao dịch hoặc thời hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-transaction-ledger-004
+    title: Theo dõi số dư theo tài khoản, nhân vật hoặc kho dùng chung đúng với phạm vi sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-transaction-ledger-005
+    title: Ghép giao dịch phía máy chủ với sự kiện trò chơi mà không nhân đôi lần ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-transaction-ledger-006
+    title: Xử lý giao dịch đảo, bồi hoàn và điều chỉnh quản trị thành các luồng có thể truy nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-transaction-ledger-007
+    title: Phân biệt thời điểm kiếm được quyền nhận thưởng với thời điểm vật phẩm vào kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-transaction-ledger-008
+    title: Giữ đơn vị riêng cho từng loại vật phẩm thay vì cộng số lượng không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-transaction-ledger-009
+    title: Theo dõi dữ liệu ngoại tuyến được đồng bộ muộn trong lịch sử nguồn tạo và tiêu hao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: item-balance-reconciliation
+  title: Cân đối vật phẩm
+  childs:
+  - slug: item-balance-reconciliation-001
+    title: Lập phương trình số dư đầu kỳ cộng mọi nguồn tăng trừ mọi nguồn giảm bằng số dư cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-balance-reconciliation-002
+    title: Đối chiếu số dư sự kiện với ảnh chụp kho tại cùng ranh giới thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-balance-reconciliation-003
+    title: Tách kiếm trong trò chơi, mua, nhận thưởng và bồi hoàn trong luồng tăng vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-balance-reconciliation-004
+    title: Tách sử dụng, đổi vật phẩm, chuyển đi, hết hạn và đặt lại trong luồng giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-balance-reconciliation-005
+    title: Triệt tiêu giao dịch chuyển giữa người chơi khi cân đối toàn nền kinh tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-balance-reconciliation-006
+    title: Đối chiếu kho dùng chung và kho nhân vật để không coi chuyển kho là tài nguyên mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-balance-reconciliation-007
+    title: Xử lý số dư âm hoặc vượt giới hạn theo dấu vết giao dịch thay vì tự sửa bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-balance-reconciliation-008
+    title: Kiểm tra bảo toàn khi một giao dịch có nhiều dòng vật phẩm đầu vào và đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-balance-reconciliation-009
+    title: Dựng bảng đóng góp bằng SQL để khoanh vùng phần dư theo người chơi và loại vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-balance-reconciliation-010
+    title: Giữ phần chưa đối soát thành ngoại lệ trước khi kết luận tích lũy vượt kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-sources-and-sinks
+  title: Nguồn tạo và tiêu hao
+  childs:
+  - slug: resource-sources-and-sinks-001
+    title: Phân loại nguồn tài nguyên từ chơi màn, nhiệm vụ, đăng nhập và sự kiện theo dữ liệu cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sources-and-sinks-002
+    title: Tách tài nguyên nhận từ mua hàng hoặc xem quảng cáo khỏi phần kiếm bằng tiến độ chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sources-and-sinks-003
+    title: Phân biệt tiêu hao thực sự với khóa tạm thời, trang bị hoặc chuyển vào kho khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sources-and-sinks-004
+    title: Đo tốc độ tạo và tiêu hao theo ngày có cơ hội chơi và theo số lượt thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sources-and-sinks-005
+    title: Theo dõi tỷ lệ tài nguyên được dùng lại cho tiến độ so với được giữ trong kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sources-and-sinks-006
+    title: Đánh giá nguồn tạo thay đổi do lượng người tham gia hay lượng thưởng trên mỗi hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sources-and-sinks-007
+    title: Phân tích tiêu hao giảm vì ít nhu cầu sử dụng hay vì người chơi chưa đủ điều kiện tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sources-and-sinks-008
+    title: Đối chiếu tạo ròng theo loại vật phẩm với thay đổi tổng số dư toàn trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sources-and-sinks-009
+    title: Kiểm tra nguồn thưởng được ghi lặp trước khi coi tốc độ tích lũy tăng là hành vi mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-exchanges-and-transfers
+  title: Chuyển đổi và giao dịch
+  childs:
+  - slug: resource-exchanges-and-transfers-001
+    title: Liên kết hai chiều của giao dịch chuyển vật phẩm giữa người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-exchanges-and-transfers-002
+    title: Phân biệt chuyển quyền sở hữu với tài nguyên mới được hệ thống phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-exchanges-and-transfers-003
+    title: Theo dõi phí giao dịch như phần tiêu hao khi hai bên không nhận cùng số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-exchanges-and-transfers-004
+    title: Đối chiếu đầu vào và đầu ra của đổi tiền, chế tạo hoặc nâng cấp theo phiên bản giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-exchanges-and-transfers-005
+    title: Giữ từng đơn vị tài nguyên trong phép chuyển đổi thay vì cộng gộp bằng tỷ lệ tự chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-exchanges-and-transfers-006
+    title: Xử lý giao dịch hủy, hoàn vật phẩm và hoàn tiền theo định danh giao dịch gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-exchanges-and-transfers-007
+    title: Theo dõi vật phẩm bị khóa giao dịch hoặc chờ hoàn tất mà chưa đổi chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-exchanges-and-transfers-008
+    title: Kiểm tra giao dịch qua nhiều nhân vật của cùng người không làm tăng giả hoạt động kinh tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-exchanges-and-transfers-009
+    title: Đánh giá dịch chuyển tài nguyên giữa nhóm tiến độ mà không nhầm với tạo ròng toàn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-and-availability
+  title: Tồn kho và khả dụng
+  childs:
+  - slug: inventory-and-availability-001
+    title: Phân biệt số dư sở hữu, số dư sử dụng được và số lượng đang bị khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-availability-002
+    title: Theo dõi phân bố tồn kho theo nhóm tiến độ thay vì chỉ tổng vật phẩm toàn trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-availability-003
+    title: Đo tỷ trọng vật phẩm tập trung ở một nhóm nhỏ người chơi hoặc tài khoản lâu năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-availability-004
+    title: Phân biệt kho lớn do tích lũy lâu với tốc độ tạo ròng bất thường trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-availability-005
+    title: Đánh giá vật phẩm gần hết hạn và phần còn lại không thể dùng ở tiến độ hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-availability-006
+    title: Theo dõi tuổi vật phẩm khi dữ liệu nguồn cho phép liên kết lứa nhận và sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-availability-007
+    title: Kiểm tra cập nhật cấu hình khiến số dư vẫn còn nhưng khả năng sử dụng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-availability-008
+    title: Đối chiếu số người thiếu tài nguyên với số dư khả dụng trước khi giải thích gián đoạn tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-accumulation-rates
+  title: Nhịp tích lũy
+  childs:
+  - slug: resource-accumulation-rates-001
+    title: Đo lượng tài nguyên tạo ròng theo thời gian chơi và số hoạt động đủ điều kiện nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-accumulation-rates-002
+    title: So sánh tốc độ tích lũy của người chơi ở cùng điểm tiến độ ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-accumulation-rates-003
+    title: Tách tích lũy từ tham gia nhiều hơn với thay đổi phần thưởng trên cùng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-accumulation-rates-004
+    title: Theo dõi thời gian cần để đạt ngưỡng sử dụng đã có trong cấu hình trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-accumulation-rates-005
+    title: Xử lý người chưa đạt ngưỡng khi cửa sổ theo dõi kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-accumulation-rates-006
+    title: Đánh giá tốc độ cạn tài nguyên sau khi người chơi mở khóa hoạt động tiêu hao mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-accumulation-rates-007
+    title: Kiểm tra tổng số dư tăng vì nhiều người mới tham gia thay vì từng người tích lũy nhanh hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-accumulation-rates-008
+    title: Đối chiếu nhịp tích lũy thực tế với khoảng kỳ vọng được giao và mức bất định quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: progression-economy
+  title: Kinh tế theo tiến độ
+  childs:
+  - slug: progression-economy-001
+    title: Nối chi phí tài nguyên của lượt thử với số lần cần để vượt từng nhóm màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-economy-002
+    title: Đánh giá người mắc màn có vừa tiêu hao nhiều vừa nhận ít nguồn bổ sung hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-economy-003
+    title: Theo dõi nguồn và tiêu hao thay đổi khi người chơi mở khóa chương hoặc chế độ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-economy-004
+    title: Phân biệt thiếu vật phẩm làm chậm tiến độ với ít tiến độ làm giảm cơ hội nhận vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-economy-005
+    title: So sánh kho và tốc độ sử dụng của người cùng tiến độ nhưng khác lịch sử chơi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-economy-006
+    title: Đánh giá tác động của bản điều chỉnh độ khó lên chi phí vượt màn đã quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-economy-007
+    title: Kiểm tra tài nguyên tích từ sự kiện được sử dụng để tăng tốc nội dung chính về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-economy-008
+    title: Giữ kết luận ở mức phân tích tác động thay vì đề xuất cơ chế trò chơi chưa được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reward-entitlements-and-claims
+  title: Phần thưởng và nhận thưởng
+  childs:
+  - slug: reward-entitlements-and-claims-001
+    title: Phân biệt đủ điều kiện, được cấp quyền nhận và thực sự nhận vật phẩm vào kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-entitlements-and-claims-002
+    title: Liên kết thưởng màn, thưởng nhiệm vụ và thưởng sự kiện với cùng hành động nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-entitlements-and-claims-003
+    title: Nhận diện nhận nhiều lần hợp lệ theo mốc với lỗi phát thưởng lặp cùng một quyền nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-entitlements-and-claims-004
+    title: Đối chiếu phần thưởng cấp qua thư với trạng thái đã nhận và thời hạn thư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-entitlements-and-claims-005
+    title: Xử lý thưởng bù sau lỗi trò chơi và điều chỉnh hồi tố của mùa cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-entitlements-and-claims-006
+    title: Theo dõi thời gian từ đạt điều kiện đến nhận thưởng để tránh gán sai kỳ kinh tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-entitlements-and-claims-007
+    title: Tách vật phẩm cố định với kết quả phần thưởng ngẫu nhiên đã thực sự được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-entitlements-and-claims-008
+    title: Kiểm tra số vật phẩm đã cấp với số quyền nhận hợp lệ theo phiên bản cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-entitlements-and-claims-009
+    title: Đánh giá kho cuối mùa khi phần thưởng chưa nhận vẫn có thể được đưa vào sau ngày kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-season-scope
+  title: Phạm vi mùa sự kiện
+  childs:
+  - slug: event-season-scope-001
+    title: Gắn người chơi và giao dịch vào đúng mùa, múi giờ và khoảng thời gian sự kiện có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-season-scope-002
+    title: Xác định tập đủ điều kiện tham gia theo tiến độ trước khi sự kiện mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-season-scope-003
+    title: Phân biệt được tiếp cận giao diện sự kiện với thực sự bắt đầu hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-season-scope-004
+    title: Theo dõi người tham gia muộn với số ngày cơ hội còn lại khác người vào đầu mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-season-scope-005
+    title: Xử lý các mùa chồng lấn và hoạt động chung được ghi nhận ở nhiều sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-season-scope-006
+    title: Lưu phiên bản nhiệm vụ, phần thưởng và giới hạn nhận trong từng giai đoạn mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-season-scope-007
+    title: Theo dõi sự kiện kết thúc hoạt động nhưng vẫn mở cửa nhận thưởng hoặc đổi vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-season-scope-008
+    title: Đối chiếu ranh giới đặt lại tài nguyên giữa hai mùa liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-season-scope-009
+    title: Giữ người không tham gia trong đúng tập đánh giá ảnh hưởng của việc được mời tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-progression
+  title: Tiến độ sự kiện
+  childs:
+  - slug: event-progression-001
+    title: Đo tỷ lệ đạt mốc sự kiện theo số ngày kể từ lúc đủ điều kiện hoặc bắt đầu tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-progression-002
+    title: Phân biệt tiến độ tích lũy theo mùa với tiến độ của nhiệm vụ được đặt lại hằng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-progression-003
+    title: So sánh hoàn thành mốc khi người chơi có cùng thời gian cơ hội và tiến độ đầu mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-progression-004
+    title: Tách người dừng ở mốc vì hết thời gian với người chủ động không tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-progression-005
+    title: Theo dõi số hoạt động và tài nguyên tiêu hao để đạt từng mốc đã được cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-progression-006
+    title: Đánh giá đóng góp nhóm hoặc bang hội khi kết quả không thể quy hoàn toàn cho cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-progression-007
+    title: Kiểm tra thay đổi lịch mở mốc làm dịch chuyển tốc độ hoàn thành quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-progression-008
+    title: Đối chiếu tiến độ sự kiện với mức giảm hoạt động ở nội dung chính trong cùng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-season-effects
+  title: Tác động sau mùa
+  childs:
+  - slug: post-season-effects-001
+    title: Theo dõi số dư tài nguyên sau đóng hoạt động, đóng nhận thưởng và hoàn tất chuyển đổi cuối mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-season-effects-002
+    title: Phân biệt vật phẩm hết hạn, được chuyển đổi và tiếp tục dùng ở nội dung chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-season-effects-003
+    title: So sánh tồn dư sau sự kiện giữa các nhóm cùng tiến độ và cùng số ngày tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-season-effects-004
+    title: Đánh giá tốc độ tiêu hao phần tài nguyên tích lũy sau khi mùa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-season-effects-005
+    title: Theo dõi tiến độ nội dung chính được tăng tốc hoặc bị gián đoạn sau mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-season-effects-006
+    title: Dùng chỉ số giữ chân sẵn có để kiểm tra ảnh hưởng kéo dài của nhóm tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-season-effects-007
+    title: Phân biệt lợi ích tạo thêm với hoạt động chỉ được chuyển từ trước hoặc sau mùa vào sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-season-effects-008
+    title: Kiểm tra kết luận khi sự kiện kế tiếp bắt đầu trước khi tồn dư mùa trước được sử dụng hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-anomalies
+  title: Bất thường tài nguyên
+  childs:
+  - slug: resource-anomalies-001
+    title: Phát hiện nguồn tạo không có sự kiện đủ điều kiện hoặc vượt số lần nhận cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-anomalies-002
+    title: Khoanh vùng số dư tăng đột biến theo giao dịch nguồn trước khi quy cho hành vi người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-anomalies-003
+    title: Phân biệt người chơi tích cực hợp lệ với tài khoản có dòng chuyển vật phẩm bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-anomalies-004
+    title: Theo dõi cụm tài khoản chuyển tài nguyên qua lại mà không coi tổng giao dịch là tài nguyên tạo mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-anomalies-005
+    title: Kiểm tra phát thưởng lặp sau kết nối lại, chuyển thiết bị hoặc nhận bồi hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-anomalies-006
+    title: Đánh giá ảnh hưởng của giao dịch sai lên tổng nguồn tạo, tồn kho và tiến độ màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-anomalies-007
+    title: Tách thay đổi quy tắc ghi sự kiện khỏi thay đổi nguồn tạo thực sự sau bản vá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-anomalies-008
+    title: Giữ ngoại lệ có dấu vết để đơn vị phụ trách xác minh thay vì tự gán nhãn vi phạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-adjustment-evaluation
+  title: Đánh giá điều chỉnh
+  childs:
+  - slug: game-adjustment-evaluation-001
+    title: Đặt giả thuyết cho tác động của bản điều chỉnh đã được triển khai lên lượt thử và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-evaluation-002
+    title: Chọn đơn vị thử nghiệm theo tài khoản hoặc nhóm có tương tác trong trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-evaluation-003
+    title: Theo dõi nhóm được chỉ định cùng nhóm thực sự nhận cấu hình để phân tích đúng hiệu ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-evaluation-004
+    title: So sánh tỷ lệ vượt theo người và theo lượt tại cùng tiến độ trước điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-evaluation-005
+    title: Đánh giá số lượt cần vượt cùng số vật phẩm tiêu hao và số dư còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-evaluation-006
+    title: Kiểm tra tác động lan giữa người chơi có giao dịch hoặc cùng bang hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-evaluation-007
+    title: Tách ảnh hưởng bản điều chỉnh khỏi mùa sự kiện, chiến dịch thu hút người chơi và lỗi kỹ thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-evaluation-008
+    title: Theo dõi đủ lâu để thấy chơi lại, quay lại thử và tồn dư tài nguyên sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-evaluation-009
+    title: Đặt ngưỡng kết luận theo đánh đổi giữa tiến độ cải thiện và tài nguyên tích lũy vượt kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: validation-and-uncertainty
+  title: Kiểm chứng và bất định
+  childs:
+  - slug: validation-and-uncertainty-001
+    title: Ước lượng bất định theo người chơi thay vì coi mọi lượt thử là quan sát độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-uncertainty-002
+    title: Kiểm tra tỷ lệ vượt theo nhiều cửa sổ số lượt và thời gian theo dõi thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-uncertainty-003
+    title: Đánh giá độ nhạy khi lượt thiếu kết quả được xử lý theo các giả định khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-uncertainty-004
+    title: Giữ cùng người chơi hoặc nhóm tương tác nhất quán khi chia dữ liệu kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-uncertainty-005
+    title: Ngăn dùng tiến độ đạt sau thay đổi để chuẩn hóa tác động của chính thay đổi đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-uncertainty-006
+    title: Kiểm tra kết luận trên các đợt triển khai hoặc mùa khác có điều kiện tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-uncertainty-007
+    title: Kiểm chứng tổng vật phẩm không thay đổi khi chỉ có chuyển nội bộ không thu phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-uncertainty-008
+    title: Tái lập chỉ số từ phiên bản dữ liệu, cấu hình và quy ước lượt thử đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-operations-reporting
+  title: Điều hành dữ liệu
+  childs:
+  - slug: game-operations-reporting-001
+    title: Thiết kế trang BI nối tiếp cận màn, lượt thử, tiến độ và cân đối tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-reporting-002
+    title: Đồng bộ bộ lọc phiên bản, mùa và tiến độ đầu kỳ giữa báo cáo độ khó với báo cáo kinh tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-reporting-003
+    title: Cho phép truy từ tỷ lệ vượt bất thường về người chơi và các lượt thử liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-reporting-004
+    title: Truy nguyên chênh lệch số dư về giao dịch vật phẩm và quyền nhận thưởng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-reporting-005
+    title: Hiển thị dữ liệu chưa đủ thời gian theo dõi và phần lượt chưa xác định kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-reporting-006
+    title: Lưu lịch sử sửa số khi nhận dữ liệu ngoại tuyến hoặc giao dịch điều chỉnh đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-reporting-007
+    title: Thiết kế cảnh báo theo quy mô người bị ảnh hưởng và độ lệch khỏi khoảng kỳ vọng được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-reporting-008
+    title: Ghi nhận quyết định rà soát phiên bản cùng mốc kiểm chứng tiến độ và tài nguyên về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gameplay-practice-dataset
+  title: Bộ dữ liệu lượt chơi
+  childs:
+  - slug: gameplay-practice-dataset-001
+    title: Tạo bảng người đủ điều kiện mở màn gồm thời điểm mở khóa, phiên bản và mã mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-practice-dataset-002
+    title: Lập tệp attempts.csv với mã người chơi, lượt thử, màn, cấu hình, thời điểm bắt đầu, kết thúc và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-practice-dataset-003
+    title: Dựng tình huống 12 người mở khóa, 10 người bắt đầu và 4 người vượt ngay lượt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-practice-dataset-004
+    title: Bổ sung lượt thứ hai cho 6 người chưa vượt, trong đó 3 người thành công và 3 người thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-practice-dataset-005
+    title: Tạo nhật ký có mã sự kiện, giờ phát và giờ nhận rồi cho một kết quả thắng đến muộn và một sự kiện gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-practice-dataset-006
+    title: Tạo sổ giao dịch gồm mã giao dịch, quyền nhận, loại tài nguyên, biến động và thời điểm ghi sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-practice-dataset-007
+    title: Kiểm tra số dòng, khóa duy nhất và tổng số dư trước khi dùng bộ dữ liệu cho bài SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sql-level-analysis
+  title: SQL phân tích màn chơi
+  childs:
+  - slug: sql-level-analysis-001
+    title: Dùng ROW_NUMBER loại bản gửi lại cùng mã sự kiện sau khi lọc theo thời điểm nhận dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-level-analysis-002
+    title: Ghép lần bắt đầu với kết quả bằng mã lượt và giữ lại các lượt chưa có kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-level-analysis-003
+    title: Gán cấu hình có hiệu lực tại thời điểm bắt đầu khi người chơi nâng phiên bản giữa hai lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-level-analysis-004
+    title: Xếp thứ tự thử theo người và màn với khóa phụ khi hai thời điểm bắt đầu trùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-level-analysis-005
+    title: Dùng LEFT JOIN từ tập mở khóa để giữ cả hai người chưa bắt đầu màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-level-analysis-006
+    title: Tính tỷ lệ vượt ngay và từng vượt trên số người bắt đầu, rồi tính tỷ lệ thắng trên số lượt đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-level-analysis-007
+    title: Đối chiếu 4 trên 10, 7 trên 10 và 7 trên 16 sau khi đủ kết quả và loại sự kiện gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-level-analysis-008
+    title: So sánh hai lần chốt và giải thích vì sao kết quả đến muộn làm thay đổi báo cáo cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sql-resource-reconciliation
+  title: SQL đối soát tài nguyên
+  childs:
+  - slug: sql-resource-reconciliation-001
+    title: Dùng SUM theo cửa sổ để dựng số dư sau từng giao dịch với thứ tự ghi sổ xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-resource-reconciliation-002
+    title: Ghép hai bút toán theo ref và kiểm tra tổng tồn khi chuyển rồi hoàn 5 vật phẩm giữa hai kho có 12 và 3 món
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-resource-reconciliation-003
+    title: Tổng hợp giao dịch theo quyền thưởng trước khi nối với lượt thử để tránh nhân số dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-resource-reconciliation-004
+    title: Tìm quyền đã hoàn thành nhưng chưa cấp, quyền cấp nhiều lần và khoản cấp thiếu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-resource-reconciliation-005
+    title: Đối chiếu hai yêu cầu nhận thưởng Q01 sau mất phản hồi với một lần cộng 100 vàng trong Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-resource-reconciliation-006
+    title: Tách 50 ngọc phải thu hồi từ P02 đã tiêu hết thưởng khỏi khoản cấp bù 50 ngọc cho P03 khi sửa hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-resource-reconciliation-007
+    title: Lập báo cáo chênh lệch theo mùa và phân biệt giao dịch đến muộn với điều chỉnh đã phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: power-bi-game-reporting
+  title: Báo cáo game với Power BI
+  childs:
+  - slug: power-bi-game-reporting-001
+    title: Tách bảng lượt thử và bảng giao dịch, dùng chung chiều người chơi, phiên bản và mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-bi-game-reporting-002
+    title: Tạo thước đo DAX đếm người chơi và lượt thử theo đúng mẫu số khi lọc nhiều màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-bi-game-reporting-003
+    title: Lập phễu tới màn kế tiếp theo cấu hình lúc mở khóa và tách riêng độ khó theo cấu hình đầu lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-bi-game-reporting-004
+    title: Dùng biểu đồ thác nước nối số dư đầu mùa với nguồn tạo, tiêu hao và điều chỉnh cuối mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-bi-game-reporting-005
+    title: Mở trang chi tiết từ một màn bất thường để xem lịch sử thử và giao dịch của nhóm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-bi-game-reporting-006
+    title: Đánh dấu dữ liệu chưa chốt và hiển thị thời điểm làm mới trên trang điều hành sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-bi-game-reporting-007
+    title: Đối chiếu từng thước đo với kết quả SQL rồi đề xuất giữ, đổi hoặc hoãn cấu hình mùa sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-analysis-cases
+  title: Tình huống phân tích
+  childs:
+  - slug: game-analysis-cases-001
+    title: Đề bài 10 người bắt đầu màn, 4 người vượt ngay và 3 người vượt sau lượt thử tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-analysis-cases-002
+    title: Đề bài tỷ lệ vượt theo lượt giảm dù tỷ lệ từng vượt theo người tăng sau bản vá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-analysis-cases-003
+    title: Đề bài người đã vượt được ghi nhận đầy đủ còn người dừng thử biến mất khỏi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-analysis-cases-004
+    title: Đề bài màn có nhiều lượt thất bại vì lỗi tải trên một phiên bản thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-analysis-cases-005
+    title: Đề bài nhận thưởng nhiều lần sau đồng bộ khiến số dư cuối mùa không khớp nguồn tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-analysis-cases-006
+    title: Đề bài giao dịch vật phẩm giữa hai người làm tổng nguồn nhận tăng nhưng kho toàn trò chơi không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-analysis-cases-007
+    title: Đề bài kho tài nguyên tăng vì người mới tham gia mùa nhiều hơn chứ không phải thưởng mỗi người tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-analysis-cases-008
+    title: Đề bài nhóm được điều chỉnh có tiến độ tốt hơn nhưng đã sở hữu nhiều vật phẩm ngay từ đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-analysis-cases-009
+    title: Đề bài sự kiện kết thúc nhưng thưởng nhận muộn tiếp tục làm tăng vật phẩm ở mùa sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: progression-bottleneck-project
+  title: Dự án màn gián đoạn
+  childs:
+  - slug: progression-bottleneck-project-001
+    title: Đặt đề bài tìm màn gây gián đoạn tiến độ sau khi điều chỉnh cơ cấu người chơi theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottleneck-project-002
+    title: Chuẩn bị liên kết người chơi, lượt thử, cấu hình màn và điều kiện mở khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottleneck-project-003
+    title: Xây tập đã tiếp cận và tập bắt đầu màn theo cùng cửa sổ cơ hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottleneck-project-004
+    title: Tính tỷ lệ vượt ngay, từng vượt và vượt theo lượt cùng số lượt cần hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottleneck-project-005
+    title: Xử lý người chưa vượt và lượt chưa có kết quả để tránh chỉ giữ người thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottleneck-project-006
+    title: Chuẩn hóa theo tiến độ đầu kỳ, điều kiện bắt đầu và nền tảng trước khi so sánh phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottleneck-project-007
+    title: Kiểm chứng điểm gián đoạn bằng quay lại thử và tiếp tục sang màn kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-bottleneck-project-008
+    title: Bàn giao danh sách màn cần rà soát kèm quy mô ảnh hưởng, bất định và giới hạn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: season-balance-project
+  title: Dự án cân đối mùa
+  childs:
+  - slug: season-balance-project-001
+    title: Đặt đề bài lập cân đối vật phẩm một mùa và tìm nhóm tích lũy vượt khoảng kỳ vọng sau sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-balance-project-002
+    title: Chuẩn bị giao dịch vật phẩm, quyền nhận thưởng, ảnh chụp kho và lịch giai đoạn mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-balance-project-003
+    title: Phân loại nguồn tạo, tiêu hao, chuyển nội bộ và điều chỉnh theo từng loại tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-balance-project-004
+    title: Lập cầu nối số dư đầu mùa đến sau đóng nhận thưởng và chuyển đổi cuối mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-balance-project-005
+    title: Đối chiếu số dư từng kho khi chuyển vật phẩm không thu phí từ kho chung sang nhân vật rồi đảo giao dịch và kiểm
+      chứng tổng toàn hệ thống không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-balance-project-006
+    title: So sánh tốc độ tích lũy giữa nhóm cùng tiến độ và cùng thời gian cơ hội tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-balance-project-007
+    title: Kiểm tra tồn dư kéo dài, vật phẩm hết hạn và tài nguyên được dùng vào nội dung chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-balance-project-008
+    title: Truy nguyên nhóm vượt kỳ vọng về nguồn thưởng và hoạt động tạo tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-balance-project-009
+    title: Bàn giao cân đối tái lập được cùng ngoại lệ dữ liệu và bằng chứng về nhóm tích lũy bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-adjustment-project
+  title: Dự án điều chỉnh
+  childs:
+  - slug: game-adjustment-project-001
+    title: Đặt đề bài kiểm chứng một bản điều chỉnh đã triển khai bằng tiến độ và tác động kinh tế đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-project-002
+    title: Xác định nhóm so sánh từ tiến độ, số dư và lịch sử lượt thử trước khi nhận cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-project-003
+    title: Kiểm tra phân nhóm, triển khai thực tế và sự trùng thời gian với mùa sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-project-004
+    title: Đánh giá tỷ lệ vượt theo người, số lượt cần vượt và thời gian đến màn kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-project-005
+    title: Đối chiếu tài nguyên tạo, tiêu hao và kho còn lại trong cùng cửa sổ theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-project-006
+    title: Kiểm tra tác động lan qua giao dịch người chơi và hoạt động bang hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-project-007
+    title: Ước lượng bất định và độ nhạy trước người chưa đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-adjustment-project-008
+    title: Bàn giao kết luận hiệu quả điều chỉnh kèm điều kiện áp dụng và mốc theo dõi tác động kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

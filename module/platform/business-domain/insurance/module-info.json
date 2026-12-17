@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ bảo hiểm. Phân biệt bên mua, người được bảo hiểm và người thụ hưởng. Dùng phiên bản hợp đồng có hiệu lực tại ngày xảy ra sự kiện để xác định phạm vi bảo hiểm, mức khấu trừ, giới hạn và số tiền còn được chi trả. Kiểm chứng hồ sơ bổ sung, yêu cầu trùng và nhiều hồ sơ cùng sử dụng một hạn mức theo từng sản phẩm."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_INSURANCE"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích nghiệp vụ bảo hiểm từ tư vấn, thẩm định và phát hành hợp đồng đến thu phí, thay đổi quyền lợi, giải quyết yêu cầu bồi thường và tái tục."
+  }
+}

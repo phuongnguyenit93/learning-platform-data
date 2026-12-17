@@ -1,0 +1,40 @@
+references:
+  - title: "Ecma International: ECMA-262 và kho lưu trữ các ấn bản"
+    url: "https://ecma-international.org/publications-and-standards/standards/ecma-262/"
+    description: "Tên phiên bản, thời điểm công bố và liên kết các ấn bản ECMAScript từ năm 1997."
+
+  - title: "ECMA-262 Edition 5.1, June 2011"
+    url: "https://262.ecma-international.org/5.1/"
+    description: "Bản đặc tả ES5.1 để đối chiếu hành vi mã cũ và những quy định của giai đoạn ES5."
+
+  - title: "ECMAScript 2015, ECMA-262 6th Edition"
+    url: "https://262.ecma-international.org/6.0/"
+    description: "Nguồn đối chiếu các bổ sung của ES6, còn được gọi là ES2015, cùng lưu ý tương thích."
+
+  - title: "ECMAScript 2020 Language Specification"
+    url: "https://tc39.es/ecma262/2020/"
+    description: "Bản theo năm để xác minh các thay đổi của ES2020 và so sánh với ấn bản trước."
+
+  - title: "ECMAScript 2024 Language Specification"
+    url: "https://tc39.es/ecma262/2024/"
+    description: "Nguồn tra cứu groupBy, Promise.withResolvers, bộ đệm co giãn và các bổ sung ES2024."
+
+  - title: "ECMAScript 2025, ECMA-262 16th Edition"
+    url: "https://262.ecma-international.org/16.0/"
+    description: "Bản công bố tháng 6/2025 để kiểm chứng iterator helpers, phép toán Set và các tính năng ES2025."
+
+  - title: "ECMAScript 2026, ECMA-262 17th Edition"
+    url: "https://262.ecma-international.org/17.0/"
+    description: "Bản công bố tháng 6/2026 để xác minh phạm vi tính năng của ES2026, tách khỏi bản dự thảo mới nhất."
+
+  - title: "TC39: Finished Proposals"
+    url: "https://github.com/tc39/proposals/blob/main/finished-proposals.md"
+    description: "Danh sách đề xuất đã hoàn tất cùng năm dự kiến xuất bản để đối chiếu tính năng với ấn bản."
+
+  - title: "TC39: ECMAScript Proposals"
+    url: "https://github.com/tc39/proposals"
+    description: "Nguồn kiểm tra tình trạng đề xuất ESNext tại thời điểm đánh giá khả năng áp dụng."
+
+  - title: "MDN: Browser Compatibility Data"
+    url: "https://github.com/mdn/browser-compat-data"
+    description: "Dữ liệu mức hỗ trợ tính năng để lập ma trận môi trường và kiểm chứng trước khi chuyển đổi mã."

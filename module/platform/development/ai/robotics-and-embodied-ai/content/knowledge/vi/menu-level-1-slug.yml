@@ -1,0 +1,103 @@
+menu:
+  - title: "Robot và embodied AI"
+    slug: embodied-intelligence-foundations
+    index: 0
+  - title: "Hình thái robot"
+    slug: robot-morphology
+    index: 1
+  - title: "Tọa độ và biến đổi"
+    slug: coordinate-frames-and-transforms
+    index: 2
+  - title: "Động học"
+    slug: kinematics
+    index: 3
+  - title: "Động lực học"
+    slug: dynamics
+    index: 4
+  - title: "Cảm biến và chấp hành"
+    slug: sensors-and-actuators
+    index: 5
+  - title: "Hiệu chuẩn và thời gian"
+    slug: calibration-and-time-synchronization
+    index: 6
+  - title: "ROS 2"
+    slug: ros2
+    index: 7
+  - title: "Mô phỏng robot"
+    slug: robot-simulation
+    index: 8
+  - title: "Bất định và hợp nhất"
+    slug: uncertainty-and-sensor-fusion
+    index: 9
+  - title: "Định vị và bản đồ"
+    slug: localization-and-mapping
+    index: 10
+  - title: "SLAM"
+    slug: slam
+    index: 11
+  - title: "Cảm nhận 3D"
+    slug: three-dimensional-perception
+    index: 12
+  - title: "Hiểu cảnh và tương tác"
+    slug: scene-understanding-and-interaction
+    index: 13
+  - title: "Cấu hình và va chạm"
+    slug: configuration-space-and-collisions
+    index: 14
+  - title: "Lập kế hoạch đường đi"
+    slug: path-planning
+    index: 15
+  - title: "Tối ưu quỹ đạo"
+    slug: trajectory-optimization
+    index: 16
+  - title: "Kế hoạch nhiệm vụ"
+    slug: task-planning
+    index: 17
+  - title: "Điều khiển phản hồi"
+    slug: feedback-control
+    index: 18
+  - title: "Điều khiển nâng cao"
+    slug: advanced-control
+    index: 19
+  - title: "Thao tác và tiếp xúc"
+    slug: manipulation-and-contact
+    index: 20
+  - title: "Dữ liệu và trình diễn"
+    slug: data-and-demonstrations
+    index: 21
+  - title: "Học bắt chước"
+    slug: imitation-learning
+    index: 22
+  - title: "Học tăng cường"
+    slug: reinforcement-learning
+    index: 23
+  - title: "Từ mô phỏng đến thực tế"
+    slug: sim-to-real-transfer
+    index: 24
+  - title: "Ngôn ngữ và VLA"
+    slug: language-grounding-and-vla
+    index: 25
+  - title: "Mô hình thế giới"
+    slug: world-models
+    index: 26
+  - title: "Biểu diễn và chuyển giao"
+    slug: action-representations-and-transfer
+    index: 27
+  - title: "An toàn vận hành"
+    slug: operational-safety
+    index: 28
+  - title: "Kiểm chứng và đánh giá"
+    slug: verification-and-evaluation
+    index: 29
+  - title: "Triển khai hệ thống"
+    slug: system-deployment
+    index: 30
+  - title: "Dự án robot di động"
+    slug: mobile-robot-project
+    index: 31
+  - title: "So sánh điều khiển bám đường"
+    slug: path-tracking-controller-comparison
+    index: 32
+  - title: "Dự án gắp đặt"
+    slug: pick-and-place-project
+    index: 33

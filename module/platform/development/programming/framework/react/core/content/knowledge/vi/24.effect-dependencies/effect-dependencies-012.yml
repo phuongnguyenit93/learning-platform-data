@@ -1,0 +1,3 @@
+menuLevel1: Phụ thuộc effect
+menuLevel2: Giữ các phụ thuộc phản ứng cần thiết thay vì dùng useEffectEvent để né kiểm tra dependency
+status: ""

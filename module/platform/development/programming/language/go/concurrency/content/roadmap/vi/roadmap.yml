@@ -1,0 +1,60 @@
+roadmap:
+  - id: goroutine-va-vong-doi
+    title: "Goroutine và vòng đời"
+    purpose: "Hiểu mô hình thực thi đồng thời và trách nhiệm quản lý tác vụ."
+    objectives:
+      - "Phân biệt tính đồng thời với thực thi song song."
+      - "Khởi chạy goroutine và xác định dữ liệu được truyền hoặc chia sẻ."
+      - "Xác định ai khởi tạo, ai chờ và khi nào mỗi goroutine kết thúc."
+  - id: channel-va-quyen-so-huu
+    title: "Channel và quyền sở hữu"
+    purpose: "Trao đổi dữ liệu qua channel với giao thức và trách nhiệm rõ ràng."
+    objectives:
+      - "Phân biệt channel có đệm, không đệm và channel một chiều."
+      - "Giải thích thao tác chặn, channel nil và channel đã đóng."
+      - "Thiết kế quyền gửi, nhận và đóng channel để tránh gửi sau khi đóng."
+      - "Duyệt channel và nhận biết kết thúc bằng kết quả nhận có kiểm tra."
+  - id: dieu-phoi-bang-select
+    title: "Điều phối bằng select"
+    purpose: "Phối hợp nhiều thao tác channel mà vẫn kiểm soát được việc chờ."
+    objectives:
+      - "Chờ nhiều khả năng gửi hoặc nhận trong một select."
+      - "Dùng default và channel nil đúng mục đích, tránh vòng lặp bận."
+      - "Hiểu rằng thứ tự case không tạo ra thứ tự ưu tiên."
+  - id: bo-nho-va-dong-bo
+    title: "Bộ nhớ và đồng bộ"
+    purpose: "Bảo vệ trạng thái chia sẻ bằng quan hệ đồng bộ có thể giải thích."
+    objectives:
+      - "Nhận diện data race và quan hệ happens-before trong mô hình bộ nhớ Go."
+      - "Dùng Mutex hoặc RWMutex để bảo vệ điều kiện nhất quán của dữ liệu."
+      - "Chọn channel, khóa hoặc atomic theo yêu cầu đồng bộ."
+      - "Phân biệt thao tác atomic riêng lẻ với tính nhất quán của nhiều thao tác."
+  - id: context-va-huy-tac-vu
+    title: "Context và hủy tác vụ"
+    purpose: "Truyền hạn chót và tín hiệu hủy xuyên suốt luồng công việc."
+    objectives:
+      - "Truyền context qua ranh giới hàm và tạo timeout hoặc deadline phù hợp."
+      - "Theo dõi Done, xử lý Err và gọi hàm cancel để giải phóng tài nguyên."
+      - "Giải thích hủy hợp tác và việc cancel không tự chờ goroutine kết thúc."
+  - id: nhom-tac-vu-va-pipeline
+    title: "Nhóm tác vụ và pipeline"
+    purpose: "Kết hợp nhiều goroutine thành luồng xử lý có kết quả và lỗi rõ ràng."
+    objectives:
+      - "Dùng WaitGroup để chờ nhóm tác vụ hoàn tất."
+      - "Ghép pipeline, phân nhánh xử lý và hợp nhất kết quả qua channel."
+      - "Dùng errgroup.WithContext để phối hợp chờ, trả lỗi và hủy nhóm."
+  - id: gioi-han-tai
+    title: "Giới hạn tải"
+    purpose: "Giữ số tác vụ và lượng công việc chờ trong giới hạn tài nguyên."
+    objectives:
+      - "Thiết kế worker pool và hàng đợi có dung lượng giới hạn."
+      - "Dùng semaphore hoặc giới hạn errgroup để khống chế tác vụ hoạt động."
+      - "Phân biệt giới hạn đồng thời với tốc độ tiếp nhận công việc."
+      - "Chọn chính sách chờ, từ chối hoặc hủy khi hệ thống quá tải."
+  - id: dung-va-kiem-chung
+    title: "Dừng và kiểm chứng"
+    purpose: "Kết thúc công việc có kiểm soát và xác minh các tình huống thất bại."
+    objectives:
+      - "Ngừng nhận việc, xử lý việc đang chờ theo chính sách và chờ tác vụ kết thúc."
+      - "Nhận diện deadlock, goroutine rò rỉ và tài nguyên chưa được thu hồi."
+      - "Kiểm thử thành công, lỗi, hủy sớm và quá tải kết hợp go test -race."

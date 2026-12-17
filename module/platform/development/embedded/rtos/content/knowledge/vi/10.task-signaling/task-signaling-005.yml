@@ -1,0 +1,3 @@
+menuLevel1: Báo hiệu tác vụ
+menuLevel2: Dùng xTaskNotifyGive và ulTaskNotifyTake cho một tác vụ nhận xác định
+status: ""

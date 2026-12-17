@@ -1,0 +1,103 @@
+menu:
+  - title: "Nền tảng C++"
+    slug: foundations
+    index: 0
+  - title: "Biên dịch"
+    slug: compilation
+    index: 1
+  - title: "Cấu trúc chương trình"
+    slug: program-structure
+    index: 2
+  - title: "Kiểu dữ liệu"
+    slug: data-types
+    index: 3
+  - title: "Biến và khởi tạo"
+    slug: initialization
+    index: 4
+  - title: "Biểu thức"
+    slug: expressions
+    index: 5
+  - title: "Chuyển đổi kiểu"
+    slug: conversions
+    index: 6
+  - title: "Điều khiển luồng"
+    slug: control-flow
+    index: 7
+  - title: "Hàm"
+    slug: functions
+    index: 8
+  - title: "Nạp chồng hàm"
+    slug: overloading
+    index: 9
+  - title: "Phạm vi và liên kết"
+    slug: scope-linkage
+    index: 10
+  - title: "Mảng"
+    slug: arrays
+    index: 11
+  - title: "Chuỗi"
+    slug: strings
+    index: 12
+  - title: "Con trỏ"
+    slug: pointers
+    index: 13
+  - title: "Tham chiếu"
+    slug: references
+    index: 14
+  - title: "Const và constexpr"
+    slug: const-constexpr
+    index: 15
+  - title: "Vòng đời đối tượng"
+    slug: object-lifetime
+    index: 16
+  - title: "Bộ nhớ động"
+    slug: dynamic-memory
+    index: 17
+  - title: "Lớp và đối tượng"
+    slug: classes
+    index: 18
+  - title: "Khởi tạo và hủy"
+    slug: construction-destruction
+    index: 19
+  - title: "Sao chép và di chuyển"
+    slug: copy-move
+    index: 20
+  - title: "Nạp chồng toán tử"
+    slug: operators
+    index: 21
+  - title: "Kế thừa"
+    slug: inheritance
+    index: 22
+  - title: "Đa hình"
+    slug: polymorphism
+    index: 23
+  - title: "RAII"
+    slug: raii
+    index: 24
+  - title: "Ngoại lệ"
+    slug: exceptions
+    index: 25
+  - title: "Template"
+    slug: templates
+    index: 26
+  - title: "Lambda và callable"
+    slug: lambdas
+    index: 27
+  - title: "Thư viện chuẩn"
+    slug: standard-library
+    index: 28
+  - title: "Nhập xuất"
+    slug: input-output
+    index: 29
+  - title: "Tổ chức mã nguồn"
+    slug: source-organization
+    index: 30
+  - title: "Tiền xử lý"
+    slug: preprocessor
+    index: 31
+  - title: "An toàn và chẩn đoán"
+    slug: diagnostics
+    index: 32
+  - title: "Dự án thống kê tệp"
+    slug: file-report
+    index: 33

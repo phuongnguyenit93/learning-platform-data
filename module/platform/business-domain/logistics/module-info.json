@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ logistics. Phân biệt đơn hàng, kiện hàng, vận đơn và lần giao. Dùng nhật ký quét mã, bằng chứng giao hàng và bảng kê thu hộ (COD) để xác định quy tắc chuyển trạng thái và tiêu chí nghiệm thu khi giao một phần, quét trùng, cập nhật sai thứ tự, mất kết nối hoặc lệch tiền thu hộ. Chỉ phân tích công nghệ theo tác động đến vận hành kho và giao nhận."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_LOGISTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích nghiệp vụ logistics từ tiếp nhận đơn, xử lý tại kho, chia kiện và trung chuyển đến giao nhận, thu hộ và hoàn hàng. Theo dõi hàng hóa, chứng từ và trách nhiệm qua từng lần bàn giao."
+  }
+}

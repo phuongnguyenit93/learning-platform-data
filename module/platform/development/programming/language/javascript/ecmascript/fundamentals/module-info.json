@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Module ECMAScript Version (javascript/ecmascript/version) đã phụ trách riêng từng phiên bản và các tính năng được bổ sung hoặc thay đổi. ECMAScript Fundamentals tập trung vào nền tảng chung và cách đọc, kiểm chứng đặc tả. Chỉ nhắc mốc phiên bản khi cần làm rõ ví dụ. Không tổ chức chương theo năm, không dạy lại cú pháp nhập môn của JavaScript Fundamentals hoặc toàn bộ cơ chế chuyên sâu của JavaScript Advanced."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "JAVASCRIPT_ECMASCRIPT_FUNDAMENTALS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đọc và vận dụng đặc tả ECMAScript để giải thích hành vi JavaScript. Tìm hiểu vai trò của ECMA-262, ECMA-402 và TC39, cách đọc ký pháp, thuật toán trừu tượng và quy tắc ngữ nghĩa. Đối chiếu đặc tả với ví dụ chạy thực tế để phân biệt quy tắc ngôn ngữ với API của môi trường thực thi."
+  }
+}

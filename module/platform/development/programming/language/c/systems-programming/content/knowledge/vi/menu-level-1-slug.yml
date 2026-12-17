@@ -1,0 +1,82 @@
+menu:
+  - title: "Nền tảng lập trình hệ thống"
+    slug: systems-programming-foundations
+    index: 0
+  - title: "Công cụ dòng lệnh"
+    slug: command-line-tools
+    index: 1
+  - title: "Descriptor và luồng chuẩn"
+    slug: descriptors-and-stdio
+    index: 2
+  - title: "Mở và quản lý tệp"
+    slug: file-opening-and-management
+    index: 3
+  - title: "Đọc ghi vững chắc"
+    slug: robust-read-write
+    index: 4
+  - title: "Vị trí và bố trí dữ liệu"
+    slug: file-offsets-and-layout
+    index: 5
+  - title: "Mô hình hệ thống tệp"
+    slug: filesystem-model
+    index: 6
+  - title: "Duyệt và sửa cây thư mục"
+    slug: directory-tree-operations
+    index: 7
+  - title: "Truy cập tệp theo thư mục"
+    slug: directory-relative-file-access
+    index: 8
+  - title: "Độ bền và khóa tệp"
+    slug: file-durability-and-locking
+    index: 9
+  - title: "Bộ nhớ và ánh xạ tệp"
+    slug: memory-and-file-mapping
+    index: 10
+  - title: "Tạo và thay thế tiến trình"
+    slug: process-creation-and-exec
+    index: 11
+  - title: "Vòng đời và nhóm tiến trình"
+    slug: process-lifecycle-and-groups
+    index: 12
+  - title: "Tín hiệu POSIX"
+    slug: posix-signals
+    index: 13
+  - title: "Pipe và FIFO"
+    slug: pipes-and-fifos
+    index: 14
+  - title: "Socket cục bộ và loopback"
+    slug: local-and-loopback-sockets
+    index: 15
+  - title: "Luồng POSIX"
+    slug: posix-threads
+    index: 16
+  - title: "Đồng bộ và tranh chấp"
+    slug: synchronization-and-contention
+    index: 17
+  - title: "Bộ nhớ dùng chung và IPC"
+    slug: shared-memory-and-ipc
+    index: 18
+  - title: "Chờ nhiều nguồn I/O"
+    slug: io-multiplexing
+    index: 19
+  - title: "Vòng lặp sự kiện Linux"
+    slug: linux-event-loops
+    index: 20
+  - title: "Thời gian và giới hạn tài nguyên"
+    slug: time-and-resource-limits
+    index: 21
+  - title: "Tối ưu đường đi dữ liệu"
+    slug: data-path-optimization
+    index: 22
+  - title: "Chẩn đoán chương trình hệ thống"
+    slug: systems-diagnostics
+    index: 23
+  - title: "Kiểm thử và đo hiệu năng"
+    slug: testing-and-benchmarking
+    index: 24
+  - title: "Bộ xử lý tệp tuần tự"
+    slug: sequential-file-processor
+    index: 25
+  - title: "Điều phối xử lý tệp song song"
+    slug: parallel-file-processing
+    index: 26

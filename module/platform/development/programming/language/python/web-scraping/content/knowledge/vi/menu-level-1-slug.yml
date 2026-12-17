@@ -1,0 +1,97 @@
+menu:
+  - title: "Tổng quan"
+    slug: scraping-overview
+    index: 0
+  - title: "Phạm vi được phép"
+    slug: authorized-scope
+    index: 1
+  - title: "Môi trường"
+    slug: environment-setup
+    index: 2
+  - title: "Cấu trúc web"
+    slug: web-structure
+    index: 3
+  - title: "HTTPX căn bản"
+    slug: httpx-basics
+    index: 4
+  - title: "Phiên và xác thực"
+    slug: sessions-and-authentication
+    index: 5
+  - title: "HTTPX bất đồng bộ"
+    slug: async-httpx
+    index: 6
+  - title: "BeautifulSoup"
+    slug: beautifulsoup
+    index: 7
+  - title: "lxml và XPath"
+    slug: lxml-and-xpath
+    index: 8
+  - title: "Dữ liệu có cấu trúc"
+    slug: structured-data
+    index: 9
+  - title: "Phân trang"
+    slug: pagination
+    index: 10
+  - title: "Kiến trúc trích xuất"
+    slug: extraction-architecture
+    index: 11
+  - title: "Scrapy căn bản"
+    slug: scrapy-basics
+    index: 12
+  - title: "Scrapy chuyên sâu"
+    slug: advanced-scrapy
+    index: 13
+  - title: "Playwright căn bản"
+    slug: playwright-basics
+    index: 14
+  - title: "Playwright nâng cao"
+    slug: advanced-playwright
+    index: 15
+  - title: "Lựa chọn công cụ"
+    slug: tool-selection
+    index: 16
+  - title: "Lập lịch và tải"
+    slug: scheduling-and-load-control
+    index: 17
+  - title: "Lỗi và phục hồi"
+    slug: errors-and-recovery
+    index: 18
+  - title: "Lưu tiến độ"
+    slug: progress-checkpointing
+    index: 19
+  - title: "Phát hiện thay đổi"
+    slug: change-detection
+    index: 20
+  - title: "Chuẩn hóa dữ liệu"
+    slug: data-normalization
+    index: 21
+  - title: "Chống trùng"
+    slug: deduplication
+    index: 22
+  - title: "Lưu trữ và xuất"
+    slug: storage-and-export
+    index: 23
+  - title: "Nguồn gốc dữ liệu"
+    slug: data-provenance
+    index: 24
+  - title: "Kiểm chứng chất lượng"
+    slug: data-quality-verification
+    index: 25
+  - title: "Kiểm thử"
+    slug: testing
+    index: 26
+  - title: "Quan sát hệ thống"
+    slug: observability
+    index: 27
+  - title: "Hiệu năng"
+    slug: performance
+    index: 28
+  - title: "Bảo mật"
+    slug: security
+    index: 29
+  - title: "Triển khai"
+    slug: deployment
+    index: 30
+  - title: "Dự án thực hành"
+    slug: practice-projects
+    index: 31

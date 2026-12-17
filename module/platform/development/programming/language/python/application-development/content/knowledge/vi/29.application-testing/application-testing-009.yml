@@ -1,0 +1,4 @@
+menuLevel1: Kiểm thử ứng dụng
+menuLevel2: Chạy worker thực để kiểm chứng retry, xử lý trùng, lịch hết hạn và phục hồi sau lỗi thay vì chỉ dựa vào chế độ
+  chạy trực tiếp
+status: WRITTEN

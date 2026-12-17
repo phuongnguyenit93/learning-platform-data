@@ -1,0 +1,43 @@
+roadmap:
+  - id: generic-va-rang-buoc-kieu
+    title: "Generic & Ràng buộc kiểu"
+    purpose: "Xây dựng thành phần dùng lại được và an toàn kiểu tại thời điểm biên dịch với generic và ràng buộc where."
+    objectives:
+      - "Thiết kế lớp, giao diện và phương thức generic với tham số kiểu phù hợp."
+      - "Áp dụng ràng buộc where (class, struct, new(), giao diện) và hiểu phương sai (in/out)."
+      - "Tránh đóng gói giá trị (boxing) và phân biệt rõ ngữ nghĩa kiểu giá trị với kiểu tham chiếu trong generic."
+  - id: delegate-va-su-kien
+    title: "Delegate & Sự kiện"
+    purpose: "Thiết kế cơ chế truyền hành vi, callback và giao tiếp hướng sự kiện tách rời phụ thuộc."
+    objectives:
+      - "Sử dụng delegate dựng sẵn (Action, Func, Predicate) và định nghĩa delegate tùy biến khi cần."
+      - "Khai báo và phát event theo chuẩn EventHandler<TEventArgs>, bảo vệ ranh giới đóng gói của publisher."
+      - "Phòng tránh rò rỉ bộ nhớ từ đăng ký sự kiện bằng cách hủy đăng ký đúng vòng đời."
+  - id: phuong-thuc-mo-rong-va-api
+    title: "Phương thức mở rộng & Thiết kế API"
+    purpose: "Mở rộng hợp đồng kiểu hiện có mà không phá vỡ tính đóng gói hay sửa mã nguồn gốc."
+    objectives:
+      - "Viết phương thức mở rộng (extension methods) sạch, dễ khám phá qua không gian tên phù hợp."
+      - "Thiết kế API nối chuỗi (fluent API) và giữ tính tương thích với giao diện hiện hành."
+      - "Tránh lạm dụng phương thức mở rộng gây xung đột tên hoặc che khuất hành vi cốt lõi."
+  - id: record-va-du-lieu-bat-bien
+    title: "Record & Dữ liệu bất biến"
+    purpose: "Mô hình hóa dữ liệu dựa trên giá trị với record và hỗ trợ sao chép không phá hủy."
+    objectives:
+      - "Phân biệt record class, record struct với class và struct truyền thống."
+      - "Dùng so sánh theo giá trị, khởi tạo vị trí và biểu thức with để cập nhật trạng thái bất biến."
+      - "Lựa chọn đúng ngữ nghĩa tham chiếu hay giá trị cho DTO, sự kiện miền và giá trị định danh."
+  - id: doi-sanh-mau
+    title: "Đối sánh mẫu (Pattern Matching)"
+    purpose: "Biểu đạt logic rẽ nhánh theo hình dạng và giá trị dữ liệu một cách súc tích, đầy đủ trường hợp."
+    objectives:
+      - "Áp dụng mẫu kiểu, mẫu thuộc tính, mẫu vị trí, mẫu quan hệ và mẫu danh sách trong is và switch."
+      - "Viết biểu thức switch gọn gàng, kiểm soát tính đầy đủ (exhaustiveness) qua trình biên dịch."
+      - "Kết hợp record với đối sánh mẫu để thay thế các chuỗi if/else và ép kiểu rời rạc."
+  - id: nullable-va-attribute
+    title: "Nullable & Attribute"
+    purpose: "Biểu đạt hợp đồng null và siêu dữ liệu quy tắc trực tiếp trong mã nguồn để trình biên dịch kiểm chứng."
+    objectives:
+      - "Kích hoạt ngữ cảnh kiểu tham chiếu nullable (T và T?), xử lý cảnh báo luồng phân tích tĩnh thay vì tắt bừa bãi."
+      - "Dùng các attribute phân tích null (NotNullWhen, MaybeNull, AllowNull) để làm rõ hợp đồng API."
+      - "Định nghĩa custom attribute để gắn quy tắc, kiểm định hoặc siêu dữ liệu phục vụ reflection và sinh mã."

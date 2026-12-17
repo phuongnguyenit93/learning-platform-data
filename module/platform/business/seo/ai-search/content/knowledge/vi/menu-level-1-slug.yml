@@ -1,0 +1,82 @@
+menu:
+  - title: "Tổng quan AI Search"
+    slug: ai-search-overview
+    index: 0
+  - title: "Cơ chế tạo câu trả lời"
+    slug: answer-generation-mechanisms
+    index: 1
+  - title: "Nghiên cứu nhu cầu"
+    slug: user-needs-research
+    index: 2
+  - title: "Khảo sát hiện trạng"
+    slug: current-state-audit
+    index: 3
+  - title: "Chiến lược AEO và GEO"
+    slug: aeo-and-geo-strategy
+    index: 4
+  - title: "Thực thể và chủ đề"
+    slug: entities-and-topics
+    index: 5
+  - title: "Kiến trúc nội dung"
+    slug: content-architecture
+    index: 6
+  - title: "Nội dung dễ trả lời"
+    slug: answer-ready-content
+    index: 7
+  - title: "Dữ liệu và bằng chứng"
+    slug: data-and-evidence
+    index: 8
+  - title: "Uy tín nguồn"
+    slug: source-credibility
+    index: 9
+  - title: "Định dạng nội dung"
+    slug: content-formats
+    index: 10
+  - title: "Dữ liệu có cấu trúc"
+    slug: structured-data
+    index: 11
+  - title: "SEO kỹ thuật"
+    slug: technical-seo
+    index: 12
+  - title: "Quyền truy cập AI"
+    slug: ai-access-control
+    index: 13
+  - title: "Google"
+    slug: google
+    index: 14
+  - title: "Bing"
+    slug: bing
+    index: 15
+  - title: "Copilot"
+    slug: copilot
+    index: 16
+  - title: "ChatGPT Search"
+    slug: chatgpt-search
+    index: 17
+  - title: "Perplexity"
+    slug: perplexity
+    index: 18
+  - title: "Trích dẫn và hiện diện"
+    slug: citations-and-visibility
+    index: 19
+  - title: "Đo lường hiệu quả"
+    slug: effectiveness-measurement
+    index: 20
+  - title: "Thử nghiệm và kiểm chứng"
+    slug: experimentation-and-verification
+    index: 21
+  - title: "Chuyển đổi sau truy cập"
+    slug: post-click-conversion
+    index: 22
+  - title: "Thương hiệu và phân phối"
+    slug: branding-and-distribution
+    index: 23
+  - title: "Tình huống ứng dụng"
+    slug: use-cases
+    index: 24
+  - title: "Quản trị và rủi ro"
+    slug: governance-and-risk
+    index: 25
+  - title: "Quy trình triển khai"
+    slug: implementation-workflow
+    index: 26

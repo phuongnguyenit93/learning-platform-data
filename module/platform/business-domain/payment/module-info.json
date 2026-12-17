@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ thanh toán. Theo dõi một đơn hàng qua nhiều lần thử thanh toán, phân biệt mã đơn hàng với mã giao dịch và mã hoàn tiền. Làm rõ trạng thái, trách nhiệm và tiêu chí nghiệm thu khi phản hồi đến muộn, thông báo bị gửi trùng, hoàn tiền từng phần hoặc số tiền quyết toán bị lệch. Chỉ đề cập hệ thống ngân hàng ở các điểm giao tiếp phục vụ thanh toán."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_PAYMENT"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích vòng đời thanh toán giữa khách hàng, đơn vị bán hàng và các bên xử lý thanh toán. Theo dõi cấp phép, thu tiền, hủy, hoàn tiền, tranh chấp, đối soát và quyết toán."
+  }
+}

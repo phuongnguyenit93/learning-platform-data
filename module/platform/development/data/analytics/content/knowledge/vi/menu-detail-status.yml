@@ -1,0 +1,5512 @@
+menu:
+- slug: analytics-overview
+  title: Tổng quan phân tích
+  childs:
+  - slug: analytics-overview-001
+    title: Phân biệt data analytics, business intelligence, data science và báo cáo định kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-002
+    title: Các dạng phân tích mô tả, chẩn đoán, dự báo và hỗ trợ quyết định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-003
+    title: Vai trò của dữ liệu, kiến thức nghiệp vụ và tư duy phản biện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-004
+    title: Chu trình từ câu hỏi kinh doanh đến khuyến nghị và theo dõi kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-005
+    title: Phân biệt dữ liệu, thông tin, insight và hành động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-006
+    title: Phân biệt mô tả hiện tượng, dự đoán và giải thích nguyên nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-007
+    title: Lựa chọn phương pháp theo câu hỏi thay vì theo công cụ sẵn có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-008
+    title: Giới hạn của dữ liệu và trách nhiệm khi truyền đạt kết luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-009
+    title: Các sản phẩm phân tích gồm notebook, báo cáo, dashboard và bản đề xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-010
+    title: Chọn lộ trình báo cáo với SQL và bảng tính hoặc phân tích sâu bằng Python hay R
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-overview-011
+    title: Tự kiểm tra kiến thức đầu vào bằng một bảng đơn hàng và một câu hỏi về doanh thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: business-questions
+  title: Câu hỏi kinh doanh
+  childs:
+  - slug: business-questions-001
+    title: Làm rõ quyết định cần hỗ trợ và người có trách nhiệm ra quyết định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-questions-002
+    title: Chuyển yêu cầu mơ hồ thành câu hỏi phân tích cụ thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-questions-003
+    title: Xác định đối tượng, phạm vi, thời gian và đơn vị quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-questions-004
+    title: Phân biệt câu hỏi về quy mô, thay đổi, khác biệt, quan hệ và tác động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-questions-005
+    title: Tách triệu chứng kinh doanh khỏi nguyên nhân được giả định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-questions-006
+    title: Lập issue tree và phân rã câu hỏi thành các phần có thể kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-questions-007
+    title: Thiết lập giả thuyết ban đầu cùng các cách giải thích thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-questions-008
+    title: Xác định kết quả phân tích sẽ thay đổi quyết định như thế nào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-questions-009
+    title: Ưu tiên câu hỏi theo giá trị quyết định, độ khẩn cấp và khả năng trả lời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-questions-010
+    title: Viết problem statement cùng điều kiện và giới hạn phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analysis-planning
+  title: Kế hoạch phân tích
+  childs:
+  - slug: analysis-planning-001
+    title: Chuyển câu hỏi kinh doanh thành mục tiêu và tiêu chí hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analysis-planning-002
+    title: Lập analysis plan với dữ liệu, phương pháp, đầu ra và thời hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analysis-planning-003
+    title: Xác định estimand hoặc đại lượng đích cần ước lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analysis-planning-004
+    title: Lập danh sách giả định và bằng chứng cần kiểm tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analysis-planning-005
+    title: Kiểm tra dữ liệu có đủ phạm vi, độ chi tiết và chất lượng cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analysis-planning-006
+    title: Thiết kế baseline, nhóm so sánh và mốc thời gian tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analysis-planning-007
+    title: Dự kiến phân tích theo phân khúc và kiểm soát so sánh nhiều lần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analysis-planning-008
+    title: Phân biệt phân tích xác nhận giả thuyết với phân tích khám phá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analysis-planning-009
+    title: Ước lượng nguồn lực và chia giai đoạn khi chưa có đủ dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analysis-planning-010
+    title: Thống nhất cách bàn giao, sử dụng và đánh giá tác động của kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metrics-and-kpis
+  title: Chỉ số và KPI
+  childs:
+  - slug: metrics-and-kpis-001
+    title: Chuyển mục tiêu kinh doanh thành chỉ số kết quả và chỉ số dẫn dắt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-002
+    title: Xây dựng metric tree để phân rã yếu tố đóng góp vào kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-003
+    title: Định nghĩa tử số, mẫu số, cửa sổ thời gian và nhóm đủ điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-004
+    title: Phân biệt tổng, trung bình, tỷ lệ, tốc độ và chỉ số trên mỗi đơn vị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-005
+    title: Diễn giải tỷ lệ chuyển đổi tăng từ 4% lên 5% theo phần trăm và điểm phần trăm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-006
+    title: So sánh tỷ lệ trên tổng với trung bình tỷ lệ của các cửa hàng khác quy mô
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-007
+    title: Xác định grain dữ liệu và tránh cộng hoặc lấy trung bình sai cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-008
+    title: Phân biệt snapshot metric, flow metric và chỉ số tích lũy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-009
+    title: Lựa chọn KPI, chỉ số chẩn đoán và chỉ số bảo vệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-010
+    title: Thiết lập baseline, mục tiêu và ngưỡng cần điều tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-011
+    title: Quản lý metric dictionary và thay đổi định nghĩa theo phiên bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-012
+    title: Phát hiện vanity metric và nguy cơ tối ưu chỉ số sai mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-kpis-013
+    title: Đối chiếu các nguồn để bảo đảm cùng một định nghĩa kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-sources
+  title: Nguồn dữ liệu
+  childs:
+  - slug: data-sources-001
+    title: Khảo sát dữ liệu giao dịch, sự kiện, CRM, khảo sát và nguồn bên ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-002
+    title: Đọc mô hình quan hệ, khóa chính, khóa ngoại và cấp độ bản ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-003
+    title: Phân biệt dữ liệu bảng, chuỗi thời gian, văn bản và dữ liệu sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-004
+    title: Hiểu cách dữ liệu được sinh ra từ quy trình kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-005
+    title: Nhập CSV và Excel mà vẫn giữ số 0 ở đầu mã khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-006
+    title: Đọc JSON lồng nhau và xác định mỗi dòng sau khi tách mảng đại diện cho điều gì
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-007
+    title: Kiểm tra thiếu trang và trùng bản ghi khi lấy dữ liệu từ API
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-008
+    title: Chốt thời điểm trích xuất từ cơ sở dữ liệu để đối chiếu với báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-009
+    title: Phân biệt thời điểm xảy ra và thời điểm ghi nhận sự kiện khi quy đổi múi giờ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-010
+    title: Nhận diện thay đổi tracking, schema và quy trình thu thập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-011
+    title: Kiểm tra độ trễ, khoảng trống và thời điểm dữ liệu hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-012
+    title: Xác định quyền truy cập, điều kiện sử dụng và trách nhiệm dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-013
+    title: Lập danh mục nguồn cùng hạn chế về phạm vi đại diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-quality
+  title: Chất lượng dữ liệu
+  childs:
+  - slug: data-quality-001
+    title: Đánh giá tính đầy đủ, duy nhất, hợp lệ, nhất quán và kịp thời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-002
+    title: Thiết lập kiểm tra schema, kiểu dữ liệu và miền giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-003
+    title: Phát hiện bản ghi trùng và quy tắc chọn bản ghi đại diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-004
+    title: Đối soát tổng số, tổng giá trị và quan hệ giữa các bảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-005
+    title: Phân tích dữ liệu thiếu theo biến, thời gian và phân khúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-006
+    title: Phân biệt ngoại lệ nghiệp vụ với lỗi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-007
+    title: Kiểm tra thay đổi định nghĩa, đơn vị và mã danh mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-008
+    title: Phát hiện thiên lệch do cách lấy mẫu hoặc chỉ quan sát một phần hành trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-009
+    title: Đánh giá tác động của dữ liệu lỗi đến chỉ số và kết luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-010
+    title: Thiết lập data quality report và cơ chế theo dõi vấn đề
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-011
+    title: Ghi nhận quyết định làm sạch để kết quả có thể kiểm tra lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sql-for-analytics
+  title: SQL cho phân tích
+  childs:
+  - slug: sql-for-analytics-001
+    title: Đọc lược đồ bán hàng và xác định mỗi dòng kết quả SQL đại diện cho điều gì
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-002
+    title: Truy xuất, lọc và sắp xếp các giao dịch đủ điều kiện ghi nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-003
+    title: Tổng hợp bằng GROUP BY và phân biệt WHERE với HAVING
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-004
+    title: INNER, LEFT và các kiểu JOIN theo quan hệ dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-005
+    title: Kiểm tra cardinality và tránh nhân bản chỉ số khi JOIN nhiều bảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-006
+    title: Chọn COUNT(*), COUNT(cột) hay COUNT(DISTINCT cột) để đếm khách mua hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-007
+    title: Tổng hợp có điều kiện bằng CASE để tính số đơn hợp lệ và số đơn hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-008
+    title: Tính tỷ lệ chuyển đổi khi mẫu số bằng 0 hoặc chưa có dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-009
+    title: CTE và subquery để chia nhỏ logic phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-010
+    title: So sánh RANK và DENSE_RANK khi nhiều khách hàng có cùng doanh thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-011
+    title: So sánh khung ROWS và RANGE khi tính lũy kế trên giao dịch cùng thời điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-012
+    title: Dùng bảng lịch để phân biệt ngày không bán hàng với ngày chưa nhận dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-013
+    title: So sánh tháng liền trước bằng LAG khi có tháng không phát sinh giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-014
+    title: Tính trung bình trượt 7 ngày trên lịch đủ ngày và kiểm tra biên cửa sổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-015
+    title: Dùng ROW_NUMBER để chọn bản ghi mới nhất khi một khách có nhiều bản cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-for-analytics-016
+    title: Đối chiếu kết quả SQL với Python hoặc R và lưu truy vấn có thể tái chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: business-analysis-with-sql
+  title: Bài toán kinh doanh với SQL
+  childs:
+  - slug: business-analysis-with-sql-001
+    title: Tổng hợp dòng hàng và thanh toán riêng trước khi nối vào bảng đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-002
+    title: Đối chiếu ngày đặt hàng với ngày thanh toán và ngày hoàn tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-003
+    title: Tìm khách chưa quay lại bằng NOT EXISTS và kiểm tra khóa thiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-004
+    title: Tách khách mới và khách cũ theo lịch sử trước kỳ báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-005
+    title: Tính tỷ trọng doanh thu từng kênh khi người xem chỉ chọn một số sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-006
+    title: Ghép giá có hiệu lực tại thời điểm bán và phát hiện khoảng giá chồng lấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-007
+    title: Tách phiên bằng khoảng cách giữa các sự kiện liên tiếp của mỗi người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-008
+    title: Dựng phễu SQL theo đúng thứ tự sự kiện trong cửa sổ chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-009
+    title: Tính tỷ lệ mua lại trong 30 ngày cho các nhóm đã đủ thời gian quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-010
+    title: Kiểm chứng truy vấn bằng đơn hủy, thanh toán nhiều lần và giao dịch đến muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-011
+    title: Đọc kế hoạch thực thi và so sánh chi phí của hai truy vấn cho cùng kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-analysis-with-sql-012
+    title: Bàn giao báo cáo SQL theo tháng kèm tham số kỳ chốt và tổng đối chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-analytics-basics
+  title: Python cho phân tích cơ bản
+  childs:
+  - slug: python-analytics-basics-001
+    title: Tạo môi trường Python và chạy lại notebook từ đầu với bộ dữ liệu mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-analytics-basics-002
+    title: Đọc tệp vào DataFrame và kiểm tra tên cột, kiểu dữ liệu, số dòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-analytics-basics-003
+    title: Thực hiện phép tính theo phần tử trên mảng NumPy và kiểm tra đơn vị đo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-analytics-basics-004
+    title: Chọn dòng và cột trong pandas theo điều kiện nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-analytics-basics-005
+    title: Chuẩn hóa ngày, múi giờ và trường số khi nhập dữ liệu bán hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-analytics-basics-006
+    title: Ghép đơn hàng với danh mục và liệt kê mã sản phẩm chưa khớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-analytics-basics-007
+    title: Nối bảng giao dịch nhiều tháng bằng concat và kiểm tra số dòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-analytics-basics-008
+    title: Tính doanh thu theo nhóm bằng groupby và dựng bảng tổng hợp bằng pivot_table
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-analytics-basics-009
+    title: Tạo biểu đồ xu hướng bằng Matplotlib hoặc Seaborn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-analytics-basics-010
+    title: Viết hàm phân tích có tham số và lưu kết quả để đồng nghiệp kiểm tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-numpy-and-pandas
+  title: NumPy và pandas nâng cao
+  childs:
+  - slug: advanced-numpy-and-pandas-001
+    title: Kiểm tra shape, axis và kết quả tổng hợp trên từng chiều của mảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-002
+    title: Phát hiện lỗi broadcasting khi mảng tương thích nhưng ghép sai chiều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-003
+    title: Chọn kiểu số, kiểu cho phép giá trị thiếu và category để tránh mất dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-004
+    title: Lọc bằng biểu thức boolean và cập nhật an toàn với loc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-005
+    title: Kiểm tra cách pandas căn chỉnh chỉ mục khi tính toán giữa hai Series
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-006
+    title: Dùng merge với validate và indicator để kiểm tra khóa trùng và khóa chưa khớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-007
+    title: Đối chiếu cách pandas và SQL ghép các hàng có khóa rỗng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-008
+    title: Chọn agg, transform hoặc apply theo hình dạng kết quả mong muốn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-009
+    title: Kiểm soát nhóm có khóa thiếu và danh mục chưa xuất hiện khi dùng groupby
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-010
+    title: Chọn size, count hoặc nunique để tính mẫu số theo nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-011
+    title: Đo ảnh hưởng của fillna, dropna và drop_duplicates tới tổng và phân phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-012
+    title: Kiểm tra khóa trùng khi đổi dạng bằng pivot, pivot_table và melt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-013
+    title: Phân biệt resample theo kỳ với rolling theo số dòng hoặc thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-numpy-and-pandas-014
+    title: Kiểm thử giá trị, chỉ mục, kiểu và sai số bằng pandas.testing và numpy.testing
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analytics-with-r
+  title: Phân tích bằng R
+  childs:
+  - slug: analytics-with-r-001
+    title: Chuẩn bị môi trường R, dự án và quản lý gói
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-002
+    title: Làm việc với vector, factor, data frame và tibble
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-003
+    title: Đọc dữ liệu bằng readr hoặc công cụ phù hợp định dạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-004
+    title: Biến đổi dữ liệu bằng dplyr với filter, mutate, summarise và join
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-005
+    title: Chuẩn hóa hình dạng dữ liệu bằng tidyr
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-006
+    title: Xử lý ngày giờ và chuỗi bằng lubridate, stringr
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-007
+    title: Trực quan hóa theo grammar of graphics bằng ggplot2
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-008
+    title: Thực hiện kiểm định và mô hình thống kê bằng các hàm trong R
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-009
+    title: Tổng hợp kết quả mô hình thành bảng bằng broom
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-010
+    title: Sử dụng tidymodels cho tiền xử lý và đánh giá mô hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-with-r-011
+    title: Tạo báo cáo có mã, kết quả và diễn giải bằng Quarto hoặc R Markdown
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-cleaning-and-transformation
+  title: Làm sạch và biến đổi
+  childs:
+  - slug: data-cleaning-and-transformation-001
+    title: Chuẩn hóa tên cột, kiểu dữ liệu và đơn vị đo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-002
+    title: Xử lý chuỗi, khoảng trắng, mã hóa và giá trị danh mục không nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-003
+    title: Lựa chọn bỏ qua, điền khuyết hoặc mô hình hóa dữ liệu thiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-004
+    title: Tạo biến chỉ báo cho dữ liệu thiếu khi có ý nghĩa phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-005
+    title: Xử lý ngoại lệ bằng kiểm tra nghiệp vụ và phân tích độ nhạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-006
+    title: Biến đổi log, tỷ lệ, chỉ số chuẩn hóa và các phép đổi thang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-007
+    title: Tạo biến thời gian, cờ sự kiện và nhóm có ý nghĩa nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-008
+    title: Chuyển dữ liệu giữa dạng dài và dạng rộng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-009
+    title: Tổng hợp dữ liệu về đúng đơn vị quan sát của câu hỏi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-010
+    title: Kiểm tra dữ liệu sau mỗi bước ghép, lọc và biến đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-cleaning-and-transformation-011
+    title: Giữ dữ liệu gốc cùng quy trình biến đổi có thể tái lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exploratory-data-analysis
+  title: Khám phá dữ liệu
+  childs:
+  - slug: exploratory-data-analysis-001
+    title: Lập hồ sơ dữ liệu với kích thước, kiểu biến và thống kê ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-002
+    title: Khảo sát phân phối bằng histogram, density plot và quantile
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-003
+    title: Phân tích biến phân loại, nhóm hiếm và giá trị chưa biết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-004
+    title: Khám phá quan hệ hai biến và quan hệ trong từng phân khúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-005
+    title: Phân tích thay đổi theo thời gian, mùa vụ và sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-006
+    title: Nhận diện điểm gãy, bất thường và nhóm đóng góp lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-007
+    title: Phân rã chênh lệch chỉ số theo lượng, tỷ lệ và cơ cấu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-008
+    title: Kiểm tra tương quan giả và yếu tố gây nhiễu có thể có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-009
+    title: Nhận diện nghịch lý Simpson khi tổng hợp qua nhiều nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-010
+    title: Kết hợp bảng và biểu đồ để kiểm chứng phát hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exploratory-data-analysis-011
+    title: Chuyển phát hiện khám phá thành giả thuyết cần xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: descriptive-statistics-basics
+  title: Thống kê mô tả cơ bản
+  childs:
+  - slug: descriptive-statistics-basics-001
+    title: Mean, median, mode và lựa chọn thước đo trung tâm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-002
+    title: Variance, standard deviation, IQR và độ phân tán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-003
+    title: Quantile, percentile và cách mô tả phân phối lệch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-004
+    title: Phân biệt tỷ lệ, xác suất quan sát và tần suất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-005
+    title: Weighted average và điều kiện dùng trọng số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-006
+    title: Phân tích tỷ trọng, đóng góp và mức độ tập trung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-007
+    title: Covariance, Pearson correlation và Spearman correlation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-008
+    title: Phân biệt thay đổi tuyệt đối với thay đổi tương đối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-009
+    title: Hiệu ứng cơ cấu khi chỉ số tổng thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-010
+    title: Lựa chọn thống kê bền vững trước ngoại lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptive-statistics-basics-011
+    title: Trình bày thống kê mô tả cùng cỡ mẫu và phạm vi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: probability-and-sampling
+  title: Xác suất và lấy mẫu
+  childs:
+  - slug: probability-and-sampling-001
+    title: Biến ngẫu nhiên, phân phối và kỳ vọng trong phân tích dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-002
+    title: Xác suất có điều kiện và quy tắc Bayes
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-003
+    title: Phân phối Bernoulli, nhị thức, Poisson và Gaussian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-004
+    title: Population, sample, parameter và statistic
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-005
+    title: Random sampling, stratified sampling và cluster sampling
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-006
+    title: Sampling bias, nonresponse bias và giới hạn tính đại diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-007
+    title: Kiểm tra tỷ lệ trả lời theo câu và theo nhóm trên đúng tập đủ điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-008
+    title: Tính trọng số thiết kế, hậu phân tầng và phát hiện trọng số cực lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-009
+    title: Sampling distribution và định lý giới hạn trung tâm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-010
+    title: Phân biệt standard deviation với standard error
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-011
+    title: Ảnh hưởng của cỡ mẫu và sự phụ thuộc giữa các quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probability-and-sampling-012
+    title: Mô phỏng quá trình lấy mẫu để hiểu biến thiên thống kê
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: survey-measurement
+  title: Đo lường trong khảo sát
+  childs:
+  - slug: survey-measurement-001
+    title: Chọn thang đo định danh, thứ bậc, khoảng hoặc tỷ lệ cho từng biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-measurement-002
+    title: Viết câu hỏi trung lập và kiểm tra cách người trả lời hiểu câu hỏi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-measurement-003
+    title: Phân biệt một mục Likert với thang điểm tổng hợp từ nhiều mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-measurement-004
+    title: Đảo chiều câu hỏi phủ định và kiểm tra lại hai đầu thang điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-measurement-005
+    title: Phân biệt bỏ qua theo điều kiện, từ chối trả lời và dữ liệu thất lạc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-measurement-006
+    title: Chọn quy tắc tính điểm khi người trả lời bỏ trống một phần câu hỏi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-measurement-007
+    title: Đọc bảng chéo theo đúng mẫu số và tránh công bố nhóm quá nhỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-measurement-008
+    title: Ghi lại giới hạn khi suy rộng từ nhóm tự nguyện trả lời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: estimation-and-confidence-intervals
+  title: Ước lượng và khoảng tin cậy
+  childs:
+  - slug: estimation-and-confidence-intervals-001
+    title: Ước lượng điểm cho trung bình, tỷ lệ và chênh lệch giữa nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-002
+    title: Hiểu ý nghĩa và giới hạn diễn giải confidence interval
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-003
+    title: Lựa chọn khoảng tin cậy theo phân phối và cỡ mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-004
+    title: Ước lượng cho dữ liệu ghép cặp và dữ liệu có cấu trúc nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-005
+    title: Ước lượng design effect và sai số chuẩn có xét phân tầng, cụm và trọng số của khảo sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-006
+    title: Bootstrap percentile và các lựa chọn khoảng bootstrap
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-007
+    title: Ước lượng cho median, quantile và tỷ lệ phức tạp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-008
+    title: Đánh giá độ nhạy với ngoại lệ và giả định phân phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-009
+    title: Phân biệt statistical uncertainty với sai lệch do thiết kế dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-010
+    title: Trình bày độ lớn tác động cùng khoảng bất định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: estimation-and-confidence-intervals-011
+    title: Kết nối độ chính xác ước lượng với mức độ chắc chắn khi ra quyết định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hypothesis-testing-basics
+  title: Kiểm định giả thuyết cơ bản
+  childs:
+  - slug: hypothesis-testing-basics-001
+    title: Xây dựng giả thuyết không, giả thuyết đối và đại lượng kiểm định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-testing-basics-002
+    title: Mức ý nghĩa, p-value và các cách diễn giải sai thường gặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-testing-basics-003
+    title: Sai lầm loại I, loại II và statistical power
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-testing-basics-004
+    title: Kiểm định một phía, hai phía và cách lựa chọn trước phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-testing-basics-005
+    title: One-sample, independent-sample và paired t-test
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-testing-basics-006
+    title: Welch t-test khi không giả định phương sai bằng nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-testing-basics-007
+    title: Kiểm định tỷ lệ và chi-square cho dữ liệu phân loại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hypothesis-testing-basics-008
+    title: Báo cáo effect size, khoảng tin cậy và ý nghĩa thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-hypothesis-testing
+  title: Kiểm định nâng cao
+  childs:
+  - slug: advanced-hypothesis-testing-001
+    title: Chọn ANOVA theo thiết kế nhóm và kiểm tra điều kiện áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-testing-002
+    title: Xác định cặp nhóm cần so sánh sau khi kiểm định tổng thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-testing-003
+    title: Chọn kiểm định phi tham số theo đại lượng muốn so sánh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-testing-004
+    title: Xây dựng phép hoán vị phù hợp với cách phân nhóm ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-testing-005
+    title: Phân biệt nguy cơ sai ít nhất một lần với tỷ lệ phát hiện sai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-testing-006
+    title: Điều chỉnh theo Holm hoặc Benjamini–Hochberg cho một họ giả thuyết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-testing-007
+    title: Thiết kế kiểm định tương đương với biên chênh lệch có ý nghĩa thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-hypothesis-testing-008
+    title: Đánh giá độ nhạy của kết luận khi thay đổi giả định và quy tắc loại mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-bayesian-inference
+  title: Suy luận Bayes nâng cao
+  childs:
+  - slug: advanced-bayesian-inference-001
+    title: Prior, likelihood, posterior và quy tắc cập nhật bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-bayesian-inference-002
+    title: Chọn prior và kiểm tra mức độ nhạy của kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-bayesian-inference-003
+    title: Beta-binomial cho tỷ lệ và ví dụ cập nhật theo dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-bayesian-inference-004
+    title: Phân biệt credible interval với confidence interval
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-bayesian-inference-005
+    title: So sánh hai phương án qua phân phối chênh lệch tác động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-bayesian-inference-006
+    title: Tính xác suất đạt ngưỡng có ý nghĩa kinh doanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-bayesian-inference-007
+    title: Posterior predictive check để kiểm tra độ phù hợp mô hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-bayesian-inference-008
+    title: Giới thiệu mô phỏng posterior cho bài toán không có nghiệm đơn giản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-bayesian-inference-009
+    title: Kết nối Bayesian decision analysis với tổn thất và giá trị kỳ vọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-bayesian-inference-010
+    title: So sánh cách trả lời câu hỏi của suy luận Bayes và suy luận tần suất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regression-for-analytics
+  title: Hồi quy cho phân tích
+  childs:
+  - slug: regression-for-analytics-001
+    title: Lựa chọn biến mục tiêu, biến giải thích và đơn vị quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-002
+    title: Linear regression và diễn giải hệ số theo bối cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-003
+    title: Biến phân loại, nhóm tham chiếu và dummy variable
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-004
+    title: Biến tương tác và quan hệ phi tuyến bằng biến đổi đặc trưng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-005
+    title: Kiểm tra residual, phương sai thay đổi và điểm ảnh hưởng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-006
+    title: Đa cộng tuyến và độ ổn định của ước lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-007
+    title: Logistic regression cho xác suất sự kiện nhị phân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-008
+    title: Giới thiệu mô hình đếm khi kết quả là số lần sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-009
+    title: Regularization khi mục tiêu chính là dự đoán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-010
+    title: Phân biệt hệ số hồi quy với tác động nhân quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-011
+    title: Đánh giá mô hình ngoài mẫu và tránh lựa chọn chỉ theo R-squared
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-for-analytics-012
+    title: Trình bày dự báo, ước lượng hệ số và giới hạn của mô hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: causal-inference-fundamentals
+  title: Cơ sở suy luận nhân quả
+  childs:
+  - slug: causal-inference-fundamentals-001
+    title: Phân biệt tương quan, dự đoán và tác động nhân quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-inference-fundamentals-002
+    title: Xác định can thiệp, kết quả, đơn vị và nhóm đối chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-inference-fundamentals-003
+    title: Potential outcomes và vấn đề không quan sát đồng thời hai kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-inference-fundamentals-004
+    title: Confounding, selection bias và reverse causality
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-inference-fundamentals-005
+    title: DAG để mô tả giả định và lựa chọn biến điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-inference-fundamentals-006
+    title: Nhận diện collider, mediator và nguy cơ điều chỉnh sai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-inference-fundamentals-007
+    title: So sánh ngẫu nhiên hóa với nghiên cứu quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: causal-inference-fundamentals-008
+    title: Giải thích giới hạn suy luận khi không quan sát được yếu tố gây nhiễu quan trọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-causal-analysis
+  title: Phân tích nhân quả nâng cao
+  childs:
+  - slug: advanced-causal-analysis-001
+    title: Chọn nhóm so sánh và xác định tác động cần ước lượng khi không thể ngẫu nhiên hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-causal-analysis-002
+    title: Kiểm tra vùng chồng lấn trước khi ghép cặp bằng điểm xu hướng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-causal-analysis-003
+    title: Đánh giá cân bằng sau ghép cặp và nguy cơ nhiễu chưa quan sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-causal-analysis-004
+    title: Ước lượng tác động bằng phương pháp khác biệt trong khác biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-causal-analysis-005
+    title: Đánh giá giả định xu hướng song song và các thay đổi xảy ra đồng thời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-causal-analysis-006
+    title: Khai thác ngưỡng phân bổ bằng hồi quy gián đoạn và kiểm tra thao túng ngưỡng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-causal-analysis-007
+    title: Kiểm tra giả dược bằng thời điểm giả và kết quả không chịu tác động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-causal-analysis-008
+    title: Phân tích độ nhạy và giới hạn áp dụng kết quả cho nhóm khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ab-test-design-basics
+  title: Thiết kế A/B test cơ bản
+  childs:
+  - slug: ab-test-design-basics-001
+    title: Chuyển giả thuyết kinh doanh thành thiết kế thử nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-design-basics-002
+    title: Chọn treatment, control, đối tượng đủ điều kiện và đơn vị ngẫu nhiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-design-basics-003
+    title: Xác định primary metric, secondary metric và guardrail metric
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-design-basics-004
+    title: Tính cỡ mẫu theo baseline, minimum detectable effect và power
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-design-basics-005
+    title: Chọn thời gian chạy theo chu kỳ kinh doanh và lượng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-design-basics-006
+    title: Đánh giá nhiễm chéo, spillover và tính độc lập giữa các đơn vị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-design-basics-007
+    title: Lập kế hoạch ghi nhận exposure và kết quả đo lường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-design-basics-008
+    title: A/A test để kiểm tra phân bổ và hệ thống đo lường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-design-basics-009
+    title: Đặt quy tắc dừng, tiêu chí loại trừ và kế hoạch phân tích trước khi chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-design-basics-010
+    title: Chuẩn bị phương án khi thử nghiệm không thể triển khai đúng thiết kế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ab-test-results-analysis
+  title: Đọc kết quả A/B test
+  childs:
+  - slug: ab-test-results-analysis-001
+    title: Kiểm tra dữ liệu phân nhóm, exposure và sample ratio mismatch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-results-analysis-002
+    title: Phân biệt intention-to-treat với phân tích theo mức sử dụng thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-results-analysis-003
+    title: Ước lượng uplift tuyệt đối, tương đối và khoảng tin cậy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-results-analysis-004
+    title: Phân tích metric dạng trung bình, tỷ lệ và ratio metric
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-results-analysis-005
+    title: Lựa chọn phép kiểm định phù hợp với đơn vị ngẫu nhiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-results-analysis-006
+    title: Phân tích độ nhạy với ngoại lệ và các quy tắc loại dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-results-analysis-007
+    title: Nhận diện novelty effect, mùa vụ và tác động thay đổi theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-results-analysis-008
+    title: Nhận diện rủi ro xem kết quả nhiều lần rồi dừng khi vừa đạt ý nghĩa thống kê
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-results-analysis-009
+    title: Đánh giá guardrail, độ lớn tác động và chi phí triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-test-results-analysis-010
+    title: Đề xuất triển khai, thử lại hoặc dừng dựa trên toàn bộ bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-experimentation
+  title: Thử nghiệm nâng cao
+  childs:
+  - slug: advanced-experimentation-001
+    title: Phân tầng và chia khối trước khi ngẫu nhiên hóa để cân bằng nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-experimentation-002
+    title: Chọn ngẫu nhiên theo cụm khi người dùng trong cùng tổ chức ảnh hưởng lẫn nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-experimentation-003
+    title: Tính đến sự phụ thuộc trong cụm khi ước lượng sai số và cỡ mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-experimentation-004
+    title: Giảm phương sai bằng CUPED với dữ liệu đo trước can thiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-experimentation-005
+    title: Phân tích tỷ số của hai tổng khi đơn vị đo khác đơn vị ngẫu nhiên hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-experimentation-006
+    title: Phân biệt thiết kế có thời hạn cố định với kiểm định tuần tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-experimentation-007
+    title: Kiểm soát kết luận sai khi so sánh nhiều biến thể và phân khúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-experimentation-008
+    title: Kiểm tra tương tác để đánh giá khác biệt về tác động giữa các nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-experimentation-009
+    title: Điều tra sai lệch tỷ lệ phân nhóm trước khi diễn giải kết quả thử nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-visualization
+  title: Trực quan hóa dữ liệu
+  childs:
+  - slug: data-visualization-001
+    title: Chọn biểu đồ theo câu hỏi so sánh, phân phối, quan hệ hoặc thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-002
+    title: So sánh nhóm bằng biểu đồ cột và theo dõi xu hướng bằng biểu đồ đường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-003
+    title: Đọc độ lệch và ngoại lệ qua histogram và boxplot
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-004
+    title: Khám phá quan hệ hai biến bằng biểu đồ phân tán và bản đồ nhiệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-005
+    title: Thiết kế trục, thang đo, đơn vị và baseline phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-006
+    title: Trình bày dữ liệu lệch bằng log scale cùng giải thích rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-007
+    title: Hiển thị cỡ mẫu, khoảng tin cậy và độ bất định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-008
+    title: Sử dụng màu có chủ đích và bảo đảm khả năng tiếp cận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-009
+    title: Small multiples để so sánh nhiều nhóm nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-010
+    title: Tránh biểu đồ ba chiều, trục gây hiểu nhầm và quá nhiều chi tiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-011
+    title: Chú thích sự kiện và đánh dấu phát hiện cần chú ý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-012
+    title: Phân biệt biểu đồ khám phá với biểu đồ phục vụ trình bày
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-013
+    title: Xuất biểu đồ có chất lượng và tái tạo được bằng mã
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-visualization-014
+    title: Kiểm tra biểu đồ với người đọc theo đúng quyết định cần hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-event-tracking
+  title: Theo dõi sự kiện sản phẩm
+  childs:
+  - slug: product-event-tracking-001
+    title: Chuyển hành trình đăng ký, dùng thử và mua hàng thành kế hoạch đo lường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-002
+    title: Đặt tên sự kiện và quy định thuộc tính bắt buộc cho từng phiên bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-003
+    title: Chọn nơi ghi nhận sự kiện ở ứng dụng hoặc máy chủ và xác định nguồn chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-004
+    title: Phân biệt mã thiết bị, mã ẩn danh, mã người dùng và mã tài khoản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-005
+    title: Nối hành vi trước và sau đăng nhập mà không gộp nhầm người dùng chung máy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-006
+    title: Xác định ranh giới phiên khi người dùng đổi thiết bị hoặc quay lại sau gián đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-007
+    title: Khử sự kiện gửi lại theo mã sự kiện và kiểm tra bản ghi đến muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-008
+    title: Kiểm tra thời điểm phát sinh, thời điểm tiếp nhận và thứ tự sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-009
+    title: Đối chiếu sự kiện mua hàng với đơn hợp lệ khi thay đổi phiên bản ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-010
+    title: Ước lượng phần hành trình không quan sát được do giới hạn thu thập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-event-tracking-011
+    title: Lập báo cáo lỗi đo lường kèm ví dụ tái hiện và người phụ trách xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: activation-and-engagement
+  title: Kích hoạt và tương tác
+  childs:
+  - slug: activation-and-engagement-001
+    title: Chọn hành vi đầu tiên thể hiện người dùng nhận được giá trị từ sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-002
+    title: Định nghĩa tỷ lệ kích hoạt theo nhóm đăng ký và thời hạn hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-003
+    title: Đo thời gian tới lần đầu nhận giá trị khi một số người chưa kích hoạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-004
+    title: Phân tích điểm bỏ dở trong quá trình làm quen và đề xuất thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-005
+    title: Tính DAU, WAU và MAU từ người dùng duy nhất có hành vi đủ điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-006
+    title: So sánh số người dùng hoạt động theo kỳ lịch và cửa sổ trượt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-007
+    title: Diễn giải DAU/MAU khi sản phẩm có nhịp sử dụng khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-008
+    title: Đo tỷ lệ dùng tính năng trên nhóm đã có quyền truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-009
+    title: Tách mức độ sử dụng theo tần suất, số hành động và số ngày hoạt động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-010
+    title: Phân biệt tăng trưởng người dùng mới, quay lại và được kích hoạt lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-engagement-011
+    title: Kiểm tra liệu thay đổi tương tác có đi cùng cải thiện giữ chân và giá trị sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: funnels-and-conversion
+  title: Funnel và chuyển đổi
+  childs:
+  - slug: funnels-and-conversion-001
+    title: Xác định các bước funnel và điều kiện đủ để tham gia
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-002
+    title: Phân biệt funnel theo người dùng, phiên, đơn hàng và tài khoản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-003
+    title: Chọn phễu mở hoặc phễu đóng khi người dùng có thể bắt đầu từ nhiều bước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-004
+    title: Thiết lập thứ tự sự kiện, cửa sổ chuyển đổi và quy tắc đếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-005
+    title: Tính conversion rate, drop-off và thời gian giữa các bước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-006
+    title: Phân tích funnel theo kênh, thiết bị, khách hàng và giai đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-007
+    title: Kiểm tra tracking thiếu, sự kiện trùng và người dùng đi nhiều đường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-008
+    title: Phân biệt biến động do lưu lượng với biến động do tỷ lệ chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-009
+    title: Ước lượng quy mô cơ hội tại từng điểm rơi của hành trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-010
+    title: Đối chiếu dữ liệu funnel với phản hồi hoặc nghiên cứu định tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funnels-and-conversion-011
+    title: Đề xuất thử nghiệm cải thiện theo tác động kỳ vọng và bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cohorts-and-retention
+  title: Cohort và giữ chân
+  childs:
+  - slug: cohorts-and-retention-001
+    title: Định nghĩa cohort theo thời điểm gia nhập hoặc hành vi quan trọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-002
+    title: Xác định sự kiện quay lại và nhịp sử dụng tự nhiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-003
+    title: Tính retention theo ngày, tuần hoặc tháng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-004
+    title: Phân biệt classic retention, rolling retention và kỳ sử dụng liên tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-005
+    title: Lập cohort table, retention curve và so sánh các thế hệ người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-006
+    title: Xử lý cohort chưa trưởng thành và dữ liệu quan sát chưa đủ dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-007
+    title: Phân tích churn theo khách hàng, tài khoản hoặc doanh thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-008
+    title: Nhận diện hành vi gắn với giữ chân mà không vội suy ra nhân quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-009
+    title: Giới thiệu survival analysis khi thời gian rời bỏ bị kiểm duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-010
+    title: Phân tích tái kích hoạt và thay đổi hành vi sau can thiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohorts-and-retention-011
+    title: Liên kết phát hiện giữ chân với khuyến nghị và kế hoạch thử nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-segmentation
+  title: Phân khúc dữ liệu
+  childs:
+  - slug: data-segmentation-001
+    title: Xác định mục tiêu phân khúc và hành động dự kiến cho từng nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-002
+    title: Phân khúc theo quy tắc nghiệp vụ, nhu cầu hoặc hành vi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-003
+    title: Chọn biến, chuẩn hóa và xử lý ngoại lệ trước phân cụm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-004
+    title: K-means và lựa chọn số cụm theo nhiều tiêu chí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-005
+    title: Hierarchical clustering và đọc quan hệ giữa các nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-006
+    title: Phân cụm theo mật độ khi dữ liệu có nhóm hình dạng khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-007
+    title: Đánh giá silhouette, độ ổn định và khả năng diễn giải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-008
+    title: Xây dựng hồ sơ nhóm bằng phân phối và biến phân biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-009
+    title: Kiểm tra nhóm có đủ quy mô, dễ nhận diện và có thể hành động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-010
+    title: Theo dõi sự dịch chuyển giữa phân khúc theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-segmentation-011
+    title: Tránh gán nhãn cố định hoặc suy diễn quá mức từ kết quả phân cụm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-value
+  title: Giá trị khách hàng
+  childs:
+  - slug: customer-value-001
+    title: Xây dựng RFM từ recency, frequency và monetary value
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-value-002
+    title: Phân tích tần suất mua, giá trị đơn hàng và chu kỳ mua lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-value-003
+    title: Ước lượng customer lifetime value từ dữ liệu và giả định phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-value-004
+    title: Phân biệt doanh thu, lợi nhuận và giá trị kỳ vọng vòng đời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-value-005
+    title: Phân tích chi phí thu hút, phục vụ và giữ chân theo nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-value-006
+    title: Đo gross retention, net retention và mở rộng tài khoản khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-value-007
+    title: Phân tích giỏ hàng bằng support, confidence và lift
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-value-008
+    title: Phát hiện cơ hội mua kèm mà không suy luận thành tác động nhân quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-value-009
+    title: Đánh giá chiến dịch theo nhóm khách hàng và giá trị tăng thêm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-value-010
+    title: Trình bày độ bất định và giới hạn của ước lượng giá trị khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: marketing-channel-performance
+  title: Hiệu quả kênh marketing
+  childs:
+  - slug: marketing-channel-performance-001
+    title: Nối dữ liệu quảng cáo, lượt truy cập, khách tiềm năng và giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-channel-performance-002
+    title: Chuẩn hóa UTM và ánh xạ nguồn chưa xác định vào danh mục kênh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-channel-performance-003
+    title: Đối soát chi phí theo tiền tệ, múi giờ và ngày chốt của từng nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-channel-performance-004
+    title: Đọc CPM, CPC và CTR để tìm điểm thay đổi trong chi phí tiếp cận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-channel-performance-005
+    title: Tính chi phí cho một khách tiềm năng đủ điều kiện và một khách hàng mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-channel-performance-006
+    title: Phân biệt CAC theo kênh với CAC tính trên tổng chi phí thu hút
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-channel-performance-007
+    title: Tính ROAS sau hủy đơn, hoàn tiền và điều chỉnh doanh thu ghi nhận muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-channel-performance-008
+    title: So sánh ROAS với biên lợi nhuận để đặt ngưỡng chi tiêu hòa vốn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-channel-performance-009
+    title: Đo thời gian hoàn vốn thu hút khách hàng theo nhóm tháng đầu tiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketing-channel-performance-010
+    title: Phân tích hiệu quả theo chiến dịch và phân khúc khi cơ cấu khách hàng thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attribution-and-campaign-evaluation
+  title: Quy gán và đánh giá chiến dịch
+  childs:
+  - slug: attribution-and-campaign-evaluation-001
+    title: Phân biệt doanh thu được quy gán với doanh thu tăng thêm do chiến dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-and-campaign-evaluation-002
+    title: So sánh cách ghi nhận theo điểm chạm đầu, cuối và nhiều điểm chạm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-and-campaign-evaluation-003
+    title: Đánh giá ảnh hưởng của cửa sổ sau nhấp và sau xem đến số chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-and-campaign-evaluation-004
+    title: Phát hiện một đơn hàng được nhiều kênh cùng ghi nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-and-campaign-evaluation-005
+    title: Giải thích chênh lệch giữa báo cáo quảng cáo, dữ liệu web và CRM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-and-campaign-evaluation-006
+    title: Đo chuyển đổi theo nhóm tiếp cận khi thời gian ra quyết định mua kéo dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-and-campaign-evaluation-007
+    title: Kiểm tra mùa vụ, thay đổi ngân sách và xu hướng trước chiến dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-and-campaign-evaluation-008
+    title: Đánh giá hiệu quả tăng thêm bằng nhóm đối chứng không nhận ưu đãi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-and-campaign-evaluation-009
+    title: Ước lượng tác động của khuyến mại tới biên lợi nhuận và nhu cầu kỳ sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribution-and-campaign-evaluation-010
+    title: Đề xuất phân bổ lại ngân sách kèm điều kiện dừng và kế hoạch kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sales-and-revenue
+  title: Bán hàng và doanh thu
+  childs:
+  - slug: sales-and-revenue-001
+    title: Xác định mức chi tiết của cơ hội bán hàng, đơn hàng, dòng hàng và hóa đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-revenue-002
+    title: Đo tỷ lệ thắng và thời gian chốt theo giai đoạn của cơ hội bán hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-revenue-003
+    title: Kiểm tra thay đổi xác suất chốt khi cơ hội bị mở lại hoặc đổi giai đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-revenue-004
+    title: Đối chiếu doanh số đặt hàng, doanh thu theo quy ước kế toán và dòng tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-revenue-005
+    title: Tính doanh số sau chiết khấu theo dòng hàng và toàn đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-revenue-006
+    title: Phân bổ giảm giá toàn đơn và xử lý chênh lệch làm tròn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-revenue-007
+    title: Xử lý hủy một phần, đổi hàng và nhiều lần hoàn cho cùng giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-revenue-008
+    title: So sánh kết quả theo ngày đặt, ngày giao và ngày hoàn tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-revenue-009
+    title: Phân rã biến động doanh thu theo giá, lượng, cơ cấu và nhóm khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-revenue-010
+    title: Lập bảng đối soát chênh lệch với số liệu phòng tài chính tại ngày chốt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: profitability-and-unit-economics
+  title: Lợi nhuận và hiệu quả đơn vị
+  childs:
+  - slug: profitability-and-unit-economics-001
+    title: Chọn đơn vị phân tích theo đơn hàng, khách hàng hoặc hợp đồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profitability-and-unit-economics-002
+    title: Phân loại chi phí biến đổi và chi phí cố định trong phạm vi quyết định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profitability-and-unit-economics-003
+    title: Phân biệt lợi nhuận gộp với lợi nhuận đóng góp sau chi phí phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profitability-and-unit-economics-004
+    title: Tính lợi nhuận đóng góp sau phí thanh toán, vận chuyển và hàng hoàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profitability-and-unit-economics-005
+    title: Kiểm tra tác động của quy tắc phân bổ chi phí chung tới thứ hạng sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profitability-and-unit-economics-006
+    title: Ước lượng sản lượng hòa vốn khi giá bán và cơ cấu sản phẩm thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profitability-and-unit-economics-007
+    title: So sánh giá trị vòng đời theo biên đóng góp với chi phí thu hút khách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profitability-and-unit-economics-008
+    title: Đối chiếu thực tế với ngân sách trên cùng kỳ, đơn vị tiền và danh mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profitability-and-unit-economics-009
+    title: Giải thích chênh lệch lợi nhuận bằng biểu đồ cầu nối từ kế hoạch đến thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profitability-and-unit-economics-010
+    title: Phân tích độ nhạy trước khi đề xuất tăng giá hoặc thay đổi ưu đãi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscription-revenue
+  title: Doanh thu thuê bao
+  childs:
+  - slug: subscription-revenue-001
+    title: Phân biệt giá trị hợp đồng, tiền đã thu và doanh thu định kỳ tháng (MRR)
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-revenue-002
+    title: Quy đổi gói năm về MRR và loại khoản thu một lần theo quy ước báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-revenue-003
+    title: Chốt quy tắc cho dùng thử, giảm giá, quá hạn và hủy có hiệu lực cuối kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-revenue-004
+    title: Tách MRR mới, mở rộng, thu hẹp, rời bỏ và tái kích hoạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-revenue-005
+    title: Theo dõi chuyển gói giữa tháng và phân biệt điều chỉnh hóa đơn với thay đổi MRR
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-revenue-006
+    title: Đối soát MRR đầu kỳ, từng khoản biến động và MRR cuối kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-revenue-007
+    title: Phân biệt tỷ lệ mất khách hàng với tỷ lệ mất doanh thu định kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-revenue-008
+    title: Tính GRR và NRR trên cùng tập khách đầu kỳ và kiểm tra khách quay lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-revenue-009
+    title: So sánh tỷ lệ gia hạn theo nhóm hợp đồng đến hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-revenue-010
+    title: Giải thích tăng trưởng MRR khi số khách giảm nhưng doanh thu mở rộng tăng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-and-performance
+  title: Vận hành và hiệu suất
+  childs:
+  - slug: operations-and-performance-001
+    title: Chuyển quy trình vận hành thành các bước, thời điểm và trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-002
+    title: Phân tích throughput, cycle time, lead time và thời gian chờ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-003
+    title: Nhận diện nút thắt theo công đoạn và nhóm đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-004
+    title: Phân tích năng suất, tỷ lệ lỗi và chất lượng đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-005
+    title: Tính tỷ lệ đạt SLA theo giờ làm việc, trạng thái tạm dừng và trường hợp loại trừ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-006
+    title: So sánh trung vị, phân vị 95 và tỷ lệ trễ hạn khi thời gian xử lý lệch phải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-007
+    title: Phân tích nhu cầu, công suất và biến động theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-008
+    title: Đánh giá tồn kho, thiếu hàng và tác động của thời gian bổ sung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-009
+    title: Phân tích Pareto để ưu tiên nhóm vấn đề đóng góp lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-010
+    title: Kiểm tra đánh đổi giữa chi phí, tốc độ và chất lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-performance-011
+    title: Đề xuất cải tiến quy trình cùng kế hoạch đo trước và sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-series-analysis
+  title: Phân tích chuỗi thời gian
+  childs:
+  - slug: time-series-analysis-001
+    title: Xác định tần suất, lịch kinh doanh và tính đều của mốc thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-002
+    title: Phân tích trend, seasonality, cycle và phần dư
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-003
+    title: Resampling, rolling statistic và tổng hợp theo kỳ phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-004
+    title: Nhận diện ngày lễ, chiến dịch và biến cố tác động đến chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-005
+    title: Tự tương quan, độ trễ và mối liên hệ giữa các chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-006
+    title: Phân biệt giá trị thiếu, ngày không hoạt động và số không thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-007
+    title: Điều chỉnh cơ cấu hoặc chuẩn hóa khi so sánh qua nhiều giai đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-008
+    title: Phát hiện structural break và thay đổi cách ghi nhận dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-009
+    title: Xử lý chuỗi có lịch không đầy đủ hoặc tần suất khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-010
+    title: Đánh giá mối tương quan theo thời gian với nguy cơ xu hướng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-series-analysis-011
+    title: Chuẩn bị dữ liệu để dự báo mà không sử dụng thông tin tương lai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forecasting
+  title: Dự báo
+  childs:
+  - slug: forecasting-001
+    title: Xác định đối tượng, chân trời và tần suất cập nhật dự báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-002
+    title: Thiết lập baseline naive, seasonal naive và moving average
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-003
+    title: Exponential smoothing cho mức, xu hướng và mùa vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-004
+    title: ARIMA và điều kiện lựa chọn theo cấu trúc chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-005
+    title: Hồi quy với biến lịch, lag và yếu tố ngoại sinh đã biết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-006
+    title: Dùng mô hình cây hoặc boosting khi có đặc trưng phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-007
+    title: Backtesting bằng rolling-origin và chia dữ liệu theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-008
+    title: Lựa chọn MAE, RMSE, MASE và tránh metric không phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-009
+    title: Ước lượng prediction interval và kiểm tra độ phủ thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-010
+    title: Phân tích sai số theo chân trời, sản phẩm và nhóm chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-011
+    title: Kết hợp dự báo với kịch bản và hiểu biết nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forecasting-012
+    title: Đề xuất cách sử dụng dự báo theo sai số và chi phí quyết định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: statistics-practice-with-python
+  title: Thực hành thống kê với Python
+  childs:
+  - slug: statistics-practice-with-python-001
+    title: Chọn biến và đơn vị quan sát trước khi chuyển dữ liệu từ pandas sang SciPy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statistics-practice-with-python-002
+    title: Mô phỏng mẫu bằng NumPy với bộ sinh số ngẫu nhiên có thể tái lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statistics-practice-with-python-003
+    title: So sánh hai nhóm bằng SciPy và kiểm tra giả định của phép kiểm định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statistics-practice-with-python-004
+    title: Ước lượng khoảng tin cậy bootstrap cho chênh lệch trung vị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statistics-practice-with-python-005
+    title: Đọc hệ số, khoảng tin cậy và phần dư của mô hình statsmodels
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statistics-practice-with-python-006
+    title: Dùng pipeline scikit-learn để tách bước học biến đổi khỏi dữ liệu đánh giá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statistics-practice-with-python-007
+    title: So sánh kết quả phân cụm qua nhiều lần khởi tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statistics-practice-with-python-008
+    title: Đánh giá mô hình dự báo bằng các lần chia theo thứ tự thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: anomaly-detection
+  title: Phát hiện bất thường
+  childs:
+  - slug: anomaly-detection-001
+    title: Phân biệt bất thường điểm, bất thường theo bối cảnh và bất thường tập thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anomaly-detection-002
+    title: Thiết lập baseline bằng median, IQR và thống kê bền vững
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anomaly-detection-003
+    title: Phát hiện lệch khỏi xu hướng hoặc mùa vụ của chuỗi thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anomaly-detection-004
+    title: Sử dụng control chart theo điều kiện và giả định phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anomaly-detection-005
+    title: Giới thiệu mô hình mật độ hoặc Isolation Forest cho dữ liệu nhiều biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anomaly-detection-006
+    title: Lựa chọn threshold theo chi phí cảnh báo sai và bỏ sót
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anomaly-detection-007
+    title: Đối chiếu bất thường với thay đổi tracking, quy trình và sự kiện thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anomaly-detection-008
+    title: Phân tích nguyên nhân bằng đóng góp từ nhóm và thành phần chỉ số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anomaly-detection-009
+    title: Đánh giá hệ thống khi dữ liệu gán nhãn bất thường còn hạn chế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anomaly-detection-010
+    title: Thiết kế cơ chế xác minh, phản hồi và điều chỉnh ngưỡng cảnh báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-analytics
+  title: Phân tích văn bản
+  childs:
+  - slug: text-analytics-001
+    title: Xác định câu hỏi từ phản hồi, đánh giá và nội dung hỗ trợ khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-analytics-002
+    title: Làm sạch văn bản, Unicode và dữ liệu tiếng Việt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-analytics-003
+    title: Xử lý thông tin nhận dạng trong dữ liệu văn bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-analytics-004
+    title: Thống kê từ, n-gram và cụm từ theo nhóm hoặc thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-analytics-005
+    title: Biểu diễn bag-of-words và TF-IDF cho phân tích nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-analytics-006
+    title: Phân loại chủ đề bằng quy tắc hoặc mô hình có nhãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-analytics-007
+    title: Khám phá nhóm chủ đề bằng phân cụm hoặc topic modeling
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-analytics-008
+    title: Phân tích cảm xúc cùng giới hạn theo ngữ cảnh và miền ngôn ngữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-analytics-009
+    title: Kiểm tra mẫu thủ công để đánh giá chất lượng kết quả tự động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-analytics-010
+    title: Kết hợp tín hiệu văn bản với dữ liệu hành vi để đưa ra khuyến nghị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: decision-support
+  title: Hỗ trợ quyết định
+  childs:
+  - slug: decision-support-001
+    title: Chuyển phát hiện phân tích thành các phương án hành động cụ thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-support-002
+    title: Đánh giá phương án theo giá trị kỳ vọng, chi phí và rủi ro
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-support-003
+    title: Phân tích kịch bản cơ sở, thuận lợi và bất lợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-support-004
+    title: Sensitivity analysis cho giả định có ảnh hưởng lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-support-005
+    title: Mô phỏng Monte Carlo để thể hiện bất định của kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-support-006
+    title: Phân biệt dự báo điều sẽ xảy ra với tối ưu việc nên làm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-support-007
+    title: Giới thiệu tối ưu có ràng buộc cho phân bổ nguồn lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-support-008
+    title: Đánh giá giá trị của việc thu thập thêm thông tin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-support-009
+    title: Xác định quyết định có thể đảo ngược và nhu cầu thử nghiệm nhỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-support-010
+    title: Đề xuất hành động phù hợp với mức độ chắc chắn của bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analytics-dashboards
+  title: Dashboard phân tích
+  childs:
+  - slug: analytics-dashboards-001
+    title: Xác định đối tượng sử dụng và quyết định dashboard cần hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-002
+    title: Phân biệt dashboard điều hành, vận hành và khám phá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-003
+    title: Tổ chức thứ bậc thông tin từ kết quả tổng đến nguyên nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-004
+    title: Lựa chọn KPI, baseline, mục tiêu và mốc so sánh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-005
+    title: Thiết kế filter, drill-down và phân khúc nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-006
+    title: Hiển thị độ mới dữ liệu, định nghĩa và giới hạn diễn giải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-007
+    title: Kiểm tra tổng hợp đúng cấp và bảo toàn mẫu số khi lọc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-008
+    title: Thiết kế cảnh báo theo mức độ quan trọng và khả năng hành động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-009
+    title: Kiểm tra tốc độ, độ chính xác và khả năng đọc trên màn hình sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-010
+    title: Đo mức độ sử dụng và hiệu quả hỗ trợ quyết định của dashboard
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-dashboards-011
+    title: Quản lý thay đổi chỉ số và trách nhiệm bảo trì
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-storytelling
+  title: Kể chuyện bằng dữ liệu
+  childs:
+  - slug: data-storytelling-001
+    title: Xác định người nghe, bối cảnh và quyết định cần thúc đẩy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-storytelling-002
+    title: Xây dựng mạch trình bày từ câu hỏi đến bằng chứng và hành động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-storytelling-003
+    title: Viết thông điệp chính rõ ràng trước khi chọn biểu đồ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-storytelling-004
+    title: Chọn bằng chứng mạnh và thể hiện cách kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-storytelling-005
+    title: Kết hợp quy mô tác động, phân khúc và bối cảnh thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-storytelling-006
+    title: Truyền đạt bất định mà vẫn giữ rõ ý nghĩa của kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-storytelling-007
+    title: Tách kết quả quan sát được, diễn giải và giả thuyết cần kiểm tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-storytelling-008
+    title: Trình bày các cách giải thích thay thế và giới hạn dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-storytelling-009
+    title: Chuẩn bị phụ lục phương pháp để người đọc kiểm tra chi tiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-storytelling-010
+    title: Điều chỉnh nội dung cho lãnh đạo, nhóm nghiệp vụ và người làm kỹ thuật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: evidence-based-recommendations
+  title: Khuyến nghị có căn cứ
+  childs:
+  - slug: evidence-based-recommendations-001
+    title: Viết executive summary trả lời câu hỏi kinh doanh ngay từ đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-recommendations-002
+    title: Liên kết mỗi khuyến nghị với phát hiện và bằng chứng hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-recommendations-003
+    title: Ước lượng quy mô cơ hội cùng giả định và khoảng bất định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-recommendations-004
+    title: Ưu tiên hành động theo tác động, chi phí và khả năng thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-recommendations-005
+    title: Nêu rõ điều kiện khiến khuyến nghị không còn phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-recommendations-006
+    title: Phân biệt hành động có thể triển khai với giả thuyết cần thử nghiệm thêm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-recommendations-007
+    title: Đề xuất chủ sở hữu, thời gian và chỉ số theo dõi kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-recommendations-008
+    title: Lập kế hoạch đo lường sau khi hành động được thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-recommendations-009
+    title: Đối chiếu tác động thực tế với kỳ vọng ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-recommendations-010
+    title: Ghi lại quyết định và bài học để cải thiện các phân tích tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reproducibility-and-automation
+  title: Tái lập và tự động hóa
+  childs:
+  - slug: reproducibility-and-automation-001
+    title: Tổ chức dự án với dữ liệu gốc, dữ liệu xử lý, mã và đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-002
+    title: Chuyển bước làm thủ công thành hàm hoặc pipeline có thể chạy lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-003
+    title: Quản lý cấu hình, tham số và đường dẫn theo môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-004
+    title: Kiểm soát phiên bản mã cùng định nghĩa chỉ số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-005
+    title: Thiết lập seed khi phân tích có lấy mẫu hoặc thuật toán ngẫu nhiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-006
+    title: Kiểm tra dữ liệu đầu vào và các giả định quan trọng trước khi chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-007
+    title: Lưu log, thời gian thực thi và thông tin lỗi của tác vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-008
+    title: Tạo báo cáo tự động bằng Python hoặc R
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-009
+    title: Lập lịch cập nhật và xử lý khi dữ liệu nguồn đến trễ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-010
+    title: Ghi nhận môi trường thư viện để người khác tái chạy được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reproducibility-and-automation-011
+    title: Rà soát mã và đối soát kết quả trước khi công bố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ai-assisted-analytics
+  title: Phân tích có AI hỗ trợ
+  childs:
+  - slug: ai-assisted-analytics-001
+    title: Chọn tác vụ phù hợp để AI hỗ trợ và xác định phần cần người kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-analytics-002
+    title: Giới hạn dữ liệu gửi cho AI ở lược đồ, định nghĩa chỉ số và mẫu đã khử định danh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-analytics-003
+    title: Yêu cầu AI soạn SQL đúng phương ngữ và rà soát các giả định phát sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-analytics-004
+    title: Phát hiện đếm trùng và mất đối tượng trong phép nối do AI đề xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-analytics-005
+    title: Giới hạn quyền đọc, thời gian chạy và chi phí truy vấn do AI tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-analytics-006
+    title: Đối soát SQL do AI sinh với truy vấn chuẩn và mẫu tính tay
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-analytics-007
+    title: Thử công thức và mã AI với giá trị thiếu, ngày biên và kiểu dữ liệu bất thường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-analytics-008
+    title: Đối chiếu biểu đồ và diễn giải của AI với mẫu số, thang đo và khoảng bất định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-analytics-009
+    title: Dùng phản ví dụ để kiểm tra kết luận nhân quả do AI đề xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-assisted-analytics-010
+    title: Lưu chỉ dẫn, phiên bản và mã đã duyệt để kiểm tra khi công cụ AI thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: responsible-data-use
+  title: Trách nhiệm với dữ liệu
+  childs:
+  - slug: responsible-data-use-001
+    title: Tối thiểu hóa dữ liệu cá nhân cần dùng cho mục tiêu phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-data-use-002
+    title: Phân quyền truy cập và quản lý dữ liệu nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-data-use-003
+    title: Ẩn danh, giả danh hóa và giới hạn của việc loại bỏ định danh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-data-use-004
+    title: Tránh lộ thông tin qua nhóm quá nhỏ hoặc biểu đồ quá chi tiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-data-use-005
+    title: Đánh giá tính đại diện và chênh lệch chất lượng dữ liệu giữa các nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-data-use-006
+    title: Nhận diện xung đột lợi ích và áp lực chọn kết quả có lợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-data-use-007
+    title: Truyền đạt giới hạn và tránh khẳng định vượt quá bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-data-use-008
+    title: Kiểm tra điều kiện sử dụng dữ liệu và phối hợp chuyên gia khi cần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-data-use-009
+    title: Thiết lập thời gian lưu, chia sẻ và xóa dữ liệu phù hợp bối cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsible-data-use-010
+    title: Lập hồ sơ nguồn dữ liệu, phương pháp và trách nhiệm của người phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: common-analytics-mistakes
+  title: Sai lầm thường gặp
+  childs:
+  - slug: common-analytics-mistakes-001
+    title: Trả lời câu hỏi dễ đo thay vì câu hỏi quyết định cần biết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-002
+    title: Đếm trùng thực thể và ghép bảng làm tăng tổng giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-003
+    title: So sánh nhóm có cơ cấu khác nhau mà không kiểm tra tính tương đồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-004
+    title: Dùng trung bình khi phân phối lệch hoặc có nhóm khác biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-005
+    title: Nhầm thay đổi tương đối với thay đổi theo điểm phần trăm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-006
+    title: Chọn kỳ so sánh có lợi hoặc bỏ qua mùa vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-007
+    title: Sai lầm khi diễn giải p-value là xác suất giả thuyết H₀ đúng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-008
+    title: Vì sao kết quả chưa có ý nghĩa thống kê vẫn có thể đi kèm tác động đáng kể?
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-009
+    title: Nhầm tương quan hoặc hệ số hồi quy với nguyên nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-010
+    title: Khám phá nhiều phân khúc rồi chỉ báo cáo kết quả nổi bật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: common-analytics-mistakes-011
+    title: Đưa ra dự báo hoặc khuyến nghị không nêu giả định và mức bất định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practical-analytics-projects
+  title: Dự án thực hành
+  childs:
+  - slug: practical-analytics-projects-001
+    title: Chuyển một vấn đề kinh doanh thành analysis plan và metric dictionary
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-002
+    title: Khám phá, làm sạch và đối soát bộ dữ liệu giao dịch bằng Python hoặc R
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-003
+    title: Phân rã biến động doanh thu theo lượng, giá, cơ cấu và nhóm khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-004
+    title: Ước lượng và kiểm định khác biệt giữa hai nhóm có kiểm tra giả định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-005
+    title: Kiểm tra cách chấm điểm câu hỏi đảo chiều trên bộ phản hồi khảo sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-006
+    title: So sánh kết luận và khoảng tin cậy trước và sau khi áp dụng trọng số khảo sát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-007
+    title: Thiết kế A/B test với cỡ mẫu, guardrail và kế hoạch phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-008
+    title: Phân tích kết quả thử nghiệm và đề xuất quyết định triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-009
+    title: Điều tra tỷ lệ kích hoạt giảm sau khi cập nhật ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-010
+    title: Phân tích funnel, cohort và cơ hội cải thiện giữ chân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-011
+    title: Phân khúc khách hàng bằng quy tắc và thuật toán phân cụm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-012
+    title: Đánh giá chiến dịch thu hút khách bằng ROAS, chi phí và lợi nhuận tăng thêm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-013
+    title: Giải thích biến động MRR từ lịch sử đổi gói và hủy thuê bao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-014
+    title: Dự báo nhu cầu với baseline, backtesting và khoảng dự báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-015
+    title: Điều tra bất thường chỉ số và phân biệt lỗi dữ liệu với thay đổi thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-016
+    title: Phân tích phản hồi văn bản để bổ sung bằng chứng định lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-017
+    title: Xây dựng dashboard và báo cáo khuyến nghị cho một nhóm người dùng cụ thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-analytics-projects-018
+    title: Hoàn thiện hồ sơ phân tích có thể tái lập và kế hoạch theo dõi tác động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-analyst-capstone
+  title: Dự án tổng hợp Data Analyst
+  childs:
+  - slug: data-analyst-capstone-001
+    title: Làm rõ vì sao doanh số đặt hàng tăng trong khi tiền thực thu giảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-002
+    title: Chốt ngày ghi nhận, đơn hủy và chính sách hoàn tiền trong từ điển chỉ số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-003
+    title: Tạo dữ liệu mẫu gồm đơn hàng, dòng hàng, thanh toán và giao dịch hoàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-004
+    title: Tính tay đơn A có hai dòng hàng 60 và 40 với hai lần thu 70 và 30 trong tháng 1
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-005
+    title: Đối soát đơn A sau khi hoàn 20 vào tháng 2 với tiền thuần hai tháng là 80
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-006
+    title: Thêm đơn B đặt tháng 2 giá 120, thu 50 trong tháng và thu 70 vào tháng 3
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-007
+    title: Giải thích vì sao doanh số tháng 2 tăng từ 100 lên 120 còn tiền thuần giảm từ 100 xuống 30
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-008
+    title: Lập bảng đối chứng theo tháng bằng Excel hoặc Google Sheets
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-009
+    title: Tìm phép JOIN làm tổng thu đơn A tăng từ 100 lên 200 và sửa bằng cách tổng hợp trước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-010
+    title: Kiểm thử thêm đơn hủy, nhiều lần hoàn, khóa trùng và tháng không có giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-011
+    title: Dùng Python hoặc R để tách tác động của cơ cấu đơn và độ trễ hoàn tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-012
+    title: Đối chiếu SQL với dashboard BI theo cùng kỳ, bộ lọc và quy tắc ghi nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-013
+    title: Viết đề xuất một trang nêu phát hiện, giới hạn và người chịu trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-capstone-014
+    title: Bàn giao mã, hướng dẫn tái chạy và kế hoạch kiểm tra ở kỳ chốt tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-analyst-portfolio
+  title: Hồ sơ năng lực Data Analyst
+  childs:
+  - slug: data-analyst-portfolio-001
+    title: Chọn dự án thể hiện một quyết định nghiệp vụ và vai trò cá nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-portfolio-002
+    title: Xác minh quyền công bố dữ liệu và thay dữ liệu nội bộ bằng mẫu giả lập khi cần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-portfolio-003
+    title: Tổ chức kho dự án gồm dữ liệu mẫu, truy vấn, notebook và báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-portfolio-004
+    title: Viết README mô tả câu hỏi, nguồn, cách chạy và kết quả mong đợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-portfolio-005
+    title: Công bố từ điển dữ liệu, quy tắc làm sạch và bảng kiểm tra chất lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-portfolio-006
+    title: Chọn ảnh dashboard và biểu đồ giải thích trực tiếp quyết định đề xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-portfolio-007
+    title: Viết tóm tắt cho nhà tuyển dụng về phương pháp, giới hạn và giá trị dự kiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-portfolio-008
+    title: Nhờ người khác tái hiện kết quả và ghi lại các bước còn thiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-portfolio-009
+    title: Trình bày dự án trong năm phút và trả lời phản biện về mẫu số, sai lệch và nhân quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-analyst-portfolio-010
+    title: Tự đánh giá hồ sơ theo độ đúng, khả năng tái lập và tính khả thi của khuyến nghị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

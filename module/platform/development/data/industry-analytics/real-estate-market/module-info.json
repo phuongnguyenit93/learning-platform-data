@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Ghép nhiều tin đăng về cùng tài sản, phân biệt đăng lại, rút tin và bán thành công. Tách giá chào khỏi giá giao dịch, so sánh chỉ số giao dịch lặp với chỉ số điều chỉnh đặc tính và khu vực. Xử lý tin còn mở cuối kỳ và dữ liệu cập nhật muộn. Quy trình hợp đồng thuộc BUSINESS_DOMAIN_REAL_ESTATE. Phương pháp phân tích vùng thuộc GEOSPATIAL_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "REAL_ESTATE_MARKET_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đo biến động giá, nguồn cung, tốc độ hấp thụ và thời gian giao dịch bất động sản khi cơ cấu tài sản thay đổi."
+  }
+}

@@ -1,0 +1,2827 @@
+menu:
+- slug: flask-overview
+  title: Tổng quan
+  childs:
+  - slug: flask-overview-001
+    title: Flask là gì và vai trò trong hệ sinh thái Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-overview-002
+    title: Mô hình microframework và các thành phần cốt lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-overview-003
+    title: Quan hệ giữa Flask, Werkzeug, Jinja và WSGI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-overview-004
+    title: Chu trình xử lý một yêu cầu HTTP trong Flask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-overview-005
+    title: Lựa chọn Flask cho ứng dụng web, API và dịch vụ nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-overview-006
+    title: So sánh phạm vi sử dụng Flask, Django và các framework ASGI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flask-overview-007
+    title: Lộ trình xây dựng ứng dụng Flask từ thử nghiệm đến sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-environment
+  title: Môi trường phát triển
+  childs:
+  - slug: development-environment-001
+    title: Chuẩn bị Python, môi trường ảo và trình quản lý gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-002
+    title: Cài đặt Flask và kiểm tra môi trường hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-003
+    title: Cài đặt flask[async] và xác minh phụ thuộc hỗ trợ async view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-004
+    title: Tạo ứng dụng đầu tiên và chạy bằng Flask CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-005
+    title: Chọn điểm khởi chạy ứng dụng bằng tùy chọn --app
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-006
+    title: Sử dụng chế độ debug, bộ nạp lại và trình gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-007
+    title: Quản lý phụ thuộc, khóa phiên bản và tách gói phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-008
+    title: Sử dụng biến môi trường và tệp dotenv trong phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-environment-009
+    title: Cấu hình IDE, định dạng mã và kiểm tra chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-structure
+  title: Cấu trúc dự án
+  childs:
+  - slug: project-structure-001
+    title: Tổ chức ứng dụng dạng module và dạng package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-002
+    title: Phân chia mã ứng dụng, cấu hình, kiểm thử và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-003
+    title: Tổ chức lớp truy cập dữ liệu và logic nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-004
+    title: Quản lý thư mục templates, static và instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-005
+    title: Sử dụng đường dẫn tài nguyên độc lập với thư mục làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-006
+    title: Tránh import vòng và tác dụng phụ khi nạp module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-007
+    title: Đóng gói dự án và cài đặt ở chế độ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-008
+    title: Quy ước cấu trúc cho ứng dụng nhỏ và dự án nhiều tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration
+  title: Cấu hình
+  childs:
+  - slug: configuration-001
+    title: Cơ chế app.config và thời điểm nạp cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-002
+    title: Nạp cấu hình từ đối tượng, tệp và biến môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-003
+    title: Đọc cấu hình có kiểu bằng from_prefixed_env
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-004
+    title: Nạp app.config cho phát triển, kiểm thử và sản xuất trong create_app
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-005
+    title: Sử dụng instance folder cho cấu hình riêng của môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-006
+    title: Quản lý SECRET_KEY, thông tin kết nối và bí mật ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-007
+    title: Thiết lập mặc định và kiểm tra cấu hình bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-008
+    title: Cấu hình URL, HTTPS, giới hạn yêu cầu và cookie
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-009
+    title: Ghi đè cấu hình trong kiểm thử và môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-factory
+  title: Application factory
+  childs:
+  - slug: application-factory-001
+    title: Thiết kế hàm create_app và các tham số đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-factory-002
+    title: Khởi tạo Flask và nạp cấu hình theo thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-factory-003
+    title: Đăng ký blueprint, tiện ích mở rộng và bộ xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-factory-004
+    title: Khởi tạo tiện ích mở rộng bằng mẫu init_app
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-factory-005
+    title: Tách đối tượng extension khỏi đối tượng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-factory-006
+    title: Tạo nhiều instance ứng dụng trong cùng tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-factory-007
+    title: Đăng ký CLI, bộ lọc Jinja và các hook trong factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-factory-008
+    title: Thiết kế factory thuận tiện cho kiểm thử và tiêm phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-factory-009
+    title: Phân biệt mã thiết lập ứng dụng với mã xử lý yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-factory-010
+    title: Các lỗi thường gặp khi chuyển sang application factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: blueprints
+  title: Blueprint
+  childs:
+  - slug: blueprints-001
+    title: Khái niệm blueprint và quan hệ với ứng dụng Flask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprints-002
+    title: Tạo và đăng ký blueprint theo tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprints-003
+    title: Tổ chức route, template và tài nguyên của blueprint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprints-004
+    title: Đặt tên endpoint và tạo URL giữa các blueprint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprints-005
+    title: Cấu hình url_prefix, subdomain và tham số đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprints-006
+    title: Lồng blueprint và quản lý không gian tên endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprints-007
+    title: Đăng ký một blueprint nhiều lần với tên khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprints-008
+    title: Phạm vi của hook và bộ xử lý lỗi trong blueprint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprints-009
+    title: Thứ tự tìm template và xử lý trùng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprints-010
+    title: Thiết kế blueprint tái sử dụng và hạn chế phụ thuộc chéo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: routing
+  title: Định tuyến
+  childs:
+  - slug: routing-001
+    title: Khai báo route và giới hạn phương thức HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-002
+    title: Biến đường dẫn và các bộ chuyển đổi kiểu tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-003
+    title: Xây dựng bộ chuyển đổi URL tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-004
+    title: Quy tắc dấu gạch chéo cuối URL và chuyển hướng chuẩn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-005
+    title: Tạo URL bằng url_for và truyền tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-006
+    title: Tách endpoint khỏi tên hàm xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-007
+    title: Phân biệt tham số đường dẫn, query string và fragment
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-008
+    title: Xử lý HEAD, OPTIONS và phương thức không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-009
+    title: Định tuyến theo host hoặc subdomain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-010
+    title: Tổ chức class-based view bằng View và MethodView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-011
+    title: Áp dụng decorator cho view và bảo toàn metadata hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-requests
+  title: Yêu cầu HTTP
+  childs:
+  - slug: http-requests-001
+    title: Sử dụng request và truy cập thông tin yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-requests-002
+    title: Đọc query string bằng MultiDict và xử lý giá trị lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-requests-003
+    title: Đọc form, JSON và dữ liệu thô của request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-requests-004
+    title: Kiểm tra Content-Type và thương lượng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-requests-005
+    title: Đọc header, cookie, địa chỉ máy khách và thông tin URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-requests-006
+    title: Kiểm tra, chuẩn hóa và chuyển kiểu dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-requests-007
+    title: Phân biệt dữ liệu thiếu, giá trị rỗng và dữ liệu sai kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-requests-008
+    title: Giới hạn kích thước request và xử lý tải dữ liệu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-requests-009
+    title: Đọc luồng yêu cầu và các lưu ý về dữ liệu đã được tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-requests-010
+    title: Xác định thông tin request khi ứng dụng đứng sau proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-responses
+  title: Phản hồi HTTP
+  childs:
+  - slug: http-responses-001
+    title: Quy tắc chuyển giá trị trả về của view thành response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-responses-002
+    title: Thiết lập status code, header và MIME type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-responses-003
+    title: Tạo response bằng make_response và lớp Response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-responses-004
+    title: Trả về JSON bằng jsonify và các kiểu dữ liệu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-responses-005
+    title: Chuyển hướng, thông báo lỗi và kết thúc xử lý sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-responses-006
+    title: Thiết lập cookie và xóa cookie trên response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-responses-007
+    title: Trả tệp bằng send_file và send_from_directory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-responses-008
+    title: Streaming response và giữ request context khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-responses-009
+    title: Sử dụng ETag, Last-Modified và phản hồi có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-responses-010
+    title: Điều khiển cache bằng header và xử lý phản hồi rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: jinja-templates
+  title: Mẫu Jinja
+  childs:
+  - slug: jinja-templates-001
+    title: Render template và truyền dữ liệu từ view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-002
+    title: Biểu thức, biến, điều kiện và vòng lặp trong Jinja
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-003
+    title: Kế thừa template, block và bố cục trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-004
+    title: Sử dụng include, import và macro để tái sử dụng giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-005
+    title: Định dạng dữ liệu bằng filter và test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-006
+    title: Tạo filter, test và global tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-007
+    title: Chia sẻ dữ liệu với template bằng context processor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-008
+    title: Tạo liên kết và URL tài nguyên trong template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-009
+    title: Autoescape, Markup và phòng chống chèn mã HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-010
+    title: Xử lý biến chưa xác định và gỡ lỗi template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-011
+    title: Tổ chức template theo blueprint và quản lý trùng tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jinja-templates-012
+    title: Render template dạng chuỗi và truyền dữ liệu an toàn sang JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms
+  title: Biểu mẫu
+  childs:
+  - slug: forms-001
+    title: Xây dựng luồng GET và POST cho biểu mẫu HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-002
+    title: Tích hợp Flask-WTF và định nghĩa trường biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-003
+    title: Xác thực trường dữ liệu và thông báo lỗi theo trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-004
+    title: Bảo vệ CSRF cho biểu mẫu và yêu cầu từ JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-005
+    title: Xử lý biểu mẫu tạo mới, cập nhật và nhiều nút gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-006
+    title: Áp dụng mẫu Post/Redirect/Get để tránh gửi lại dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-007
+    title: Hiển thị thông báo bằng flash và phân loại thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-008
+    title: Xử lý trường lựa chọn động và dữ liệu phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-009
+    title: Kiểm thử biểu mẫu hợp lệ, không hợp lệ và lỗi CSRF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: static-assets-and-files
+  title: Tài nguyên và tệp
+  childs:
+  - slug: static-assets-and-files-001
+    title: Phục vụ CSS, JavaScript, ảnh và các tài nguyên static
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-assets-and-files-002
+    title: Tạo URL tài nguyên và quản lý cache trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-assets-and-files-003
+    title: Tích hợp tài nguyên đã biên dịch từ công cụ frontend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-assets-and-files-004
+    title: Nhận tệp tải lên qua multipart form
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-assets-and-files-005
+    title: Kiểm tra tên tệp, loại tệp, nội dung và dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-assets-and-files-006
+    title: Lưu tệp an toàn và ngăn truy cập vượt thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-assets-and-files-007
+    title: Phân quyền tải xuống và phân phối tệp riêng tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-assets-and-files-008
+    title: Sử dụng kho lưu trữ đối tượng và URL có chữ ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-assets-and-files-009
+    title: Dọn dẹp tệp tạm, xử lý lỗi và kiểm thử tải tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cookies-and-sessions
+  title: Cookie và phiên
+  childs:
+  - slug: cookies-and-sessions-001
+    title: Phân biệt cookie, session và trạng thái phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookies-and-sessions-002
+    title: Cơ chế session có chữ ký mặc định của Flask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookies-and-sessions-003
+    title: Đọc, ghi, xóa dữ liệu phiên và đánh dấu dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookies-and-sessions-004
+    title: Thời hạn phiên, permanent session và thời điểm làm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookies-and-sessions-005
+    title: Cấu hình Secure, HttpOnly, SameSite, domain và path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookies-and-sessions-006
+    title: Giới hạn kích thước cookie và lựa chọn dữ liệu lưu trong phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookies-and-sessions-007
+    title: Quản lý khóa ký và chuyển đổi khóa an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookies-and-sessions-008
+    title: Sử dụng phiên phía máy chủ và tích hợp kho lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookies-and-sessions-009
+    title: Xử lý phiên trong nhiều worker và khi triển khai nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cookies-and-sessions-010
+    title: Kiểm thử cookie, thời hạn phiên và luồng đăng xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contexts-and-request-lifecycle
+  title: Ngữ cảnh và vòng đời
+  childs:
+  - slug: contexts-and-request-lifecycle-001
+    title: Phân biệt application context và request context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-002
+    title: Sử dụng current_app, request, session và g
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-003
+    title: Cơ chế proxy cục bộ và giới hạn phạm vi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-004
+    title: Thứ tự push và pop các ngữ cảnh khi xử lý request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-005
+    title: Chia sẻ tài nguyên theo yêu cầu thông qua g
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-006
+    title: Quản lý kết nối và giải phóng tài nguyên bằng teardown_appcontext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-007
+    title: Sử dụng before_request, after_request và teardown_request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-008
+    title: Thứ tự thực thi hook của ứng dụng và blueprint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-009
+    title: Tạo app_context và test_request_context thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-010
+    title: Phân biệt lỗi ngoài ngữ cảnh ứng dụng và ngoài ngữ cảnh yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-011
+    title: Truyền dữ liệu từ request sang luồng hoặc tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contexts-and-request-lifecycle-012
+    title: Streaming, exception và bảo đảm dọn dẹp ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling
+  title: Xử lý lỗi
+  childs:
+  - slug: error-handling-001
+    title: Phân biệt HTTPException và ngoại lệ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-002
+    title: Đăng ký error handler theo mã lỗi và loại ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-003
+    title: Xây dựng trang lỗi HTML và cấu trúc lỗi JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-004
+    title: Xử lý lỗi 400, 404, 405, 413 và 500
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-005
+    title: Phạm vi xử lý lỗi của ứng dụng và blueprint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-006
+    title: Kiểm soát lan truyền ngoại lệ trong debug và kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-007
+    title: Rollback, dọn dẹp tài nguyên và ghi nhận nguyên nhân lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-008
+    title: Tránh lộ stack trace, cấu hình và dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-009
+    title: Kiểm thử lỗi ngoài dự kiến và hành vi dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: extensions
+  title: Tiện ích mở rộng
+  childs:
+  - slug: extensions-001
+    title: Đánh giá và lựa chọn extension phù hợp với dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extensions-002
+    title: Khởi tạo extension trong mô hình application factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extensions-003
+    title: Quản lý trạng thái extension bằng app.extensions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extensions-004
+    title: Tích hợp extension phụ thuộc vào cấu hình và ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extensions-005
+    title: Phân tách extension bắt buộc và tính năng tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extensions-006
+    title: Kiểm thử extension khi có nhiều ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extensions-007
+    title: Xử lý tương thích phiên bản và nâng cấp extension
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extensions-008
+    title: Xây dựng extension Flask đơn giản có hỗ trợ init_app
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extensions-009
+    title: Áp dụng Flask.ensure_sync trong extension và decorator cho view đồng bộ hoặc bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: databases
+  title: Cơ sở dữ liệu
+  childs:
+  - slug: databases-001
+    title: Tích hợp cơ sở dữ liệu với Flask-SQLAlchemy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-002
+    title: Cấu hình engine, URI kết nối và nhiều database bind
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-003
+    title: Định nghĩa model, kiểu dữ liệu, khóa và ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-004
+    title: Mô hình hóa quan hệ một-một, một-nhiều và nhiều-nhiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-005
+    title: Thực hiện truy vấn, lọc, sắp xếp và phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-006
+    title: Tạo, cập nhật và xóa dữ liệu bằng ORM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-007
+    title: Quản lý session cơ sở dữ liệu theo ngữ cảnh ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-008
+    title: Kiểm soát lazy loading, eager loading và truy vấn N+1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-009
+    title: Sử dụng SQL trực tiếp với tham số ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-010
+    title: Tách truy vấn và nghiệp vụ khỏi hàm view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-011
+    title: Quản lý connection pool và lỗi kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: databases-012
+    title: Xử lý kiểu thời gian, múi giờ và dữ liệu có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: migrations-and-transactions
+  title: Migration và giao dịch
+  childs:
+  - slug: migrations-and-transactions-001
+    title: Quản lý lược đồ bằng Alembic và Flask-Migrate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-transactions-002
+    title: Khởi tạo migration và tạo bản thay đổi từ model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-transactions-003
+    title: Đọc và hiệu chỉnh migration trước khi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-transactions-004
+    title: Nâng cấp, hạ cấp và kiểm tra trạng thái migration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-transactions-005
+    title: Quản lý migration trong nhóm và xử lý nhánh phân kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-transactions-006
+    title: Thực hiện data migration và nạp dữ liệu ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-transactions-007
+    title: Thiết kế ranh giới giao dịch, commit và rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-transactions-008
+    title: Xử lý ràng buộc toàn vẹn và cập nhật đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-transactions-009
+    title: Triển khai thay đổi lược đồ tương thích với nhiều phiên bản ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-transactions-010
+    title: Kiểm thử migration và phục hồi khi triển khai thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication
+  title: Xác thực
+  childs:
+  - slug: authentication-001
+    title: Thiết kế mô hình người dùng và luồng đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-002
+    title: Băm và xác minh mật khẩu bằng Werkzeug
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-003
+    title: Đăng nhập và đăng xuất bằng login_user và logout_user
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-004
+    title: Tích hợp Flask-Login và hàm tải người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-005
+    title: Remember me, phiên xác thực mới và đăng nhập lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-006
+    title: Xác minh email và đặt lại mật khẩu bằng token có hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-007
+    title: Kiểm tra URL chuyển hướng sau đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-008
+    title: Thiết kế xác thực bằng API key và bearer token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-009
+    title: Tích hợp OAuth hoặc OpenID Connect với nhà cung cấp danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-010
+    title: Hạn chế thử đăng nhập và xử lý khóa tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-011
+    title: Kiểm thử vòng đời tài khoản và các trường hợp xác thực thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authorization-and-security
+  title: Phân quyền và bảo mật
+  childs:
+  - slug: authorization-and-security-001
+    title: Kiểm tra vai trò, quyền hạn và quyền sở hữu bài viết trong Flask view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-002
+    title: Áp dụng kiểm tra quyền ở view và lớp nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-003
+    title: Phòng chống truy cập tài nguyên của người dùng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-004
+    title: Phòng chống XSS và sử dụng nội dung HTML an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-005
+    title: Phòng chống CSRF cho session và API dùng cookie
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-006
+    title: Ngăn SQL injection, command injection và template injection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-007
+    title: Chặn open redirect, path traversal và yêu cầu tới địa chỉ không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-008
+    title: Cấu hình CORS và phân biệt CORS với cơ chế xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-009
+    title: Thiết lập CSP, HSTS và các header bảo mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-010
+    title: Giới hạn tần suất, kích thước dữ liệu và mức tiêu thụ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-011
+    title: Kiểm tra host tin cậy và cấu hình proxy an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authorization-and-security-012
+    title: Quản lý bí mật, phụ thuộc và dữ liệu nhạy cảm trong log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: json-apis
+  title: API JSON
+  childs:
+  - slug: json-apis-001
+    title: Thiết kế tài nguyên và hợp đồng HTTP cho API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-002
+    title: Tổ chức API bằng blueprint và MethodView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-003
+    title: Kiểm tra request bằng schema và trả lỗi theo trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-004
+    title: Tuần tự hóa dữ liệu và tách model khỏi định dạng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-005
+    title: Tùy chỉnh xử lý JSON bằng JSONProvider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-006
+    title: Lựa chọn status code và định dạng lỗi thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-007
+    title: Phân trang, lọc, sắp xếp và tìm kiếm bài viết qua request.args
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-008
+    title: Xác thực, phân quyền và CORS cho API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-009
+    title: Giữ hợp đồng API v1 khi thêm blueprint cho v2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-010
+    title: Sử dụng idempotency và kiểm soát cập nhật đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-011
+    title: Mô tả API bằng OpenAPI và cung cấp tài liệu tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-apis-012
+    title: Kiểm thử hợp đồng API và các trường hợp dữ liệu biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: external-service-integration
+  title: Tích hợp dịch vụ
+  childs:
+  - slug: external-service-integration-001
+    title: Gọi dịch vụ HTTP ngoài với timeout rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-service-integration-002
+    title: Quản lý client dùng chung và vòng đời kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-service-integration-003
+    title: Thiết kế retry, backoff và xử lý giới hạn tần suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-service-integration-004
+    title: Gửi email và tách việc gửi khỏi vòng đời request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-service-integration-005
+    title: Tiếp nhận webhook, xác minh chữ ký và chống phát lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-service-integration-006
+    title: Xử lý webhook trùng lặp và bảo đảm tính idempotent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-service-integration-007
+    title: Giả lập dịch vụ ngoài trong kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-service-integration-008
+    title: Xử lý dịch vụ phụ thuộc chậm, lỗi hoặc không sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: caching
+  title: Bộ nhớ đệm
+  childs:
+  - slug: caching-001
+    title: Phân biệt cache trình duyệt, reverse proxy và cache ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-002
+    title: Tích hợp Flask-Caching và lựa chọn backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-003
+    title: Cache kết quả view và kết quả hàm nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-004
+    title: Thiết kế cache key, thời hạn và phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-005
+    title: Vô hiệu hóa cache khi dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-006
+    title: Tránh cache nhầm dữ liệu cá nhân và phản hồi có quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-007
+    title: Giảm cache stampede và xử lý backend cache gặp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-008
+    title: Đo tỷ lệ cache hit và kiểm thử hành vi cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: background-tasks-and-async
+  title: Tác vụ nền và async
+  childs:
+  - slug: background-tasks-and-async-001
+    title: Phân biệt công việc trong request với tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-002
+    title: Tích hợp hàng đợi tác vụ bằng Celery hoặc RQ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-003
+    title: Khởi tạo application context trong worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-004
+    title: Khởi tạo Celery qua application factory và chạy tác vụ trong Flask app context mà không mang theo request context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-005
+    title: Truyền định danh và dữ liệu cần thiết vào tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-006
+    title: Thiết kế retry, timeout và tác vụ có tính idempotent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-007
+    title: Theo dõi trạng thái, kết quả và lỗi tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-008
+    title: Lập lịch tác vụ định kỳ và quản lý tài nguyên worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-009
+    title: Sử dụng async view và await cho tác vụ I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-010
+    title: Giới hạn async trong mô hình WSGI và khả năng tương thích extension
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-011
+    title: Vòng lặp sự kiện theo từng request WSGI và lý do async view vẫn chiếm một worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-and-async-012
+    title: Lựa chọn ASGI hoặc framework phù hợp cho kết nối dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: command-line-tools
+  title: Dòng lệnh
+  childs:
+  - slug: command-line-tools-001
+    title: Tạo lệnh tùy chỉnh bằng Flask CLI và Click
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-002
+    title: Truy cập application context trong lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-003
+    title: Tổ chức nhóm lệnh, đối số, tùy chọn và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-004
+    title: Xây dựng lệnh khởi tạo dữ liệu và quản trị ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-005
+    title: Đọc đầu vào, xác nhận thao tác và đặt mã thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-006
+    title: Đăng ký lệnh trong application factory hoặc blueprint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-007
+    title: Sử dụng flask shell để khám phá đối tượng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-008
+    title: Kiểm thử lệnh bằng test_cli_runner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing
+  title: Kiểm thử
+  childs:
+  - slug: testing-001
+    title: Tổ chức bộ kiểm thử với pytest và fixture ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-002
+    title: Tạo cấu hình kiểm thử trong application factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-003
+    title: Gửi GET, POST, JSON, form và multipart bằng test client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-004
+    title: Kiểm tra status code, header và nội dung response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-005
+    title: Kiểm thử chuyển hướng và lịch sử redirect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-006
+    title: Quản lý cookie và phiên bằng session_transaction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-007
+    title: Giữ ngữ cảnh trong test client và kiểm tra dữ liệu trên g
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-008
+    title: Sử dụng app_context và test_request_context đúng mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-009
+    title: Cô lập cơ sở dữ liệu, giao dịch và dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-010
+    title: Kiểm thử đăng nhập, phân quyền và CSRF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-011
+    title: Mock dịch vụ ngoài, hàng đợi tác vụ và kho lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-012
+    title: Kiểm thử hook, teardown, xử lý lỗi và streaming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-013
+    title: Kiểm thử asyncio.create_task bị hủy khi async view trả kết quả và vòng lặp của request kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-014
+    title: Kiểm thử decorator dùng ensure_sync trên cả view sync và async bằng test client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-015
+    title: Phân biệt kiểm thử đơn vị, tích hợp qua Flask test client và E2E bằng trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-016
+    title: Đo coverage và chạy kiểm thử trong quy trình CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logging-and-observability
+  title: Log và quan sát
+  childs:
+  - slug: logging-and-observability-001
+    title: Cấu hình app.logger và hệ thống logging Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-002
+    title: Ghi log có cấu trúc và bổ sung request ID
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-003
+    title: Ghi nhận exception mà không làm lộ dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-004
+    title: Phân biệt access log của WSGI server và log ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-005
+    title: Thu thập metric về độ trễ, lưu lượng và tỷ lệ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-006
+    title: Theo dõi truy vấn dữ liệu và các dịch vụ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-007
+    title: Tích hợp tracing và hệ thống theo dõi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-008
+    title: Thiết kế health check, readiness và cảnh báo vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: wsgi-deployment
+  title: Triển khai WSGI
+  childs:
+  - slug: wsgi-deployment-001
+    title: Chuẩn bị entrypoint WSGI cho application factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-002
+    title: Phân biệt máy chủ phát triển và máy chủ WSGI sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-003
+    title: Chạy ứng dụng bằng Gunicorn trên hệ điều hành phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-004
+    title: Chạy ứng dụng bằng Waitress trong môi trường Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-005
+    title: Cấu hình worker, thread, timeout và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-006
+    title: Đặt reverse proxy và phục vụ tài nguyên static
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-007
+    title: Cấu hình HTTPS và xử lý header bằng ProxyFix
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-008
+    title: Đóng gói Docker và truyền cấu hình lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-009
+    title: Quản lý tiến trình, khởi động lại và dừng nhẹ nhàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-010
+    title: Thực hiện migration trong quy trình phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-011
+    title: Xây dựng pipeline CI/CD và phương án rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-012
+    title: Triển khai nhiều instance và kiểm tra sức khỏe sau phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-deployment-013
+    title: Triển khai Flask qua WsgiToAsgi với vòng lặp chạy liên tục và giới hạn của adapter so với ASGI gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-scaling
+  title: Hiệu năng và mở rộng
+  childs:
+  - slug: performance-and-scaling-001
+    title: Đo hiệu năng endpoint và xác định nút thắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-002
+    title: Phân tích thời gian xử lý bằng profiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-003
+    title: Tối ưu truy vấn và dung lượng JSON của Flask view phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-004
+    title: Tối ưu render template, tài nguyên static và nén phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-005
+    title: Lựa chọn số worker và thread theo tải thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-006
+    title: Phân biệt tác vụ CPU, I/O và tác động của mã chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-007
+    title: Quản lý bộ nhớ, kết nối và tài nguyên theo request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-008
+    title: Thiết kế ứng dụng không phụ thuộc trạng thái cục bộ của worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-009
+    title: Kiểm thử tải, theo dõi giới hạn và mở rộng ngang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-scaling-010
+    title: Điều tra rò rỉ tài nguyên và suy giảm hiệu năng khi vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: architecture-and-projects
+  title: Kiến trúc và thực hành
+  childs:
+  - slug: architecture-and-projects-001
+    title: Xây dựng ứng dụng CRUD bằng factory, blueprint và Jinja
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-projects-002
+    title: Xây dựng API có xác thực, phân quyền và phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-projects-003
+    title: Thiết kế ranh giới module và chia sẻ dịch vụ dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-projects-004
+    title: Áp dụng tiêm phụ thuộc mà vẫn giữ cấu trúc đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-projects-005
+    title: Tổ chức ứng dụng nhiều tenant và kiểm soát phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-projects-006
+    title: Kết hợp Flask với frontend độc lập và quản lý hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-projects-007
+    title: Tích hợp middleware WSGI và tín hiệu Flask khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-projects-008
+    title: Đóng gói thành phần tái sử dụng giữa nhiều ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-projects-009
+    title: Nâng cấp Flask và rà soát các API bị loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-projects-010
+    title: Hoàn thiện dự án với kiểm thử, cấu hình và triển khai sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

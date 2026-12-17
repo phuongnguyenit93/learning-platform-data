@@ -1,0 +1,2515 @@
+menu:
+- slug: versioning-foundations
+  title: Nền tảng phiên bản C#
+  childs:
+  - slug: versioning-foundations-001
+    title: Phân biệt phiên bản ngôn ngữ C#, trình biên dịch Roslyn, .NET SDK và runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-foundations-002
+    title: Framework đích TFM quyết định bộ API tham chiếu và phiên bản C# mặc định như thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-foundations-003
+    title: Đọc bản đồ C# 7 đến C# 15 theo mốc phát hành và trạng thái tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-foundations-004
+    title: Phân biệt cú pháp mới được compiler hạ cấp với tính năng cần hỗ trợ từ runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-foundations-005
+    title: Chọn LangVersion rõ ràng và nhận diện tổ hợp ngôn ngữ với TFM không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-foundations-006
+    title: Phân biệt thay đổi cú pháp, thay đổi ngữ nghĩa và API mới của thư viện .NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-foundations-007
+    title: Đọc đặc tả ngôn ngữ, đề xuất tính năng và ghi chú breaking changes của compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-foundations-008
+    title: Xác định phiên bản C# tối thiểu để biên dịch mã nguồn và sử dụng public API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-foundations-009
+    title: Nhận diện tính năng preview và ngăn chúng đi vào gói thư viện ổn định ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-foundations-010
+    title: Lập bảng đối chiếu mã cũ và mã mới cùng điều kiện compiler, TFM và runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp7-language
+  title: C# 7.0
+  childs:
+  - slug: csharp7-language-001
+    title: Thay khai báo trước bằng out variables và dùng discards trong lời gọi phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-language-002
+    title: ValueTuple và cú pháp tuple có tên thay cho lớp chứa kết quả tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-language-003
+    title: Deconstruction với tuple và phương thức Deconstruct do kiểu tự định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-language-004
+    title: Type pattern và constant pattern trong is và switch cùng phạm vi biến được khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-language-005
+    title: Local functions và khác biệt với lambda về phạm vi, đệ quy và cấp phát closure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-language-006
+    title: Ref locals và ref returns cùng giới hạn trả tham chiếu đến dữ liệu còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-language-007
+    title: Kiểu trả về bất đồng bộ có task builder và điều kiện sử dụng ValueTask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-language-008
+    title: Expression-bodied members cho constructor, destructor và các accessor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-language-009
+    title: Throw expressions trong toán tử điều kiện, null-coalescing và thân biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-language-010
+    title: Binary literals và digit separators cùng giới hạn kiểu và vị trí dấu phân cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp7-minor-updates
+  title: C# 7.1 đến C# 7.3
+  childs:
+  - slug: csharp7-minor-updates-001
+    title: Async Main trong C# 7.1 và cách chuyển điểm vào chương trình từ mã chặn đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-002
+    title: Default literal và suy luận tên phần tử tuple trong C# 7.1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-003
+    title: Pattern matching với kiểu generic trong C# 7.1 và giới hạn kiểm tra kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-004
+    title: Readonly struct, in parameters và ref readonly trong C# 7.2 cùng nguy cơ sao chép phòng vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-005
+    title: Ref struct trong C# 7.2 và các giới hạn boxing, lưu trữ trên heap và truyền qua async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-006
+    title: Private protected trong C# 7.2 và phạm vi truy cập kết hợp kế thừa với assembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-007
+    title: Đối số có tên không nằm cuối trong C# 7.2 và quy tắc giữ đúng thứ tự tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-008
+    title: Conditional ref của C# 7.2 và ref reassignment của C# 7.3 khi chọn lại vị trí dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-009
+    title: Ràng buộc unmanaged, Enum và Delegate trong C# 7.3 khi thiết kế generic API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-010
+    title: Fixed buffers và mẫu GetPinnableReference được hỗ trợ bởi C# 7.3
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-011
+    title: Stackalloc initializers trong C# 7.3 và cách khởi tạo vùng nhớ trên stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp7-minor-updates-012
+    title: So sánh tuple bằng toán tử bằng và khác trong C# 7.3 cùng thứ tự đánh giá phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp8-nullable-references
+  title: Kiểu tham chiếu nullable
+  childs:
+  - slug: csharp8-nullable-references-001
+    title: Nullable reference types của C# 8 và khác biệt với Nullable<T> của value type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-nullable-references-002
+    title: Nullable context cho annotations và warnings ở cấp dự án hoặc từng vùng mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-nullable-references-003
+    title: Trạng thái not-null, maybe-null và cách compiler theo dõi luồng điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-nullable-references-004
+    title: Phân biệt khai báo string, string? và biến var trong phân tích null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-nullable-references-005
+    title: Đường đi của null qua phép gán, trả về, truyền tham số và truy cập thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-nullable-references-006
+    title: Khởi tạo thành viên không null qua constructor và giới hạn của phân tích definite assignment
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-nullable-references-007
+    title: Toán tử null-forgiving và lý do nó không thêm kiểm tra null lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-nullable-references-008
+    title: Nullable trong mảng, collection và kiểu generic khi giá trị chứa bên trong có thể null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-nullable-references-009
+    title: Ảnh hưởng của kế thừa, override và triển khai interface đến hợp đồng null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-nullable-references-010
+    title: Đọc cảnh báo nullable bằng ví dụ trước và sau thay vì chỉ thêm dấu hỏi vào kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp8-other-features
+  title: Các tính năng khác của C# 8
+  childs:
+  - slug: csharp8-other-features-001
+    title: Switch expressions và chuyển switch statement sang biểu thức có kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-002
+    title: Recursive patterns với property pattern và positional pattern trong mô hình lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-003
+    title: Using declarations và khác biệt thời điểm Dispose so với using block
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-004
+    title: Await using với IAsyncDisposable và yêu cầu thư viện trên từng framework đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-005
+    title: Async iterators, IAsyncEnumerable<T> và await foreach trong luồng dữ liệu bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-006
+    title: Default interface members và điều kiện runtime để mở rộng interface đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-007
+    title: Index và Range cùng quy tắc từ cuối, cắt đoạn và hỗ trợ của kiểu được truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-008
+    title: Readonly instance members của struct và quan hệ với readonly receiver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-009
+    title: Static local functions để cấm capture và làm rõ dữ liệu được truyền vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-010
+    title: Null-coalescing assignment và số lần đánh giá vế trái khi khởi tạo lười
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp8-other-features-011
+    title: Stackalloc trong biểu thức lồng nhau và giới hạn chuyển đổi sang kiểu đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp9-records-init
+  title: Record và init của C# 9
+  childs:
+  - slug: csharp9-records-init-001
+    title: Record kiểu tham chiếu trong C# 9 và lựa chọn thay thế class DTO hoặc tuple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-records-init-002
+    title: Positional records và các property, constructor được compiler tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-records-init-003
+    title: Value equality, GetHashCode và EqualityContract của record class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-records-init-004
+    title: Đổi lớp khóa Dictionary sang record rồi kiểm tra khả năng tra cứu và khóa trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-records-init-005
+    title: With expressions và hệ quả sao chép nông khi record chứa đối tượng có thể thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-records-init-006
+    title: Init-only setters và phạm vi gán hợp lệ trong quá trình khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-records-init-007
+    title: Kế thừa record và tính đối xứng của phép so sánh giữa kiểu cơ sở với kiểu dẫn xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-records-init-008
+    title: ToString và PrintMembers khi kiểm soát biểu diễn dữ liệu của record
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-records-init-009
+    title: Deconstruct được tổng hợp từ positional record và cách tùy biến hợp đồng tách dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-records-init-010
+    title: IsExternalInit khi dùng record và init trên framework đích cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp9-other-changes
+  title: Các thay đổi khác của C# 9
+  childs:
+  - slug: csharp9-other-changes-001
+    title: Top-level statements và tác động đến điểm vào, args và cấu trúc chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-other-changes-002
+    title: Target-typed new và những vị trí cần giữ kiểu tường minh để tránh mơ hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-other-changes-003
+    title: Relational patterns và logical patterns với thứ tự kết hợp not, and và or
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-other-changes-004
+    title: Static anonymous functions và cách phát hiện capture ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-other-changes-005
+    title: Target-typed conditional expressions và thay đổi lựa chọn chuyển đổi kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-other-changes-006
+    title: Covariant return types khi override và yêu cầu hỗ trợ từ runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-other-changes-007
+    title: Partial methods được mở rộng để generator sinh phương thức có public contract
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-other-changes-008
+    title: Nint và nuint cùng ngữ nghĩa số nguyên theo kích thước con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-other-changes-009
+    title: Function pointers, delegate* và quy ước gọi giữa managed với unmanaged
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp9-other-changes-010
+    title: Module initializers và thứ tự khởi tạo trước khi sử dụng mã trong module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp10-language
+  title: C# 10
+  childs:
+  - slug: csharp10-language-001
+    title: Global using directives và quan hệ với implicit usings do .NET SDK tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-002
+    title: File-scoped namespaces khi chuyển cấu trúc tệp và giữ nguyên phạm vi using
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-003
+    title: Record struct và sự khác biệt với record class về sao chép và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-004
+    title: Readonly record struct và with expressions trên struct khi cập nhật bản sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-005
+    title: Constructor không tham số và field initializers của struct so với default(T)
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-006
+    title: Extended property patterns và cách rút gọn truy cập thuộc tính lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-007
+    title: Natural types của lambda, kiểu trả về tường minh và attributes trên lambda
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-008
+    title: Constant interpolated strings và giới hạn để một chuỗi nội suy trở thành hằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-009
+    title: Interpolated string handlers và khả năng bỏ qua đánh giá phần nội suy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-010
+    title: CallerArgumentExpression để thu thập biểu thức đối số trong guard API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-011
+    title: Sealed ToString của record khi kiểm soát hành vi in dữ liệu trong hệ kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp10-language-012
+    title: Trộn khai báo biến và gán biến có sẵn trong một phép deconstruction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp11-data-syntax
+  title: Cú pháp dữ liệu của C# 11
+  childs:
+  - slug: csharp11-data-syntax-001
+    title: Thay chuỗi escape hoặc verbatim bằng raw string literals và giữ đúng thụt lề cùng xuống dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-002
+    title: Interpolated raw strings và số dấu đô la cần dùng khi nội dung chứa dấu ngoặc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-003
+    title: Biểu thức nội suy nhiều dòng trong chuỗi thường và khác biệt với interpolated raw strings
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-004
+    title: UTF-8 string literals và kiểu dữ liệu thực tế của biểu thức có hậu tố u8
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-005
+    title: Required members và SetsRequiredMembers trong hợp đồng khởi tạo đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-006
+    title: List patterns và slice patterns cùng yêu cầu Length, Count và indexer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-007
+    title: File-local types và giới hạn xuất hiện của chúng trong public API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-008
+    title: Generic attributes và điều kiện hợp lệ của kiểu đối số attribute
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-009
+    title: Phạm vi mở rộng của nameof trong attributes trên phương thức và tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-010
+    title: So khớp Span<char> và ReadOnlySpan<char> với constant string pattern
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-data-syntax-011
+    title: Auto-default structs và phần field được compiler tự khởi tạo khi constructor chưa gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp11-generics-ref
+  title: Generic và ref của C# 11
+  childs:
+  - slug: csharp11-generics-ref-001
+    title: Static abstract interface members và ràng buộc generic để gọi thành viên tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-generics-ref-002
+    title: Static virtual interface members và cách lựa chọn triển khai mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-generics-ref-003
+    title: Generic math của .NET 7 và ranh giới giữa thư viện số học với cú pháp C# 11
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-generics-ref-004
+    title: Checked user-defined operators và quy tắc chọn toán tử trong checked context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-generics-ref-005
+    title: Unsigned right shift và thay đổi giới hạn kiểu toán hạng của phép dịch bit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-generics-ref-006
+    title: Ref fields bên trong ref struct và cách mô hình hóa tham chiếu thay cho con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-generics-ref-007
+    title: Scoped parameters và scoped locals khi giới hạn phạm vi thoát của tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-generics-ref-008
+    title: Ref-safe context và value-safe context trong chẩn đoán thoát tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp11-generics-ref-009
+    title: UnscopedRefAttribute và trách nhiệm duy trì hợp đồng sống của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp12-language
+  title: C# 12
+  childs:
+  - slug: csharp12-language-001
+    title: Primary constructors của class và khác biệt với positional record khi khởi tạo kiểu cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-002
+    title: Capture tham số primary constructor trong thân thành viên và chi phí lưu trữ ẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-003
+    title: Primary constructors của struct và thứ tự khởi tạo field cùng lời gọi từ constructor phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-004
+    title: Thay collection initializers bằng collection expressions với kiểu đích tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-005
+    title: Spread elements và thứ tự đánh giá nguồn trong collection expressions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-006
+    title: CollectionBuilderAttribute và hợp đồng xây dựng collection tự định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-007
+    title: Collection expressions với Span<T> và ReadOnlySpan<T> cùng giới hạn lifetime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-008
+    title: Ref readonly parameters và khác biệt với in hoặc ref tại vị trí gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-009
+    title: Alias any type cho tuple, array và các kiểu trước đây không đặt alias được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-010
+    title: Tham số mặc định và params trong lambda cùng ảnh hưởng đến delegate được suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-011
+    title: Inline arrays và giới hạn truy cập, chuyển đổi span và hỗ trợ runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp12-language-012
+    title: ExperimentalAttribute và interceptors preview khi thử nghiệm tính năng có thể thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp13-language
+  title: C# 13
+  childs:
+  - slug: csharp13-language-001
+    title: Thay params array bằng params collections và xác định kiểu tập hợp được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-002
+    title: Chọn overload khi params array cạnh tranh với params collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-003
+    title: Lock trên System.Threading.Lock của .NET 9 và khác biệt với khóa một object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-004
+    title: Allows ref struct và cách mở generic API cho kiểu có thể chỉ sống trên stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-005
+    title: Ref struct triển khai interface và giới hạn chuyển đổi gây boxing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-006
+    title: Ref locals và unsafe trong async hoặc iterator cùng ranh giới await và yield
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-007
+    title: Partial properties và partial indexers trong hợp đồng giữa mã viết tay với generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-008
+    title: OverloadResolutionPriorityAttribute và cách thư viện điều chỉnh ưu tiên overload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-009
+    title: Escape sequence \e và biểu diễn ký tự escape trong string hoặc char
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-010
+    title: Index từ cuối trong object initializers và điều kiện indexer hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp13-language-011
+    title: Cải tiến natural type của method group và tình huống suy luận khác compiler cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp14-language
+  title: C# 14
+  childs:
+  - slug: csharp14-language-001
+    title: Chuyển extension methods truyền thống sang extension blocks cho instance hoặc kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-002
+    title: Extension properties và extension operators khi bổ sung hành vi cho kiểu có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-003
+    title: Phạm vi using, ràng buộc generic và lựa chọn thành viên khi extension trùng tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-004
+    title: Từ khóa field trong property và cách compiler quản lý backing field
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-005
+    title: Xử lý tên field đã tồn tại và bảo toàn invariant khi chuyển property sang cú pháp mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-006
+    title: Null-conditional assignment và quy tắc đánh giá vế phải chỉ khi receiver khác null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-007
+    title: User-defined compound assignment operators và khác biệt với ghép phép toán cùng phép gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-008
+    title: Partial constructors và partial events khi chia hợp đồng khai báo với triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-009
+    title: First-class span conversions và ảnh hưởng đến overload hoặc extension method được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-010
+    title: Nameof với kiểu generic chưa gắn đối số và phạm vi ứng dụng trong chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp14-language-011
+    title: Lambda có modifier tham số theo cú pháp rút gọn và điều kiện phải ghi rõ kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csharp15-and-preview-features
+  title: C# 15 và tính năng preview
+  childs:
+  - slug: csharp15-and-preview-features-001
+    title: C# 15 mặc định cho net11.0 và cách kiểm tra mức ổn định của từng tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-002
+    title: Union types để mô hình hóa dữ liệu nhiều dạng cùng quy tắc chuyển đổi và truy cập giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-003
+    title: Closed hierarchies và giới hạn mở rộng các nhánh trong mô hình kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-004
+    title: Exhaustiveness trên union types và closed hierarchies khi có null, guard hoặc nhánh mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-005
+    title: Chuyển mô hình enum hoặc lớp cơ sở sang các trường hợp có kiểu trong C# 15
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-006
+    title: Tiến hóa public API khi bổ sung trường hợp cho union hoặc hierarchy đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-007
+    title: Collection expression arguments và cách truyền đối số khi khởi tạo collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-008
+    title: Extension indexers và cách bổ sung cú pháp truy cập phần tử cho kiểu có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-009
+    title: Labeled break và labeled continue khi điều khiển các vòng lặp lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-010
+    title: Non-virtual static interface members trên runtime cũ và ranh giới hỗ trợ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csharp15-and-preview-features-011
+    title: Memory safety preview và cách cô lập thử nghiệm khỏi bản phát hành thư viện ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-version-semantics
+  title: Ngữ nghĩa qua các phiên bản
+  childs:
+  - slug: cross-version-semantics-001
+    title: Kiểm tra lại overload resolution khi nâng compiler nhưng giữ nguyên mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-semantics-002
+    title: Null literal, default literal và target-typed expressions trong tập overload cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-semantics-003
+    title: Natural type của lambda và method group khi chuyển đổi sang delegate hoặc expression tree
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-semantics-004
+    title: Giới hạn biểu diễn cú pháp mới trong expression trees của thư viện truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-semantics-005
+    title: Sao chép giá trị, alias và defensive copy khi thay class, struct hoặc readonly receiver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-semantics-006
+    title: Khác biệt giữa new T(), default(T) và tạo mảng khi struct có constructor mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-semantics-007
+    title: Ngữ cảnh checked và unchecked qua toán tử dựng sẵn, toán tử tự định nghĩa và generic math
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-semantics-008
+    title: Tuple equality, record equality và reference equality khi thay mô hình dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-semantics-009
+    title: Thứ tự đánh giá receiver, argument, guard và spread trong các phép viết lại cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-semantics-010
+    title: Ràng buộc generic thay đổi khả năng gọi API và lựa chọn ứng viên như thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nullable-contract-upgrades
+  title: Nâng hợp đồng null của thư viện
+  childs:
+  - slug: nullable-contract-upgrades-001
+    title: Lập baseline nullable cho thư viện cũ và chia đợt bật cảnh báo theo vùng public API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-contract-upgrades-002
+    title: Nullable generic contracts với class, class?, notnull, default và T?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-contract-upgrades-003
+    title: AllowNull, DisallowNull, MaybeNull và NotNull trong hợp đồng đầu vào với đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-contract-upgrades-004
+    title: NotNullWhen, MaybeNullWhen và NotNullIfNotNull cho quan hệ null phụ thuộc kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-contract-upgrades-005
+    title: MemberNotNull và MemberNotNullWhen khi compiler không suy ra hàm khởi tạo trợ giúp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-contract-upgrades-006
+    title: Thiết kế Try-pattern với out parameter nullable để caller nhận đúng thông tin luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-contract-upgrades-007
+    title: Nullability của Task<T>, ValueTask<T> và phần tử luồng dữ liệu bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-contract-upgrades-008
+    title: Tiếp nhận assembly oblivious và dependency có annotations không đồng nhất giữa các TFM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-contract-upgrades-009
+    title: Polyfill nullable attributes trên TFM cũ và tránh trùng định nghĩa kiểu trong package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-contract-upgrades-010
+    title: Giảm nợ null-forgiving, pragma và suppression bằng kiểm thử hợp đồng có thể tái hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: public-api-compatibility
+  title: Tương thích public API
+  childs:
+  - slug: public-api-compatibility-001
+    title: Phân biệt source compatibility, binary compatibility và behavioral compatibility khi nâng thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-002
+    title: Metadata do tính năng C# sinh ra và điều kiện compiler hoặc CLR đọc được hợp đồng đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-003
+    title: Thay đổi tên phần tử tuple, giá trị đối số mặc định và annotations ảnh hưởng caller ra sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-004
+    title: Đưa init và required vào API đã phát hành khi caller dùng compiler cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-005
+    title: Thay class bằng record và ảnh hưởng đến constructor, equality, serialization và kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-006
+    title: Mở rộng interface bằng default members hoặc static abstract members trên các runtime khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-007
+    title: Thay đổi ref, in, ref readonly và scoped trong chữ ký phương thức đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-008
+    title: Công bố ref struct hoặc generic cho phép ref struct và giới hạn với ngôn ngữ tiêu thụ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-009
+    title: Nint và nuint trong public signatures cùng tương tác với IntPtr, UIntPtr và metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-010
+    title: Đọc báo cáo ApiCompat và package validation để phát hiện API mất hoặc đổi hình dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-api-compatibility-011
+    title: Quyết định tăng phiên bản package, giữ adapter hoặc đánh dấu obsolete trước khi bỏ API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-targeting-libraries
+  title: Thư viện nhiều framework đích
+  childs:
+  - slug: multi-targeting-libraries-001
+    title: Chọn danh sách TFM theo nền tảng người dùng thay vì theo cú pháp C# muốn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-002
+    title: Thiết kế thư viện cùng hỗ trợ netstandard2.0, net10.0 và net11.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-003
+    title: Đặt LangVersion theo từng TFM và kiểm chứng tổ hợp được Microsoft hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-004
+    title: Reference assemblies và lý do biên dịch được cú pháp chưa đảm bảo có API tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-005
+    title: Conditional compilation với ký hiệu TFM và ký hiệu tính năng do dự án tự định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-006
+    title: Shim cho IsExternalInit và các attributes hỗ trợ compiler trên framework đích cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-007
+    title: Conditional PackageReference và phân giải phiên bản dependency theo từng TFM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-008
+    title: Giữ public API chung và tách phần tối ưu theo nền tảng bằng lớp triển khai nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-009
+    title: Cung cấp phương án thay thế cho default interface members và generic math trên runtime cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-010
+    title: Đóng gói async streams và IAsyncDisposable khi TFM cần dependency bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-011
+    title: Kiểm tra thư mục ref, lib và build trong NuGet package cùng cách consumer chọn assets
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-targeting-libraries-012
+    title: Biên dịch consumer mẫu trên từng TFM và nhiều phiên bản compiler trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sdk-build-workflow
+  title: SDK và quy trình build
+  childs:
+  - slug: sdk-build-workflow-001
+    title: Global.json với version, rollForward và allowPrerelease để cố định SDK thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-002
+    title: LangVersion mặc định, latest, latestMajor và preview trong build có thể tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-003
+    title: Kiểm tra phiên bản compiler thực tế thay vì suy từ SDK được cài trên máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-004
+    title: Directory.Build.props và Directory.Build.targets khi cấu hình dự án bị ghi đè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-005
+    title: Đồng bộ IDE, command line và CI khi chúng dùng compiler hoặc SDK khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-006
+    title: File-based apps và directives của .NET SDK 10 trong quan hệ với C# 14
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-007
+    title: Restore có kiểm soát bằng lock file, nguồn package và quản lý phiên bản tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-008
+    title: Build server, incremental cache và cách tái hiện lỗi sau khi đổi SDK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-009
+    title: Ma trận SDK trong CI và chính sách cập nhật bản vá mà không đổi baseline ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-010
+    title: Trim và Native AOT như yêu cầu công cụ .NET riêng với khả năng dùng cú pháp C#
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-build-workflow-011
+    title: Đọc binary log và thông số MSBuild để truy vết nguồn của cấu hình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compiler-analysis-tools
+  title: Compiler và công cụ phân tích
+  childs:
+  - slug: compiler-analysis-tools-001
+    title: Phân loại lỗi mới, cảnh báo mới và breaking changes khi nâng Roslyn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-002
+    title: AnalysisLevel và EditorConfig khi kiểm soát mức phân tích độc lập với LangVersion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-003
+    title: TreatWarningsAsErrors và warning waves khi rollout compiler mới theo từng giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-004
+    title: Phân biệt đề xuất style của IDE với thay đổi mã có thể ảnh hưởng ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-005
+    title: Tương thích giữa analyzer, source generator và phiên bản compiler chạy trong SDK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-006
+    title: Incremental generators khi cây cú pháp xuất hiện record, primary constructor hoặc extension block
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-007
+    title: Cấu hình nullable và mức ngôn ngữ cho mã sinh ra mà không che lỗi của mã người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-008
+    title: Nâng công cụ dựa trên Roslyn khi SyntaxKind và mô hình cú pháp có tính năng C# mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-009
+    title: 'Directives #line nâng cao của C# 10 và ánh xạ lỗi từ mã sinh về tệp nguồn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-010
+    title: Áp dụng code fix theo phạm vi nhỏ và kiểm tra diff trước khi chạy Fix All
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-analysis-tools-011
+    title: Cập nhật formatter và công cụ tài liệu để chúng đọc được cú pháp C# 15
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-code-upgrades
+  title: Nâng mã bất đồng bộ
+  childs:
+  - slug: async-code-upgrades-001
+    title: Chuyển từ Task<T> sang ValueTask<T> khi đo được lợi ích và hiểu giới hạn await nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-code-upgrades-002
+    title: Hợp đồng hủy của async iterator với CancellationToken và EnumeratorCancellation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-code-upgrades-003
+    title: Thứ tự DisposeAsync và xử lý ngoại lệ khi kết hợp await foreach với await using
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-code-upgrades-004
+    title: Chia vùng dùng ref hoặc unsafe để không giữ tham chiếu qua await và yield
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-code-upgrades-005
+    title: Capture, closure và state machine khi kết hợp lambda hoặc primary constructor với async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-code-upgrades-006
+    title: Hợp đồng null của kết quả bất đồng bộ và mô hình hóa lỗi bằng kiểu dữ liệu tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-code-upgrades-007
+    title: Đổi Task sang ValueTask hoặc IEnumerable sang IAsyncEnumerable như một thay đổi public API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-code-upgrades-008
+    title: Sync-over-async, deadlock và chính sách ConfigureAwait trong mã thư viện dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-code-upgrades-009
+    title: Giữ hành vi cancellation, exception và backpressure khi thay vòng lặp lấy dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-performance
+  title: Bộ nhớ và hiệu năng
+  childs:
+  - slug: memory-performance-001
+    title: Span<T> và Memory<T> là API .NET trong khi ref struct và ref safety thuộc ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-002
+    title: Ràng buộc lifetime của ref struct view với vùng dữ liệu gốc trong API không cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-003
+    title: Đo defensive copies của in parameters, readonly struct và readonly instance members
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-004
+    title: Stackalloc thay cấp phát heap cùng giới hạn kích thước và nguy cơ tích lũy trong vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-005
+    title: Phân tích cấp phát của collection expressions theo kiểu đích, spread và collection builder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-006
+    title: Inline arrays so với fixed buffers khi cần lưu dữ liệu liên tiếp và kiểm soát layout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-007
+    title: Đo cấp phát với interpolated string handlers, UTF-8 literals và các đường tạo chuỗi cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-008
+    title: Function pointers và unmanaged callbacks khi quản lý calling convention, pinning và lifetime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-009
+    title: Cache method group của compiler và thay đổi cấp phát delegate từ C# 10 sang C# 11
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-010
+    title: SkipLocalsInit và trách nhiệm khởi tạo dữ liệu trước khi đọc bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-011
+    title: Native integers trên x86 và x64 khi tối ưu chỉ số hoặc tương tác địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-performance-012
+    title: Benchmark trước và sau với SDK, runtime và dữ liệu đầu vào được cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: version-regression-testing
+  title: Kiểm thử hồi quy phiên bản
+  childs:
+  - slug: version-regression-testing-001
+    title: Thiết lập ma trận compiler, SDK, TFM và runtime theo các môi trường thư viện cam kết hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-002
+    title: Golden examples cho mã cũ và mã mới với cùng đầu vào, đầu ra và tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-003
+    title: Positive compile tests để chứng minh public API dùng được bởi compiler tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-004
+    title: Negative compile tests cho cú pháp chưa được hỗ trợ và các vi phạm ref safety
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-005
+    title: Kiểm thử cảnh báo nullable từ góc nhìn consumer thay vì chỉ build mã thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-006
+    title: Kiểm thử binary compatibility bằng consumer đã biên dịch trước khi thay package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-007
+    title: Kiểm thử serialization khi đổi record, required members hoặc primary constructors
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-008
+    title: Kiểm thử pattern matching với giá trị null, trường hợp biên và nhánh mới của mô hình đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-009
+    title: Thêm trường hợp vào union rồi kiểm tra các nhánh switch còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-010
+    title: Kiểm thử chuỗi raw, nội suy và số học trên culture hoặc kiến trúc khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-011
+    title: Kiểm thử cancellation, disposal, concurrency và thứ tự ngoại lệ của API bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-012
+    title: Đặt ngưỡng hồi quy cấp phát và thời gian chạy với kết quả benchmark có kiểm soát nhiễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-regression-testing-013
+    title: Smoke tests từ NuGet package thực tế cho dependency, reflection, trimming và AOT được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: verified-code-transformations
+  title: Chuyển đổi mã có kiểm chứng
+  childs:
+  - slug: verified-code-transformations-001
+    title: Rút gọn constructor calls bằng target-typed new mà vẫn giữ overload ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verified-code-transformations-002
+    title: Đổi if hoặc switch sang switch expression và bảo toàn thứ tự guard cùng ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verified-code-transformations-003
+    title: Đổi using block sang using declaration mà không kéo dài lifetime ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verified-code-transformations-004
+    title: Đổi tuple hoặc DTO sang record với quyết định rõ về equality và chia sẻ dữ liệu tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verified-code-transformations-005
+    title: Đổi constructor thường sang primary constructor và phát hiện phần trạng thái bị capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verified-code-transformations-006
+    title: Chuyển pipeline gom dữ liệu sang spread và phát hiện nguồn bị duyệt nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verified-code-transformations-007
+    title: Đổi helper methods sang extension blocks và kiểm tra lại cách compiler tìm thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verified-code-transformations-008
+    title: Đổi backing field viết tay sang field keyword mà giữ kiểm tra và thông báo thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verified-code-transformations-009
+    title: Đổi guard null sang null-conditional assignment với cùng số lần đánh giá biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verified-code-transformations-010
+    title: Đổi suppression nullable sang kiểm tra hoặc flow attributes có hợp đồng được kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-target-library-upgrade-project
+  title: Dự án nâng thư viện nhiều TFM
+  childs:
+  - slug: multi-target-library-upgrade-project-001
+    title: Xác lập public API và hành vi thư viện xử lý dữ liệu C# 7.3 trên netstandard2.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-002
+    title: Đóng băng package nền cùng consumer mẫu và bộ kiểm thử trước khi nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-003
+    title: Nâng SDK cùng hệ thống build trước khi chuyển cú pháp để khoanh vùng nguyên nhân lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-004
+    title: Bổ sung nullable annotations cho API đọc, phân tích và trả kết quả dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-005
+    title: Tách mã chung với mã theo TFM và xác định mức ngôn ngữ được hỗ trợ cho từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-006
+    title: Áp dụng record, init và required cho mô hình nội bộ trong khi duy trì API consumer cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-007
+    title: Thêm async streams trên TFM mới cùng adapter tương thích cho đường đồng bộ cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-008
+    title: Tối ưu bộ phân tích bằng span và collection expressions rồi đo lại cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-009
+    title: Dùng generic math ở TFM hỗ trợ cùng triển khai số học thay thế cho netstandard2.0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-010
+    title: Thêm extension members của C# 14 và kiểm tra hành vi khi consumer có thành viên trùng tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-011
+    title: Áp dụng union types hoặc closed hierarchies của C# 15 qua lớp chuyển tiếp hợp đồng cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-target-library-upgrade-project-012
+    title: Phát hành package nhiều TFM với báo cáo API, kết quả hồi quy và điều kiện rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

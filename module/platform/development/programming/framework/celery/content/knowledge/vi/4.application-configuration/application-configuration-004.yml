@@ -1,0 +1,3 @@
+menuLevel1: Ứng dụng Celery
+menuLevel2: Chọn app.task hoặc shared_task cho module dùng lại
+status: ""

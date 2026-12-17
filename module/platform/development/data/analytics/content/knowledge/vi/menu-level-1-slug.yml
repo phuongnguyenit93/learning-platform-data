@@ -1,0 +1,166 @@
+menu:
+  - title: "Tổng quan phân tích"
+    slug: analytics-overview
+    index: 0
+  - title: "Câu hỏi kinh doanh"
+    slug: business-questions
+    index: 1
+  - title: "Kế hoạch phân tích"
+    slug: analysis-planning
+    index: 2
+  - title: "Chỉ số và KPI"
+    slug: metrics-and-kpis
+    index: 3
+  - title: "Nguồn dữ liệu"
+    slug: data-sources
+    index: 4
+  - title: "Chất lượng dữ liệu"
+    slug: data-quality
+    index: 5
+  - title: "SQL cho phân tích"
+    slug: sql-for-analytics
+    index: 6
+  - title: "Bài toán kinh doanh với SQL"
+    slug: business-analysis-with-sql
+    index: 7
+  - title: "Python cho phân tích cơ bản"
+    slug: python-analytics-basics
+    index: 8
+  - title: "NumPy và pandas nâng cao"
+    slug: advanced-numpy-and-pandas
+    index: 9
+  - title: "Phân tích bằng R"
+    slug: analytics-with-r
+    index: 10
+  - title: "Làm sạch và biến đổi"
+    slug: data-cleaning-and-transformation
+    index: 11
+  - title: "Khám phá dữ liệu"
+    slug: exploratory-data-analysis
+    index: 12
+  - title: "Thống kê mô tả cơ bản"
+    slug: descriptive-statistics-basics
+    index: 13
+  - title: "Xác suất và lấy mẫu"
+    slug: probability-and-sampling
+    index: 14
+  - title: "Đo lường trong khảo sát"
+    slug: survey-measurement
+    index: 15
+  - title: "Ước lượng và khoảng tin cậy"
+    slug: estimation-and-confidence-intervals
+    index: 16
+  - title: "Kiểm định giả thuyết cơ bản"
+    slug: hypothesis-testing-basics
+    index: 17
+  - title: "Kiểm định nâng cao"
+    slug: advanced-hypothesis-testing
+    index: 18
+  - title: "Suy luận Bayes nâng cao"
+    slug: advanced-bayesian-inference
+    index: 19
+  - title: "Hồi quy cho phân tích"
+    slug: regression-for-analytics
+    index: 20
+  - title: "Cơ sở suy luận nhân quả"
+    slug: causal-inference-fundamentals
+    index: 21
+  - title: "Phân tích nhân quả nâng cao"
+    slug: advanced-causal-analysis
+    index: 22
+  - title: "Thiết kế A/B test cơ bản"
+    slug: ab-test-design-basics
+    index: 23
+  - title: "Đọc kết quả A/B test"
+    slug: ab-test-results-analysis
+    index: 24
+  - title: "Thử nghiệm nâng cao"
+    slug: advanced-experimentation
+    index: 25
+  - title: "Trực quan hóa dữ liệu"
+    slug: data-visualization
+    index: 26
+  - title: "Theo dõi sự kiện sản phẩm"
+    slug: product-event-tracking
+    index: 27
+  - title: "Kích hoạt và tương tác"
+    slug: activation-and-engagement
+    index: 28
+  - title: "Funnel và chuyển đổi"
+    slug: funnels-and-conversion
+    index: 29
+  - title: "Cohort và giữ chân"
+    slug: cohorts-and-retention
+    index: 30
+  - title: "Phân khúc dữ liệu"
+    slug: data-segmentation
+    index: 31
+  - title: "Giá trị khách hàng"
+    slug: customer-value
+    index: 32
+  - title: "Hiệu quả kênh marketing"
+    slug: marketing-channel-performance
+    index: 33
+  - title: "Quy gán và đánh giá chiến dịch"
+    slug: attribution-and-campaign-evaluation
+    index: 34
+  - title: "Bán hàng và doanh thu"
+    slug: sales-and-revenue
+    index: 35
+  - title: "Lợi nhuận và hiệu quả đơn vị"
+    slug: profitability-and-unit-economics
+    index: 36
+  - title: "Doanh thu thuê bao"
+    slug: subscription-revenue
+    index: 37
+  - title: "Vận hành và hiệu suất"
+    slug: operations-and-performance
+    index: 38
+  - title: "Phân tích chuỗi thời gian"
+    slug: time-series-analysis
+    index: 39
+  - title: "Dự báo"
+    slug: forecasting
+    index: 40
+  - title: "Thực hành thống kê với Python"
+    slug: statistics-practice-with-python
+    index: 41
+  - title: "Phát hiện bất thường"
+    slug: anomaly-detection
+    index: 42
+  - title: "Phân tích văn bản"
+    slug: text-analytics
+    index: 43
+  - title: "Hỗ trợ quyết định"
+    slug: decision-support
+    index: 44
+  - title: "Dashboard phân tích"
+    slug: analytics-dashboards
+    index: 45
+  - title: "Kể chuyện bằng dữ liệu"
+    slug: data-storytelling
+    index: 46
+  - title: "Khuyến nghị có căn cứ"
+    slug: evidence-based-recommendations
+    index: 47
+  - title: "Tái lập và tự động hóa"
+    slug: reproducibility-and-automation
+    index: 48
+  - title: "Phân tích có AI hỗ trợ"
+    slug: ai-assisted-analytics
+    index: 49
+  - title: "Trách nhiệm với dữ liệu"
+    slug: responsible-data-use
+    index: 50
+  - title: "Sai lầm thường gặp"
+    slug: common-analytics-mistakes
+    index: 51
+  - title: "Dự án thực hành"
+    slug: practical-analytics-projects
+    index: 52
+  - title: "Dự án tổng hợp Data Analyst"
+    slug: data-analyst-capstone
+    index: 53
+  - title: "Hồ sơ năng lực Data Analyst"
+    slug: data-analyst-portfolio
+    index: 54

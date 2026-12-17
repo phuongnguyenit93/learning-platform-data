@@ -1,0 +1,3 @@
+menuLevel1: Cập nhật ưu tiên
+menuLevel2: Giữ cùng một Promise qua các lần render để tránh tải lại khi React thử kết xuất tiếp
+status: ""

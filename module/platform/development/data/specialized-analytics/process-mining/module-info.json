@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Xác định một lần thực hiện quy trình và quan hệ giữa nhiều đối tượng như đơn, hóa đơn và khoản thu. Kiểm tra sự kiện đồng thời, sự kiện bị nhân bản khi nối bảng và vòng lặp giả. Đối chiếu luồng quan sát với mô hình chuẩn, định lượng phần chờ có thể cải thiện. BUSINESS_ANALYSIS mô tả quy trình chuẩn. SERVICE_OPERATIONS_ANALYTICS xử lý bài toán phân ca."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "PROCESS_MINING"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Khám phá luồng xử lý thực tế từ nhật ký sự kiện, phân tích biến thể, sai lệch so với quy trình chuẩn và thời gian chờ."
+  }
+}

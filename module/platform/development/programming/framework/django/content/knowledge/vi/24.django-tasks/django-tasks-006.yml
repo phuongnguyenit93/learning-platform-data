@@ -1,0 +1,3 @@
+menuLevel1: Django Tasks
+menuLevel2: Sử dụng DummyBackend để kiểm tra tác vụ được enqueue mà không thực thi
+status: ""

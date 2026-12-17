@@ -1,0 +1,7 @@
+references:
+  - title: "SEC – Summary Metrics by Exchange"
+    url: "https://www.sec.gov/data-research/sec-markets-data/marketstructuredata-exchange"
+    description: "Đối chiếu số liệu lệnh, giao dịch và hủy lệnh giữa các địa điểm giao dịch."
+  - title: "SEC – Market Structure Data Downloads"
+    url: "https://www.sec.gov/data-research/market-structure-data"
+    description: "Chọn dữ liệu lịch sử và đơn vị đo thích hợp khi phân tích thanh khoản."

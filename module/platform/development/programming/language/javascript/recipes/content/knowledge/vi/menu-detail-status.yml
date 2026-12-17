@@ -1,0 +1,2605 @@
+menu:
+- slug: running-and-testing-recipes
+  title: Chạy và kiểm chứng mẫu
+  childs:
+  - slug: running-and-testing-recipes-001
+    title: Chọn môi trường chạy theo API mà mẫu sử dụng và chuẩn bị dữ liệu đầu vào tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: running-and-testing-recipes-002
+    title: Chạy mẫu lọc tên, bỏ khoảng trắng và kiểm tra thứ tự các tên sau khi loại trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: running-and-testing-recipes-003
+    title: Quy định kết quả khi danh sách rỗng, thiếu tên hoặc chứa phần tử sai kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: running-and-testing-recipes-004
+    title: Dùng kiểm thử để phát hiện mẫu sửa đầu vào hoặc làm thay đổi trạng thái bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: running-and-testing-recipes-005
+    title: Thay nguồn dữ liệu bằng hàm giả và kiểm tra mẫu dọn timer, listener và yêu cầu đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: arrays
+  title: Mảng
+  childs:
+  - slug: arrays-001
+    title: Gom đơn hàng theo khách hàng và tính tổng tiền cho từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-002
+    title: Gom dữ liệu theo nhiều trường mà không làm lẫn các nhóm có khóa gần giống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-003
+    title: Loại phần tử trùng theo ID và chọn giữ bản ghi đầu tiên hoặc mới nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-004
+    title: Làm phẳng mảng lồng đến độ sâu chỉ định và giữ thứ tự phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-005
+    title: Chia danh sách thành lô có kích thước cố định và xử lý lô cuối còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-006
+    title: Đối chiếu hai danh sách để tìm phần tử chung, phần tử mới và phần tử bị xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-007
+    title: Ghép sản phẩm với danh mục theo ID và giữ lại sản phẩm chưa có danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-008
+    title: Sắp xếp danh sách theo nhiều tiêu chí với quy tắc riêng cho giá trị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-009
+    title: Lấy mẫu ngẫu nhiên không lặp và kiểm chứng mỗi phần tử đều thuộc dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-010
+    title: Tính chênh lệch giữa hai phiên bản danh sách để chỉ cập nhật bản ghi đã đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: objects
+  title: Đối tượng
+  childs:
+  - slug: objects-001
+    title: Gộp cấu hình nhiều tầng mà chặn khóa nguy hiểm và chọn rõ cách xử lý mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-002
+    title: Sao chép dữ liệu có vòng tham chiếu và báo rõ kiểu giá trị không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-003
+    title: Lấy giá trị theo đường dẫn lồng nhau và trả mặc định khi thiếu trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-004
+    title: Cập nhật một nhánh đối tượng mà không làm thay đổi dữ liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-005
+    title: Chỉ giữ các trường được phép trước khi gửi dữ liệu hoặc ghi log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-006
+    title: Đổi tên khóa theo bảng ánh xạ và phát hiện khóa đích bị trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-007
+    title: Chuyển cây danh mục thành danh sách phẳng có đường dẫn đến từng mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-008
+    title: Dựng cây từ danh sách cha con và tách bản ghi mồ côi hoặc có chu trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-009
+    title: So sánh hai đối tượng dữ liệu để trả danh sách trường thêm, xóa và thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text
+  title: Văn bản
+  childs:
+  - slug: text-001
+    title: Chuẩn hóa Unicode tiếng Việt để so khớp các chuỗi nhìn giống nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-002
+    title: Tìm kiếm tiếng Việt không phân biệt dấu và vẫn hiển thị nguyên văn kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-003
+    title: Tạo slug từ tiêu đề tiếng Việt và chọn hậu tố khi slug đã tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-004
+    title: Rút gọn văn bản theo ký tự người dùng nhìn thấy mà không cắt đôi emoji
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-005
+    title: Tô sáng các từ tìm được và hiển thị dữ liệu chứa HTML dưới dạng văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-006
+    title: Đếm từ trong văn bản tiếng Việt và xử lý khoảng trắng hoặc xuống dòng liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-007
+    title: Tách danh sách từ khóa bằng nhiều dấu phân cách và loại mục rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-008
+    title: Thay placeholder trong mẫu thông báo và giữ lại tên biến chưa được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-009
+    title: Sắp tên tiếng Việt theo thứ tự ngôn ngữ với kết quả ổn định khi tên giống nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-010
+    title: Tạo đoạn trích quanh từ khóa và đánh dấu phần nội dung đã bị lược bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: numbers-and-money
+  title: Số và tiền tệ
+  childs:
+  - slug: numbers-and-money-001
+    title: Đọc số nhập theo dấu thập phân đã chọn và từ chối chuỗi không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-money-002
+    title: Định dạng số tiền theo tiền tệ và ngôn ngữ mà vẫn giữ giá trị để tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-money-003
+    title: Cộng tiền bằng đơn vị nhỏ nhất và phát hiện khi vượt giới hạn số nguyên an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-money-004
+    title: Chia tổng tiền thành nhiều phần sao cho tổng các phần khớp số tiền ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-money-005
+    title: Tính giảm giá, thuế và phí theo thứ tự được cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-money-006
+    title: Tính tỷ lệ thay đổi và hiển thị trường hợp giá trị gốc bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-money-007
+    title: Làm tròn theo bước giá hoặc số chữ số với quy tắc được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-money-008
+    title: Hiển thị kích thước tệp và thời lượng bằng đơn vị phù hợp với độ lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dates-and-times
+  title: Ngày giờ
+  childs:
+  - slug: dates-and-times-001
+    title: Đọc ngày dạng ngày tháng năm và từ chối ngày không tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-002
+    title: Đổi timestamp giây hoặc mili giây thành ngày giờ mà không nhầm đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-003
+    title: Hiển thị cùng một thời điểm ở nhiều múi giờ với nhãn khu vực rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-004
+    title: Đổi giờ hẹn địa phương thành thời điểm lưu trữ và phát hiện giờ bị lặp hoặc không tồn tại khi đổi giờ theo mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-005
+    title: So sánh ngày theo múi giờ nghiệp vụ thay vì múi giờ của thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-006
+    title: Cộng tháng vào ngày cuối tháng và áp dụng quy tắc chốt về ngày hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-007
+    title: Tính số ngày giữa hai ngày lịch mà không lệch khi đổi giờ theo mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-008
+    title: Hiển thị thời gian tương đối và tự cập nhật nhãn khi trang còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-009
+    title: Kiểm tra hai khoảng thời gian giao nhau với quy ước rõ cho điểm đầu và cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: calendars-and-countdowns
+  title: Lịch và đếm ngược
+  childs:
+  - slug: calendars-and-countdowns-001
+    title: Dựng lưới tháng có ngày đầu tuần tùy chọn và đủ các ô ngày liền kề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calendars-and-countdowns-002
+    title: Đánh dấu ngày có lịch hẹn và lọc lịch theo múi giờ người đang xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calendars-and-countdowns-003
+    title: Tìm các khung giờ trống từ giờ làm việc và danh sách cuộc hẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calendars-and-countdowns-004
+    title: Tạo lịch lặp hằng tuần với ngày nghỉ và ngày kết thúc được chỉ định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calendars-and-countdowns-005
+    title: Gợi ý giờ họp chung cho người tham gia ở nhiều múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calendars-and-countdowns-006
+    title: Đếm ngược đến thời điểm cố định và tính lại đúng khi quay về tab
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calendars-and-countdowns-007
+    title: Đếm ngược theo thời lượng với nút tạm dừng, tiếp tục và đặt lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calendars-and-countdowns-008
+    title: Hiển thị đồng hồ của nhiều thành phố và dừng bộ hẹn giờ khi gỡ giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calendars-and-countdowns-009
+    title: Phát thông báo khi đến hạn một lần và tránh báo lại sau khi tải lại trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: utility-functions
+  title: Hàm tiện ích
+  childs:
+  - slug: utility-functions-001
+    title: Gộp các lần nhập liên tiếp bằng debounce và chỉ chạy với giá trị cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-functions-002
+    title: Thêm tùy chọn chạy đầu hoặc cuối cho debounce cùng thao tác hủy và chạy ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-functions-003
+    title: Giới hạn tần suất xử lý bằng throttle và giữ được lần cập nhật cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-functions-004
+    title: Ghi nhớ kết quả hàm theo khóa đối số mà không nhầm các lời gọi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-functions-005
+    title: Giới hạn cache memoization theo thời hạn và số mục tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-functions-006
+    title: Lưu kết quả bất đồng bộ theo khóa và loại Promise bị từ chối để lần gọi sau có thể thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-functions-007
+    title: Chạy hàm khởi tạo đúng một lần và chọn có cho thử lại khi khởi tạo thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-functions-008
+    title: Bọc hàm với timeout và phân biệt hết thời gian chờ với lỗi từ hàm gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-functions-009
+    title: Gắn đo thời gian vào hàm mà giữ nguyên this, đối số và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: utility-functions-010
+    title: Tạo hàm dọn tài nguyên gọi nhiều lần vẫn chỉ giải phóng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-pipelines
+  title: Pipeline dữ liệu
+  childs:
+  - slug: data-pipelines-001
+    title: Ghép các bước làm sạch, lọc và biến đổi thành pipeline có thể tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-002
+    title: Cho một bước kiểm tra trả bản ghi hợp lệ và danh sách lỗi theo vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-003
+    title: Xử lý dữ liệu theo lô và báo tiến độ mà không giữ toàn bộ kết quả trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-004
+    title: Dừng pipeline tại bước thất bại và ghi lại đầu vào cần tái hiện lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-005
+    title: Chèn bước quan sát dữ liệu để kiểm tra mà không làm thay đổi luồng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-006
+    title: Kết hợp bước đồng bộ với bất đồng bộ và giữ thứ tự kết quả đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-007
+    title: Xử lý nguồn async iterable và hủy đọc khi người dùng dừng tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-pipelines-008
+    title: Tiếp tục pipeline từ mốc đã lưu mà không xử lý trùng các bản ghi hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csv-and-json
+  title: CSV và JSON
+  childs:
+  - slug: csv-and-json-001
+    title: Đọc CSV có trường được bao bằng dấu nháy, dấu phân cách và xuống dòng trong ô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-and-json-002
+    title: Nhập CSV tiếng Việt có BOM và cho phép chọn dấu phẩy hoặc chấm phẩy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-and-json-003
+    title: Đối chiếu tiêu đề CSV với schema và báo dòng hoặc cột thiếu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-and-json-004
+    title: Đổi ô CSV thành số, ngày hoặc boolean theo quy tắc của từng cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-and-json-005
+    title: Xuất CSV có escape đúng và xử lý ô có thể bị bảng tính diễn giải thành công thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-and-json-006
+    title: Xuất dữ liệu có trường lồng nhau thành CSV với cột được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-and-json-007
+    title: Đọc JSON và trả lỗi cú pháp hoặc lỗi cấu trúc ở vị trí dễ sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-and-json-008
+    title: Nhập danh sách JSON và giữ riêng các bản ghi lỗi thay vì bỏ cả tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-and-json-009
+    title: Kiểm chứng một vòng xuất rồi nhập để phát hiện dữ liệu bị mất hoặc đổi dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: urls-and-navigation
+  title: URL và điều hướng
+  childs:
+  - slug: urls-and-navigation-001
+    title: Tạo query từ bộ lọc có nhiều giá trị và bỏ các trường chưa được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urls-and-navigation-002
+    title: Đọc trạng thái tìm kiếm từ URL và khôi phục bộ lọc với giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urls-and-navigation-003
+    title: Cập nhật URL khi đổi trang hoặc bộ lọc mà không tải lại tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urls-and-navigation-004
+    title: Đồng bộ nút quay lại và tiến tới với trạng thái danh sách đang hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urls-and-navigation-005
+    title: Tạo đường dẫn từ mẫu có tham số và mã hóa riêng từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urls-and-navigation-006
+    title: Ghép đường dẫn với URL gốc mà không làm mất query hoặc fragment ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urls-and-navigation-007
+    title: Kiểm tra URL đích theo giao thức và miền cho phép trước khi mở liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: urls-and-navigation-008
+    title: Chia sẻ URL chứa trạng thái giao diện và đọc được cả liên kết phiên bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promise-coordination
+  title: Điều phối Promise
+  childs:
+  - slug: promise-coordination-001
+    title: Chạy tác vụ tuần tự và dừng ngay khi một bước thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-coordination-002
+    title: Chạy nhiều tác vụ rồi trả kết quả theo thứ tự đầu vào dù hoàn tất khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-coordination-003
+    title: Thu cả kết quả thành công và thất bại để hiển thị lỗi theo từng mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-coordination-004
+    title: Tạo Promise pool với giới hạn số tác vụ đang chạy cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-coordination-005
+    title: Thêm tác vụ vào pool đang hoạt động và nhận tiến độ hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-coordination-006
+    title: Hủy pool và trả trạng thái riêng cho tác vụ chưa chạy hoặc đã bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-coordination-007
+    title: Lấy kết quả hợp lệ đầu tiên từ nhiều nguồn và hủy các yêu cầu còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-coordination-008
+    title: Hủy tác vụ dùng chung khi bên chờ cuối cùng rời đi và giải phóng các listener còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promise-coordination-009
+    title: Đợi một sự kiện với timeout và gỡ toàn bộ listener sau khi kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-scheduling
+  title: Lịch chạy tác vụ
+  childs:
+  - slug: task-scheduling-001
+    title: Lặp tác vụ sau khi lần trước hoàn tất để không chạy chồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-002
+    title: Chạy tác vụ vào thời điểm chỉ định và xử lý trường hợp trang bị tạm ngưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-003
+    title: Tạo hàng đợi ưu tiên và vẫn bảo đảm tác vụ ưu tiên thấp có cơ hội chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-004
+    title: Tạm dừng, tiếp tục hoặc hủy lịch mà không làm mất trạng thái tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-005
+    title: Chạy tác vụ theo đồ thị phụ thuộc và báo các tác vụ bị chặn bởi lỗi trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-006
+    title: Phát hiện chu trình phụ thuộc trước khi chạy lịch và trả về đường đi tạo thành chu trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-007
+    title: Chia công việc dài thành từng lát để giao diện tiếp tục nhận tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-008
+    title: Nhường việc không gấp đến lúc trình duyệt rảnh và có phương án chạy thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-009
+    title: Thử lại tác vụ với backoff, jitter và giới hạn tổng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-010
+    title: Lưu mốc tác vụ định kỳ và tính lại lần chạy kế tiếp sau khi mở lại ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-clients
+  title: Client API
+  childs:
+  - slug: api-clients-001
+    title: Tạo hàm gọi API nhận URL gốc, query và header mặc định có thể ghi đè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-clients-002
+    title: Trả lỗi riêng cho mất mạng, HTTP thất bại và nội dung phản hồi không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-clients-003
+    title: Đọc phản hồi JSON, văn bản hoặc không có nội dung mà không parse nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-clients-004
+    title: Kiểm tra cấu trúc JSON nhận về trước khi đưa dữ liệu vào giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-clients-005
+    title: Thử lại yêu cầu có thể lặp an toàn và tôn trọng thời gian chờ Retry-After
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-clients-006
+    title: Gắn timeout với tín hiệu hủy từ bên gọi và phân biệt lý do kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-clients-007
+    title: Tải hết dữ liệu phân trang và dừng khi API trả cursor kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-clients-008
+    title: Cache phản hồi theo query và làm mới có điều kiện bằng ETag
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-clients-009
+    title: Gắn mã theo dõi yêu cầu vào log và loại thông tin nhạy cảm trước khi ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-clients-010
+    title: Thay transport bằng dữ liệu giả để kiểm chứng client với lỗi và độ trễ xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sessions-and-queues
+  title: Phiên và hàng đợi
+  childs:
+  - slug: sessions-and-queues-001
+    title: Gộp nhiều phản hồi hết phiên thành một lần làm mới phiên đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-queues-002
+    title: Phát lại yêu cầu sau khi làm mới phiên và chặn vòng lặp xác thực vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-queues-003
+    title: Kết thúc các yêu cầu đang chờ khi làm mới phiên thất bại hoặc người dùng đăng xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-queues-004
+    title: Phối hợp thông báo đổi phiên giữa các tab mà không chia sẻ bí mật qua thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-queues-005
+    title: Xếp yêu cầu theo giới hạn tốc độ và trả kết quả về đúng bên gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-queues-006
+    title: Tạm dừng hàng đợi khi bị giới hạn tốc độ rồi tiếp tục theo thời gian server chỉ định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-queues-007
+    title: Gộp các yêu cầu đọc giống nhau đang chờ và vẫn hỗ trợ hủy riêng từng bên chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-queues-008
+    title: Chỉ giữ yêu cầu tìm kiếm mới nhất và bỏ kết quả từ truy vấn đã cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sessions-and-queues-009
+    title: Tạo khóa chống gửi lặp cho thao tác ghi theo hợp đồng mà server hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: events-and-state
+  title: Sự kiện và trạng thái
+  childs:
+  - slug: events-and-state-001
+    title: Tạo event bus có đăng ký, hủy đăng ký và listener chạy một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-state-002
+    title: Phát sự kiện khi listener có lỗi mà vẫn xử lý các listener còn lại theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-state-003
+    title: Chờ chuỗi sự kiện có điều kiện và tự hủy đăng ký khi đã đạt kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-state-004
+    title: Nối huy hiệu giỏ hàng với store để số lượng chỉ cập nhật khi thêm hoặc bớt sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-state-005
+    title: Phát lại các thao tác tăng, giảm và xóa sản phẩm qua reducer để khôi phục giỏ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-state-006
+    title: Thêm undo hoặc redo có giới hạn lịch sử và bỏ nhánh redo sau thao tác mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-state-007
+    title: Chuyển bảng kết quả giữa trạng thái chờ, đang tải, thành công và lỗi mà vẫn giữ bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-state-008
+    title: Đồng bộ trạng thái được phép chia sẻ giữa các tab và giải quyết bản cập nhật đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-state-009
+    title: Lưu snapshot trạng thái để khôi phục mà không phục hồi listener hoặc đối tượng runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-storage
+  title: Lưu trữ cục bộ
+  childs:
+  - slug: local-storage-001
+    title: Lưu tùy chọn giao diện và trả mặc định khi chưa có dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-002
+    title: Đọc JSON từ storage và phục hồi khi bản lưu bị hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-003
+    title: Gắn phiên bản cho dữ liệu lưu và chuyển bản cũ sang cấu trúc mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-004
+    title: Thêm thời hạn sử dụng cho cache và xóa dữ liệu đã hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-005
+    title: Tự lưu bản nháp sau khi ngừng nhập và khôi phục khi mở lại biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-006
+    title: Hiển thị lỗi khi không thể ghi hoặc hết dung lượng thay vì báo lưu thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-007
+    title: Lưu danh sách lớn vào IndexedDB và chỉ báo hoàn tất sau khi transaction kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-008
+    title: Tra cứu IndexedDB theo chỉ mục và phân trang mà không đọc hết object store
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-009
+    title: Xóa toàn bộ dữ liệu thuộc một phiên người dùng mà giữ lại tùy chọn dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-data
+  title: Ngoại tuyến
+  childs:
+  - slug: offline-data-001
+    title: Cache các tài nguyên cần thiết và mở được giao diện khi mất mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-data-002
+    title: Trả dữ liệu cache ngay rồi cập nhật nền khi có kết quả mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-data-003
+    title: Ưu tiên mạng cho dữ liệu cần mới và dùng bản cache khi yêu cầu thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-data-004
+    title: Hiển thị trạng thái dữ liệu cũ và thời điểm cập nhật gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-data-005
+    title: Xếp thao tác ghi vào hàng chờ ngoại tuyến và phát lại theo đúng thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-data-006
+    title: Gửi lại thao tác chờ với khóa chống trùng khi server có hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-data-007
+    title: Đối chiếu phiên bản để phát hiện xung đột khi đồng bộ bản sửa ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-data-008
+    title: Cập nhật phiên bản cache và thông báo khi tài nguyên mới đã sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-data-009
+    title: Kiểm chứng mất mạng, mở lại trang và khôi phục kết nối bằng kịch bản lặp được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-tables
+  title: Bảng dữ liệu
+  childs:
+  - slug: data-tables-001
+    title: Dựng bảng từ danh sách bản ghi và cấu hình các cột được hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-002
+    title: Sắp xếp bảng theo nhiều cột và giữ trạng thái chọn khi thứ tự đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-003
+    title: Lọc bảng theo từng cột và hiển thị số bản ghi còn khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-004
+    title: Phân trang dữ liệu cục bộ và giữ trang hợp lệ sau khi xóa bản ghi cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-005
+    title: Phân trang phía server với trạng thái đang tải và bỏ phản hồi đã cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-006
+    title: Chọn từng dòng hoặc toàn bộ kết quả với quy tắc rõ khi chuyển trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-007
+    title: Sửa trực tiếp một ô và khôi phục giá trị cũ khi thao tác lưu thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-008
+    title: Ẩn, hiện và đổi thứ tự cột rồi khôi phục lựa chọn khi mở lại bảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-009
+    title: Xuất các dòng đang chọn với đúng bộ lọc và thứ tự cột hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scrolling-lists
+  title: Danh sách cuộn
+  childs:
+  - slug: scrolling-lists-001
+    title: Tạo danh sách động và chỉ cập nhật các mục có dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-lists-002
+    title: Tải thêm khi gần cuối trang và chặn các lần tải trùng đang diễn ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-lists-003
+    title: Nối dữ liệu phân trang theo cursor mà không lặp phần tử giữa hai trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-lists-004
+    title: Hiển thị nút thử lại khi tải thêm lỗi mà vẫn giữ các mục đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-lists-005
+    title: Dừng infinite scroll khi hết dữ liệu và đặt lại khi đổi bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-lists-006
+    title: Giữ vị trí cuộn khi quay lại danh sách từ trang chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-lists-007
+    title: Thêm tin nhắn vào đầu danh sách mà không làm nội dung đang xem bị nhảy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-lists-008
+    title: Chỉ dựng vùng nhìn thấy của danh sách có chiều cao dòng cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scrolling-lists-009
+    title: Tự cuộn tới mục mới khi người dùng đang ở cuối và giữ nguyên khi đang đọc mục cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: drag-and-drop
+  title: Kéo thả
+  childs:
+  - slug: drag-and-drop-001
+    title: Đổi thứ tự các mục bằng kéo thả và trả về danh sách ID theo thứ tự mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drag-and-drop-002
+    title: Di chuyển thẻ giữa các cột và kiểm tra cột đích có chấp nhận thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drag-and-drop-003
+    title: Hiển thị vị trí chèn và khôi phục thứ tự nếu thao tác lưu thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drag-and-drop-004
+    title: Tự cuộn vùng chứa khi kéo một mục đến gần mép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drag-and-drop-005
+    title: Hỗ trợ đổi thứ tự bằng bàn phím với kết quả tương đương kéo thả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drag-and-drop-006
+    title: Kéo phần tử bằng pointer và giới hạn vị trí trong vùng cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drag-and-drop-007
+    title: Chấp nhận tệp thả vào từ hệ điều hành và loại mục không phải tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drag-and-drop-008
+    title: Hủy thao tác kéo đang diễn ra và dọn listener khi vùng kéo bị gỡ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms
+  title: Biểu mẫu
+  childs:
+  - slug: forms-001
+    title: Thu thập giá trị biểu mẫu và giữ đúng trường có nhiều lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-002
+    title: Chỉ hiện lỗi sau khi người dùng chạm vào trường hoặc gửi biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-003
+    title: Kiểm tra hai trường phụ thuộc nhau và cập nhật lỗi khi một trường thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-004
+    title: Kiểm tra giá trị bằng API với debounce và bỏ kết quả của lần nhập cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-005
+    title: Chặn gửi lặp trong lúc chờ và khôi phục nút gửi khi yêu cầu thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-006
+    title: Gắn lỗi server vào đúng trường và giữ nguyên dữ liệu người dùng đã nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-007
+    title: Thêm hoặc xóa nhóm trường lặp mà vẫn giữ định danh ổn định cho từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-008
+    title: Chia biểu mẫu nhiều bước và chỉ cho đi tiếp khi bước hiện tại hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-009
+    title: Phát hiện thay đổi chưa lưu và đưa biểu mẫu về dữ liệu ban đầu khi đặt lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: otp-and-input-formatting
+  title: OTP và định dạng đầu vào
+  childs:
+  - slug: otp-and-input-formatting-001
+    title: Tách mã OTP vào nhiều ô và tự chuyển tới ô kế tiếp sau khi nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: otp-and-input-formatting-002
+    title: Dán toàn bộ mã OTP vào một ô và phân phối đúng số ký tự cho từng ô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: otp-and-input-formatting-003
+    title: Xử lý Backspace, phím mũi tên và ô được chọn trong nhóm nhập OTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: otp-and-input-formatting-004
+    title: Đếm ngược thời gian gửi lại OTP và đồng bộ lại khi tab được mở trở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: otp-and-input-formatting-005
+    title: Giữ một ô OTP duy nhất và kết hợp tự điền của nền tảng khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: otp-and-input-formatting-006
+    title: Định dạng số điện thoại khi nhập và giữ riêng giá trị chỉ gồm các chữ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: otp-and-input-formatting-007
+    title: Định dạng số tiền khi nhập và giữ vị trí con trỏ khi chèn hoặc xóa giữa chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: otp-and-input-formatting-008
+    title: Chèn dấu phân cách ngày tháng và phân biệt giá trị đang nhập dở với ngày không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: otp-and-input-formatting-009
+    title: Xử lý dán văn bản và bộ gõ tiếng Việt mà không sửa nội dung giữa quá trình composition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-suggestions
+  title: Gợi ý tìm kiếm
+  childs:
+  - slug: search-suggestions-001
+    title: Gợi ý từ danh sách cục bộ theo tiền tố và giới hạn số mục hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-suggestions-002
+    title: Tìm gợi ý tiếng Việt không phân biệt dấu và tô sáng phần khớp trên nhãn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-suggestions-003
+    title: Viết hàm tải gợi ý có debounce, hủy yêu cầu cũ và trả về thao tác dọn dẹp khi đóng ô tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-suggestions-004
+    title: Dùng phím mũi tên, Enter và Escape để chọn hoặc đóng danh sách gợi ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-suggestions-005
+    title: Đóng gợi ý khi nhấp ra ngoài mà không làm mất thao tác chọn đang diễn ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-suggestions-006
+    title: Giữ riêng nội dung đang gõ và ID mục đã chọn để không gửi nhãn thay cho giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-suggestions-007
+    title: Lưu các từ tìm gần đây và loại mục trùng theo giới hạn lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-suggestions-008
+    title: Chọn nhiều gợi ý thành các thẻ và chặn thêm lại mục đã được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ui-controls
+  title: Điều khiển giao diện
+  childs:
+  - slug: ui-controls-001
+    title: Mở và đóng modal rồi trả focus về đúng phần tử đã mở nó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-controls-002
+    title: Giữ focus trong modal và đóng bằng Escape hoặc nhấp nền theo cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-controls-003
+    title: Quản lý nhiều modal chồng nhau để chỉ lớp trên cùng nhận lệnh đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-controls-004
+    title: Chuyển tab bằng nhấp hoặc bàn phím và bỏ qua tab đang bị vô hiệu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-controls-005
+    title: Tải nội dung tab theo nhu cầu và giữ trạng thái khi quay lại tab cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-controls-006
+    title: Xếp toast theo hàng chờ với giới hạn số thông báo cùng hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-controls-007
+    title: Tạm dừng thời gian ẩn toast khi tương tác và xử lý nút hoàn tác một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-controls-008
+    title: Chuyển slide carousel bằng nút trước sau với chế độ vòng lặp hoặc dừng ở biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-controls-009
+    title: Tự chạy carousel và tạm dừng khi mất hiển thị hoặc người dùng đang tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-controls-010
+    title: Vuốt để chuyển slide và phân biệt thao tác kéo ngang với cuộn dọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: browser-utilities
+  title: Tiện ích trình duyệt
+  childs:
+  - slug: browser-utilities-001
+    title: Sao chép văn bản vào clipboard sau thao tác người dùng và hiển thị kết quả thành công hoặc lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-utilities-002
+    title: Đọc văn bản từ clipboard khi được phép và cho nhập tay nếu bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-utilities-003
+    title: Tạo tệp tải xuống từ dữ liệu trong bộ nhớ với tên và loại nội dung phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-utilities-004
+    title: Chuẩn bị dữ liệu bất đồng bộ trước khi gọi in và chỉ in khi nội dung đã sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-utilities-005
+    title: Bật hoặc tắt toàn màn hình và cập nhật nút khi người dùng thoát bằng trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-utilities-006
+    title: Chia sẻ liên kết bằng hộp chia sẻ hệ thống và dùng sao chép khi không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-utilities-007
+    title: Phát hiện thay đổi kết nối và kiểm tra lại máy chủ trước khi báo đã trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-utilities-008
+    title: Khôi phục trạng thái hiển thị khi quay lại tab mà không tạo thêm bộ hẹn giờ trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-utilities-009
+    title: Dọn toàn bộ listener và observer của tiện ích khi vùng giao diện bị gỡ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-previews
+  title: Tệp và xem trước
+  childs:
+  - slug: files-and-previews-001
+    title: Nhận tệp từ nút chọn hoặc vùng thả và trả cùng một danh sách tệp đã chuẩn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-previews-002
+    title: Kiểm tra số lượng, kích thước và loại tệp trước khi thêm vào danh sách chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-previews-003
+    title: Xem trước ảnh được chọn và giải phóng object URL khi xóa ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-previews-004
+    title: Đọc tệp văn bản theo encoding được chọn và giữ đúng tiếng Việt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-previews-005
+    title: Đọc tệp lớn theo từng phần và cập nhật tiến độ mà vẫn cho phép hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-previews-006
+    title: Hiển thị metadata của tệp và tính tổng kích thước danh sách đang chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-previews-007
+    title: Thay tệp đã chọn và bỏ kết quả đọc cũ nếu thao tác trước chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-previews-008
+    title: Tải tệp lên theo hàng đợi và hiển thị tiến độ khi cơ chế truyền có hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-previews-009
+    title: Thử lại tệp tải lên thất bại mà không gửi lại các tệp đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-previews-010
+    title: Tạo ảnh thu nhỏ từ ảnh đầu vào và giữ tỷ lệ khi giới hạn kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: binary-data
+  title: Dữ liệu nhị phân
+  childs:
+  - slug: binary-data-001
+    title: Đọc header tệp từ ArrayBuffer để nhận diện định dạng bằng chữ ký byte
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-002
+    title: Giải mã một gói nhị phân có số nguyên và trường độ dài với đúng byte order
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-003
+    title: Tạo gói nhị phân từ dữ liệu và kiểm chứng bằng cách đọc ngược từng trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-004
+    title: Chuyển dữ liệu giữa byte, hex và Base64 mà không làm hỏng văn bản Unicode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-005
+    title: Tính mã băm của tệp và so sánh với giá trị dự kiến trước khi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-006
+    title: Ghép các phần dữ liệu nhị phân theo thứ tự và phát hiện phần bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-007
+    title: Đọc response dạng stream và đếm byte nhận được mà không gộp cả tệp vào bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-008
+    title: Nén hoặc giải nén dữ liệu theo khả năng môi trường và báo rõ dữ liệu đầu vào bị hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workers
+  title: Worker
+  childs:
+  - slug: workers-001
+    title: Chuyển phép tính nặng sang Worker và trả kết quả gắn với ID công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-002
+    title: Gửi ArrayBuffer bằng transferable và xử lý việc buffer bên gửi không còn dùng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-003
+    title: Gửi nhiều công việc qua một Worker và trả kết quả đúng bên gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-004
+    title: Tạo Worker pool với số luồng giới hạn và hàng đợi công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-005
+    title: Nhận tiến độ từ Worker và cập nhật giao diện theo nhịp phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-006
+    title: Hủy công việc Worker bằng thông điệp hoặc kết thúc luồng theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-007
+    title: Trả lỗi theo từng công việc khi Worker gặp lỗi dữ liệu hoặc bị dừng ngoài dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-008
+    title: Tái sử dụng Worker khi vùng giao diện đổi và đóng Worker khi không còn bên dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workers-009
+    title: Phân tích CSV hoặc nhị phân trong Worker rồi chuyển kết quả về theo từng lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: realtime-connections
+  title: Kết nối thời gian thực
+  childs:
+  - slug: realtime-connections-001
+    title: Nhận cập nhật một chiều bằng SSE và bỏ qua sự kiện có dữ liệu sai dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realtime-connections-002
+    title: Kết nối WebSocket và chỉ gửi thông điệp sau khi kết nối đã sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realtime-connections-003
+    title: Kết nối lại với backoff và tránh tạo nhiều kết nối khi có nhiều nơi đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realtime-connections-004
+    title: Phát hiện kết nối không còn phản hồi bằng heartbeat theo giao thức của server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realtime-connections-005
+    title: Đánh số thông điệp để loại bản trùng và phát hiện khoảng dữ liệu bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realtime-connections-006
+    title: Giới hạn hàng đợi gửi khi mất kết nối và thông báo các mục bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realtime-connections-007
+    title: Đồng bộ snapshot với luồng cập nhật mà không làm mất sự kiện trong thời gian tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realtime-connections-008
+    title: Hoàn tác thay đổi bị máy chủ từ chối mà vẫn giữ các chỉnh sửa mới hơn trên bảng cộng tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realtime-connections-009
+    title: Khôi phục danh sách người đang trực tuyến và đăng ký lại phòng cộng tác sau khi kết nối lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: realtime-connections-010
+    title: Dùng dữ liệu giả để kiểm chứng mất kết nối, gửi trùng và sự kiện đến sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interactive-canvas
+  title: Canvas tương tác
+  childs:
+  - slug: interactive-canvas-001
+    title: Đổi tọa độ pointer sang tọa độ Canvas khi vùng vẽ bị co giãn hoặc dùng màn hình mật độ cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-002
+    title: Vẽ các đối tượng có định danh và chọn đúng đối tượng khi người dùng nhấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-003
+    title: Kéo đối tượng trong Canvas với giới hạn biên và điểm neo theo lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-004
+    title: Phóng to quanh vị trí con trỏ và kéo vùng nhìn mà không làm lệch đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-005
+    title: Vẽ nét tự do bằng pointer và hỗ trợ hủy nét đang thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-006
+    title: Lưu thao tác vẽ để hoàn tác hoặc làm lại mà không chụp toàn bộ ảnh mỗi bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-007
+    title: Vẽ lại theo requestAnimationFrame và ngừng vòng lặp khi vùng vẽ không còn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-008
+    title: Hiện chú thích khi trỏ hoặc chọn đối tượng bằng bàn phím và cập nhật khi vùng nhìn thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-009
+    title: Đồng bộ điểm được chọn trên biểu đồ với bảng dữ liệu thay thế cho người dùng trình đọc màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-010
+    title: Vẽ trong Worker bằng OffscreenCanvas và chuyển về luồng chính khi trình duyệt thiếu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-canvas-011
+    title: Xuất vùng vẽ thành ảnh và báo lỗi khi tài nguyên khác nguồn làm Canvas không thể đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

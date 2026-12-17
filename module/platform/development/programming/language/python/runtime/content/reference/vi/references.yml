@@ -1,0 +1,69 @@
+references:
+  - title: "CPython Developer's Guide — Internals"
+    url: "https://devguide.python.org/internals/"
+    description: "Tài liệu chính thức tổng quan về kiến trúc nội bộ và thành phần runtime của CPython."
+
+  - title: "CPython Compiler Design"
+    url: "https://devguide.python.org/internals/compiler/"
+    description: "Giải thích quá trình CPython biên dịch mã nguồn qua AST, bảng ký hiệu và phát sinh bytecode."
+
+  - title: "Python dis — Disassembler for Python bytecode"
+    url: "https://docs.python.org/3/library/dis.html"
+    description: "Hướng dẫn sử dụng mô-đun dis để kiểm tra và phân tích các lệnh bytecode của CPython."
+
+  - title: "Python/C API — Reference Counting"
+    url: "https://docs.python.org/3/c-api/refcounting.html"
+    description: "Đặc tả cơ chế đếm tham chiếu và quy tắc sở hữu tham chiếu (borrowed/new reference) trong CPython."
+
+  - title: "Python gc — Garbage Collector interface"
+    url: "https://docs.python.org/3/library/gc.html"
+    description: "Tài liệu mô-đun gc mô tả bộ thu gom rác theo thế hệ và cách kiểm tra chu trình tham chiếu."
+
+  - title: "Python threading — Thread-based parallelism"
+    url: "https://docs.python.org/3/library/threading.html"
+    description: "Hướng dẫn điều phối luồng trong Python và hành vi thực thi dưới tác động của GIL."
+
+  - title: "Python Free-Threading HOWTO"
+    url: "https://docs.python.org/3/howto/free-threading-python.html"
+    description: "Tài liệu chính thức về chế độ chạy Python không GIL (free-threading) và ảnh hưởng tới luồng và phần mở rộng."
+
+  - title: "The Python Profilers (cProfile và pstats)"
+    url: "https://docs.python.org/3/library/profile.html"
+    description: "Hướng dẫn đo thời gian thực thi hàm và phân tích điểm nghẽn hiệu năng bằng cProfile."
+
+  - title: "Python tracemalloc — Trace memory allocations"
+    url: "https://docs.python.org/3/library/tracemalloc.html"
+    description: "Tài liệu theo dõi cấp phát bộ nhớ, chụp snapshot và truy vết điểm rò rỉ bộ nhớ trong Python."
+
+  - title: "Extending and Embedding the Python Interpreter"
+    url: "https://docs.python.org/3/extending/index.html"
+    description: "Hướng dẫn xây dựng phần mở rộng viết bằng C hoặc C++ và nhúng trình thông dịch CPython."
+
+  - title: "Python/C API Reference Manual"
+    url: "https://docs.python.org/3/c-api/index.html"
+    description: "Tài liệu tham chiếu đầy đủ của giao diện C API để thao tác đối tượng, ngoại lệ và GIL từ C/C++."
+  - title: "PEP 810 — Explicit lazy imports"
+    url: "https://peps.python.org/pep-0810/"
+    description: "Cơ chế trì hoãn import, thời điểm phân giải tên và ảnh hưởng đến khởi động chương trình."
+  - title: "concurrent.interpreters — Multiple interpreters in the same process"
+    url: "https://docs.python.org/3/library/concurrent.interpreters.html"
+    description: "Phạm vi trạng thái, vòng đời và giới hạn chia sẻ dữ liệu giữa các trình thông dịch."
+
+  - title: "PyPy · Differences between PyPy and CPython"
+    url: "https://doc.pypy.org/en/latest/cpython_differences.html"
+    description: "Đối chiếu thời điểm thu gom đối tượng, đóng tài nguyên và các giả định riêng của CPython."
+
+  - title: "PyO3 User Guide"
+    url: "https://pyo3.rs/main/"
+    description: "Kết nối Python và Rust, chuyển kiểu dữ liệu và xử lý ngoại lệ qua ranh giới ngôn ngữ."
+
+  - title: "Maturin · Tutorial"
+    url: "https://www.maturin.rs/tutorial.html"
+    description: "Tạo dự án Rust dùng PyO3, biên dịch và thử phần mở rộng từ Python."
+
+  - title: "What’s new in Python 3.15"
+    url: "https://docs.python.org/3.15/whatsnew/3.15.html"
+    description: "Tra cứu lazy import, profiler lấy mẫu và quy tắc tương thích nhị phân với bản dựng free-threaded."
+  - title: "Python — C API extension support for free threading"
+    url: "https://docs.python.org/3/howto/free-threading-extensions.html"
+    description: "Kiểm tra cách phần mở rộng khai báo hỗ trợ free-threading và bảo vệ dữ liệu dùng chung."

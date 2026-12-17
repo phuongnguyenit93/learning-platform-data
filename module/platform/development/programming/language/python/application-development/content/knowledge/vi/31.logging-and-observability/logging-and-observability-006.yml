@@ -1,0 +1,4 @@
+menuLevel1: Log và quan sát
+menuLevel2: Thực hành trace xuyên HTTP đến producer, hàng đợi, worker và truy vấn cơ sở dữ liệu bằng truyền, trích xuất và
+  khôi phục trace context
+status: WRITTEN

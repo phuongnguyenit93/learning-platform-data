@@ -1,0 +1,3 @@
+menuLevel1: Lệnh tsc
+menuLevel2: Chạy tsc với tsconfig và chọn dự án bằng --project
+status: ""

@@ -1,0 +1,85 @@
+menu:
+  - title: "Mô hình hệ kiểu"
+    slug: type-system
+    index: 0
+  - title: "Suy luận kiểu"
+    slug: type-deduction
+    index: 1
+  - title: "Phân loại biểu thức"
+    slug: value-categories
+    index: 2
+  - title: "Tham chiếu và vòng đời"
+    slug: references-lifetime
+    index: 3
+  - title: "Move và forwarding"
+    slug: move-forwarding
+    index: 4
+  - title: "Chọn hàm nạp chồng"
+    slug: overload-resolution
+    index: 5
+  - title: "Chuyển đổi và khởi tạo"
+    slug: conversions-initialization
+    index: 6
+  - title: "Name lookup và ADL"
+    slug: name-lookup
+    index: 7
+  - title: "Function template"
+    slug: function-templates
+    index: 8
+  - title: "Class template"
+    slug: class-templates
+    index: 9
+  - title: "Specialization"
+    slug: specialization
+    index: 10
+  - title: "Variadic template"
+    slug: variadic-templates
+    index: 11
+  - title: "Suy luận class template"
+    slug: deduction-guides
+    index: 12
+  - title: "Type traits"
+    slug: type-traits
+    index: 13
+  - title: "SFINAE và detection"
+    slug: sfinae
+    index: 14
+  - title: "Concepts và requires"
+    slug: concepts
+    index: 15
+  - title: "Thứ tự ràng buộc"
+    slug: constraint-ordering
+    index: 16
+  - title: "Tính toán lúc biên dịch"
+    slug: compile-time-evaluation
+    index: 17
+  - title: "Thiết kế constexpr"
+    slug: constexpr-design
+    index: 18
+  - title: "Tham số phi kiểu"
+    slug: non-type-parameters
+    index: 19
+  - title: "Callable tổng quát"
+    slug: generic-callables
+    index: 20
+  - title: "Cấu trúc khác kiểu"
+    slug: heterogeneous-types
+    index: 21
+  - title: "Thuật toán tổng quát"
+    slug: generic-algorithms
+    index: 22
+  - title: "Thiết kế thư viện"
+    slug: library-design
+    index: 23
+  - title: "Chẩn đoán và kiểm thử"
+    slug: diagnostics-testing
+    index: 24
+  - title: "Biên dịch và phân phối"
+    slug: builds-distribution
+    index: 25
+  - title: "Coroutine trong C++20"
+    slug: coroutine-lifetime
+    index: 26
+  - title: "Thực hành tổng hợp"
+    slug: projects
+    index: 27

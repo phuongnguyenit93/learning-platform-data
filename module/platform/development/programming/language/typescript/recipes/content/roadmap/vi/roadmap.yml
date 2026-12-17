@@ -1,0 +1,43 @@
+roadmap:
+  - id: kiem-chung-mau
+    title: "Đọc và chạy mẫu"
+    purpose: "Kiểm tra một mẫu ở cả thời điểm biên dịch và khi chạy."
+    objectives:
+      - "Ghi rõ kiểu đầu vào, kết quả mong đợi và cờ kiểm tra."
+      - "Viết một lời gọi hợp lệ cùng một ca TypeScript phải từ chối."
+  - id: du-lieu
+    title: "Biến đổi dữ liệu"
+    purpose: "Giữ thông tin kiểu khi lọc, nhóm và lập chỉ mục."
+    objectives:
+      - "Chọn khóa hợp lệ và bảo toàn kiểu giá trị tương ứng."
+      - "Xử lý bản ghi trống, trùng khóa hoặc thiếu trường."
+  - id: hop-dong
+    title: "Thiết kế hàm tiện ích"
+    purpose: "Diễn tả quan hệ giữa tham số và kết quả bằng kiểu dùng lại được."
+    objectives:
+      - "Suy ra kiểu đối số từ hàm gốc và bảo toàn kiểu trả về."
+      - "Chọn kiểu có sẵn hoặc viết phép biến đổi kiểu theo nhu cầu."
+  - id: bien-du-lieu
+    title: "Kiểm tra dữ liệu ngoài"
+    purpose: "Đưa dữ liệu chưa tin cậy vào mô hình có kiểu."
+    objectives:
+      - "Thu hẹp unknown bằng kiểm tra có thể chạy được."
+      - "Biểu diễn lỗi theo từng trường và từng nhánh kết quả."
+  - id: bat-dong-bo
+    title: "Ghép tác vụ và API"
+    purpose: "Duy trì quan hệ giữa yêu cầu, phản hồi và lỗi trong tác vụ bất đồng bộ."
+    objectives:
+      - "Ghép kết quả Promise khác kiểu mà vẫn giữ đúng vị trí."
+      - "Ràng buộc đường dẫn với tham số, nội dung gửi và kiểu phản hồi."
+  - id: tuong-tac
+    title: "Kết nối giao diện"
+    purpose: "Ràng buộc dữ liệu biểu mẫu, sự kiện và trạng thái ứng dụng."
+    objectives:
+      - "Ghép tên trường hoặc sự kiện với đúng kiểu dữ liệu."
+      - "Ngăn tổ hợp trạng thái mâu thuẫn và kiểm tra đủ nhánh xử lý."
+  - id: tai-su-dung
+    title: "Đóng gói mẫu"
+    purpose: "Kiểm tra mẫu sau khi điều chỉnh cho một dự án khác."
+    objectives:
+      - "So sánh kết quả suy luận trước và sau khi mở rộng yêu cầu."
+      - "Chạy lại kiểm thử kiểu và kiểm thử hành vi trên dữ liệu biên."

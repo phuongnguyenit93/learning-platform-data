@@ -1,0 +1,4792 @@
+menu:
+- slug: core-banking-services
+  title: Nghiệp vụ cốt lõi
+  childs:
+  - slug: core-banking-services-001
+    title: Vai trò của tài khoản, tiền gửi và tín dụng trong ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-banking-services-002
+    title: Các bên tham gia một giao dịch và trách nhiệm với dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-banking-services-003
+    title: Quan hệ giữa khách hàng, sản phẩm, hợp đồng và tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-banking-services-004
+    title: Phân biệt lệnh giao dịch, giao dịch đã thực hiện và bút toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-banking-services-005
+    title: Dòng tiền đi qua ngân hàng, trung gian và ngân hàng đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-banking-services-006
+    title: Ngày giao dịch, ngày ghi sổ và ngày giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-banking-services-007
+    title: Đồng tiền giao dịch, đồng tiền tài khoản và đồng tiền báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-banking-services-008
+    title: Vòng đời giao dịch từ tiếp nhận đến xác nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-banking-services-009
+    title: Đọc một hồ sơ giao dịch cùng chứng từ và biến động số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-banking-services-010
+    title: Tình huống truy tìm nguyên nhân số tiền nhận khác số tiền gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-records
+  title: Hồ sơ khách hàng
+  childs:
+  - slug: customer-records-001
+    title: Khách hàng cá nhân và các thông tin phục vụ giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-002
+    title: Khách hàng tổ chức, cơ cấu sở hữu và người đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-003
+    title: Hồ sơ khách hàng dùng chung cho nhiều sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-004
+    title: Quan hệ giữa chủ tài khoản, người hưởng lợi và người liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-005
+    title: Giấy tờ định danh và thời hạn sử dụng trong hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-006
+    title: Địa chỉ, thông tin liên hệ và địa chỉ nhận thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-007
+    title: Khách hàng cư trú và không cư trú trong từng nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-008
+    title: Hợp nhất hồ sơ trùng mà vẫn giữ lịch sử giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-009
+    title: Thay đổi tên, giấy tờ hoặc tư cách pháp lý của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-010
+    title: Hồ sơ khách hàng qua đời, mất năng lực hoặc giải thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-records-011
+    title: Thực hành nối hồ sơ khách hàng với các tài khoản đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: know-your-customer
+  title: Nhận biết khách hàng
+  childs:
+  - slug: know-your-customer-001
+    title: Hồ sơ cần thu thập theo nhóm khách hàng và sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: know-your-customer-002
+    title: Đối chiếu thông tin khai báo với giấy tờ và nguồn xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: know-your-customer-003
+    title: Xác định chủ sở hữu hưởng lợi của khách hàng tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: know-your-customer-004
+    title: Mục đích mở tài khoản và đặc điểm giao dịch dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: know-your-customer-005
+    title: Kết quả xác minh ảnh hưởng đến quyền sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: know-your-customer-006
+    title: Các mức rà soát khách hàng theo chính sách áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: know-your-customer-007
+    title: Xử lý hồ sơ thiếu, thông tin mâu thuẫn và giấy tờ hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: know-your-customer-008
+    title: Cập nhật hồ sơ định kỳ và khi xuất hiện sự kiện cần rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: know-your-customer-009
+    title: Kết quả kiểm tra danh sách theo phạm vi và quy định áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: know-your-customer-010
+    title: Tình huống khách hàng chờ bổ sung hồ sơ nhưng có tiền chuyển đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bank-products-and-fees
+  title: Sản phẩm và biểu phí
+  childs:
+  - slug: bank-products-and-fees-001
+    title: Danh mục sản phẩm và điều kiện khách hàng được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-products-and-fees-002
+    title: Gói dịch vụ liên kết tài khoản, thẻ và ngân hàng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-products-and-fees-003
+    title: Phiên bản sản phẩm và thời điểm bắt đầu áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-products-and-fees-004
+    title: Biểu phí theo giao dịch, kênh và nhóm khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-products-and-fees-005
+    title: Phí cố định, phí theo tỷ lệ và mức phí thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-products-and-fees-006
+    title: Thuế trên phí và cách thể hiện trên chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-products-and-fees-007
+    title: Miễn giảm phí, ưu đãi và thời hạn hưởng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-products-and-fees-008
+    title: Thay đổi biểu phí đối với khách hàng đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-products-and-fees-009
+    title: Thu phí từ tài khoản khác hoặc người chịu phí khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-products-and-fees-010
+    title: Thực hành đối chiếu báo giá với phí đã thu trên giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-opening
+  title: Mở tài khoản
+  childs:
+  - slug: account-opening-001
+    title: Điều kiện mở từng loại tài khoản theo sản phẩm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-002
+    title: Lựa chọn đồng tiền, mục đích sử dụng và gói dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-003
+    title: Hồ sơ mở tài khoản cá nhân tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-004
+    title: Hồ sơ mở tài khoản tổ chức và người được ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-005
+    title: Mở tài khoản từ xa và các kết quả xác minh chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-006
+    title: Cấp số tài khoản và xử lý yêu cầu số tài khoản lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-007
+    title: Số tiền nộp ban đầu và thời điểm được phép giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-008
+    title: Đăng ký tài khoản nhận lãi, thu phí và trả nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-009
+    title: Rút lại yêu cầu mở tài khoản trước khi kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-010
+    title: Kích hoạt một phần dịch vụ khi các điều kiện khác còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-opening-011
+    title: Thực hành nghiệm thu hồ sơ mở tài khoản từ đăng ký đến giao dịch đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-lifecycle
+  title: Vòng đời tài khoản
+  childs:
+  - slug: account-lifecycle-001
+    title: Trạng thái tài khoản và quyền giao dịch tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-lifecycle-002
+    title: Tài khoản chưa kích hoạt, đang hoạt động và tạm ngừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-lifecycle-003
+    title: Chuyển trạng thái do khách hàng yêu cầu hoặc ngân hàng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-lifecycle-004
+    title: Tài khoản ít hoạt động và cách xử lý theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-lifecycle-005
+    title: Hạn chế ghi nợ trong khi vẫn tiếp nhận ghi có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-lifecycle-006
+    title: Chuyển chi nhánh quản lý hoặc thay đổi đơn vị phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-lifecycle-007
+    title: Đóng tài khoản khi còn phí, lãi hoặc giao dịch chờ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-lifecycle-008
+    title: Xử lý tiền chuyển đến sau khi tài khoản đã đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-lifecycle-009
+    title: Khôi phục tài khoản và giới hạn đối với việc tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-lifecycle-010
+    title: Tình huống đóng tài khoản có khoản giữ tiền chưa được giải tỏa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-access-rights
+  title: Quyền trên tài khoản
+  childs:
+  - slug: account-access-rights-001
+    title: Chủ tài khoản và phạm vi quyết định đối với tiền trong tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-access-rights-002
+    title: Tài khoản đồng sở hữu và thỏa thuận cách sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-access-rights-003
+    title: Người đại diện và người được ủy quyền giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-access-rights-004
+    title: Ủy quyền theo loại giao dịch, số tiền và thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-access-rights-005
+    title: Quyền xem thông tin, lập lệnh và phê duyệt trên tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-access-rights-006
+    title: Thay đổi người đại diện khi có giao dịch đang chờ duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-access-rights-007
+    title: Thu hồi ủy quyền và xử lý lệnh đã được tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-access-rights-008
+    title: Quyền sử dụng tài khoản của người chưa thành niên theo hồ sơ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-access-rights-009
+    title: Xử lý bất đồng giữa các bên có quyền trên tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-access-rights-010
+    title: Thực hành xác định người được ký cho bộ hồ sơ rút tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-balance-types
+  title: Các loại số dư
+  childs:
+  - slug: account-balance-types-001
+    title: Số dư ghi sổ và số dư có thể sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-002
+    title: Số dư đầu kỳ, phát sinh trong kỳ và số dư cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-003
+    title: Ảnh hưởng của giao dịch chờ ghi sổ đến khả năng chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-004
+    title: Số tiền bị phong tỏa, giữ chỗ và chờ giải tỏa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-005
+    title: Tiền đang chuyển và khoản ghi có có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-006
+    title: Hạn mức thấu chi được tính vào khả năng thanh toán thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-007
+    title: Số dư âm được phép và số dư âm do sai lệch nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-008
+    title: Số dư theo ngày giá trị và cơ sở tính lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-009
+    title: Số dư theo từng đồng tiền trong cùng quan hệ khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-010
+    title: Biến động số dư khi phí được thu cùng giao dịch chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-011
+    title: Đọc chuỗi bút toán để tái lập số dư tại một thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-balance-types-012
+    title: Thực hành tính khả dụng với nhiều khoản giữ tiền và thấu chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-freezes-and-holds
+  title: Phong tỏa và giữ tiền
+  childs:
+  - slug: account-freezes-and-holds-001
+    title: Phân biệt phong tỏa tài khoản và giữ một khoản tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-002
+    title: Nguồn yêu cầu phong tỏa và hồ sơ xác nhận thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-003
+    title: Phong tỏa toàn bộ, một phần và theo phạm vi giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-004
+    title: Thứ tự xử lý nhiều yêu cầu phong tỏa trên cùng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-005
+    title: Giữ tiền cho lệnh thanh toán chưa có kết quả cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-006
+    title: Giữ tiền cho giao dịch thẻ và thời hạn theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-007
+    title: Tăng, giảm hoặc thay thế số tiền đang bị hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-008
+    title: Giải tỏa toàn phần và giải tỏa từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-009
+    title: Phí và lãi phát sinh khi tài khoản bị hạn chế sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-010
+    title: Xử lý yêu cầu phong tỏa trùng hoặc đã hết hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-freezes-and-holds-011
+    title: Thực hành theo dõi một khoản giữ tiền qua các lần điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cash-transactions
+  title: Giao dịch tiền mặt
+  childs:
+  - slug: cash-transactions-001
+    title: Nộp tiền vào tài khoản của chính mình hoặc người khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-transactions-002
+    title: Rút tiền tại quầy và kiểm tra quyền nhận tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-transactions-003
+    title: Cơ cấu mệnh giá và số tiền kiểm đếm thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-transactions-004
+    title: Chênh lệch giữa tiền giao nhận và số tiền trên chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-transactions-005
+    title: Tiền nghi giả, tiền không đủ tiêu chuẩn và hồ sơ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-transactions-006
+    title: Giao dịch tiền mặt khác đồng tiền tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-transactions-007
+    title: Hủy giao dịch trước giao nhận tiền và hoàn tác sau giao nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-transactions-008
+    title: Bút toán tiền mặt tại quỹ và tài khoản khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-transactions-009
+    title: Bàn giao quỹ, kiểm kê và chênh lệch cuối ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-transactions-010
+    title: Tình huống khách hàng nhận tiền nhưng giao dịch báo chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: term-deposits
+  title: Tiền gửi có kỳ hạn
+  childs:
+  - slug: term-deposits-001
+    title: Hợp đồng tiền gửi và các điều khoản tạo nên một khoản gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-002
+    title: Kỳ hạn, ngày bắt đầu và ngày đến hạn của khoản gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-003
+    title: Gửi một lần, gửi góp và bổ sung gốc theo sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-004
+    title: Nguồn trích tiền và tài khoản nhận tiền đáo hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-005
+    title: Chứng nhận tiền gửi và bằng chứng sở hữu khoản tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-006
+    title: Rút trước hạn toàn bộ theo điều kiện sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-007
+    title: Rút một phần gốc và phần tiền gửi còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-008
+    title: Tái tục gốc hoặc tái tục cả gốc và lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-009
+    title: Xử lý đáo hạn khi ngày đến hạn không phải ngày làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-010
+    title: Chuyển quyền sở hữu, cầm cố và hạn chế sử dụng tiền gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: term-deposits-011
+    title: Thực hành lập dòng tiền cho khoản gửi có rút một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-interest
+  title: Lãi tiền gửi
+  childs:
+  - slug: deposit-interest-001
+    title: Cơ sở tính lãi theo sản phẩm và thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-interest-002
+    title: Ngày bắt đầu hưởng lãi và ngày ngừng tính lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-interest-003
+    title: Lãi suất cố định, bậc thang và theo số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-interest-004
+    title: Thời điểm thay đổi lãi suất và phạm vi khoản gửi bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-interest-005
+    title: Lãi dự tính, lãi dự chi và lãi đã trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-interest-006
+    title: Trả lãi đầu kỳ, định kỳ và cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-interest-007
+    title: Làm tròn tiền lãi và xử lý phần chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-interest-008
+    title: Tính lại lãi khi rút trước hạn hoặc điều chỉnh ngày giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-interest-009
+    title: Khấu trừ nghĩa vụ liên quan khi trả lãi theo quy định áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-interest-010
+    title: Thực hành đối chiếu bảng tính lãi với bút toán trả lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bank-documents-and-statements
+  title: Chứng từ và sao kê
+  childs:
+  - slug: bank-documents-and-statements-001
+    title: Thông tin cần có trên chứng từ của từng loại giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-documents-and-statements-002
+    title: Chứng từ gốc, bản sao và chứng từ điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-documents-and-statements-003
+    title: Sao kê tài khoản và cách trình bày các khoản ghi nợ, ghi có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-documents-and-statements-004
+    title: Ngày hiển thị giao dịch và ngày dùng để tính số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-documents-and-statements-005
+    title: Diễn giải giao dịch khi có nhiều ngân hàng trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-documents-and-statements-006
+    title: Sao kê kỳ có giao dịch hoàn trả hoặc điều chỉnh hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-documents-and-statements-007
+    title: Xác nhận số dư tại thời điểm khách hàng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-documents-and-statements-008
+    title: Chứng từ phí, thuế và lãi liên quan đến giao dịch chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-documents-and-statements-009
+    title: Thực hành giải thích một dòng sao kê bằng hồ sơ và bút toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: intrabank-transfers
+  title: Chuyển tiền nội bộ
+  childs:
+  - slug: intrabank-transfers-001
+    title: Chuyển giữa hai tài khoản trong cùng ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intrabank-transfers-002
+    title: Chuyển giữa các tài khoản của cùng một khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intrabank-transfers-003
+    title: Kiểm tra tài khoản nhận tiền trước khi chấp nhận lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intrabank-transfers-004
+    title: Thời điểm trừ tiền người gửi và ghi có người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intrabank-transfers-005
+    title: Thu phí chuyển tiền từ bên gửi hoặc bên nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intrabank-transfers-006
+    title: Chuyển tiền khi tài khoản nhận bị hạn chế giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intrabank-transfers-007
+    title: Chuyển khác đồng tiền trong nội bộ ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intrabank-transfers-008
+    title: Hủy lệnh khi chưa ghi có và xử lý sau khi đã ghi có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intrabank-transfers-009
+    title: Bút toán khi một giao dịch chạm nhiều tài khoản liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intrabank-transfers-010
+    title: Thực hành lần theo chuyển khoản nội bộ có phí và giữ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interbank-transfers
+  title: Chuyển tiền liên ngân hàng
+  childs:
+  - slug: interbank-transfers-001
+    title: Các bên tham gia và đường đi của khoản chuyển tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-002
+    title: Chọn dịch vụ chuyển tiền theo thời gian và phạm vi phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-003
+    title: Thông tin người hưởng và ngân hàng hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-004
+    title: Kiểm tra tên người hưởng và xử lý kết quả không khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-005
+    title: Thời điểm trích tiền theo từng phương thức chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-006
+    title: Khung giờ tiếp nhận, thời điểm ngừng nhận và ngày xử lý tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-007
+    title: Lệnh được tiếp nhận nhưng chưa gửi sang bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-008
+    title: Ngân hàng đối tác chấp nhận lệnh nhưng chưa xác nhận ghi có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-009
+    title: Phí chuyển tiền và chênh lệch số tiền người hưởng thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-010
+    title: Từ chối, trả về và hoàn tiền cho người gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-011
+    title: Quan hệ giữa nghĩa vụ thanh toán và kết quả quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interbank-transfers-012
+    title: Thực hành theo dõi khoản chuyển qua thời điểm chuyển ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: international-transfers
+  title: Chuyển tiền quốc tế
+  childs:
+  - slug: international-transfers-001
+    title: Vai trò ngân hàng gửi, ngân hàng đại lý và ngân hàng hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-transfers-002
+    title: Thông tin thanh toán và chứng từ cho mục đích chuyển tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-transfers-003
+    title: Chỉ dẫn chịu phí và số tiền người hưởng dự kiến nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-transfers-004
+    title: Đường chuyển tiền qua một hoặc nhiều ngân hàng trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-transfers-005
+    title: Ngày giá trị và lịch làm việc của các đồng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-transfers-006
+    title: Kiểm tra điều kiện thanh toán theo thị trường áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-transfers-007
+    title: Khoản chuyển bị yêu cầu bổ sung thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-transfers-008
+    title: Sửa chỉ dẫn khi lệnh đã được gửi ra bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-transfers-009
+    title: Thu hồi khoản chuyển và sự đồng ý của các bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-transfers-010
+    title: Thực hành đối chiếu lệnh gốc, phí trung gian và tiền người hưởng nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incoming-transfers-and-remittances
+  title: Nhận tiền và kiều hối
+  childs:
+  - slug: incoming-transfers-and-remittances-001
+    title: Tiếp nhận thông tin khoản tiền gửi đến ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incoming-transfers-and-remittances-002
+    title: Xác định người hưởng từ tài khoản, giấy tờ hoặc mã nhận tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incoming-transfers-and-remittances-003
+    title: Ghi có tự động và chuyển sang xử lý thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incoming-transfers-and-remittances-004
+    title: Khoản nhận đến thiếu thông tin hoặc sai tài khoản hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incoming-transfers-and-remittances-005
+    title: Nhận tiền khác đồng tiền của tài khoản đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incoming-transfers-and-remittances-006
+    title: Chi trả kiều hối bằng tài khoản hoặc tiền mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incoming-transfers-and-remittances-007
+    title: Khoản tiền chờ người hưởng bổ sung hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incoming-transfers-and-remittances-008
+    title: Không tìm được người hưởng và trả tiền về bên gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incoming-transfers-and-remittances-009
+    title: Thực hành lập hồ sơ cho khoản nhận đến chưa đủ điều kiện ghi có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduled-and-batch-transfers
+  title: Lệnh theo lịch và theo lô
+  childs:
+  - slug: scheduled-and-batch-transfers-001
+    title: Lệnh thanh toán một lần vào ngày tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-and-batch-transfers-002
+    title: Lệnh chuyển tiền định kỳ và các kỳ thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-and-batch-transfers-003
+    title: Ngày nghỉ và thời điểm thực hiện theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-and-batch-transfers-004
+    title: Thay đổi hoặc hủy lịch khi một kỳ đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-and-batch-transfers-005
+    title: Tài khoản không đủ tiền tại kỳ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-and-batch-transfers-006
+    title: Lô chi lương và thông tin của từng người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-and-batch-transfers-007
+    title: Duyệt toàn bộ lô hoặc duyệt theo nhóm khoản chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-and-batch-transfers-008
+    title: Lô có một phần giao dịch thành công và một phần bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-and-batch-transfers-009
+    title: Phí, tổng tiền và kết quả được tổng hợp trên lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduled-and-batch-transfers-010
+    title: Thực hành khôi phục lô chi lương sau một lần gửi chưa rõ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transfer-retries-and-idempotency
+  title: Gửi lại và trùng lệnh
+  childs:
+  - slug: transfer-retries-and-idempotency-001
+    title: Một yêu cầu chuyển tiền và những lần gửi lại cùng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-002
+    title: Hai lệnh hợp lệ cùng chuyển tiền từ một tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-003
+    title: Dấu hiệu nghiệp vụ dùng để nhận diện cùng một lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-004
+    title: Phạm vi hiệu lực của mã lệnh và mã tham chiếu khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-005
+    title: Cùng mã tham chiếu nhưng nội dung giao dịch thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-006
+    title: Cùng số tiền và người nhận nhưng khác ý định thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-007
+    title: Gửi lại khi chưa nhận phản hồi từ ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-008
+    title: Gửi lại sau khi lệnh đã được ghi nợ và chờ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-009
+    title: Thông báo thành công hoặc hoàn tiền bị nhận nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-010
+    title: Lệnh gửi lại qua kênh khác hoặc sau thời điểm chuyển ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-011
+    title: Thực hành chứng minh gửi lại không tạo thêm lần trừ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-retries-and-idempotency-012
+    title: Thực hành chấp nhận hai khoản chi hợp lệ có thông tin giống nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transfer-investigations-and-returns
+  title: Tra soát và hoàn trả
+  childs:
+  - slug: transfer-investigations-and-returns-001
+    title: Phân biệt tra cứu trạng thái, tra soát và yêu cầu hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-002
+    title: Hồ sơ mở tra soát và bằng chứng cần thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-003
+    title: Xác định bên đang giữ tiền khi kết quả giao dịch chưa rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-004
+    title: Theo dõi yêu cầu giữa ngân hàng gửi và ngân hàng nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-005
+    title: Yêu cầu thu hồi trước và sau khi người hưởng nhận tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-006
+    title: Hoàn toàn bộ, hoàn một phần và khoản phí đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-007
+    title: Số tiền hoàn khác số tiền gốc do phí hoặc tỷ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-008
+    title: Ghi nhận tiền tạm ứng trong thời gian giải quyết khi được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-009
+    title: Nhiều yêu cầu tra soát cùng liên quan một giao dịch gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-010
+    title: Đóng tra soát khi kết quả đến muộn hoặc mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transfer-investigations-and-returns-011
+    title: Thực hành đối chiếu giao dịch gốc với chuỗi hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collections-and-disbursements
+  title: Thu hộ và chi hộ
+  childs:
+  - slug: collections-and-disbursements-001
+    title: Thỏa thuận giữa ngân hàng với đơn vị thu hộ hoặc chi hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-and-disbursements-002
+    title: Mã khách hàng, mã hóa đơn và nghĩa vụ cần thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-and-disbursements-003
+    title: Tra cứu số tiền phải trả trước khi thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-and-disbursements-004
+    title: Thanh toán một phần hoặc nhiều lần cho cùng một nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-and-disbursements-005
+    title: Thanh toán hóa đơn đã được thu ở một kênh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-and-disbursements-006
+    title: Ủy nhiệm thu và căn cứ cho phép trích nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-and-disbursements-007
+    title: Chi hộ theo danh sách và xác nhận người được nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-and-disbursements-008
+    title: Phí dịch vụ, tiền giữ lại và tiền chuyển cho đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-and-disbursements-009
+    title: Đối tác báo thành công nhưng khách hàng chưa được trừ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-and-disbursements-010
+    title: Thực hành đối soát khoản thu giữa khách hàng, ngân hàng và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: card-lifecycle
+  title: Vòng đời thẻ
+  childs:
+  - slug: card-lifecycle-001
+    title: Quan hệ giữa chủ thẻ, thẻ và tài khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-lifecycle-002
+    title: Thẻ ghi nợ, thẻ tín dụng và thẻ trả trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-lifecycle-003
+    title: Phát hành thẻ chính, thẻ phụ và quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-lifecycle-004
+    title: Kích hoạt thẻ và các dịch vụ được phép giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-lifecycle-005
+    title: Hạn mức thẻ theo loại giao dịch và kênh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-lifecycle-006
+    title: Khóa thẻ, khóa một chức năng và mở lại thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-lifecycle-007
+    title: Thay thế thẻ hết hạn, mất hoặc bị nghi lộ thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-lifecycle-008
+    title: Đóng thẻ khi còn giao dịch chờ quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-lifecycle-009
+    title: Thay đổi tài khoản liên kết và nghĩa vụ còn tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-lifecycle-010
+    title: Tình huống khóa thẻ nhưng giao dịch trước đó đến quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: card-transactions
+  title: Giao dịch thẻ
+  childs:
+  - slug: card-transactions-001
+    title: Các bên trong giao dịch thẻ tại điểm bán và trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-002
+    title: Cấp phép giao dịch và số tiền được giữ trên tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-003
+    title: Giao dịch bị từ chối và lý do nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-004
+    title: Hủy cấp phép và giải tỏa khoản giữ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-005
+    title: Quyết toán khác số tiền đã cấp phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-006
+    title: Giao dịch đến quyết toán khi không có khoản giữ tiền tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-007
+    title: Rút tiền tại máy nhưng tiền mặt không được trả đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-008
+    title: Thanh toán khác đồng tiền và chênh lệch giữa các thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-009
+    title: Sao kê thẻ tín dụng, dư nợ và số tiền cần thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-010
+    title: Khiếu nại giao dịch thẻ, bồi hoàn và hoàn tiền từ đơn vị bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: card-transactions-011
+    title: Thực hành lần theo số dư từ cấp phép đến quyết toán và hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: foreign-exchange
+  title: Ngoại tệ và tỷ giá
+  childs:
+  - slug: foreign-exchange-001
+    title: Cặp tiền, chiều mua bán và loại tỷ giá sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-002
+    title: Thời điểm báo giá và thời hạn khách hàng được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-003
+    title: Tỷ giá niêm yết, tỷ giá thỏa thuận và chênh lệch giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-004
+    title: Mua bán ngoại tệ gắn với chuyển tiền hoặc giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-005
+    title: Số tiền gốc, số tiền quy đổi và quy tắc làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-006
+    title: Tài khoản nguồn không đủ ngoại tệ cho khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-007
+    title: Tỷ giá thay đổi trong lúc giao dịch còn chờ phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-008
+    title: Hoàn giao dịch ngoại tệ theo điều kiện đã thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-009
+    title: Chênh lệch tỷ giá trên bút toán và số tiền khách hàng nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foreign-exchange-010
+    title: Thực hành đối chiếu hai vế tiền của giao dịch đổi ngoại tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-structure
+  title: Cấu trúc khoản vay
+  childs:
+  - slug: loan-structure-001
+    title: Quan hệ giữa khách hàng vay, hợp đồng và từng khoản giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-structure-002
+    title: Vay từng lần, vay theo hạn mức và các khoản rút vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-structure-003
+    title: Vay trả góp, vay cuối kỳ và các mô hình dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-structure-004
+    title: Mục đích sử dụng vốn và nguồn trả nợ dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-structure-005
+    title: Bên vay, đồng trả nợ và bên bảo lãnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-structure-006
+    title: Gốc, lãi, phí và các nghĩa vụ khác của khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-structure-007
+    title: Thời hạn vay, thời gian ân hạn và kỳ trả nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-structure-008
+    title: Khoản vay có tài sản bảo đảm và khoản vay không có bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-structure-009
+    title: Trạng thái khoản vay từ đề nghị đến hoàn tất nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-structure-010
+    title: Thực hành đọc hợp đồng để lập hồ sơ nghĩa vụ của bên vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-applications
+  title: Hồ sơ đề nghị vay
+  childs:
+  - slug: loan-applications-001
+    title: Thông tin nhu cầu vay và phương án sử dụng vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-applications-002
+    title: Hồ sơ thu nhập của cá nhân và hộ kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-applications-003
+    title: Hồ sơ tài chính và hoạt động của khách hàng doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-applications-004
+    title: Nghĩa vụ tín dụng hiện có của khách hàng và bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-applications-005
+    title: Hồ sơ tài sản bảo đảm hoặc bảo lãnh dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-applications-006
+    title: Hồ sơ còn thiếu và điều kiện được chuyển sang thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-applications-007
+    title: Thay đổi số tiền, mục đích hoặc thời hạn trong khi xét duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-applications-008
+    title: Nhiều đề nghị vay của cùng một khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-applications-009
+    title: Rút hồ sơ hoặc đóng đề nghị vay không còn nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-applications-010
+    title: Thực hành phát hiện điểm chưa thống nhất trong bộ hồ sơ vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credit-assessment
+  title: Thẩm định tín dụng
+  childs:
+  - slug: credit-assessment-001
+    title: Nguồn trả nợ và khả năng đáp ứng nghĩa vụ theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-002
+    title: Dòng tiền dự kiến so với lịch trả nợ đề xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-003
+    title: Thông tin lịch sử tín dụng và cách xử lý dữ liệu chưa khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-004
+    title: Các yếu tố chấm điểm theo mô hình và chính sách áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-005
+    title: Khách hàng liên quan và mức độ tập trung nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-006
+    title: Điều kiện tín dụng được đề xuất từ kết quả thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-007
+    title: Cấp phê duyệt và phạm vi quyết định được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-008
+    title: Phê duyệt có điều kiện và hồ sơ cần bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-009
+    title: Ngoại lệ tín dụng và căn cứ quyết định cho từng trường hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-010
+    title: Hiệu lực quyết định khi hồ sơ hoặc điều kiện khách hàng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-assessment-011
+    title: Thực hành so sánh đề nghị, quyết định và điều kiện giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credit-limits-and-commitments
+  title: Hạn mức và cam kết
+  childs:
+  - slug: credit-limits-and-commitments-001
+    title: Hạn mức được phê duyệt, hạn mức đã dùng và phần còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-002
+    title: Hạn mức chung và hạn mức con theo sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-003
+    title: Hạn mức cho khách hàng và cho nhóm khách hàng liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-004
+    title: Dư nợ, cam kết chưa giải ngân và khoản bảo lãnh chiếm hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-005
+    title: Giữ hạn mức cho yêu cầu giải ngân đang chờ duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-006
+    title: Hoàn trả gốc có làm phục hồi hạn mức hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-007
+    title: Tăng, giảm, gia hạn và thu hồi hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-008
+    title: Hạn mức hết hiệu lực khi vẫn còn nghĩa vụ chưa tất toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-009
+    title: Hạn mức nhiều đồng tiền và giá trị quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-010
+    title: Nhiều yêu cầu rút vốn cùng sử dụng phần hạn mức còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limits-and-commitments-011
+    title: Thực hành tái lập biến động hạn mức từ hồ sơ và giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: overdrafts
+  title: Thấu chi
+  childs:
+  - slug: overdrafts-001
+    title: Thấu chi gắn với tài khoản thanh toán và thời hạn được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdrafts-002
+    title: Phần hạn mức đã dùng khi tài khoản chuyển sang số dư âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdrafts-003
+    title: Thứ tự sử dụng tiền tự có và hạn mức thấu chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdrafts-004
+    title: Tiền ghi có tự động giảm dư nợ thấu chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdrafts-005
+    title: Giữ tiền cho giao dịch làm giảm phần thấu chi còn dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdrafts-006
+    title: Phí và lãi trên dư nợ thấu chi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdrafts-007
+    title: Hạn mức thấu chi hết hạn khi tài khoản vẫn còn dư nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdrafts-008
+    title: Điều chỉnh hạn mức thấp hơn phần khách hàng đã sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdrafts-009
+    title: Xử lý khoản vượt hạn mức theo điều kiện tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdrafts-010
+    title: Thực hành đối chiếu chuỗi ghi nợ, ghi có với dư nợ thấu chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collateral-management
+  title: Tài sản bảo đảm
+  childs:
+  - slug: collateral-management-001
+    title: Chủ sở hữu tài sản và quan hệ với bên vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collateral-management-002
+    title: Hồ sơ pháp lý và tình trạng đủ điều kiện nhận bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collateral-management-003
+    title: Giá trị định giá, giá trị chấp nhận và phạm vi nghĩa vụ được bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collateral-management-004
+    title: Một tài sản bảo đảm cho nhiều khoản cấp tín dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collateral-management-005
+    title: Nhiều tài sản cùng bảo đảm cho một khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collateral-management-006
+    title: Đăng ký, hoàn thiện hồ sơ và thời điểm tài sản được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collateral-management-007
+    title: Định giá lại và thay đổi mức bảo đảm theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collateral-management-008
+    title: Bổ sung, thay thế và giải chấp một phần tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collateral-management-009
+    title: Bảo hiểm tài sản và sự kiện ảnh hưởng đến giá trị bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collateral-management-010
+    title: Thực hành đối chiếu dư nợ với danh mục tài sản đang ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-agreements-and-disbursement
+  title: Hợp đồng và giải ngân
+  childs:
+  - slug: loan-agreements-and-disbursement-001
+    title: Nội dung hợp đồng phản ánh quyết định cấp tín dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-002
+    title: Điều kiện cần hoàn tất trước mỗi lần giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-003
+    title: Giải ngân vào tài khoản bên vay hoặc thanh toán cho bên bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-004
+    title: Giải ngân một lần và giải ngân thành nhiều đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-005
+    title: Ngày giải ngân, ngày bắt đầu tính lãi và ngày giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-006
+    title: Phí được thu riêng hoặc khấu trừ từ số tiền giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-007
+    title: Bút toán giải ngân và biến động hạn mức tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-008
+    title: Lệnh giải ngân đã trích nguồn nhưng chưa đến người hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-009
+    title: Hủy hoặc hoàn tác giải ngân khi tiền chưa được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-010
+    title: Thay đổi điều kiện hợp đồng và hiệu lực của phụ lục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-agreements-and-disbursement-011
+    title: Thực hành kiểm tra một hồ sơ đủ điều kiện giải ngân từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repayment-schedules
+  title: Lịch trả nợ
+  childs:
+  - slug: repayment-schedules-001
+    title: Lịch trả gốc và lịch trả lãi có tần suất khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-002
+    title: Gốc trả đều, tổng tiền trả đều và trả theo dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-003
+    title: Ân hạn gốc, ân hạn lãi và nghĩa vụ tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-004
+    title: Kỳ đầu hoặc kỳ cuối không tròn chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-005
+    title: Ngày đến hạn rơi vào ngày nghỉ theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-006
+    title: Khoản giải ngân bổ sung ảnh hưởng đến lịch đang áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-007
+    title: Thay đổi lãi suất và phần nghĩa vụ cần tính lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-008
+    title: Trả trước một phần làm giảm kỳ hạn hoặc giảm số tiền từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-009
+    title: Chênh lệch làm tròn được phân bổ vào kỳ nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-010
+    title: Thực hành lập và đối chiếu lịch trả nợ từ các lần giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-interest-and-fees
+  title: Lãi vay và phí
+  childs:
+  - slug: loan-interest-and-fees-001
+    title: Dư nợ làm cơ sở tính lãi tại từng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-002
+    title: Lãi suất cố định và lãi suất điều chỉnh theo kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-003
+    title: Chỉ số tham chiếu, biên độ và ngày xác định lại lãi suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-004
+    title: Khoảng thời gian tính lãi theo điều khoản khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-005
+    title: Lãi đã phát sinh, lãi dự thu và lãi đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-006
+    title: Lãi trên phần nghĩa vụ quá hạn theo chính sách áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-007
+    title: Phí thu xếp, phí cam kết và phí phục vụ khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-008
+    title: Phí trả nợ trước hạn và trường hợp miễn giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-009
+    title: Điều chỉnh lãi do đổi ngày giá trị hoặc số dư gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-010
+    title: Lãi chưa thu khi khoản vay chuyển sang cách theo dõi khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-interest-and-fees-011
+    title: Thực hành kiểm tra bảng tính lãi bằng dòng biến động dư nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repayment-allocation
+  title: Thu nợ và phân bổ
+  childs:
+  - slug: repayment-allocation-001
+    title: Thu nợ từ tài khoản trả nợ đã đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-002
+    title: Khách hàng chủ động nộp tiền trả khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-003
+    title: Thứ tự phân bổ tiền vào phí, lãi và gốc theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-004
+    title: Số tiền thu nhỏ hơn nghĩa vụ đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-005
+    title: Số tiền khách hàng nộp lớn hơn nghĩa vụ cần thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-006
+    title: Một nguồn tiền trả cho nhiều khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-007
+    title: Trích nợ tự động khi tài khoản có tiền vào trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-008
+    title: Thu nợ thất bại do thiếu tiền hoặc tài khoản bị hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-009
+    title: Hoàn tác khoản thu và khôi phục nghĩa vụ tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-010
+    title: Thu nợ bằng đồng tiền khác đồng tiền khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-allocation-011
+    title: Thực hành đối chiếu tiền đã thu với nghĩa vụ còn lại từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delinquency-and-restructuring
+  title: Quá hạn và cơ cấu
+  childs:
+  - slug: delinquency-and-restructuring-001
+    title: Thời điểm xác định nghĩa vụ chưa được thanh toán đúng hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-002
+    title: Tách gốc quá hạn, lãi quá hạn và nghĩa vụ chưa đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-003
+    title: Số ngày quá hạn khi có kỳ nghỉ hoặc điều chỉnh ngày đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-004
+    title: Thanh toán một phần ảnh hưởng đến tình trạng quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-005
+    title: Phân loại khoản nợ theo quy định và chính sách áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-006
+    title: Chuyển nhóm hoặc trạng thái khi thông tin khách hàng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-007
+    title: Đề nghị cơ cấu thời hạn và hồ sơ đánh giá lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-008
+    title: Gia hạn khoản vay và điều chỉnh kỳ trả nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-009
+    title: Lịch trả nợ trước và sau khi cơ cấu có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-010
+    title: Theo dõi thực hiện cam kết sau cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-restructuring-011
+    title: Thực hành dựng lại diễn biến khoản vay trả thiếu qua nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-payoff-and-recovery
+  title: Tất toán và thu hồi
+  childs:
+  - slug: loan-payoff-and-recovery-001
+    title: Tính số tiền cần thanh toán tại ngày tất toán dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-payoff-and-recovery-002
+    title: Tất toán đúng hạn và tất toán trước hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-payoff-and-recovery-003
+    title: Điều chỉnh số tiền tất toán khi khách hàng thanh toán muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-payoff-and-recovery-004
+    title: Khoản tiền nộp thừa sau khi nghĩa vụ đã được thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-payoff-and-recovery-005
+    title: Đóng khoản vay khi còn phí hoặc khoản lãi đang chờ điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-payoff-and-recovery-006
+    title: Giải chấp tài sản sau khi kiểm tra toàn bộ nghĩa vụ liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-payoff-and-recovery-007
+    title: Thu hồi nợ theo thỏa thuận và theo phương án được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-payoff-and-recovery-008
+    title: Xử lý tài sản bảo đảm và phân bổ số tiền thu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-payoff-and-recovery-009
+    title: Theo dõi nghĩa vụ sau khi khoản nợ được xử lý kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-payoff-and-recovery-010
+    title: Thực hành hoàn tất hồ sơ vay có nhiều lần thu hồi và miễn giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trade-finance
+  title: Tài trợ thương mại
+  childs:
+  - slug: trade-finance-001
+    title: Các bên và dòng chứng từ trong thanh toán thương mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-finance-002
+    title: Nhờ thu và điều kiện giao chứng từ cho bên mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-finance-003
+    title: Thư tín dụng và cam kết thanh toán của ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-finance-004
+    title: Phát hành, sửa đổi và hết hiệu lực cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-finance-005
+    title: Bộ chứng từ phù hợp, có sai biệt và cách xử lý theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-finance-006
+    title: Ký quỹ và phần hạn mức bị chiếm dụng bởi cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-finance-007
+    title: Bảo lãnh ngân hàng và nghĩa vụ có thể phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-finance-008
+    title: Yêu cầu thực hiện bảo lãnh và xử lý thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-finance-009
+    title: Thanh toán cam kết bằng tiền khách hàng hoặc khoản cấp tín dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trade-finance-010
+    title: Thực hành đối chiếu hồ sơ cam kết, ký quỹ và bút toán thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: banking-channels
+  title: Kênh giao dịch
+  childs:
+  - slug: banking-channels-001
+    title: Cùng một sản phẩm được phục vụ tại quầy và trên kênh số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-channels-002
+    title: Quyền sử dụng dịch vụ sau khi đăng ký kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-channels-003
+    title: Thông tin người thụ hưởng đã lưu và thay đổi thông tin nhận tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-channels-004
+    title: Hạn mức giao dịch theo kênh và nhóm khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-channels-005
+    title: Khách hàng chuyển kênh khi giao dịch trước chưa rõ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-channels-006
+    title: Thông báo tiếp nhận, ghi nợ, ghi có và hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-channels-007
+    title: Mất quyền truy cập trong khi còn lệnh chờ phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-channels-008
+    title: Xử lý yêu cầu dịch vụ tại chi nhánh khác nơi mở tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-channels-009
+    title: Lịch sử giao dịch hiển thị khi kết quả đang được tra soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-channels-010
+    title: Thực hành giải thích cùng một giao dịch trên quầy, ứng dụng và sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: corporate-cash-management
+  title: Dòng tiền doanh nghiệp
+  childs:
+  - slug: corporate-cash-management-001
+    title: Cấu trúc tài khoản của doanh nghiệp và các đơn vị thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-cash-management-002
+    title: Tài khoản chuyên thu và nhận diện người nộp tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-cash-management-003
+    title: Tài khoản định danh phục vụ phân bổ khoản thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-cash-management-004
+    title: Tập trung số dư về tài khoản đầu mối theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-cash-management-005
+    title: Phân bổ tiền từ tài khoản trung tâm cho đơn vị thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-cash-management-006
+    title: Duy trì số dư mục tiêu và xử lý phần thiếu hụt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-cash-management-007
+    title: Khoản chuyển nội bộ tập đoàn và quyền quyết định của từng pháp nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-cash-management-008
+    title: Chi lương, chi nhà cung cấp và ưu tiên nguồn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-cash-management-009
+    title: Báo cáo vị thế tiền theo tài khoản và thời điểm trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corporate-cash-management-010
+    title: Thực hành đối chiếu dòng tiền tập trung với sao kê từng đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transaction-approvals
+  title: Phê duyệt giao dịch
+  childs:
+  - slug: transaction-approvals-001
+    title: Giao dịch được thực hiện trực tiếp và giao dịch cần phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-approvals-002
+    title: Vai trò người lập, người kiểm soát và người quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-approvals-003
+    title: Phê duyệt theo số tiền, đồng tiền và loại nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-approvals-004
+    title: Nhiều người phê duyệt theo thứ tự hoặc theo tổ hợp được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-approvals-005
+    title: Không cho cùng một người thực hiện các vai trò bị xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-approvals-006
+    title: Thay đổi nội dung lệnh sau khi đã có người phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-approvals-007
+    title: Từ chối, trả lại bổ sung và hủy lệnh chờ duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-approvals-008
+    title: Người phê duyệt thay đổi quyền khi lệnh còn tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-approvals-009
+    title: Phê duyệt ngoại lệ và hồ sơ căn cứ của quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-approvals-010
+    title: Thực hành xác định lệnh đủ quyền thực hiện trong hồ sơ doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bank-fraud-controls
+  title: Kiểm soát gian lận
+  childs:
+  - slug: bank-fraud-controls-001
+    title: Dấu hiệu bất thường trong giao dịch so với hồ sơ khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-fraud-controls-002
+    title: Tài khoản nhận tiền có dấu hiệu rủi ro và cách xử lý yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-fraud-controls-003
+    title: Giao dịch đang thực hiện cần được rà soát bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-fraud-controls-004
+    title: Phân biệt chặn lệnh, giữ tiền và hạn chế tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-fraud-controls-005
+    title: Liên hệ xác minh khách hàng và bằng chứng xác nhận ý định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-fraud-controls-006
+    title: Nhiều cảnh báo cùng liên quan một giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-fraud-controls-007
+    title: Chấp nhận hoặc từ chối giao dịch sau khi rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-fraud-controls-008
+    title: Khách hàng báo giao dịch không do mình thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-fraud-controls-009
+    title: Ảnh hưởng của biện pháp kiểm soát đến lệnh định kỳ và lô thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-fraud-controls-010
+    title: Thực hành theo dõi khoản tiền từ cảnh báo đến xử lý tra soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bank-ledger-posting
+  title: Ghi sổ ngân hàng
+  childs:
+  - slug: bank-ledger-posting-001
+    title: Tài khoản khách hàng và tài khoản kế toán trong cùng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-002
+    title: Các tài khoản tài sản, nợ phải trả, thu nhập và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-003
+    title: Ghi nợ, ghi có từ góc nhìn ngân hàng và khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-004
+    title: Nguyên tắc cân đối hai vế của bộ bút toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-005
+    title: Bút toán chính và bút toán phí, thuế, lãi đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-006
+    title: Ghi sổ ngay và ghi nhận qua tài khoản trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-007
+    title: Tài khoản chờ xử lý cho khoản tiền chưa xác định được đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-008
+    title: Nghĩa vụ với ngân hàng đối tác và tài khoản thanh toán liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-009
+    title: Bút toán ngoại bảng cho cam kết theo chế độ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-010
+    title: Hạch toán nhiều đồng tiền và phần chênh lệch quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-011
+    title: Đảo bút toán, ghi bút toán thay thế và giữ liên kết giao dịch gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-012
+    title: Số dư sổ chi tiết và số dư tài khoản tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-ledger-posting-013
+    title: Thực hành dựng bộ bút toán cho chuyển tiền, giải ngân và thu nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: banking-business-day
+  title: Ngày nghiệp vụ
+  childs:
+  - slug: banking-business-day-001
+    title: Lịch nghiệp vụ theo chi nhánh, sản phẩm và đồng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-002
+    title: Giờ tiếp nhận lệnh và thời điểm chuyển sang ngày xử lý mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-003
+    title: Ngày lịch thay đổi trong khi ngày nghiệp vụ còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-004
+    title: Giao dịch đến muộn và căn cứ xác định ngày hạch toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-005
+    title: Chuẩn bị số dư và danh sách giao dịch trước khóa ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-006
+    title: Tính lãi, thu phí và chạy nghĩa vụ theo lịch cuối ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-007
+    title: Giao dịch trực tuyến phát sinh trong thời gian xử lý cuối ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-008
+    title: Khóa sổ khi còn khoản chờ xác nhận hoặc chờ đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-009
+    title: Mở ngày mới với các khoản tồn từ ngày trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-010
+    title: Điều chỉnh ngày đã khóa theo quy trình được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: banking-business-day-011
+    title: Thực hành đối chiếu số dư trước khóa ngày và đầu ngày tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bank-transaction-reconciliation
+  title: Đối soát và chênh lệch
+  childs:
+  - slug: bank-transaction-reconciliation-001
+    title: Phạm vi đối soát giữa lệnh, bút toán và kết quả thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-002
+    title: Nguồn dữ liệu từ ngân hàng đối tác và đơn vị trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-003
+    title: Mã tham chiếu dùng để ghép giao dịch qua các bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-004
+    title: Ghép một giao dịch với nhiều khoản phí hoặc nhiều phần thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-005
+    title: Đối soát số lượng, tổng tiền và từng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-006
+    title: Một bên có giao dịch trong khi bên còn lại chưa ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-007
+    title: Hai bên cùng có giao dịch nhưng khác số tiền hoặc trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-008
+    title: Dữ liệu đối soát trùng, thiếu hoặc đến khác thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-009
+    title: Sai lệch ngày xử lý, ngày giá trị và đồng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-010
+    title: Khoản treo qua nhiều ngày và người chịu trách nhiệm giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-011
+    title: Xác nhận chênh lệch đã xử lý bằng hồ sơ và bút toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bank-transaction-reconciliation-012
+    title: Thực hành lập danh sách giao dịch chưa rõ kết quả cần đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: corrections-and-audit-trails
+  title: Điều chỉnh và truy vết
+  childs:
+  - slug: corrections-and-audit-trails-001
+    title: Sai thông tin giao dịch và sai số tiền hạch toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corrections-and-audit-trails-002
+    title: Hủy lệnh, hoàn giao dịch và điều chỉnh sổ khác nhau thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corrections-and-audit-trails-003
+    title: Điều kiện được sửa trước và sau khi giao dịch hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corrections-and-audit-trails-004
+    title: Liên kết hồ sơ đề nghị với quyết định cho phép điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corrections-and-audit-trails-005
+    title: Điều chỉnh từng phần và giới hạn số tiền còn có thể điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corrections-and-audit-trails-006
+    title: Giao dịch đã được hoàn nhưng tiếp tục nhận kết quả từ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corrections-and-audit-trails-007
+    title: Điều chỉnh hồi tố ảnh hưởng đến số dư, lãi và sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corrections-and-audit-trails-008
+    title: Lịch sử thay đổi quyền, hạn mức và dữ liệu giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corrections-and-audit-trails-009
+    title: Chứng minh ai quyết định và tiền đã đi đâu trong một vụ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: corrections-and-audit-trails-010
+    title: Thực hành rà soát hồ sơ sửa sai có nhiều lần đảo và ghi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: peak-transaction-load
+  title: Tải giao dịch cao
+  childs:
+  - slug: peak-transaction-load-001
+    title: Mùa cao điểm thanh toán và mức tải theo từng loại giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-002
+    title: Thời gian chấp nhận lệnh và thời gian xác nhận kết quả khách hàng cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-003
+    title: Yêu cầu về độ trễ khi chuyển tiền hoặc kiểm tra số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-004
+    title: Tính đúng của số dư khi nhiều lệnh cùng sử dụng một tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-005
+    title: Hai lệnh hợp lệ cạnh tranh phần tiền khả dụng cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-006
+    title: Lệnh gửi lại trong lúc yêu cầu gốc còn đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-007
+    title: Cân đối tốc độ tiếp nhận với khả năng hoàn tất thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-008
+    title: Giữ tiền và giữ hạn mức trong thời gian xử lý kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-009
+    title: Thông báo trạng thái khi giao dịch vượt thời gian phản hồi đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-010
+    title: Đối soát các lệnh chưa rõ kết quả sau đợt cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-011
+    title: Đo kết quả bằng bút toán, số dư và nghĩa vụ còn tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-transaction-load-012
+    title: Thực hành nghiệm thu ngày chi lương có tải lớn và phản hồi chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deposit-case-study
+  title: Thực hành tiền gửi
+  childs:
+  - slug: deposit-case-study-001
+    title: Lập hồ sơ khách hàng có tài khoản thanh toán và khoản gửi kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-case-study-002
+    title: Đối chiếu quyền giao dịch trước khi thực hiện nộp và rút tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-case-study-003
+    title: Dựng bảng số dư sau chuỗi nộp tiền, chuyển tiền và thu phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-case-study-004
+    title: Xử lý khoản giữ tiền phát sinh trước yêu cầu rút tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-case-study-005
+    title: Tính lãi khoản gửi có thay đổi số tiền gốc giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-case-study-006
+    title: Lập bút toán rút trước hạn và khoản lãi cần điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-case-study-007
+    title: Xử lý đáo hạn trùng ngày nghỉ và lệnh nhận tiền đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-case-study-008
+    title: Kiểm tra sao kê sau một giao dịch bị hoàn tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-case-study-009
+    title: Hoàn tất đóng tài khoản có phí tồn và tiền chuyển đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deposit-case-study-010
+    title: Viết tiêu chí nghiệm thu từ hồ sơ, bút toán và số dư cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: funds-transfer-case-study
+  title: Thực hành thanh toán
+  childs:
+  - slug: funds-transfer-case-study-001
+    title: Dựng hồ sơ chuyển tiền qua hai ngân hàng và một bên trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-002
+    title: Theo dõi một lệnh từ giữ tiền đến ghi nợ và quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-003
+    title: Xác minh hai lần gửi yêu cầu chỉ có một nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-004
+    title: Kiểm tra hai lệnh hợp lệ cùng số tiền trên một tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-005
+    title: Xử lý lô chuyển tiền có kết quả thành công từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-006
+    title: Đối chiếu khoản hoàn một phần với phí và tiền gốc còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-007
+    title: Giải quyết tình huống người gửi bị trừ tiền nhưng người nhận chưa có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-008
+    title: Tái lập bút toán khi kết quả thành công đến sau quyết định hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-009
+    title: Phân loại khoản chưa rõ kết quả qua thời điểm khóa ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-010
+    title: Nghiệm thu thời gian phản hồi và tính đúng của số dư trong giờ cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: funds-transfer-case-study-011
+    title: Hoàn thiện bộ chứng cứ đối soát từ lệnh gốc đến kết quả cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lending-case-study
+  title: Thực hành tín dụng
+  childs:
+  - slug: lending-case-study-001
+    title: Lập hồ sơ vay có nhiều lần giải ngân và tài sản dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-002
+    title: Đối chiếu điều kiện phê duyệt với hồ sơ đủ điều kiện giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-003
+    title: Tính phần hạn mức còn lại khi có yêu cầu rút vốn đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-004
+    title: Dựng bút toán giải ngân trực tiếp cho nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-005
+    title: Tính nghĩa vụ từng kỳ khi lãi suất được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-006
+    title: Phân bổ khoản trả thiếu qua nhiều kỳ gốc và lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-007
+    title: Cập nhật lịch trả nợ sau khi khách hàng trả trước một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-008
+    title: Đối chiếu nghĩa vụ trước và sau quyết định cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-009
+    title: Tính số tiền tất toán tại ngày khách hàng thực trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-010
+    title: Kiểm tra điều kiện giải chấp khi còn khoản vay khác được bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lending-case-study-011
+    title: Viết tiêu chí nghiệm thu từ hợp đồng, bút toán và dư nợ cuối ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

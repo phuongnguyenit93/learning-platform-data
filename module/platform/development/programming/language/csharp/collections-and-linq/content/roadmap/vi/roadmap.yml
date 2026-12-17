@@ -1,0 +1,43 @@
+roadmap:
+  - id: chon-cau-truc-du-lieu-collection
+    title: "Chọn cấu trúc dữ liệu"
+    purpose: "Lựa chọn đúng kiểu tập hợp trong .NET dựa trên đặc điểm truy cập và chi phí thao tác."
+    objectives:
+      - "Phân biệt đặc tính và độ phức tạp của List, Dictionary, HashSet, Queue và Stack."
+      - "Chọn giao diện trừu tượng phù hợp như IReadOnlyList, ICollection và IEnumerable."
+      - "Đánh giá nhu cầu tập hợp bất biến (immutable) hoặc an toàn đa luồng (concurrent)."
+  - id: cu-phap-va-tu-duy-linq
+    title: "Cú pháp và tư duy LINQ"
+    purpose: "Làm quen với mô hình truy vấn dữ liệu khai báo trong C# bằng LINQ."
+    objectives:
+      - "Phân biệt ba giai đoạn của truy vấn LINQ: nguồn dữ liệu, tạo truy vấn và thực thi."
+      - "So sánh Method Syntax với Query Syntax và biết khi nào nên kết hợp cả hai."
+      - "Sử dụng thành thạo toán tử lọc và chiếu cơ bản như Where, Select và SelectMany."
+  - id: sap-xep-ket-noi-va-tong-hop
+    title: "Sắp xếp, kết nối và tổng hợp"
+    purpose: "Xây dựng truy vấn kết nối, phân nhóm và tính toán số liệu trên tập dữ liệu."
+    objectives:
+      - "Sắp xếp đa tiêu chí bằng OrderBy, ThenBy và phân trang bằng Skip, Take."
+      - "Kết nối nhiều nguồn dữ liệu qua Join, GroupJoin và các phép toán tập hợp."
+      - "Nhóm dữ liệu với GroupBy, ToLookup và tổng hợp bằng Count, Sum, Aggregate."
+  - id: phan-biet-ienumerable-va-iqueryable
+    title: "IEnumerable và IQueryable"
+    purpose: "Phân biệt cơ chế thực thi trong bộ nhớ và dịch cây biểu thức tới nguồn dữ liệu ngoài."
+    objectives:
+      - "Hiểu khác biệt giữa delegate Func trên IEnumerable và Expression Tree trên IQueryable."
+      - "Xác định phần truy vấn được dịch ở nguồn từ xa so với phần chạy tại bộ nhớ client."
+      - "Tránh lỗi tải dư dữ liệu hoặc mất khả năng dịch khi chuyển đổi giữa hai giao diện."
+  - id: thoi-diem-thuc-thi-va-so-lan-duyet
+    title: "Thời điểm thực thi và số lần duyệt"
+    purpose: "Kiểm soát chính xác lúc truy vấn chạy và ngăn việc duyệt lặp lại gây tốn tài nguyên."
+    objectives:
+      - "Phân biệt thực thi trì hoãn (deferred execution) với thực thi tức thì (immediate execution)."
+      - "Nhận diện rủi ro duyệt nhiều lần (multiple enumeration) khi tái sử dụng IEnumerable."
+      - "Quyết định thời điểm đóng băng kết quả hợp lý với ToList, ToArray hoặc ToDictionary."
+  - id: toi-uu-hieu-nang-va-chi-phi-bo-nho
+    title: "Tối ưu hiệu năng và bộ nhớ"
+    purpose: "Giảm chi phí cấp phát bộ nhớ và chọn chiến lược xử lý tối ưu cho bài toán hiệu năng cao."
+    objectives:
+      - "Phân tích chi phí tạo đối tượng trung gian khi nối toán tử hoặc materialization sớm."
+      - "Kết hợp Dictionary, HashSet hoặc Lookup để giảm truy vấn lồng nhau xuống độ phức tạp tuyến tính."
+      - "Nhận biết giới hạn của LINQ và khi nào nên thay bằng vòng lặp tường minh."

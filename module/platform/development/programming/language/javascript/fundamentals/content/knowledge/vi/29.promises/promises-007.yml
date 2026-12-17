@@ -1,0 +1,3 @@
+menuLevel1: Promise
+menuLevel2: Phối hợp bằng Promise.all và thu thập kết quả bằng allSettled
+status: ""

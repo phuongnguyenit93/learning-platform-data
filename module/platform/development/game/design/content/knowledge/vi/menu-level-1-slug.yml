@@ -1,0 +1,106 @@
+menu:
+  - title: "Nghề thiết kế game"
+    slug: game-design-career
+    index: 0
+  - title: "Người chơi và động lực"
+    slug: player-motivation
+    index: 1
+  - title: "Phân tích trải nghiệm"
+    slug: experience-analysis
+    index: 2
+  - title: "Ý tưởng và định hướng"
+    slug: game-concepts-and-direction
+    index: 3
+  - title: "Luật và trạng thái"
+    slug: rules-and-states
+    index: 4
+  - title: "Vòng lặp chơi"
+    slug: gameplay-loops
+    index: 5
+  - title: "Lựa chọn và thông tin"
+    slug: choices-and-information
+    index: 6
+  - title: "Ngẫu nhiên và xác suất"
+    slug: randomness-and-probability
+    index: 7
+  - title: "Tư duy hệ thống"
+    slug: systems-thinking
+    index: 8
+  - title: "Chiến đấu và kỹ năng"
+    slug: combat-and-abilities
+    index: 9
+  - title: "Vật phẩm và chế tạo"
+    slug: items-and-crafting
+    index: 10
+  - title: "Tương tác nhiều người chơi"
+    slug: multiplayer-interactions
+    index: 11
+  - title: "Điều khiển và cảm giác chơi"
+    slug: controls-and-game-feel
+    index: 12
+  - title: "Game UX"
+    slug: game-ux
+    index: 13
+  - title: "Khả năng tiếp cận"
+    slug: accessibility
+    index: 14
+  - title: "Nguyên mẫu"
+    slug: prototyping
+    index: 15
+  - title: "Tài liệu thiết kế"
+    slug: design-documentation
+    index: 16
+  - title: "Công cụ thiết kế"
+    slug: design-tools
+    index: 17
+  - title: "Không gian màn chơi"
+    slug: level-layout
+    index: 18
+  - title: "Thử thách và nhịp độ"
+    slug: challenges-and-pacing
+    index: 19
+  - title: "Câu đố"
+    slug: puzzle-design
+    index: 20
+  - title: "Thế giới và nhân vật"
+    slug: world-and-characters
+    index: 21
+  - title: "Kể chuyện tương tác"
+    slug: interactive-storytelling
+    index: 22
+  - title: "Nhiệm vụ"
+    slug: quest-design
+    index: 23
+  - title: "Hội thoại"
+    slug: dialogue-design
+    index: 24
+  - title: "Tiến trình"
+    slug: progression
+    index: 25
+  - title: "Phần thưởng"
+    slug: rewards
+    index: 26
+  - title: "Kinh tế tài nguyên"
+    slug: resource-economy
+    index: 27
+  - title: "Tổ chức chơi thử"
+    slug: playtest-planning
+    index: 28
+  - title: "Quan sát và phản hồi"
+    slug: observation-and-feedback
+    index: 29
+  - title: "Cân bằng hệ thống"
+    slug: system-balancing
+    index: 30
+  - title: "Cân bằng thử thách"
+    slug: challenge-balancing
+    index: 31
+  - title: "Cải tiến qua chơi thử"
+    slug: playtest-driven-iteration
+    index: 32
+  - title: "Dự án Hành Trình Sao"
+    slug: star-journey-project
+    index: 33
+  - title: "Portfolio thiết kế"
+    slug: design-portfolio
+    index: 34

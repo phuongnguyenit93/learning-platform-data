@@ -1,0 +1,57 @@
+roadmap:
+  - id: nen-tang-va-ket-noi
+    title: "Nền tảng và kết nối"
+    purpose: "Hiểu kiến trúc SQLAlchemy 2.x và quản lý kết nối cơ sở dữ liệu."
+    objectives:
+      - "Phân biệt Core, ORM, dialect và DBAPI."
+      - "Tạo Engine và dùng Connection đúng vòng đời."
+      - "Cấu hình pool và đọc nhật ký SQL."
+  - id: truy-van-voi-core
+    title: "Truy vấn với Core"
+    purpose: "Biểu diễn cấu trúc bảng và thao tác dữ liệu bằng SQL expression."
+    objectives:
+      - "Khai báo metadata, kiểu dữ liệu và ràng buộc."
+      - "Viết SELECT, JOIN và truy vấn tổng hợp có tham số."
+      - "Thực hiện INSERT, UPDATE, DELETE và xử lý kết quả."
+  - id: anh-xa-orm
+    title: "Ánh xạ ORM"
+    purpose: "Xây dựng mô hình có kiểu và quan hệ phản ánh đúng dữ liệu."
+    objectives:
+      - "Dùng DeclarativeBase, Mapped và mapped_column."
+      - "Thiết kế quan hệ và quy tắc cascade."
+      - "Đọc dữ liệu ORM bằng select và Result."
+  - id: session-va-giao-dich
+    title: "Session và giao dịch"
+    purpose: "Kiểm soát Unit of Work và tính nhất quán của thao tác nghiệp vụ."
+    objectives:
+      - "Giải thích identity map, trạng thái đối tượng và flush."
+      - "Đặt ranh giới begin, commit và rollback."
+      - "Xử lý lỗi, SAVEPOINT và cập nhật đồng thời."
+  - id: tai-du-lieu-va-async
+    title: "Tải dữ liệu và async"
+    purpose: "Lựa chọn chiến lược tải và tổ chức truy cập bất đồng bộ an toàn."
+    objectives:
+      - "Phát hiện N+1 và chọn joinedload hoặc selectinload."
+      - "Quản lý AsyncEngine và AsyncSession."
+      - "Tách Session theo tác vụ và tránh I/O ngầm."
+  - id: hieu-nang-va-dialect
+    title: "Hiệu năng và dialect"
+    purpose: "Đo chi phí truy cập dữ liệu và xử lý khác biệt giữa hệ quản trị."
+    objectives:
+      - "Đọc kế hoạch truy vấn và đo số câu SQL."
+      - "Chọn bulk DML, phân trang và streaming phù hợp."
+      - "Đối chiếu kiểu dữ liệu, isolation và khả năng của dialect."
+  - id: migration-voi-alembic
+    title: "Migration với Alembic"
+    purpose: "Quản lý lịch sử lược đồ và chuyển đổi dữ liệu có kiểm soát."
+    objectives:
+      - "Tạo revision và duyệt kết quả autogenerate."
+      - "Giải quyết branch, nhiều head và merge revision."
+      - "Lập kế hoạch expand-contract và backfill có thể tiếp tục."
+  - id: kiem-thu-va-tich-hop
+    title: "Kiểm thử và tích hợp"
+    purpose: "Chứng minh tầng lưu trữ hoạt động trước khi đưa vào ứng dụng."
+    objectives:
+      - "Kiểm thử repository, giao dịch và migration với cơ sở dữ liệu thật."
+      - "Tích hợp vòng đời Session vào CLI và dịch vụ web."
+      - "Hoàn thiện dự án có đo hiệu năng và quy trình triển khai."

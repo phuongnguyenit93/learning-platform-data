@@ -1,0 +1,130 @@
+menu:
+  - title: "Mục tiêu triển khai"
+    slug: implementation-goals
+    index: 0
+  - title: "Quản trị dự án"
+    slug: project-governance
+    index: 1
+  - title: "Ngân sách và nguồn lực"
+    slug: budget-and-resources
+    index: 2
+  - title: "Lựa chọn giải pháp"
+    slug: solution-selection
+    index: 3
+  - title: "Phạm vi đối tác"
+    slug: partner-scope-of-work
+    index: 4
+  - title: "Khảo sát hiện trạng"
+    slug: current-state-assessment
+    index: 5
+  - title: "Quy trình xuyên suốt"
+    slug: end-to-end-processes
+    index: 6
+  - title: "Lab và đối chứng"
+    slug: platform-comparison-lab
+    index: 7
+  - title: "Phân tích fit-gap"
+    slug: fit-gap-analysis
+    index: 8
+  - title: "Thiết kế quy trình đích"
+    slug: target-process-design
+    index: 9
+  - title: "Lộ trình và kế hoạch"
+    slug: rollout-planning
+    index: 10
+  - title: "Triển khai nhiều đơn vị và bản địa hóa"
+    slug: multi-entity-rollout-and-localization
+    index: 11
+  - title: "Kiểm soát yêu cầu"
+    slug: requirements-control
+    index: 12
+  - title: "Kiến trúc giải pháp"
+    slug: solution-architecture
+    index: 13
+  - title: "Môi trường và phát hành"
+    slug: environments-and-releases
+    index: 14
+  - title: "Cấu trúc tổ chức"
+    slug: organizational-design
+    index: 15
+  - title: "Cấu hình nghiệp vụ"
+    slug: business-process-configuration
+    index: 16
+  - title: "Workflow và tự động hóa"
+    slug: workflow-automation
+    index: 17
+  - title: "Mở rộng và tùy chỉnh"
+    slug: extensions-and-customization
+    index: 18
+  - title: "Quản trị dữ liệu"
+    slug: data-governance
+    index: 19
+  - title: "Kế hoạch di chuyển"
+    slug: migration-planning
+    index: 20
+  - title: "Làm sạch và mapping"
+    slug: data-cleansing-and-mapping
+    index: 21
+  - title: "Dữ liệu chuyển kỳ"
+    slug: opening-balances-and-open-items
+    index: 22
+  - title: "Đối soát dữ liệu"
+    slug: migration-reconciliation
+    index: 23
+  - title: "Thiết kế tích hợp"
+    slug: integration-design
+    index: 24
+  - title: "Mô phỏng giao dịch ngân hàng"
+    slug: bank-transaction-simulation
+    index: 25
+  - title: "Phân quyền và kiểm soát"
+    slug: access-controls
+    index: 26
+  - title: "Báo cáo và thông tin"
+    slug: reporting-requirements
+    index: 27
+  - title: "Chiến lược kiểm thử"
+    slug: test-strategy
+    index: 28
+  - title: "Kiểm thử liên phòng ban"
+    slug: cross-functional-testing
+    index: 29
+  - title: "Nghiệm thu người dùng"
+    slug: user-acceptance-testing
+    index: 30
+  - title: "Kiểm thử phi chức năng"
+    slug: nonfunctional-testing
+    index: 31
+  - title: "Quản trị thay đổi"
+    slug: organizational-change-management
+    index: 32
+  - title: "Đào tạo và tài liệu"
+    slug: training-and-documentation
+    index: 33
+  - title: "Kế hoạch cutover"
+    slug: cutover-planning
+    index: 34
+  - title: "Quyết định go-live"
+    slug: go-live-decision
+    index: 35
+  - title: "Hypercare"
+    slug: hypercare
+    index: 36
+  - title: "Chu kỳ đầu vận hành"
+    slug: first-operating-cycle
+    index: 37
+  - title: "Bàn giao vận hành"
+    slug: operations-handover
+    index: 38
+  - title: "Hỗ trợ ERP sau bàn giao"
+    slug: post-handover-support
+    index: 39
+  - title: "Nghiệm thu và đóng dự án"
+    slug: project-acceptance-and-closure
+    index: 40
+  - title: "Giá trị sau triển khai"
+    slug: benefits-realization
+    index: 41
+  - title: "Tình huống tổng hợp"
+    slug: implementation-case-studies
+    index: 42

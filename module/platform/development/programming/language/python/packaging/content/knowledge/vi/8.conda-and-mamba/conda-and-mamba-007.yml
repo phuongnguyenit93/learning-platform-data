@@ -1,0 +1,3 @@
+menuLevel1: Conda và Mamba tùy chọn
+menuLevel2: Tạo lại môi trường consumer sạch bằng conda env create hoặc mamba env create rồi cài wheel thư viện
+status: ""

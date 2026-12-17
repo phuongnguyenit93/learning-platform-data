@@ -1,0 +1,64 @@
+roadmap:
+  - id: chay-chuong-trinh-dau-tien
+    title: "Chương trình JavaScript đầu tiên"
+    purpose: "Chạy cùng một phép tính trong hai môi trường và biết tìm vị trí phát sinh lỗi."
+    objectives:
+      - "Lưu tệp .js và chạy bằng Node.js từ thư mục chứa tệp."
+      - "Đối chiếu kết quả với bảng điều khiển của trình duyệt."
+      - "Đọc thông báo lỗi, xác định dòng sai và chạy lại sau khi sửa."
+
+  - id: bien-va-kieu-du-lieu
+    title: "Biến, kiểu dữ liệu và chuyển kiểu"
+    purpose: "Nắm vững cách khai báo biến, phân biệt các kiểu dữ liệu và hiểu cơ chế chuyển đổi kiểu trong JavaScript."
+    objectives:
+      - "Sử dụng đúng const, let và nhận biết sự khác biệt với var."
+      - "Phân biệt kiểu nguyên thủy (primitive) và kiểu tham chiếu (object)."
+      - "Hiểu phép ép kiểu tường minh, ép kiểu ngầm định và so sánh nghiêm ngặt (===)."
+
+  - id: dieu-khien-luong-va-loi
+    title: "Cấu trúc điều khiển và xử lý lỗi"
+    purpose: "Điều phối luồng thực thi chương trình bằng rẽ nhánh, vòng lặp và cơ chế bắt ngoại lệ an toàn."
+    objectives:
+      - "Viết câu lệnh điều kiện if/else, switch và toán tử ba ngôi phù hợp ngữ cảnh."
+      - "Lựa chọn vòng lặp for, while, for...of hoặc for...in đúng mục đích."
+      - "Ném và bắt lỗi có kiểm soát bằng throw và try/catch/finally."
+
+  - id: ham-va-pham-vi
+    title: "Hàm, phạm vi và bao đóng"
+    purpose: "Tổ chức logic tái sử dụng bằng hàm và kiểm soát vòng đời truy cập biến qua phạm vi từ vựng."
+    objectives:
+      - "Khai báo hàm truyền thống, biểu thức hàm và arrow function cùng tham số mặc định."
+      - "Phân biệt phạm vi toàn cục, phạm vi hàm, phạm vi khối và cơ chế hoisting."
+      - "Hiểu cách bao đóng (closure) ghi nhớ môi trường từ vựng bên ngoài."
+
+  - id: mang-va-du-lieu-danh-sach
+    title: "Mảng và xử lý tập hợp dữ liệu"
+    purpose: "Lưu trữ, biến đổi và tổng hợp danh sách dữ liệu hiệu quả bằng các phương thức mảng chuẩn."
+    objectives:
+      - "Tạo, truy cập, sao chép nông và phân rã mảng (destructuring, spread/rest)."
+      - "Biến đổi và lọc dữ liệu theo phong cách khai báo với map, filter, reduce và find."
+      - "Tránh lỗi đột biến ngoài ý muốn khi truyền và cập nhật mảng."
+
+  - id: doi-tuong-va-tham-chieu
+    title: "Đối tượng, thuộc tính và từ khóa this"
+    purpose: "Mô hình hóa dữ liệu có cấu trúc bằng đối tượng và hiểu cách tham chiếu cùng ngữ cảnh thực thi hoạt động."
+    objectives:
+      - "Khởi tạo đối tượng, truy cập thuộc tính động, phân rã và sao chép đối tượng."
+      - "Định nghĩa phương thức trên đối tượng và nắm nguyên tắc xác định ngữ cảnh this."
+      - "Sử dụng optional chaining (?.) và nullish coalescing (??) để truy xuất an toàn."
+
+  - id: thuat-toan-tren-du-lieu
+    title: "Thuật toán trên dữ liệu"
+    purpose: "Chọn cách tìm kiếm và ghép dữ liệu dựa trên đầu vào, chi phí và kết quả cần giữ."
+    objectives:
+      - "Đếm số lượt tra cứu khi ghép danh sách bằng find hoặc lập chỉ mục Map."
+      - "Kiểm tra điều kiện sắp xếp trước khi dùng tìm kiếm nhị phân và thử khóa trùng."
+      - "So sánh kết quả với một lời giải đơn giản trên dữ liệu rỗng, thiếu hoặc lặp."
+
+  - id: mo-dun-ecmascript
+    title: "Tổ chức mã với mô-đun ECMAScript"
+    purpose: "Chia tách chương trình thành các tệp độc lập, rõ ràng phụ thuộc bằng chuẩn ES Modules."
+    objectives:
+      - "Xuất và nhập thành phần giữa các tệp bằng named export và default export."
+      - "Hiểu phạm vi riêng của mô-đun, chế độ nghiêm ngặt mặc định và đồ thị phụ thuộc."
+      - "Tổ chức cấu trúc tệp và giao diện công khai của mô-đun gọn gàng, tránh phụ thuộc vòng."

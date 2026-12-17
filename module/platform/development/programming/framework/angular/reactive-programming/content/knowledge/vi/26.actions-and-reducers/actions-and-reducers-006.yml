@@ -1,0 +1,3 @@
+menuLevel1: Action và reducer
+menuLevel2: Không gọi HTTP, ghi storage hoặc lấy thời gian trực tiếp trong reducer
+status: WRITTEN

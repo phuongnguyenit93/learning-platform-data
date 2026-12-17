@@ -1,0 +1,61 @@
+roadmap:
+  - id: mang-va-http
+    title: "Mạng và HTTP"
+    purpose: "Hiểu đường đi của yêu cầu và cách xây dựng dịch vụ HTTP bằng Go."
+    objectives:
+      - "Giải thích vai trò DNS, kết nối TCP/TLS và mô hình yêu cầu-phản hồi."
+      - "Xây dựng handler, định tuyến và middleware bằng net/http."
+      - "Quản lý body, context và thời hạn của HTTP client cùng server."
+  - id: rest-cho-tac-vu
+    title: "REST cho tác vụ"
+    purpose: "Thiết kế API quản lý tác vụ có hợp đồng dữ liệu và hành vi rõ ràng."
+    objectives:
+      - "Mô hình hóa tác vụ, định danh, trạng thái và các chuyển trạng thái hợp lệ."
+      - "Thiết kế tạo, tra cứu, cập nhật và liệt kê tác vụ có phân trang."
+      - "Chọn phương thức HTTP, mã trạng thái và cấu trúc lỗi JSON phù hợp."
+      - "Kiểm tra đầu vào và thiết kế cơ chế chống tạo trùng khi gửi lại yêu cầu."
+  - id: hop-dong-grpc
+    title: "Hợp đồng gRPC"
+    purpose: "Cung cấp giao tiếp RPC có kiểu rõ ràng trên cùng nghiệp vụ xử lý tác vụ."
+    objectives:
+      - "Định nghĩa service và thông điệp bằng Protocol Buffers rồi sinh mã Go."
+      - "Xây dựng client, server và phân biệt RPC đơn với RPC dạng luồng."
+      - "Ánh xạ lỗi, truyền context và thiết lập deadline cho lời gọi."
+  - id: luu-tru-sql
+    title: "Lưu trữ SQL"
+    purpose: "Lưu và truy vấn tác vụ qua lớp dữ liệu tách khỏi giao thức mạng."
+    objectives:
+      - "Chọn driver và quản lý pool kết nối bằng database/sql."
+      - "Thực hiện truy vấn có tham số và ánh xạ kết quả sang kiểu Go."
+      - "Truyền context, đóng tập kết quả và kiểm tra lỗi khi duyệt dữ liệu."
+      - "Thiết kế lược đồ cùng cách cập nhật cấu trúc dữ liệu có phiên bản."
+  - id: giao-dich-va-nhat-quan
+    title: "Giao dịch và nhất quán"
+    purpose: "Bảo vệ tính đúng đắn khi nhiều yêu cầu cùng thay đổi dữ liệu tác vụ."
+    objectives:
+      - "Nhóm thao tác bằng sql.Tx với Commit và Rollback rõ ràng."
+      - "Áp dụng ràng buộc và mức cô lập phù hợp cơ sở dữ liệu."
+      - "Kiểm soát cập nhật đồng thời và chuyển trạng thái để tránh xử lý tác vụ trùng."
+  - id: hang-doi-va-worker
+    title: "Hàng đợi và worker"
+    purpose: "Tách tiếp nhận tác vụ khỏi xử lý nền có lưu trạng thái bền vững."
+    objectives:
+      - "Thiết kế hàng đợi, worker và cách lưu tiến độ cùng kết quả tác vụ."
+      - "Phối hợp xác nhận thông điệp, thử lại và xử lý có tính lũy đẳng."
+      - "Nhận diện rủi ro ghi cơ sở dữ liệu rồi gửi thông điệp và áp dụng transactional outbox."
+      - "Giới hạn tải và xử lý tác vụ lỗi hoặc bị giao lại theo chính sách rõ ràng."
+  - id: kiem-thu-dich-vu
+    title: "Kiểm thử dịch vụ"
+    purpose: "Xác minh hợp đồng API và tính bền vững của luồng xử lý tác vụ."
+    objectives:
+      - "Kiểm thử HTTP bằng httptest và kiểm tra hợp đồng RPC."
+      - "Kiểm thử truy vấn, rollback và cập nhật đồng thời trên cơ sở dữ liệu mục tiêu."
+      - "Tái hiện timeout, thông điệp trùng và worker khởi động lại."
+  - id: van-hanh-dich-vu
+    title: "Vận hành dịch vụ"
+    purpose: "Giữ dịch vụ quan sát được, có giới hạn tài nguyên và dừng có kiểm soát."
+    objectives:
+      - "Cấu hình timeout, giới hạn request, kết nối SQL và số worker."
+      - "Liên kết log, chỉ số đo lường và trace với yêu cầu cùng tác vụ."
+      - "Thiết kế kiểm tra sức khỏe và mức sẵn sàng theo các phụ thuộc."
+      - "Dừng HTTP, RPC và worker có kiểm soát trước khi đóng tài nguyên."

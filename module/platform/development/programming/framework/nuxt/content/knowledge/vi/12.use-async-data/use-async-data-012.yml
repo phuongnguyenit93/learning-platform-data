@@ -1,0 +1,4 @@
+menuLevel1: useAsyncData
+menuLevel2: 'Thay toàn bộ giá trị của shallowRef khi dùng deep: false mặc định trong Nuxt 4 và thử cập nhật lồng với deep:
+  true'
+status: ""

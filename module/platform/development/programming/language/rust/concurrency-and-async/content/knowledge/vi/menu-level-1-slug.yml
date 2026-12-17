@@ -1,0 +1,88 @@
+menu:
+  - title: "Nền tảng đồng thời"
+    slug: concurrency-foundations
+    index: 0
+  - title: "Ownership và vòng đời"
+    slug: ownership-and-lifetimes
+    index: 1
+  - title: "Luồng hệ điều hành"
+    slug: operating-system-threads
+    index: 2
+  - title: "Send và Sync"
+    slug: send-and-sync
+    index: 3
+  - title: "Chia sẻ dữ liệu"
+    slug: data-sharing
+    index: 4
+  - title: "Khóa và đồng bộ"
+    slug: locks-and-synchronization
+    index: 5
+  - title: "Kênh giữa các luồng"
+    slug: thread-channels
+    index: 6
+  - title: "Atomic và bộ nhớ"
+    slug: atomics-and-memory-ordering
+    index: 7
+  - title: "Mô hình Future"
+    slug: future-model
+    index: 8
+  - title: "Pin và Unpin"
+    slug: pin-and-unpin
+    index: 9
+  - title: "Executor và đánh thức"
+    slug: executors-and-wakeups
+    index: 10
+  - title: "Viết mã async"
+    slug: writing-async-code
+    index: 11
+  - title: "Runtime Tokio"
+    slug: tokio-runtime
+    index: 12
+  - title: "Quản lý tác vụ"
+    slug: task-management
+    index: 13
+  - title: "Đồng bộ async"
+    slug: async-synchronization
+    index: 14
+  - title: "Kênh async"
+    slug: async-channels
+    index: 15
+  - title: "Stream và pipeline"
+    slug: streams-and-pipelines
+    index: 16
+  - title: "I/O bất đồng bộ"
+    slug: asynchronous-io
+    index: 17
+  - title: "Kết hợp tác vụ"
+    slug: future-composition
+    index: 18
+  - title: "Thời gian và thử lại"
+    slug: timers-and-retries
+    index: 19
+  - title: "Hủy tác vụ"
+    slug: task-cancellation
+    index: 20
+  - title: "Tắt hệ thống"
+    slug: graceful-shutdown
+    index: 21
+  - title: "Giới hạn tải"
+    slug: load-limiting
+    index: 22
+  - title: "CPU và blocking"
+    slug: cpu-and-blocking-work
+    index: 23
+  - title: "Lỗi và giám sát"
+    slug: errors-and-supervision
+    index: 24
+  - title: "Thiết kế API async"
+    slug: async-api-design
+    index: 25
+  - title: "Kiểm thử đồng thời"
+    slug: concurrency-testing
+    index: 26
+  - title: "Theo dõi và hiệu năng"
+    slug: observability-and-performance
+    index: 27
+  - title: "Mẫu kiến trúc"
+    slug: architectural-patterns
+    index: 28

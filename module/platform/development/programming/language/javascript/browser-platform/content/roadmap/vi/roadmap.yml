@@ -1,0 +1,57 @@
+roadmap:
+  - id: dom-va-su-kien-trinh-duyet
+    title: "DOM và sự kiện trình duyệt"
+    purpose: "Truy vấn, cập nhật cấu trúc DOM và điều phối sự kiện tương tác trong trình duyệt."
+    objectives:
+      - "Truy xuất, tạo mới và thay đổi phần tử DOM an toàn mà không gây bố cục thừa."
+      - "Áp dụng cơ chế lan truyền sự kiện, ủy quyền sự kiện và kiểm soát hành vi mặc định."
+      - "Phân biệt sự kiện bàn phím, con trỏ, tiêu điểm và vòng đời tải tài liệu."
+  - id: bieu-mau-va-xac-thuc-du-lieu
+    title: "Biểu mẫu và xác thực dữ liệu"
+    purpose: "Xây dựng biểu mẫu chuẩn web, kiểm tra tính hợp lệ và thu thập dữ liệu nhập từ người dùng."
+    objectives:
+      - "Kết hợp thuộc tính kiểm tra hợp lệ có sẵn của HTML với Constraint Validation API."
+      - "Đọc và chuẩn hóa dữ liệu biểu mẫu bằng FormData trước khi xử lý hoặc gửi lên máy chủ."
+      - "Cung cấp phản hồi lỗi rõ ràng, dễ tiếp cận cho người dùng trên từng trường nhập."
+  - id: dong-goi-voi-web-components
+    title: "Đóng gói với Web Components"
+    purpose: "Tạo thành phần giao diện độc lập, tái sử dụng đa khung làm việc bằng chuẩn trình duyệt."
+    objectives:
+      - "Định nghĩa thẻ tùy biến với Custom Elements và các hàm vòng đời chuẩn."
+      - "Cô lập kiểu dáng và cấu trúc nội bộ bằng Shadow DOM và cơ chế slot."
+      - "Khai báo mẫu giao diện bằng HTML Template để khởi tạo nhanh phần tử lặp lại."
+  - id: giao-tiep-api-qua-fetch
+    title: "Giao tiếp API qua Fetch"
+    purpose: "Tích hợp dịch vụ từ xa qua HTTP bằng Fetch API với xử lý lỗi và hủy yêu cầu chủ động."
+    objectives:
+      - "Gửi yêu cầu HTTP kèm tiêu đề, thân dữ liệu JSON hoặc tệp và đọc phản hồi theo luồng."
+      - "Phân biệt lỗi mạng với mã trạng thái HTTP lỗi để xử lý khôi phục phù hợp."
+      - "Hủy yêu cầu đang chờ bằng AbortController và hiểu nguyên tắc CORS trên trình duyệt."
+  - id: luu-tru-va-ho-tro-ngoai-tuyen
+    title: "Lưu trữ và hỗ trợ ngoại tuyến"
+    purpose: "Lưu trạng thái cục bộ và duy trì khả năng hoạt động của ứng dụng khi mất kết nối mạng."
+    objectives:
+      - "Chọn đúng công cụ lưu trữ giữa Web Storage và IndexedDB theo kích thước và kiểu dữ liệu."
+      - "Quản lý bộ nhớ đệm tài nguyên tĩnh và phản hồi API qua CacheStorage."
+      - "Đăng ký và phối hợp Service Worker để phục vụ nội dung khi ngoại tuyến hoặc mạng yếu."
+  - id: xu-ly-nen-voi-web-workers
+    title: "Xử lý nền với Web Workers"
+    purpose: "Giữ luồng giao diện mượt mà bằng cách chuyển tác vụ tính toán nặng sang luồng nền."
+    objectives:
+      - "Khởi tạo Dedicated Worker và trao đổi dữ liệu qua postMessage và sự kiện message."
+      - "Sử dụng Transferable Objects để giảm chi phí sao chép dữ liệu nhị phân lớn."
+      - "Nhận biết giới hạn truy cập DOM trong Worker và quản lý vòng đời đóng luồng."
+  - id: web-crypto-va-tinh-toan-ven
+    title: "Web Crypto và tính toàn vẹn"
+    purpose: "Chọn API phù hợp để tạo dữ liệu ngẫu nhiên và kiểm tra tính toàn vẹn của tệp."
+    objectives:
+      - "Kiểm tra khả năng hỗ trợ Web Crypto trong môi trường chạy."
+      - "Phân biệt mã yêu cầu ngẫu nhiên với thông tin xác thực."
+      - "Tính SHA-256 của hai phiên bản tệp và đối chiếu với mã băm từ nguồn tin cậy."
+  - id: do-hieu-nang-va-kiem-thu
+    title: "Đo hiệu năng và kiểm thử"
+    purpose: "Đo lường độ trễ tương tác thực tế và kiểm thử hành vi ứng dụng ngay trong trình duyệt."
+    objectives:
+      - "Ghi nhận chỉ số tải trang, tác vụ dài và phản hồi tương tác (INP) qua Performance API."
+      - "Phát hiện đoạn mã chặn luồng chính hoặc gây tính toán lại bố cục liên tục."
+      - "Viết kịch bản kiểm thử đầu cuối tự động trên trình duyệt cho biểu mẫu, mạng và trạng thái ngoại tuyến."

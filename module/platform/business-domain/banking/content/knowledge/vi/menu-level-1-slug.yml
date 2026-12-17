@@ -1,0 +1,148 @@
+menu:
+  - title: "Nghiệp vụ cốt lõi"
+    slug: core-banking-services
+    index: 0
+  - title: "Hồ sơ khách hàng"
+    slug: customer-records
+    index: 1
+  - title: "Nhận biết khách hàng"
+    slug: know-your-customer
+    index: 2
+  - title: "Sản phẩm và biểu phí"
+    slug: bank-products-and-fees
+    index: 3
+  - title: "Mở tài khoản"
+    slug: account-opening
+    index: 4
+  - title: "Vòng đời tài khoản"
+    slug: account-lifecycle
+    index: 5
+  - title: "Quyền trên tài khoản"
+    slug: account-access-rights
+    index: 6
+  - title: "Các loại số dư"
+    slug: account-balance-types
+    index: 7
+  - title: "Phong tỏa và giữ tiền"
+    slug: account-freezes-and-holds
+    index: 8
+  - title: "Giao dịch tiền mặt"
+    slug: cash-transactions
+    index: 9
+  - title: "Tiền gửi có kỳ hạn"
+    slug: term-deposits
+    index: 10
+  - title: "Lãi tiền gửi"
+    slug: deposit-interest
+    index: 11
+  - title: "Chứng từ và sao kê"
+    slug: bank-documents-and-statements
+    index: 12
+  - title: "Chuyển tiền nội bộ"
+    slug: intrabank-transfers
+    index: 13
+  - title: "Chuyển tiền liên ngân hàng"
+    slug: interbank-transfers
+    index: 14
+  - title: "Chuyển tiền quốc tế"
+    slug: international-transfers
+    index: 15
+  - title: "Nhận tiền và kiều hối"
+    slug: incoming-transfers-and-remittances
+    index: 16
+  - title: "Lệnh theo lịch và theo lô"
+    slug: scheduled-and-batch-transfers
+    index: 17
+  - title: "Gửi lại và trùng lệnh"
+    slug: transfer-retries-and-idempotency
+    index: 18
+  - title: "Tra soát và hoàn trả"
+    slug: transfer-investigations-and-returns
+    index: 19
+  - title: "Thu hộ và chi hộ"
+    slug: collections-and-disbursements
+    index: 20
+  - title: "Vòng đời thẻ"
+    slug: card-lifecycle
+    index: 21
+  - title: "Giao dịch thẻ"
+    slug: card-transactions
+    index: 22
+  - title: "Ngoại tệ và tỷ giá"
+    slug: foreign-exchange
+    index: 23
+  - title: "Cấu trúc khoản vay"
+    slug: loan-structure
+    index: 24
+  - title: "Hồ sơ đề nghị vay"
+    slug: loan-applications
+    index: 25
+  - title: "Thẩm định tín dụng"
+    slug: credit-assessment
+    index: 26
+  - title: "Hạn mức và cam kết"
+    slug: credit-limits-and-commitments
+    index: 27
+  - title: "Thấu chi"
+    slug: overdrafts
+    index: 28
+  - title: "Tài sản bảo đảm"
+    slug: collateral-management
+    index: 29
+  - title: "Hợp đồng và giải ngân"
+    slug: loan-agreements-and-disbursement
+    index: 30
+  - title: "Lịch trả nợ"
+    slug: repayment-schedules
+    index: 31
+  - title: "Lãi vay và phí"
+    slug: loan-interest-and-fees
+    index: 32
+  - title: "Thu nợ và phân bổ"
+    slug: repayment-allocation
+    index: 33
+  - title: "Quá hạn và cơ cấu"
+    slug: delinquency-and-restructuring
+    index: 34
+  - title: "Tất toán và thu hồi"
+    slug: loan-payoff-and-recovery
+    index: 35
+  - title: "Tài trợ thương mại"
+    slug: trade-finance
+    index: 36
+  - title: "Kênh giao dịch"
+    slug: banking-channels
+    index: 37
+  - title: "Dòng tiền doanh nghiệp"
+    slug: corporate-cash-management
+    index: 38
+  - title: "Phê duyệt giao dịch"
+    slug: transaction-approvals
+    index: 39
+  - title: "Kiểm soát gian lận"
+    slug: bank-fraud-controls
+    index: 40
+  - title: "Ghi sổ ngân hàng"
+    slug: bank-ledger-posting
+    index: 41
+  - title: "Ngày nghiệp vụ"
+    slug: banking-business-day
+    index: 42
+  - title: "Đối soát và chênh lệch"
+    slug: bank-transaction-reconciliation
+    index: 43
+  - title: "Điều chỉnh và truy vết"
+    slug: corrections-and-audit-trails
+    index: 44
+  - title: "Tải giao dịch cao"
+    slug: peak-transaction-load
+    index: 45
+  - title: "Thực hành tiền gửi"
+    slug: deposit-case-study
+    index: 46
+  - title: "Thực hành thanh toán"
+    slug: funds-transfer-case-study
+    index: 47
+  - title: "Thực hành tín dụng"
+    slug: lending-case-study
+    index: 48

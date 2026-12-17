@@ -1,0 +1,112 @@
+menu:
+  - title: "Mục tiêu hiệu năng"
+    slug: performance-goals
+    index: 0
+  - title: "Tải và đường cơ sở"
+    slug: workloads-and-baselines
+    index: 1
+  - title: "Benchmark Go"
+    slug: go-benchmarks
+    index: 2
+  - title: "So sánh kết quả đo"
+    slug: comparing-measurements
+    index: 3
+  - title: "Ranh giới của runtime"
+    slug: runtime-boundaries
+    index: 4
+  - title: "G, M và P"
+    slug: g-m-p-model
+    index: 5
+  - title: "Lập lịch và đánh thức"
+    slug: scheduling-and-wakeups
+    index: 6
+  - title: "CPU trong container"
+    slug: container-cpu
+    index: 7
+  - title: "Stack của goroutine"
+    slug: goroutine-stacks
+    index: 8
+  - title: "Phân tích cấp phát"
+    slug: allocation-analysis
+    index: 9
+  - title: "Bố trí dữ liệu"
+    slug: data-layout
+    index: 10
+  - title: "Slice và dữ liệu giữ lại"
+    slug: slice-memory-retention
+    index: 11
+  - title: "Giảm cấp phát"
+    slug: reducing-allocations
+    index: 12
+  - title: "Đồ thị bộ nhớ"
+    slug: memory-graphs
+    index: 13
+  - title: "Chu kỳ thu gom rác"
+    slug: garbage-collection-cycles
+    index: 14
+  - title: "Điều chỉnh GOGC"
+    slug: gogc-tuning
+    index: 15
+  - title: "Giới hạn bộ nhớ"
+    slug: memory-limits
+    index: 16
+  - title: "Chỉ số runtime"
+    slug: runtime-metrics
+    index: 17
+  - title: "Thu CPU profile"
+    slug: cpu-profile-collection
+    index: 18
+  - title: "Đọc pprof"
+    slug: reading-pprof
+    index: 19
+  - title: "Hồ sơ bộ nhớ"
+    slug: memory-profiles
+    index: 20
+  - title: "Goroutine và tranh chấp"
+    slug: goroutines-and-contention
+    index: 21
+  - title: "Dòng thời gian thực thi"
+    slug: execution-timelines
+    index: 22
+  - title: "Ngữ cảnh trên trace"
+    slug: execution-trace-context
+    index: 23
+  - title: "Chọn cách tối ưu"
+    slug: optimization-strategies
+    index: 24
+  - title: "Tối ưu bằng PGO"
+    slug: profile-guided-optimization
+    index: 25
+  - title: "Log có cấu trúc"
+    slug: structured-logging
+    index: 26
+  - title: "Số liệu dịch vụ"
+    slug: service-metrics
+    index: 27
+  - title: "Sức khỏe và SLO"
+    slug: health-and-slos
+    index: 28
+  - title: "Trace phân tán"
+    slug: distributed-tracing
+    index: 29
+  - title: "Thu thập chẩn đoán"
+    slug: diagnostic-data-collection
+    index: 30
+  - title: "Điều tra p99"
+    slug: p99-investigation
+    index: 31
+  - title: "Điều tra tải CPU"
+    slug: cpu-usage-investigation
+    index: 32
+  - title: "Điều tra giữ bộ nhớ"
+    slug: memory-retention-investigation
+    index: 33
+  - title: "Điều tra áp lực GC"
+    slug: gc-pressure-investigation
+    index: 34
+  - title: "Điều tra tranh chấp"
+    slug: contention-investigation
+    index: 35
+  - title: "Đồ án chẩn đoán"
+    slug: diagnostics-capstone
+    index: 36

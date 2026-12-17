@@ -1,0 +1,3 @@
+menuLevel1: Dự án đăng ký khóa học với Angular
+menuLevel2: Gửi POST /enrollments với khóa chống trùng và gắn lỗi 422 vào từng trường
+status: ""

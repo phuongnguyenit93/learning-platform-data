@@ -1,0 +1,60 @@
+roadmap:
+  - id: he-sinh-thai-dong-goi
+    title: "Hiểu hệ sinh thái"
+    purpose: "Phân biệt mã được import, bản phân phối và môi trường cài đặt."
+    objectives:
+      - "Nhận diện import package, distribution, wheel và sdist."
+      - "Chọn bố cục mã nguồn và phạm vi hỗ trợ Python."
+      - "Phân biệt vai trò của trình cài đặt, trình quản lý dự án và build backend."
+  - id: hop-dong-api
+    title: "Thiết kế API"
+    purpose: "Xác định API công khai dễ dùng và có thể duy trì lâu dài."
+    objectives:
+      - "Thiết kế hàm, lớp, mô hình dữ liệu và hệ thống lỗi nhất quán."
+      - "Quy định hành vi, tài nguyên và điểm mở rộng của thư viện."
+      - "Tách chi tiết nội bộ khỏi hợp đồng dành cho dự án sử dụng."
+  - id: quan-ly-phu-thuoc
+    title: "Quản lý phụ thuộc"
+    purpose: "Khai báo nhu cầu của thư viện và tái tạo môi trường phát triển."
+    objectives:
+      - "Viết ràng buộc phiên bản và environment marker đúng chuẩn."
+      - "Phân biệt dependency groups, extras, constraints và lock file."
+      - "Chọn giữa uv, pip-tools, Poetry và PDM theo quy trình phát triển."
+      - "Thử Conda hoặc Mamba khi cần quản lý cả thư viện ngoài Python."
+  - id: cau-hinh-va-build
+    title: "Cấu hình và build"
+    purpose: "Tạo bản phân phối đầy đủ từ pyproject.toml trong môi trường cô lập."
+    objectives:
+      - "Khai báo metadata và lựa chọn build backend phù hợp."
+      - "Đóng gói mã nguồn, tài nguyên, giấy phép và thông tin kiểu."
+      - "Kiểm tra wheel, sdist và khả năng build lại từ mã nguồn phát hành."
+  - id: plugin-va-thong-tin-kieu
+    title: "Plugin và kiểu dữ liệu"
+    purpose: "Cung cấp cơ chế mở rộng và thông tin kiểu cho người sử dụng."
+    objectives:
+      - "Thiết kế hợp đồng plugin và khám phá qua entry points."
+      - "Kiểm tra cấu hình khi khởi động và chỉ nạp plugin đã được cho phép, đúng phiên bản."
+      - "Phát hành inline types, stub và dấu py.typed đúng cách."
+      - "Duy trì tính tương thích của kiểu trên các phiên bản Python hỗ trợ."
+  - id: kiem-thu-tich-hop
+    title: "Kiểm thử tích hợp"
+    purpose: "Xác minh bản cài đặt và nâng cấp trong dự án sử dụng thực tế."
+    objectives:
+      - "Chạy kiểm thử trên wheel và sdist trong môi trường sạch."
+      - "Kiểm tra phụ thuộc tối thiểu, mới nhất, extras và các nền tảng hỗ trợ."
+      - "Dùng consumer CI để phát hiện thay đổi API và lỗi nâng cấp."
+  - id: phat-hanh
+    title: "Phát hành an toàn"
+    purpose: "Đưa artifact đã kiểm tra lên TestPyPI, PyPI hoặc kho nội bộ."
+    objectives:
+      - "Kiểm tra bản cài từ kho gói và từ wheelhouse của dự án sử dụng."
+      - "Rà soát tên gói, nguồn tải, giấy phép và cảnh báo của các phụ thuộc."
+      - "Thiết lập Trusted Publishing và kiểm tra nguồn gốc artifact."
+      - "Xác minh bản đã phát hành và xử lý sự cố bằng bản vá hoặc yank."
+  - id: bao-tri-tuong-thich
+    title: "Duy trì tương thích"
+    purpose: "Phát triển thư viện theo chính sách phiên bản và vòng đời API rõ ràng."
+    objectives:
+      - "Kết hợp quy ước Semantic Versioning với cú pháp PEP 440."
+      - "Lập kế hoạch deprecation, hướng dẫn chuyển đổi và ghi chú phát hành."
+      - "Hiện đại hóa cấu hình đóng gói với bằng chứng tương thích từ dự án sử dụng."

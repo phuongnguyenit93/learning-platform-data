@@ -1,0 +1,13 @@
+references:
+- title: 'Microsoft Learn: Overview of ASP.NET Core MVC'
+  url: https://learn.microsoft.com/en-us/aspnet/core/mvc/overview
+  description: Trình bày mô hình MVC, định tuyến, liên kết dữ liệu và kết xuất view bằng Razor.
+- title: 'Microsoft Learn: Razor Pages architecture and concepts'
+  url: https://learn.microsoft.com/en-us/aspnet/core/razor-pages/
+  description: Hướng dẫn xây dựng ứng dụng theo trang với Razor Pages, PageModel, handler và biểu mẫu.
+- title: Microsoft Learn — Model validation in ASP.NET Core MVC
+  url: https://learn.microsoft.com/en-us/aspnet/core/mvc/models/validation
+  description: Vai trò của ModelState trong controller và PageModel, cùng cách hiển thị lỗi biểu mẫu.
+- title: Microsoft Learn — Tag Helpers in forms
+  url: https://learn.microsoft.com/en-us/aspnet/core/mvc/views/working-with-forms
+  description: Liên kết trường nhập với mô hình, tạo biểu mẫu và hiển thị thông báo xác thực dữ liệu bằng Razor.

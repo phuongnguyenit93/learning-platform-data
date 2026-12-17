@@ -1,0 +1,2281 @@
+menu:
+- slug: es1-es3-1997-1999
+  title: ES1–ES3 (1997–1999)
+  childs:
+  - slug: es1-es3-1997-1999-001
+    title: 'ES1 (1997): Phạm vi tính năng của ấn bản đầu và giới hạn khi chạy mã hiện đại'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es1-es3-1997-1999-002
+    title: 'ES2 (1998): Hiệu chỉnh biên tập, không có tập tính năng ngôn ngữ mới'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es1-es3-1997-1999-003
+    title: 'ES3 (1999): RegExp và các phương thức xử lý chuỗi được bổ sung'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es1-es3-1997-1999-004
+    title: 'ES3 (1999): try/catch/finally, throw và xử lý lỗi trước và sau nâng cấp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es1-es3-1997-1999-005
+    title: 'ES3 (1999): do...while, switch và các thay đổi điều khiển luồng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es1-es3-1997-1999-006
+    title: 'ES3 (1999): Định dạng số, encodeURI và encodeURIComponent thay cho cách xử lý cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es1-es3-1997-1999-007
+    title: Đối chiếu mã ES3 với runtime hiện đại và các mở rộng trình duyệt không thuộc phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es4-unreleased
+  title: 'ES4: Không phát hành'
+  childs:
+  - slug: es4-unreleased-001
+    title: ES4 không có năm phát hành và không có ấn bản ECMA-262 chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es4-unreleased-002
+    title: Các ý tưởng ES4 và ranh giới với tính năng thực sự được chuẩn hóa ở ES2015
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es4-unreleased-003
+    title: Nhận diện tài liệu, cú pháp thử nghiệm và mã nguồn gắn nhãn ES4
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es5-2009
+  title: ES5 (2009)
+  childs:
+  - slug: es5-2009-001
+    title: 'Strict mode: Thay đổi this, phép gán lỗi và cú pháp bị cấm so với ES3'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-002
+    title: 'Getter và setter trong object literal: Khác biệt với thuộc tính dữ liệu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-003
+    title: 'Object.create: Thay mẫu hàm dựng trung gian khi tạo prototype'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-004
+    title: 'Property descriptor: Object.defineProperty và Object.defineProperties'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-005
+    title: 'Object.keys, getOwnPropertyNames và getOwnPropertyDescriptor: Phạm vi thuộc tính được trả về'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-006
+    title: 'preventExtensions, seal và freeze: So sánh tác động lên mã ES3'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-007
+    title: 'Array.isArray, indexOf và lastIndexOf: Thay kiểm tra và tìm kiếm thủ công'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-008
+    title: 'forEach, map, filter, every, some, reduce và reduceRight: Chuyển từ vòng lặp và xử lý mảng thưa'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-009
+    title: 'Function.prototype.bind: Thay hàm bao và kiểm tra hành vi khi gọi bằng new'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-010
+    title: 'JSON.parse và JSON.stringify: Chuyển từ eval hoặc thư viện JSON cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-011
+    title: 'String.trim, Date.now và Date.toISOString: Thay các tiện ích tự viết'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-012
+    title: 'Cú pháp ES5 và thay đổi hành vi: Từ khóa làm tên thuộc tính, dấu phẩy cuối và parseInt'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-2009-013
+    title: 'Thực hành ES3 → ES5: Ví dụ trước và sau, strict mode và giới hạn polyfill'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es5-1-2011
+  title: ES5.1 (2011)
+  childs:
+  - slug: es5-1-2011-001
+    title: 'Ấn bản ES5.1 năm 2011: Hiệu chỉnh ES5, không phải một đợt cú pháp mới'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-1-2011-002
+    title: Các đính chính về ngữ nghĩa và khả năng tương thích với mã ES5
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-1-2011-003
+    title: Đối chiếu hành vi ES5 và ES5.1 bằng trường hợp hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es5-1-2011-004
+    title: Chọn ES5 hoặc ES5.1 làm đích biên dịch và ghi rõ runtime hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2015-declarations-and-functions
+  title: 'ES2015: Khai báo và hàm'
+  childs:
+  - slug: es2015-declarations-and-functions-001
+    title: 'ES6 = ES2015 (2015): Tập thay đổi và các nhóm tính năng cần chuyển đổi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-002
+    title: 'var → let: Block scope, temporal dead zone và closure trong vòng lặp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-003
+    title: 'const: Ràng buộc không gán lại và khác biệt với đóng băng đối tượng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-004
+    title: 'Arrow function: Thay hàm bao, đối chiếu lexical this/arguments và giới hạn không dùng new'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-005
+    title: 'Default parameter: Khác biệt giữa undefined, null và cách gán giá trị mặc định cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-006
+    title: 'Rest parameter: Thay arguments và giữ đúng số lượng đối số'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-007
+    title: 'Spread trong lời gọi và mảng: Thay apply, concat và lưu ý iterable'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-008
+    title: 'Destructuring mảng: Thay truy cập chỉ mục, giá trị mặc định và đóng iterator'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-009
+    title: 'Destructuring đối tượng: Đổi tên, lồng nhau và lỗi với null hoặc undefined'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-010
+    title: 'Tên hàm suy diễn, name và độ dài hàm: Thay đổi có thể ảnh hưởng phản chiếu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-011
+    title: 'Proper tail calls trong strict mode: Điều kiện theo ES2015 và chênh lệch triển khai'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-declarations-and-functions-012
+    title: 'Thực hành ES5 → ES2015: Kiểm tra scope, this và thứ tự đánh giá trước và sau'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2015-strings-and-objects
+  title: 'ES2015: Chuỗi và đối tượng'
+  childs:
+  - slug: es2015-strings-and-objects-001
+    title: 'Template literal: Thay nối chuỗi và kiểm soát xuống dòng hoặc ép kiểu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-002
+    title: 'Tagged template và String.raw: Xử lý chuỗi cooked, raw và nội suy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-003
+    title: 'Object literal mới: Property shorthand, method shorthand và computed property name'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-004
+    title: 'Object.assign: Thay sao chép thủ công, xử lý getter, setter và sao chép nông'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-005
+    title: 'Object.is: So sánh NaN và dấu của zero trước và sau đổi phép kiểm tra'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-006
+    title: 'Object.setPrototypeOf và Reflect.ownKeys: Khác biệt với cách phản chiếu ES5'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-007
+    title: 'String.includes, startsWith, endsWith và repeat: Thay tiện ích chuỗi cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-008
+    title: 'Unicode code point: fromCodePoint, codePointAt, normalize và lặp chuỗi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-009
+    title: 'RegExp u và y: Đối chiếu khớp Unicode, sticky và lastIndex'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-010
+    title: RegExp.flags và các giao thức Symbol.match, replace, search, split
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-strings-and-objects-011
+    title: Giới hạn tương thích và polyfill cho các bổ sung chuỗi, đối tượng, RegExp của ES2015
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2015-classes-and-reflection
+  title: 'ES2015: Lớp và phản chiếu'
+  childs:
+  - slug: es2015-classes-and-reflection-001
+    title: 'Class declaration và class expression: Thay constructor/prototype truyền thống'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-classes-and-reflection-002
+    title: 'Constructor, phương thức và strict mode trong lớp: Khác biệt với gán prototype thủ công'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-classes-and-reflection-003
+    title: 'extends và super: Chuyển chuỗi kế thừa và bảo toàn thứ tự khởi tạo'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-classes-and-reflection-004
+    title: 'Static method, getter và setter trong class: Đối chiếu thuộc tính được tạo'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-classes-and-reflection-005
+    title: 'new.target: Nhận diện lời gọi dựng và tác động khi chuyển constructor'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-classes-and-reflection-006
+    title: 'Symbol, Symbol.for và Symbol.keyFor: Thay khóa chuỗi để tránh xung đột'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-classes-and-reflection-007
+    title: 'Well-known symbols: toPrimitive, hasInstance, toStringTag, species và unscopables'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-classes-and-reflection-008
+    title: 'Proxy: Thay wrapper quan sát thuộc tính và các giới hạn không thể polyfill đầy đủ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-classes-and-reflection-009
+    title: 'Reflect: Đối chiếu các thao tác tương ứng với Object và toán tử'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-classes-and-reflection-010
+    title: 'Thực hành chuyển sang class: Kiểm tra enumerable, gọi không có new và kế thừa built-in'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2015-collections-and-iteration
+  title: 'ES2015: Tập hợp và lặp'
+  childs:
+  - slug: es2015-collections-and-iteration-001
+    title: 'Map: Thay object làm bảng tra, giữ kiểu khóa và thứ tự duyệt'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-002
+    title: 'Set: Thay mảng loại trùng và đối chiếu quy tắc SameValueZero'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-003
+    title: 'WeakMap và WeakSet: Thay dữ liệu phụ gắn vào đối tượng, giới hạn quan sát vòng đời'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-004
+    title: 'Symbol.iterator và iterable: Chuyển đối tượng tự duyệt sang giao thức ES2015'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-005
+    title: 'for...of: Thay for...in hoặc vòng lặp chỉ mục mà không đổi dữ liệu được duyệt'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-006
+    title: 'Iterator closing: Hành vi return khi break, throw hoặc destructuring dừng sớm'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-007
+    title: 'Generator function và yield: Thay máy trạng thái thủ công'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-008
+    title: 'yield*, next, throw và return: Đối chiếu ủy quyền và kết thúc generator'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-009
+    title: 'Array.from và Array.of: Chuyển array-like, iterable và xử lý constructor'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-010
+    title: Array.find, findIndex, fill, copyWithin, keys, values và entries
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-collections-and-iteration-011
+    title: 'Thực hành ES5 → ES2015: Kiểm tra thứ tự, mảng thưa và tiêu thụ iterator một lần'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2015-promises-and-modules
+  title: 'ES2015: Promise và module'
+  childs:
+  - slug: es2015-promises-and-modules-001
+    title: 'Promise: Chuyển callback sang resolve/reject mà giữ kết quả và lỗi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-promises-and-modules-002
+    title: 'then và catch: Chaining, thenable assimilation và thứ tự thực thi sau chuyển đổi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-promises-and-modules-003
+    title: 'Promise.resolve, reject, all và race: Thay cơ chế phối hợp bất đồng bộ tự viết'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-promises-and-modules-004
+    title: 'Lỗi khi bọc callback: Executor đồng bộ, xử lý lỗi và Promise bị bỏ quên'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-promises-and-modules-005
+    title: 'import và export tĩnh: Chuyển từ biến toàn cục hoặc module kiểu cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-promises-and-modules-006
+    title: 'Named export và default export: Đối chiếu hình dạng API sau chuyển đổi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-promises-and-modules-007
+    title: 'Live binding và module namespace: Khác biệt với sao chép giá trị lúc nạp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-promises-and-modules-008
+    title: 'Module cycle và thứ tự đánh giá: Các lỗi khởi tạo xuất hiện sau khi đổi module'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-promises-and-modules-009
+    title: 'Module luôn strict và this ở top-level: Hành vi khác script ES5'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-promises-and-modules-010
+    title: 'Tương thích ES modules: Cú pháp chuẩn, phân giải của host và đầu ra bundler'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2015-numbers-and-buffers
+  title: 'ES2015: Số và bộ đệm'
+  childs:
+  - slug: es2015-numbers-and-buffers-001
+    title: 'Literal nhị phân và bát phân: Thay parseInt và tránh cú pháp octal cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-numbers-and-buffers-002
+    title: 'Number.isNaN và Number.isFinite: Khác biệt với các hàm toàn cục có ép kiểu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-numbers-and-buffers-003
+    title: Number.isInteger, isSafeInteger và hằng giới hạn số nguyên an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-numbers-and-buffers-004
+    title: 'Number.EPSILON và Math mới: So sánh với tiện ích số tự viết'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-numbers-and-buffers-005
+    title: Math.trunc, sign, cbrt, hypot và các hàm logarit hoặc lượng giác bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-numbers-and-buffers-006
+    title: 'Math.imul, clz32 và fround: Đối chiếu phép tính số nguyên 32 bit và Float32'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-numbers-and-buffers-007
+    title: 'ArrayBuffer và TypedArray trong ES2015: Chuẩn hóa dữ liệu nhị phân, khác Array'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-numbers-and-buffers-008
+    title: 'DataView: Thay đọc ghi byte thủ công và giữ đúng endianness'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-numbers-and-buffers-009
+    title: 'TypedArray.from, of và các phương thức mảng: Khác biệt về ép kiểu và kích thước cố định'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2015-numbers-and-buffers-010
+    title: 'Thực hành thay thư viện nhị phân: Kiểm tra tràn số, view dùng chung và mức hỗ trợ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2016
+  title: ES2016 (2016)
+  childs:
+  - slug: es2016-001
+    title: 'Toán tử ** và **=: Thay Math.pow, kiểm tra kết hợp phải và dấu âm'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2016-002
+    title: 'Array.includes: Thay indexOf, nhận diện NaN và sự khác biệt với lỗ trống'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2016-003
+    title: Thay đổi nhỏ của ES2016 và các trường hợp có ảnh hưởng tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2016-004
+    title: 'Thực hành ES2015 → ES2016: Ví dụ trước và sau, transpile ** và polyfill includes'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2017
+  title: ES2017 (2017)
+  childs:
+  - slug: es2017-001
+    title: 'async function và await: Chuyển Promise chain, giữ kết quả trả về và phạm vi catch'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2017-002
+    title: 'await tuần tự và Promise.all: Bảo toàn mức song song khi chuyển mã'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2017-003
+    title: 'Object.values và Object.entries: Thay Object.keys kết hợp truy cập giá trị'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2017-004
+    title: 'Object.getOwnPropertyDescriptors: Sao chép descriptor thay vì chỉ sao chép giá trị'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2017-005
+    title: 'String.padStart và padEnd: Thay hàm đệm chuỗi tự viết'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2017-006
+    title: 'Dấu phẩy cuối trong tham số và đối số: Tương thích parser và giới hạn với rest'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2017-007
+    title: 'SharedArrayBuffer và Atomics: Tính năng chuẩn hóa, yêu cầu host và giới hạn khả dụng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2017-008
+    title: 'Thực hành ES2016 → ES2017: Ví dụ trước và sau, async transform và giới hạn polyfill bộ nhớ dùng chung'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2018
+  title: ES2018 (2018)
+  childs:
+  - slug: es2018-001
+    title: 'Object rest: Thay lọc thuộc tính thủ công, chỉ lấy own enumerable properties'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2018-002
+    title: 'Object spread: Đối chiếu Object.assign, getter, setter và prototype'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2018-003
+    title: 'Async generator và for await...of: Chuyển xử lý luồng bất đồng bộ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2018-004
+    title: Đóng async iterator và xử lý lỗi khi dừng vòng lặp sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2018-005
+    title: 'Promise.finally: Thay cleanup lặp ở then/catch và giữ kết quả gốc'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2018-006
+    title: 'RegExp named capture groups: Thay chỉ mục nhóm bằng tên'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2018-007
+    title: 'RegExp lookbehind: Đối chiếu giải pháp tiền tố và phạm vi tương thích'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2018-008
+    title: RegExp Unicode property escapes và cờ s dotAll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2018-009
+    title: 'Tagged template với escape không hợp lệ: Thay đổi cooked và raw so với ES2015'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2018-010
+    title: 'Thực hành ES2017 → ES2018: Ví dụ trước và sau, kiểm tra async iteration và RegExp trên runtime đích'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2019
+  title: ES2019 (2019)
+  childs:
+  - slug: es2019-001
+    title: 'Array.flat và flatMap: Thay concat/reduce, độ sâu làm phẳng và mảng thưa'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2019-002
+    title: 'Object.fromEntries: Đảo chiều Object.entries và chuyển Map sang object'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2019-003
+    title: 'String.trimStart và trimEnd: Đối chiếu trimLeft/trimRight và tương thích tên cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2019-004
+    title: 'Optional catch binding: Bỏ biến lỗi không sử dụng và giới hạn parser cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2019-005
+    title: 'Symbol.description: Thay trích mô tả từ chuỗi Symbol'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2019-006
+    title: 'Array.sort ổn định: Thay đổi kỳ vọng khi nhiều phần tử có cùng khóa'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2019-007
+    title: 'Function.toString: Bảo toàn mã nguồn và ảnh hưởng tới mã phản chiếu cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2019-008
+    title: 'JSON superset và JSON.stringify đúng Unicode: U+2028, U+2029 và lone surrogate'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2019-009
+    title: 'Thực hành ES2018 → ES2019: Ví dụ trước và sau, thứ tự sắp xếp và tuần tự hóa'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2020
+  title: ES2020 (2020)
+  childs:
+  - slug: es2020-001
+    title: 'Optional chaining: Thay chuỗi kiểm tra nullish, lời gọi phương thức và tác dụng phụ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-002
+    title: 'Nullish coalescing: Thay || mà vẫn giữ 0, false và chuỗi rỗng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-003
+    title: 'BigInt: Thay thư viện số nguyên lớn, quy tắc trộn Number và giới hạn JSON'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-004
+    title: 'Promise.allSettled: Thay bọc từng Promise để thu đủ kết quả thành công hoặc thất bại'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-005
+    title: 'Dynamic import(): Chuyển nạp module theo điều kiện và xử lý Promise trả về'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-006
+    title: 'import.meta: Metadata module và ranh giới giữa chuẩn ngôn ngữ với host'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-007
+    title: 'export * as namespace: Thay bước nhập namespace rồi xuất lại'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-008
+    title: 'globalThis: Thay dò window, self hoặc global theo môi trường'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-009
+    title: 'String.matchAll: Thay vòng lặp RegExp.exec, nhóm bắt và lastIndex'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-010
+    title: 'Thứ tự for...in được xác định rõ hơn: Kiểm tra các giả định trong mã cũ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2020-011
+    title: 'Thực hành ES2019 → ES2020: Ví dụ trước và sau, transform cú pháp và giới hạn mô phỏng BigInt'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2021
+  title: ES2021 (2021)
+  childs:
+  - slug: es2021-001
+    title: 'Logical assignment &&=, ||= và ??=: Thay biểu thức gán mà không đánh giá vế trái hai lần'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2021-002
+    title: 'Numeric separators: Tăng khả năng đọc literal và phân biệt với chuỗi đầu vào'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2021-003
+    title: 'String.replaceAll: Thay split/join hoặc RegExp và lưu ý replacement pattern'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2021-004
+    title: 'Promise.any và AggregateError: Phân biệt với race và thu lỗi khi tất cả thất bại'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2021-005
+    title: 'WeakRef: Khác biệt với giữ tham chiếu mạnh và các giả định về thu gom rác'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2021-006
+    title: 'FinalizationRegistry: Thay cơ chế dọn dẹp phụ trợ và tránh phụ thuộc thời điểm callback'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2021-007
+    title: 'Thực hành ES2020 → ES2021: Ví dụ trước và sau, getter/setter và giới hạn polyfill weak reference'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2022
+  title: ES2022 (2022)
+  childs:
+  - slug: es2022-001
+    title: 'Public instance fields: Thay gán trong constructor và khác biệt define với set'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-002
+    title: 'Private fields, methods và accessors: Thay quy ước dấu gạch dưới hoặc WeakMap'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-003
+    title: 'Static public/private elements: Thứ tự khởi tạo và truy cập qua lớp kế thừa'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-004
+    title: 'Private brand check #x in object: Thay cơ chế nhận diện đối tượng có private element'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-005
+    title: 'Class static initialization block: Thay hàm khởi tạo chạy sau khai báo lớp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-006
+    title: 'Top-level await: Thay bootstrap bất đồng bộ và kiểm tra đồ thị phụ thuộc module'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-007
+    title: 'Array, String và TypedArray.at: Thay chỉ mục từ cuối và lưu ý thuộc tính số âm'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-008
+    title: 'Object.hasOwn: Thay hasOwnProperty.call, hỗ trợ object không có prototype'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-009
+    title: 'Error cause: Giữ nguyên chuỗi nguyên nhân khi bọc lỗi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-010
+    title: 'RegExp d flag: Chỉ mục nhóm bắt thay cho tự suy ra vị trí'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2022-011
+    title: 'Thực hành ES2021 → ES2022: Ví dụ trước và sau, class fields chuẩn và cấu hình transform'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2023
+  title: ES2023 (2023)
+  childs:
+  - slug: es2023-001
+    title: 'Array.findLast và findLastIndex: Thay đảo mảng rồi tìm, giữ đúng thứ tự quan sát'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2023-002
+    title: 'Array.toSorted, toReversed, toSpliced và with: Thay phương thức làm biến đổi mảng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2023-003
+    title: 'TypedArray.toSorted, toReversed và with: Tập API tương ứng và giới hạn khác Array'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2023-004
+    title: 'Change Array by Copy: Khác biệt với slice/spread rồi sửa, đặc biệt ở mảng thưa'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2023-005
+    title: 'Symbol không đăng ký làm weak key: Mở rộng WeakMap, WeakSet và các API weak reference'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2023-006
+    title: 'Hashbang: Cú pháp đầu tệp được chuẩn hóa và yêu cầu tương thích công cụ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2023-007
+    title: 'Thực hành ES2022 → ES2023: Ví dụ trước và sau, bảo toàn tham chiếu và tác dụng phụ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2024
+  title: ES2024 (2024)
+  childs:
+  - slug: es2024-001
+    title: 'Object.groupBy: Thay reduce để nhóm iterable, khóa chuỗi hoặc Symbol và object không prototype'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-002
+    title: 'Map.groupBy: Nhóm theo khóa đối tượng và khác biệt với Object.groupBy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-003
+    title: 'Promise.withResolvers: Thay mẫu tách resolve/reject khỏi executor'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-004
+    title: 'ArrayBuffer resize: Thay cấp phát lại và kiểm tra view theo dõi độ dài'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-005
+    title: 'SharedArrayBuffer grow: Bộ đệm tăng trưởng và giới hạn so với resize'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-006
+    title: 'ArrayBuffer.transfer, transferToFixedLength và detached: Chuyển quyền sở hữu dữ liệu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-007
+    title: 'Atomics.waitAsync: Thay chờ chặn và phân biệt kết quả đồng bộ với Promise'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-008
+    title: 'String.isWellFormed và toWellFormed: Thay xử lý lone surrogate thủ công'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-009
+    title: 'RegExp v flag: Unicode sets, giao, trừ và Unicode properties của chuỗi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-010
+    title: 'Chuyển RegExp u → v: Khác biệt cú pháp, escape và khả năng hỗ trợ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2024-011
+    title: 'Thực hành ES2023 → ES2024: Ví dụ trước và sau, groupBy và rủi ro view mất hiệu lực'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2025-iterators-and-sets
+  title: 'ES2025: Iterator và Set'
+  childs:
+  - slug: es2025-iterators-and-sets-001
+    title: 'ES2025 (2025): Iterator global và Iterator.from thay wrapper iterator tự viết'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-iterators-and-sets-002
+    title: 'Iterator.map, filter và flatMap: Chuyển pipeline mảng sang xử lý lazy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-iterators-and-sets-003
+    title: 'Iterator.take và drop: Dừng sớm, đóng nguồn và xử lý iterator vô hạn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-iterators-and-sets-004
+    title: 'Iterator.reduce, forEach, some, every, find và toArray: Các thao tác tiêu thụ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-iterators-and-sets-005
+    title: 'Iterator helpers đồng bộ: Giới hạn với async iterable và khác biệt callback của Array'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-iterators-and-sets-006
+    title: 'Set.union, intersection, difference và symmetricDifference: Thay phép tập hợp thủ công'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-iterators-and-sets-007
+    title: 'Set.isSubsetOf, isSupersetOf và isDisjointFrom: Thay vòng lặp kiểm tra quan hệ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-iterators-and-sets-008
+    title: 'Đối số set-like và thứ tự kết quả: Tránh giả định mọi phương thức chỉ nhận Set'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-iterators-and-sets-009
+    title: 'Thực hành ES2024 → ES2025: Ví dụ trước và sau, iterator dùng một lần và mức hỗ trợ API Set'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2025-modules-and-promises
+  title: 'ES2025: Module và Promise'
+  childs:
+  - slug: es2025-modules-and-promises-001
+    title: 'ES2025 (2025): Import attributes với with và phạm vi thuộc tính do host hỗ trợ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-modules-and-promises-002
+    title: 'JSON modules: Thay đọc tệp rồi JSON.parse và dùng thuộc tính type: json'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-modules-and-promises-003
+    title: 'Dynamic import với import attributes: Chuyển tùy chọn nạp module tương ứng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-modules-and-promises-004
+    title: 'Chuyển cú pháp import assertions cũ sang import attributes: Tương thích runtime và bundler'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-modules-and-promises-005
+    title: 'Promise.try: Chuẩn hóa hàm có thể trả giá trị, Promise hoặc ném lỗi đồng bộ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-modules-and-promises-006
+    title: 'Promise.try so với Promise.resolve().then: Thời điểm gọi hàm trước và sau chuyển đổi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-modules-and-promises-007
+    title: 'Global var do eval tạo có thể khai báo lại: Thay đổi ES2025 và trường hợp hồi quy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-modules-and-promises-008
+    title: 'Thực hành ES2024 → ES2025: Ví dụ trước và sau, nạp JSON và phân loại lỗi đồng bộ/bất đồng bộ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2025-regexp-and-float16
+  title: 'ES2025: RegExp và Float16'
+  childs:
+  - slug: es2025-regexp-and-float16-001
+    title: 'ES2025 (2025): RegExp.escape thay hàm escape tự viết và xử lý ngữ cảnh ghép mẫu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-regexp-and-float16-002
+    title: 'RegExp modifiers: Bật hoặc tắt i, m, s trong một nhóm thay vì cả biểu thức'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-regexp-and-float16-003
+    title: 'Trùng tên capture group ở các nhánh tách biệt: Điều kiện được chấp nhận và lỗi cú pháp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-regexp-and-float16-004
+    title: 'Float16Array: Thay lưu số half precision thủ công và kiểm tra mất độ chính xác'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-regexp-and-float16-005
+    title: 'DataView.getFloat16 và setFloat16: Đọc ghi half precision với endianness rõ ràng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-regexp-and-float16-006
+    title: 'Math.f16round: Đối chiếu cách làm tròn bằng Float16 và Float32'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2025-regexp-and-float16-007
+    title: 'Thực hành ES2024 → ES2025: Ví dụ trước và sau, lỗi parser RegExp và giới hạn polyfill Float16'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2026-data-and-collections
+  title: 'ES2026: Dữ liệu và tập hợp'
+  childs:
+  - slug: es2026-data-and-collections-001
+    title: 'ES2026 (2026), ấn bản 17: Tập tính năng của bản phát hành và ranh giới với draft mới hơn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-data-and-collections-002
+    title: 'Map.getOrInsert và getOrInsertComputed: Thay has/get/set, phân biệt giá trị undefined'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-data-and-collections-003
+    title: 'WeakMap.getOrInsert và getOrInsertComputed: Khởi tạo dữ liệu phụ theo khóa weak'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-data-and-collections-004
+    title: 'Iterator.concat: Thay generator nối nhiều iterable và kiểm tra thời điểm tiêu thụ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-data-and-collections-005
+    title: 'JSON.parse reviver context.source: Truy cập nguồn của giá trị primitive và phục hồi số có độ chính xác cao'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-data-and-collections-006
+    title: 'JSON.rawJSON và JSON.isRawJSON: Chèn giá trị primitive JSON nguyên văn có kiểm tra thay vì thay chuỗi hậu kỳ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-data-and-collections-007
+    title: 'Uint8Array.fromBase64 và toBase64: Thay chuyển vòng qua chuỗi nhị phân hoặc API của host'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-data-and-collections-008
+    title: 'Uint8Array.fromHex và toHex: Thay chuyển đổi byte/hex thủ công'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-data-and-collections-009
+    title: 'Uint8Array.setFromBase64 và setFromHex: Ghi vào bộ đệm có sẵn, kiểm tra phần dữ liệu đã đọc và ghi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-data-and-collections-010
+    title: 'Thực hành ES2025 → ES2026: Ví dụ trước và sau, dữ liệu JSON lớn và lựa chọn Base64 hoặc Base64url'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es2026-async-and-numbers
+  title: 'ES2026: Bất đồng bộ và số'
+  childs:
+  - slug: es2026-async-and-numbers-001
+    title: 'Array.fromAsync: Thu async iterable, iterable hoặc array-like thành mảng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-async-and-numbers-002
+    title: 'Array.fromAsync so với Array.from và Promise.all: Thứ tự await, mapping và mức song song'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-async-and-numbers-003
+    title: 'Array.fromAsync: Đóng iterator, lan truyền lỗi và giới hạn khi thu nguồn vô hạn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-async-and-numbers-004
+    title: 'Error.isError: Thay instanceof Error khi kiểm tra lỗi qua nhiều realm'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-async-and-numbers-005
+    title: 'Error.isError và duck typing: Các khác biệt khi nhận đối tượng giả lỗi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-async-and-numbers-006
+    title: 'Math.sumPrecise: Thay reduce cộng dồn và đối chiếu sai số dấu phẩy động'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-async-and-numbers-007
+    title: 'Math.sumPrecise: NaN, Infinity, signed zero và giới hạn đầu vào Number'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-async-and-numbers-008
+    title: 'Thực hành ES2025 → ES2026: Ví dụ trước và sau, kiểm tra kết quả số và thứ tự tác dụng phụ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es2026-async-and-numbers-009
+    title: Đối chiếu mức hỗ trợ từng API ES2026, chọn polyfill hoặc phương án giữ hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: beyond-es2026-and-esnext
+  title: Sau ES2026 và ESNext
+  childs:
+  - slug: beyond-es2026-and-esnext-001
+    title: 'Chốt trạng thái tại thời điểm học: Tính năng thuộc ES2026, draft sau ES2026 hay đề xuất chưa hoàn tất'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beyond-es2026-and-esnext-002
+    title: 'Stage 4 chưa thuộc ES2026: Đối chiếu Temporal và Explicit Resource Management với ấn bản dự kiến'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beyond-es2026-and-esnext-003
+    title: 'Các bổ sung iterator sau ES2026: Kiểm tra phiên bản trước khi dùng API mới'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beyond-es2026-and-esnext-004
+    title: 'Decorators, pipeline operator và các đề xuất khác: Ghi trạng thái hiện hành, không gán nhãn tính năng ES2026'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beyond-es2026-and-esnext-005
+    title: 'Bản thử nghiệm trong engine hoặc plugin biên dịch: Phân biệt hỗ trợ thực nghiệm với chuẩn đã công bố'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beyond-es2026-and-esnext-006
+    title: 'Thay đổi hoặc rút đề xuất: Giữ ví dụ trước và sau theo từng bản nháp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: beyond-es2026-and-esnext-007
+    title: 'Đánh giá chuyển mã ESNext: Khóa phiên bản plugin, ghi ngữ nghĩa được mô phỏng và phương án quay lui'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: version-compatibility
+  title: Tương thích theo phiên bản
+  childs:
+  - slug: version-compatibility-001
+    title: Lập ma trận tính năng từ ES5 đến ES2026 theo browser, Node.js và engine cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-compatibility-002
+    title: Ghi ngày kiểm tra, phiên bản runtime tối thiểu và nguồn dữ liệu hỗ trợ từng tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-compatibility-003
+    title: Tách mức hỗ trợ parser, built-in, ngữ nghĩa và yêu cầu của host trong cùng một phiên bản ES
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-compatibility-004
+    title: Feature detection cho API mới và kiểm tra cú pháp bằng tệp hoặc bản build phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-compatibility-005
+    title: 'Transpile cú pháp theo năm phát hành: Các giới hạn của target và downlevel transform'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-compatibility-006
+    title: 'Polyfill API theo phiên bản: Phạm vi shim và tính năng không thể tái tạo đầy đủ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-compatibility-007
+    title: 'ES modules, top-level await và import attributes: Đối chiếu host, bundler và runtime đích'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-compatibility-008
+    title: Phân biệt bổ sung ECMA-262 với Intl của ECMA-402, DOM và API riêng của runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-compatibility-009
+    title: Chạy cùng ví dụ trước và sau trên nhiều runtime để phát hiện khác biệt tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-version-migration
+  title: Chuyển đổi qua các phiên bản
+  childs:
+  - slug: cross-version-migration-001
+    title: 'ES3/ES5 → ES2015: Chọn thứ tự đổi scope, hàm, class, collection và module'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-migration-002
+    title: 'Promise ES2015 → async/await ES2017 → top-level await ES2022: Giữ luồng lỗi và mức song song'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-migration-003
+    title: 'Điều kiện thủ công → optional chaining, nullish coalescing và logical assignment: Giữ tác dụng phụ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-migration-004
+    title: 'Phương thức sửa mảng → API sao chép ES2023 → iterator helpers ES2025: Giữ thứ tự và thời điểm xử lý'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-migration-005
+    title: 'Object/Map thủ công → groupBy ES2024 → upsert ES2026: Giữ kiểu khóa và giá trị mặc định'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-migration-006
+    title: 'RegExp ES5 → u, s, d, v và modifiers: Chuyển dần theo phiên bản hỗ trợ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-migration-007
+    title: 'Số và JSON qua ES2020–ES2026: BigInt, raw JSON, Float16 và tổng chính xác'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-migration-008
+    title: 'Chuyển từng phần bằng codemod: Rà soát trường hợp không tương đương trước và sau'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-version-migration-009
+    title: 'Kiểm thử hồi quy theo phiên bản: Giá trị trả về, ngoại lệ, thứ tự, mutation và định dạng dữ liệu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: version-based-exercises
+  title: Thực hành theo mốc ES
+  childs:
+  - slug: version-based-exercises-001
+    title: 'Bài tập ES3 → ES5: Thay eval JSON, bật strict mode và chứng minh các thay đổi hành vi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-based-exercises-002
+    title: 'Bài tập ES5 → ES2015: Hiện đại hóa tiện ích có closure, prototype, callback và bảng tra'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-based-exercises-003
+    title: 'Bài tập ES2016–ES2019: Nâng cấp xử lý bất đồng bộ, chuỗi, RegExp và sắp xếp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-based-exercises-004
+    title: 'Bài tập ES2020–ES2022: Chuyển luồng lỗi, truy cập nullish và mô hình lớp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-based-exercises-005
+    title: 'Bài tập ES2023–ES2025: Chuyển xử lý dữ liệu sang API sao chép, groupBy và iterator helpers'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-based-exercises-006
+    title: 'Bài tập ES2026: Chuyển đổi JSON, dữ liệu byte và tổng số mà giữ hành vi mong muốn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: version-based-exercises-007
+    title: 'Hồ sơ chuyển đổi hoàn chỉnh: Phiên bản và năm, mã trước/sau, mức hỗ trợ, kiểm thử và giới hạn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,3190 @@
+menu:
+- slug: compiler-overview
+  title: Bức tranh tổng thể
+  childs:
+  - slug: compiler-overview-001
+    title: Vai trò của compiler, Language Service và các công cụ dùng chung hạ tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-overview-002
+    title: Hành trình từ mã nguồn TypeScript đến JavaScript, tệp khai báo và source map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-overview-003
+    title: Trách nhiệm và dữ liệu đầu ra của scanner, parser, binder, checker và emitter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-overview-004
+    title: Ranh giới giữa cú pháp, ngữ nghĩa, kiểm tra kiểu và sinh mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-overview-005
+    title: Quan hệ giữa SourceFile, Program, TypeChecker và CompilerHost
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-overview-006
+    title: Ảnh hưởng của target, module, lib và các cờ strict đến pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-overview-007
+    title: Biên dịch toàn bộ, biên dịch một tệp và kiểm tra kiểu khác nhau thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-overview-008
+    title: Tính ổn định của API công khai và rủi ro phụ thuộc API nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: source-code-exploration
+  title: Khám phá mã nguồn
+  childs:
+  - slug: source-code-exploration-001
+    title: Bố cục mã nguồn compiler, services và bộ kiểm thử trong kho TypeScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-exploration-002
+    title: Cách tìm điểm vào của tsc, API tạo Program và API Language Service
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-exploration-003
+    title: Lần theo một cú pháp qua scanner, parser, binder, checker và emitter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-exploration-004
+    title: Đọc SyntaxKind, NodeFlags, SymbolFlags, TypeFlags và các enum liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-exploration-005
+    title: Lần theo hàm nội bộ, cấu trúc dữ liệu và đường đi của chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-exploration-006
+    title: Thiết lập môi trường dựng mã và gỡ lỗi theo hướng dẫn của phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-exploration-007
+    title: Quan sát sự thay đổi triển khai bằng commit, issue và kiểm thử hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-exploration-008
+    title: Ghi lại phiên bản compiler và đối chiếu mô tả nội bộ với mã thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compiler-api
+  title: Compiler API
+  childs:
+  - slug: compiler-api-001
+    title: Nạp gói typescript và xác định phiên bản API đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-api-002
+    title: Tạo SourceFile bằng createSourceFile và lựa chọn ScriptKind, ScriptTarget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-api-003
+    title: Tạo Program, lấy TypeChecker và truy cập các tệp nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-api-004
+    title: Đọc cấu hình bằng readConfigFile và parseJsonConfigFileContent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-api-005
+    title: Thu thập và định dạng chẩn đoán bằng API công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-api-006
+    title: Biên dịch một đoạn mã bằng transpileModule và hiểu giới hạn kiểm tra kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-api-007
+    title: Điều khiển đầu ra qua emit, writeFile và EmitResult
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-api-008
+    title: Kết hợp factory, visitor, transformer và printer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-api-009
+    title: Phân biệt API công khai, trường nội bộ và tiện ích không được cam kết ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: program-and-compiler-host
+  title: Program và CompilerHost
+  childs:
+  - slug: program-and-compiler-host-001
+    title: Vai trò của Program trong việc quản lý tập tệp và tùy chọn biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-and-compiler-host-002
+    title: 'Hợp đồng CompilerHost: đọc tệp, kiểm tra tồn tại và tạo SourceFile'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-and-compiler-host-003
+    title: Tệp gốc, tệp tham chiếu, thư viện chuẩn và đồ thị phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-and-compiler-host-004
+    title: Chuẩn hóa đường dẫn, thư mục hiện hành và phân biệt chữ hoa chữ thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-and-compiler-host-005
+    title: Tổ chức hệ tệp ảo và biên dịch hoàn toàn trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-and-compiler-host-006
+    title: Xử lý đường dẫn thật, symbolic link và định danh duy nhất của tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-and-compiler-host-007
+    title: Ảnh hưởng của include, exclude, files và noResolve đến tập đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-and-compiler-host-008
+    title: Thay thế việc đọc nguồn và ghi kết quả trong công cụ nhúng compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-and-compiler-host-009
+    title: Kiểm tra vì sao một tệp được đưa vào hoặc bị loại khỏi Program
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: module-resolution
+  title: Phân giải mô-đun
+  childs:
+  - slug: module-resolution-001
+    title: Phân biệt tên mô-đun tương đối, tuyệt đối và tên gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-resolution-002
+    title: Quan hệ giữa module, moduleResolution và ngữ cảnh ESM hoặc CommonJS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-resolution-003
+    title: Truy vết quá trình tìm tệp bằng traceResolution
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-resolution-004
+    title: Vai trò của package.json, exports, imports, types và typesVersions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-resolution-005
+    title: Ảnh hưởng của baseUrl, paths, rootDirs và moduleSuffixes
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-resolution-006
+    title: Thứ tự lựa chọn tệp nguồn, tệp khai báo và phần mở rộng tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-resolution-007
+    title: Phân giải thư viện kiểu qua types, typeRoots và chỉ thị tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-resolution-008
+    title: Ambient module, module augmentation và trường hợp không tìm thấy mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-resolution-009
+    title: Bộ đệm phân giải, kết quả tìm thất bại và điều kiện vô hiệu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-resolution-010
+    title: Tùy biến phân giải mô-đun trong CompilerHost và LanguageServiceHost
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scanner
+  title: Scanner
+  childs:
+  - slug: scanner-001
+    title: Đầu vào văn bản, vị trí ký tự và trạng thái của scanner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanner-002
+    title: Nhận diện token, từ khóa, dấu câu và dấu kết thúc tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanner-003
+    title: Khoảng trắng, xuống dòng, comment và trivia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanner-004
+    title: Quy tắc nhận diện identifier, ký tự Unicode và escape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanner-005
+    title: Quét literal số, chuỗi, bigint và ký tự escape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanner-006
+    title: Quét template literal và chuyển trạng thái tại biểu thức nội suy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanner-007
+    title: Phân biệt phép chia với biểu thức chính quy bằng quét lại theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanner-008
+    title: Quét lại dấu lớn hơn khi phân tích kiểu tổng quát và biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanner-009
+    title: Chế độ quét JSX và cách xử lý văn bản JSX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scanner-010
+    title: Lỗi từ vựng, vùng vị trí token và tác động của xuống dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parser
+  title: Parser
+  childs:
+  - slug: parser-001
+    title: Biến dòng token thành SourceFile và các node cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-002
+    title: Phân tích khai báo, câu lệnh, biểu thức và biểu thức kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-003
+    title: Độ ưu tiên toán tử, tính kết hợp và phân tích biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-004
+    title: Lookahead, phân tích thử và giải quyết cú pháp mơ hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-005
+    title: Phân biệt type assertion, generic và JSX theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-006
+    title: Automatic semicolon insertion và dấu xuống dòng có ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-007
+    title: Phục hồi lỗi bằng node thiếu, token lỗi và tiếp tục phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-008
+    title: Phân tích modifier, decorator, import và export
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-009
+    title: Thông tin ngữ cảnh phân tích, cờ node và vị trí văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-010
+    title: Phân tích tăng dần và khả năng tái sử dụng node khi văn bản đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ast-structure
+  title: Cấu trúc AST
+  childs:
+  - slug: ast-structure-001
+    title: 'Các họ node: declaration, statement, expression, type và token'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-structure-002
+    title: SyntaxKind và cách nhận diện node bằng type guard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-structure-003
+    title: Quan hệ cha con, mảng node và trường hợp thiếu parent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-structure-004
+    title: Ý nghĩa của pos, end, getStart và phạm vi trivia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-structure-005
+    title: SourceFile, statement list, EOF token và thông tin tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-structure-006
+    title: Node nguyên bản, node tổng hợp và liên kết về node gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-structure-007
+    title: Cờ node, modifier, transform flag và dữ liệu phụ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-structure-008
+    title: Biểu diễn tên, tên tính toán, binding pattern và destructuring
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-structure-009
+    title: AST của JSX, JSDoc và các cấu trúc chỉ tồn tại trong hệ kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-structure-010
+    title: Phân biệt AST cú pháp với symbol, type và đồ thị luồng điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tree-traversal-and-editing
+  title: Duyệt và sửa cây
+  childs:
+  - slug: tree-traversal-and-editing-001
+    title: Duyệt bằng forEachChild, getChildren và visitor đệ quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-traversal-and-editing-002
+    title: Khác biệt giữa node cú pháp, token và trivia khi duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-traversal-and-editing-003
+    title: Tìm node tại vị trí con trỏ và ánh xạ node sang đoạn văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-traversal-and-editing-004
+    title: Tạo node mới bằng NodeFactory và cập nhật node sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-traversal-and-editing-005
+    title: Duy trì metadata, node gốc và khoảng nguồn khi biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-traversal-and-editing-006
+    title: Viết visitor có trạng thái và quản lý phạm vi khi đi qua cây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-traversal-and-editing-007
+    title: Chọn printer để in AST hoặc emitter để biên dịch Program
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-traversal-and-editing-008
+    title: Giới hạn của chỉnh sửa AST trực tiếp và cách dùng text change
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-traversal-and-editing-009
+    title: Quan sát AST trước và sau biến đổi bằng công cụ nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: binder
+  title: Binder
+  childs:
+  - slug: binder-001
+    title: Vai trò của binding giữa phân tích cú pháp và kiểm tra kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binder-002
+    title: Tạo symbol cho khai báo và liên kết symbol với node
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binder-003
+    title: Xây dựng bảng locals, exports và members
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binder-004
+    title: Container, block scope container và quá trình đi vào phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binder-005
+    title: Binding biến, tham số, hàm, lớp, interface và namespace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binder-006
+    title: Binding import, export và symbol alias
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binder-007
+    title: Gộp khai báo và phát hiện xung đột tên trong cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binder-008
+    title: Tạo cấu trúc luồng điều khiển phục vụ phân tích kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binder-009
+    title: Chẩn đoán của binder và ranh giới trách nhiệm với checker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scopes-and-symbols
+  title: Phạm vi và ký hiệu
+  childs:
+  - slug: scopes-and-symbols-001
+    title: Symbol, declaration, valueDeclaration và symbol table
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-symbols-002
+    title: Không gian tên giá trị, kiểu và namespace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-symbols-003
+    title: Phân giải tên theo phạm vi từ vựng và môi trường bao quanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-symbols-004
+    title: Shadowing, hoisting và khác biệt giữa var, let, const
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-symbols-005
+    title: Quan hệ giữa symbol cục bộ, symbol xuất khẩu và symbol hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-symbols-006
+    title: Alias symbol và truy ngược tới khai báo đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-symbols-007
+    title: Declaration merging của interface, namespace, function và class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-symbols-008
+    title: Phạm vi toàn cục, global augmentation và tệp script
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scopes-and-symbols-009
+    title: Tra symbol bằng getSymbolAtLocation và diễn giải kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-model
+  title: Mô hình kiểu
+  childs:
+  - slug: type-model-001
+    title: Type, TypeFlags và phân biệt kiểu nguyên thủy với kiểu đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-model-002
+    title: Literal type, tính mới của literal và quá trình widening
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-model-003
+    title: Union, intersection và cách biểu diễn các thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-model-004
+    title: Object type, anonymous type, interface type và type reference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-model-005
+    title: Call signature, construct signature và index signature
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-model-006
+    title: Type parameter, constraint, default và kiểu được khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-model-007
+    title: Tuple, array, optional element, rest element và readonly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-model-008
+    title: Indexed access, keyof, mapped type và conditional type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-model-009
+    title: Template literal type và thao tác chuỗi trong hệ kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-model-010
+    title: any, unknown, never, error type và vai trò trong phục hồi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-checker
+  title: Type checker
+  childs:
+  - slug: type-checker-001
+    title: Khởi tạo checker và cơ chế tính thông tin theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checker-002
+    title: Kiểm tra declaration, statement, expression và type node
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checker-003
+    title: Liên kết kết quả kiểm tra với node, symbol và type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checker-004
+    title: Bộ đệm nội bộ và tránh tính lại thông tin ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checker-005
+    title: getTypeAtLocation, getTypeOfSymbolAtLocation và getDeclaredTypeOfSymbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checker-006
+    title: Tra thuộc tính, chữ ký gọi và kiểu trả về qua API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checker-007
+    title: Kiểu biểu kiến, kiểu nền và các phép chuẩn hóa phục vụ kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checker-008
+    title: Kiểm tra truy cập thành viên, toán tử, lời gọi và phép gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checker-009
+    title: Ảnh hưởng của strict và các cờ kiểm tra tới kết quả ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-checker-010
+    title: Ranh giới giữa tính kiểu, tạo chẩn đoán và định dạng thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-relations
+  title: Quan hệ kiểu
+  childs:
+  - slug: type-relations-001
+    title: Đồng nhất kiểu, khả gán và quan hệ subtype trong checker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-002
+    title: Cơ chế structural typing và so sánh thành viên đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-003
+    title: Excess property checking và fresh object literal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-004
+    title: 'So sánh hàm: tham số, kiểu trả về và tính biến thiên'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-005
+    title: Ảnh hưởng của strictFunctionTypes và ngoại lệ theo dạng khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-006
+    title: So sánh kiểu tổng quát, constraint và type argument
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-007
+    title: Phân phối kiểm tra qua union, intersection và conditional type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-008
+    title: Vai trò của any, unknown, never, null và undefined trong quan hệ kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-009
+    title: Kiểu đệ quy, so sánh có chu trình và bộ đệm quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-relations-010
+    title: Lần theo đường so sánh để giải thích lỗi không tương thích kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-inference
+  title: Suy luận kiểu
+  childs:
+  - slug: type-inference-001
+    title: Suy luận từ initializer, phép gán và biểu thức trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-002
+    title: Contextual typing từ vị trí sử dụng tới biểu thức con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-003
+    title: Tương tác giữa contextual typing và suy luận generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-004
+    title: Thu thập ứng viên, kết hợp ứng viên và chọn kiểu suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-005
+    title: Best common type trong mảng, nhánh điều kiện và tập kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-006
+    title: Widening, const context, as const và sự giữ lại literal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-007
+    title: Suy luận kiểu của callback, hàm mũi tên và tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-008
+    title: Suy luận tuple, rest parameter và cấu trúc variadic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-009
+    title: Ảnh hưởng của satisfies, type assertion và chú thích kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-010
+    title: Quan sát suy luận thất bại, vòng phụ thuộc và kiểu fallback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generics
+  title: Kiểu tổng quát
+  childs:
+  - slug: generics-001
+    title: Biểu diễn type parameter và môi trường ánh xạ kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-002
+    title: Instantiation của kiểu tham chiếu và chữ ký tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-003
+    title: Kiểm tra constraint và lựa chọn default type argument
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-004
+    title: Suy luận đối số kiểu tại lời gọi hàm tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-005
+    title: Conditional type, infer và thời điểm đánh giá kiểu có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-006
+    title: Conditional type phân phối và cách giới hạn phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-007
+    title: Mapped type, key remapping và phép biến đổi modifier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-008
+    title: Rút gọn kiểu, cache kết quả và tái sử dụng instantiation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generics-009
+    title: Kiểu đệ quy, độ sâu khởi tạo và chẩn đoán vượt giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: control-flow
+  title: Luồng điều khiển
+  childs:
+  - slug: control-flow-001
+    title: FlowNode, cạnh luồng và dữ liệu do binder xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-002
+    title: Phân tích đường đi qua if, switch, toán tử điều kiện và logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-003
+    title: Narrowing bằng typeof, instanceof, in và kiểm tra bằng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-004
+    title: Discriminated union và loại trừ nhánh không thể xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-005
+    title: Ảnh hưởng của phép gán, lời gọi và thay đổi trạng thái tới narrowing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-006
+    title: User-defined type guard và assertion signature
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-007
+    title: Reachability, never và kiểm tra nhánh không thể đi tới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-008
+    title: Definite assignment của biến và thuộc tính lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-009
+    title: Vòng lặp, return, throw, try, catch và finally trong đồ thị luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: control-flow-010
+    title: Quan sát kiểu của cùng một symbol tại nhiều vị trí mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: functions-and-overloads
+  title: Hàm và overload
+  childs:
+  - slug: functions-and-overloads-001
+    title: Biểu diễn chữ ký gọi, chữ ký khởi tạo và overload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-overloads-002
+    title: Thu thập chữ ký ứng viên và kiểm tra mức phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-overloads-003
+    title: Suy luận kiểu cho từng ứng viên khi giải overload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-overloads-004
+    title: Tham số tùy chọn, rest parameter, this parameter và arity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-overloads-005
+    title: Phân biệt overload signature với implementation signature
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-overloads-006
+    title: Suy luận kiểu trả về, async function và generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-overloads-007
+    title: Contextual signature cho callback và hàm mũi tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-and-overloads-008
+    title: Giải thích chẩn đoán khi không overload nào phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typescript-declarations
+  title: Khai báo TypeScript
+  childs:
+  - slug: typescript-declarations-001
+    title: Kiểm tra class, constructor, static member và instance member
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-declarations-002
+    title: Heritage clause, implements và quan hệ kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-declarations-003
+    title: Private identifier, private, protected và ảnh hưởng tới tính tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-declarations-004
+    title: Interface, type alias và liên kết với kiểu đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-declarations-005
+    title: Enum, const enum và mối liên hệ giữa kiểu với giá trị chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-declarations-006
+    title: Namespace, declaration merging và khai báo lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-declarations-007
+    title: Import, export, re-export và liên kết giữa hai không gian kiểu, giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-declarations-008
+    title: Decorator theo mô hình tương ứng với tùy chọn và phiên bản compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-declarations-009
+    title: Ambient declaration, declare và các ràng buộc trong tệp .d.ts
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-declarations-010
+    title: Phân biệt lỗi ngữ nghĩa của khai báo với quy tắc sinh JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: javascript-and-jsdoc
+  title: JavaScript và JSDoc
+  childs:
+  - slug: javascript-and-jsdoc-001
+    title: ScriptKind của JavaScript, JSX, TypeScript và TSX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-jsdoc-002
+    title: Vai trò của allowJs, checkJs và chỉ thị kiểm tra theo tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-jsdoc-003
+    title: Phân tích JSDoc và liên kết chú thích với khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-jsdoc-004
+    title: Biểu diễn kiểu, generic, typedef và callback bằng JSDoc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-jsdoc-005
+    title: Suy luận kiểu từ các mẫu JavaScript và phép gán thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-jsdoc-006
+    title: Nhận diện cấu trúc mô-đun CommonJS trong mã JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-jsdoc-007
+    title: Khác biệt kiểm tra ngữ nghĩa giữa tệp JavaScript và TypeScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-and-jsdoc-008
+    title: Tạo tệp khai báo từ JavaScript và theo dõi thông tin kiểu bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostics
+  title: Chẩn đoán
+  childs:
+  - slug: diagnostics-001
+    title: Phân loại lỗi cấu hình, tùy chọn, cú pháp, ngữ nghĩa và phát sinh khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-002
+    title: Thu thập chẩn đoán theo tệp hoặc toàn bộ Program
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-003
+    title: Diagnostic, mã lỗi, category, đoạn nguồn và related information
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-004
+    title: Thông điệp dạng chuỗi, message chain và định dạng vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-005
+    title: Ranh giới trách nhiệm của scanner, parser, binder, checker và emitter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-006
+    title: Phục hồi sau lỗi và tránh tạo quá nhiều lỗi dây chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-007
+    title: Ảnh hưởng của noEmit, noEmitOnError và skipLibCheck
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-008
+    title: Chỉ thị ts-ignore, ts-expect-error, ts-nocheck và phạm vi tác dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-009
+    title: Xây công cụ in lỗi có ngữ cảnh và so sánh chẩn đoán giữa hai phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transformation-pipeline
+  title: Pipeline biến đổi
+  childs:
+  - slug: transformation-pipeline-001
+    title: Vị trí của transformation giữa kiểm tra ngữ nghĩa và phát sinh mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-pipeline-002
+    title: TransformationContext, visitor và cơ chế thăm node
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-pipeline-003
+    title: Thứ tự các phép biến đổi phụ thuộc target, module và cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-pipeline-004
+    title: Lexical environment và xử lý khai báo cần đưa lên phạm vi ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-pipeline-005
+    title: Tạo tên tạm, tránh trùng tên và lưu ngữ cảnh biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-pipeline-006
+    title: Emit helper, yêu cầu helper và cơ chế dùng lại helper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-pipeline-007
+    title: Metadata phục vụ emit, liên kết node gốc và thông tin source map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-pipeline-008
+    title: Custom transformer ở before, after và afterDeclarations
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transformation-pipeline-009
+    title: Giới hạn của transformer khi checker đã tính thông tin từ cây ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: javascript-downleveling
+  title: Hạ cấp JavaScript
+  childs:
+  - slug: javascript-downleveling-001
+    title: Biến đổi let, const và phạm vi block cho target cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-downleveling-002
+    title: Biến đổi class, kế thừa và field theo useDefineForClassFields
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-downleveling-003
+    title: Biến đổi arrow function và bảo toàn this, arguments
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-downleveling-004
+    title: Biến đổi destructuring, spread và rest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-downleveling-005
+    title: Biến đổi async, await và generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-downleveling-006
+    title: Biến đổi optional chaining và nullish coalescing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-downleveling-007
+    title: Biến đổi for-of, iterator và tùy chọn downlevelIteration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-downleveling-008
+    title: Biến đổi private field, accessor và các dạng cú pháp mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-downleveling-009
+    title: Biến đổi JSX theo jsx, jsxFactory và jsxImportSource
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-downleveling-010
+    title: Đánh giá thứ tự biểu thức và bảo toàn hành vi quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typescript-syntax-processing
+  title: Xử lý cú pháp TypeScript
+  childs:
+  - slug: typescript-syntax-processing-001
+    title: Xóa type annotation, interface và type alias khỏi đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-syntax-processing-002
+    title: Xóa type assertion, non-null assertion và satisfies
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-syntax-processing-003
+    title: Phân biệt import, export chỉ dùng cho kiểu với khai báo cần giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-syntax-processing-004
+    title: Ảnh hưởng của verbatimModuleSyntax đến cú pháp mô-đun đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-syntax-processing-005
+    title: Phát sinh mã cho enum, const enum và namespace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-syntax-processing-006
+    title: Phát sinh parameter property và modifier của class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-syntax-processing-007
+    title: Xử lý decorator và metadata theo chế độ biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-syntax-processing-008
+    title: Vai trò của isolatedModules khi mỗi tệp phải xử lý độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typescript-syntax-processing-009
+    title: Giới hạn của transpileModule với các quyết định cần thông tin toàn chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: javascript-emitter
+  title: Emitter JavaScript
+  childs:
+  - slug: javascript-emitter-001
+    title: Trách nhiệm của emitter sau các bước biến đổi AST
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-emitter-002
+    title: Chọn đường dẫn đầu ra bằng rootDir, outDir và cấu hình liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-emitter-003
+    title: Phát sinh ESM, CommonJS và các định dạng mô-đun được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-emitter-004
+    title: Tên sinh tự động, tên export và tham chiếu tới import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-emitter-005
+    title: Quản lý emit helper, importHelpers và noEmitHelpers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-emitter-006
+    title: In biểu thức với dấu ngoặc để giữ nguyên ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-emitter-007
+    title: Giữ hoặc loại comment, định dạng và dấu kết thúc dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-emitter-008
+    title: writeFile, EmitResult, emitSkipped và danh sách tệp được ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-emitter-009
+    title: Đối chiếu mã nguồn, cây sau biến đổi và JavaScript cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: declaration-emitter
+  title: Emitter khai báo
+  childs:
+  - slug: declaration-emitter-001
+    title: Mục đích của tệp .d.ts và bề mặt API mà compiler phải biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declaration-emitter-002
+    title: Vai trò của declaration, emitDeclarationOnly và declarationDir
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declaration-emitter-003
+    title: Suy ra kiểu cần ghi cho biến, tham số, thuộc tính và kiểu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declaration-emitter-004
+    title: Kiểm tra khả năng truy cập tên kiểu từ API được xuất khẩu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declaration-emitter-005
+    title: Import kiểu, re-export và tham chiếu tới khai báo từ mô-đun khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declaration-emitter-006
+    title: Biểu diễn generic, overload, class và namespace trong tệp khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declaration-emitter-007
+    title: Ảnh hưởng của stripInternal và chú thích nội bộ tới đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declaration-emitter-008
+    title: Declaration transformer và khả năng tùy biến afterDeclarations
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declaration-emitter-009
+    title: Ràng buộc của isolatedDeclarations và sự cần thiết của chú thích kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declaration-emitter-010
+    title: Chẩn đoán phát sinh khai báo và kiểm tra tính dùng được của gói đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: source-maps-and-comments
+  title: Source map và comment
+  childs:
+  - slug: source-maps-and-comments-001
+    title: Ánh xạ vị trí trong mã sinh về vị trí trong mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-maps-and-comments-002
+    title: Cấu trúc sources, names, mappings và mã hóa vị trí bằng VLQ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-maps-and-comments-003
+    title: sourceMap, inlineSourceMap và inlineSources
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-maps-and-comments-004
+    title: sourceRoot, mapRoot và đường dẫn trong tệp map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-maps-and-comments-005
+    title: Declaration map và điều hướng từ tệp .d.ts về mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-maps-and-comments-006
+    title: Đánh dấu vùng nguồn trên node tổng hợp và node đã biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-maps-and-comments-007
+    title: Giữ comment đầu tệp, comment đính kèm và comment tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-maps-and-comments-008
+    title: Ảnh hưởng của biến đổi AST tới vị trí gỡ lỗi và comment
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-maps-and-comments-009
+    title: Kiểm tra source map bằng ví dụ có helper và cú pháp bị hạ cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lifecycle-and-caching
+  title: Vòng đời và bộ đệm
+  childs:
+  - slug: lifecycle-and-caching-001
+    title: Vòng đời SourceFile, Program và TypeChecker qua các lần gọi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-caching-002
+    title: Phân biệt dữ liệu cú pháp dùng lại với dữ liệu ngữ nghĩa cần tính lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-caching-003
+    title: Định danh đối tượng, symbol và type trong phạm vi một lần biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-caching-004
+    title: Truyền oldProgram và điều kiện tái sử dụng cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-caching-005
+    title: Version tệp, tùy chọn compiler và môi trường ảnh hưởng cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-caching-006
+    title: Cache phân giải mô-đun và các phụ thuộc ngoài nội dung tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-caching-007
+    title: Liên hệ giữa kết quả kiểm tra kiểu, chẩn đoán và kết quả emit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-caching-008
+    title: Giải phóng dữ liệu cũ và tránh giữ tham chiếu gây tăng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-caching-009
+    title: Thiết kế công cụ biên dịch lặp lại trong một tiến trình dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incremental-compilation
+  title: Biên dịch tăng dần
+  childs:
+  - slug: incremental-compilation-001
+    title: Khác biệt giữa incremental parsing, incremental checking và incremental build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-compilation-002
+    title: BuilderProgram, SemanticDiagnosticsBuilderProgram và EmitAndSemanticDiagnosticsBuilderProgram
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-compilation-003
+    title: Theo dõi phiên bản nguồn và phát hiện tệp thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-compilation-004
+    title: Đồ thị phụ thuộc và tập tệp bị ảnh hưởng bởi một thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-compilation-005
+    title: Chữ ký khai báo và phân biệt thay đổi triển khai với thay đổi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-compilation-006
+    title: Ảnh hưởng của tệp global, augmentation và phụ thuộc kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-compilation-007
+    title: Vai trò của .tsbuildinfo và tùy chọn tsBuildInfoFile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-compilation-008
+    title: Vô hiệu hóa cache khi đổi cấu hình, thư viện hoặc phiên bản compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-compilation-009
+    title: Tái sử dụng chẩn đoán, kết quả emit và giới hạn của việc tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-compilation-010
+    title: Thí nghiệm so sánh cold build, warm build và rebuild sau từng loại thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-references
+  title: Project references
+  childs:
+  - slug: project-references-001
+    title: Composite project và tổ chức đồ thị các dự án tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-references-002
+    title: Vai trò của tệp khai báo giữa dự án cung cấp và dự án sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-references-003
+    title: SolutionBuilder và sự khác nhau giữa tsc thông thường với tsc --build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-references-004
+    title: Thứ tự dựng, kiểm tra trạng thái và phát hiện đầu ra lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-references-005
+    title: Lan truyền thay đổi chữ ký qua ranh giới dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-references-006
+    title: Ảnh hưởng của cấu hình dùng chung và tùy chọn riêng từng dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-references-007
+    title: Quan hệ giữa source redirect, declaration map và trải nghiệm IDE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-references-008
+    title: Chẩn đoán lỗi tham chiếu, đầu ra thiếu và đồ thị phụ thuộc không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: watch-mode
+  title: Chế độ watch
+  childs:
+  - slug: watch-mode-001
+    title: WatchCompilerHost, WatchProgram và tạo vòng lặp biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watch-mode-002
+    title: Theo dõi thay đổi tệp, thư mục và kết quả phân giải còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watch-mode-003
+    title: Phản ứng với tạo, sửa, xóa, đổi tên tệp và thay đổi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watch-mode-004
+    title: Gộp sự kiện, lập lịch rebuild và xử lý nhiều thay đổi liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watch-mode-005
+    title: Lựa chọn watcher, polling và tùy chọn watchOptions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watch-mode-006
+    title: Kết hợp watch với incremental builder và project references
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watch-mode-007
+    title: Quan sát chẩn đoán, thời gian dựng và tập tệp emit sau mỗi lần đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: watch-mode-008
+    title: Xử lý sự kiện trùng lặp, symbolic link và khác biệt hệ tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: language-service
+  title: Language Service
+  childs:
+  - slug: language-service-001
+    title: Kiến trúc LanguageService và quan hệ với hạ tầng compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-service-002
+    title: Hợp đồng LanguageServiceHost và dữ liệu môi trường dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-service-003
+    title: ScriptSnapshot, script version và đoạn văn bản thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-service-004
+    title: Cập nhật cây cú pháp khi gõ và tái sử dụng thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-service-005
+    title: DocumentRegistry và chia sẻ tài liệu giữa các phiên dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-service-006
+    title: Đồng bộ Program trước yêu cầu ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-service-007
+    title: Yêu cầu chỉ cần cú pháp và yêu cầu cần TypeChecker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-service-008
+    title: Cache, hủy yêu cầu và giải phóng bộ nhớ dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-service-009
+    title: Configured, inferred, external project trong môi trường tsserver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-service-010
+    title: Ranh giới giữa Language Service API, tsserver và giao thức editor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: editor-features
+  title: Tính năng trình soạn thảo
+  childs:
+  - slug: editor-features-001
+    title: 'Quick info: tìm node, symbol, type và nội dung hiển thị'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-features-002
+    title: 'Completion: tạo ứng viên, contextual type và chi tiết gợi ý'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-features-003
+    title: 'Signature help: nhận diện lời gọi và chữ ký đang áp dụng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-features-004
+    title: Go to definition, type definition và implementation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-features-005
+    title: Find references và xử lý alias, import, export
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-features-006
+    title: Rename symbol và kiểm tra các vị trí cần đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-features-007
+    title: Code fix, code action và liên hệ với mã chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-features-008
+    title: Refactor và tổ chức các thay đổi văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-features-009
+    title: Formatting, navigation tree và các tác vụ dựa trên cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-features-010
+    title: Theo dõi độ trễ và tính nhất quán khi tài liệu thay đổi giữa yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-measurement
+  title: Đo lường hiệu năng
+  childs:
+  - slug: performance-measurement-001
+    title: Tách thời gian đọc tệp, phân giải, parse, bind, check và emit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-002
+    title: Đọc diagnostics, extendedDiagnostics và thống kê compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-003
+    title: Tạo và diễn giải trace bằng công cụ phù hợp với phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-004
+    title: Đo số node, symbol, type, instantiation và mức dùng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-005
+    title: Nhận diện kiểu gây nhiều instantiation hoặc so sánh đệ quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-006
+    title: Phân tích chi phí union lớn, conditional type và declaration emit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-007
+    title: Đánh giá tác động của thư viện .d.ts và phạm vi Program
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-008
+    title: So sánh cold build, rebuild và độ trễ tính năng Language Service
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-009
+    title: Thiết kế phép đo lặp lại được và tránh kết luận từ một mẫu duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compiler-testing
+  title: Kiểm thử compiler
+  childs:
+  - slug: compiler-testing-001
+    title: Các nhóm kiểm thử compiler, dịch vụ ngôn ngữ và dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-testing-002
+    title: Baseline chẩn đoán, JavaScript, tệp khai báo và source map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-testing-003
+    title: Viết ca kiểm thử nhỏ nhất tái hiện vấn đề scanner hoặc parser
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-testing-004
+    title: Kiểm thử binding, suy luận kiểu và quan hệ khả gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-testing-005
+    title: Kiểm thử phép biến đổi bằng hành vi mã JavaScript được sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-testing-006
+    title: Kiểm thử Language Service bằng vị trí và kỳ vọng trong Fourslash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-testing-007
+    title: Kiểm thử incremental bằng chuỗi chỉnh sửa và tập đầu ra thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-testing-008
+    title: So sánh kết quả giữa phiên bản và phân biệt hồi quy với thay đổi chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiler-testing-009
+    title: Đọc baseline thay đổi để đánh giá phạm vi ảnh hưởng của bản sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-and-extension
+  title: Tích hợp và mở rộng
+  childs:
+  - slug: integration-and-extension-001
+    title: Xây công cụ phân tích mã bằng Program, checker và symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-extension-002
+    title: Trích xuất tài liệu API từ khai báo và kiểu được suy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-extension-003
+    title: Viết codemod có thông tin kiểu và áp dụng text change
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-extension-004
+    title: Tích hợp compiler với bundler, transpiler và công cụ chạy mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-extension-005
+    title: Phân định trách nhiệm giữa kiểm tra kiểu, biến đổi và đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-extension-006
+    title: Viết Language Service plugin và giới hạn của việc mở rộng checker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-extension-007
+    title: Quản lý tương thích API và nhiều phiên bản TypeScript trong công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-extension-008
+    title: Đóng gói kết quả, báo chẩn đoán và kiểm tra bằng dự án mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: source-tracing-practice
+  title: Thực hành lần theo mã
+  childs:
+  - slug: source-tracing-practice-001
+    title: In token và vị trí từ một tệp có template literal, regex và JSX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-tracing-practice-002
+    title: Duyệt AST và dựng báo cáo cấu trúc khai báo cùng vị trí nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-tracing-practice-003
+    title: Theo một identifier từ node cú pháp tới symbol và declaration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-tracing-practice-004
+    title: Quan sát kiểu literal, widening và contextual typing trên cùng ví dụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-tracing-practice-005
+    title: Theo dõi narrowing qua từng nhánh điều khiển và phép gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-tracing-practice-006
+    title: Giải thích một lỗi generic bằng ứng viên suy luận và constraint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-tracing-practice-007
+    title: So sánh JavaScript theo target, module và tùy chọn JSX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-tracing-practice-008
+    title: Tạo gói .d.ts và lần theo lỗi tên kiểu không thể biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-tracing-practice-009
+    title: Đo rebuild sau thay đổi thân hàm, chữ ký xuất khẩu và tệp global
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-tracing-practice-010
+    title: Xây Language Service nhỏ hỗ trợ quick info, definition và completion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

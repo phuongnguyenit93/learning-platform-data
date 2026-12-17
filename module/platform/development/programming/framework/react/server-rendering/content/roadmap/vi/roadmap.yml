@@ -1,0 +1,44 @@
+roadmap:
+  - id: nen-tang-server-rendering
+    title: "Nền tảng kết xuất máy chủ"
+    purpose: "Hiểu lý do kết xuất trên máy chủ và cách React phối hợp giữa server và trình duyệt."
+    objectives:
+      - "So sánh CSR, SSR truyền thống, streaming SSR và kiến trúc Server Components."
+      - "Xác định vòng đời yêu cầu từ tạo HTML trên máy chủ đến khi trình duyệt tương tác."
+
+  - id: ssr-va-streaming-html
+    title: "SSR và streaming HTML"
+    purpose: "Thiết kế luồng trả về HTML từng phần từ máy chủ bằng các API kết xuất chuẩn của React."
+    objectives:
+      - "Phân biệt `renderToPipeableStream`, `renderToReadableStream` và các API tĩnh theo môi trường chạy."
+      - "Gửi shell giao diện sớm và đẩy tiếp phần nội dung bất đồng bộ qua streaming."
+
+  - id: suspense-va-hydration
+    title: "Suspense và hydration có chọn lọc"
+    purpose: "Dùng ranh giới Suspense để tách tải bất đồng bộ và giúp trình duyệt tiếp quản tương tác mượt mà."
+    objectives:
+      - "Đặt ranh giới Suspense hợp lý để hiển thị fallback mà không chặn toàn trang."
+      - "Giải thích cách `hydrateRoot` gắn sự kiện và ưu tiên hydrate phần người dùng đang tương tác."
+      - "Nhận diện và xử lý lỗi lệch DOM (hydration mismatch) giữa server và client."
+
+  - id: server-va-client-components
+    title: "Server và Client Components"
+    purpose: "Phân chia hợp lý mã chạy thuần máy chủ và mã tương tác chạy trên trình duyệt."
+    objectives:
+      - "Đánh dấu ranh giới module với `'use client'` và giữ phần lớn cây giao diện ở Server Components."
+      - "Truyền dữ liệu tuần tự hóa (serializable) hoặc lồng Server Components làm `children` qua ranh giới client."
+      - "Giảm kích thước gói JavaScript trình duyệt bằng cách giữ logic truy cập dữ liệu và phụ thuộc nặng ở server."
+
+  - id: cap-nhat-voi-server-functions
+    title: "Cập nhật dữ liệu qua Server Functions"
+    purpose: "Thực hiện thay đổi dữ liệu an toàn từ Client Components và biểu mẫu thông qua Server Functions."
+    objectives:
+      - "Khai báo Server Functions bằng `'use server'` và kết nối với `action` của biểu mẫu hoặc sự kiện client."
+      - "Kết hợp trạng thái chờ, phản hồi tức thì và đồng bộ lại giao diện sau khi cập nhật trên máy chủ."
+
+  - id: bao-mat-va-toi-uu-van-hanh
+    title: "Bảo mật và tối ưu vận hành"
+    purpose: "Kiểm soát rò rỉ dữ liệu, xử lý lỗi và tối ưu hiệu năng cho ứng dụng React kết xuất máy chủ."
+    objectives:
+      - "Xác thực quyền truy cập và kiểm tra đầu vào bên trong mỗi Server Function như một endpoint công khai."
+      - "Xử lý lỗi streaming, lỗi hydration có thể khôi phục và ngăn lộ thông tin nhạy cảm sang client."

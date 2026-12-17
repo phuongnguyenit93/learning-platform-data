@@ -1,0 +1,112 @@
+menu:
+  - title: "Khung quyết định"
+    slug: decision-framework
+    index: 0
+  - title: "Định danh liên kết"
+    slug: identity-and-record-linkage
+    index: 1
+  - title: "Dòng sự kiện"
+    slug: event-history
+    index: 2
+  - title: "Kết quả và mẫu số"
+    slug: outcomes-and-denominators
+    index: 3
+  - title: "Phản hồi đến muộn"
+    slug: delayed-responses
+    index: 4
+  - title: "Lỗi và từ chối"
+    slug: errors-and-declines
+    index: 5
+  - title: "Độ trễ thanh toán"
+    slug: payment-latency
+    index: 6
+  - title: "Cơ cấu giao dịch"
+    slug: transaction-mix
+    index: 7
+  - title: "So sánh nhà xử lý"
+    slug: processor-comparison
+    index: 8
+  - title: "Định tuyến giao dịch"
+    slug: payment-routing
+    index: 9
+  - title: "Thử lại có ích"
+    slug: incremental-retry-value
+    index: 10
+  - title: "Xác thực và trải nghiệm"
+    slug: authentication-and-experience
+    index: 11
+  - title: "Thu tiền từng phần"
+    slug: partial-captures
+    index: 12
+  - title: "Hoàn tiền"
+    slug: refunds
+    index: 13
+  - title: "Tranh chấp và điều chỉnh"
+    slug: disputes-and-adjustments
+    index: 14
+  - title: "Phí và kinh tế giao dịch"
+    slug: fees-and-transaction-economics
+    index: 15
+  - title: "Hồ sơ người bán"
+    slug: merchant-profiles
+    index: 16
+  - title: "Hiệu quả nhóm người bán"
+    slug: merchant-group-performance
+    index: 17
+  - title: "Vòng đời người bán"
+    slug: merchant-lifecycle
+    index: 18
+  - title: "Ngành và thị trường"
+    slug: industries-and-markets
+    index: 19
+  - title: "Lịch chi trả"
+    slug: payout-schedules
+    index: 20
+  - title: "Đối soát nhiều nguồn"
+    slug: cross-source-reconciliation
+    index: 21
+  - title: "Ghép khoản và đợt"
+    slug: transaction-to-payout-matching
+    index: 22
+  - title: "Ngoại lệ đối soát"
+    slug: reconciliation-exceptions
+    index: 23
+  - title: "Chất lượng ghép"
+    slug: matching-quality
+    index: 24
+  - title: "Thực nhận người bán"
+    slug: merchant-net-receipts
+    index: 25
+  - title: "Ngoại tệ và làm tròn"
+    slug: currencies-and-rounding
+    index: 26
+  - title: "Chốt kỳ và trưởng thành"
+    slug: reporting-cutoffs-and-maturity
+    index: 27
+  - title: "Thử nghiệm thanh toán"
+    slug: payment-experiments
+    index: 28
+  - title: "Tác động và bất định"
+    slug: treatment-effects-and-uncertainty
+    index: 29
+  - title: "Sự cố và tải cao"
+    slug: incidents-and-peak-load
+    index: 30
+  - title: "Dữ liệu hạn chế"
+    slug: limited-data
+    index: 31
+  - title: "Báo cáo quyết định"
+    slug: decision-reporting
+    index: 32
+  - title: "Giám sát và cải tiến"
+    slug: monitoring-and-improvement
+    index: 33
+  - title: "Dự án thử lại có đối chứng"
+    slug: controlled-retry-project
+    index: 34
+  - title: "Dự án thực nhận theo đợt"
+    slug: payout-reconciliation-project
+    index: 35
+  - title: "Dự án so nhà xử lý"
+    slug: processor-comparison-project
+    index: 36

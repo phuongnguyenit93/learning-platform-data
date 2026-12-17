@@ -1,0 +1,103 @@
+menu:
+  - title: "Tổng quan"
+    slug: framework-overview
+    index: 0
+  - title: "Nền tảng Django"
+    slug: django-foundations
+    index: 1
+  - title: "Khởi tạo dự án"
+    slug: project-setup
+    index: 2
+  - title: "Thiết kế tài nguyên"
+    slug: resource-design
+    index: 3
+  - title: "Request và Response"
+    slug: requests-and-responses
+    index: 4
+  - title: "Serializer cơ bản"
+    slug: serializer-basics
+    index: 5
+  - title: "ModelSerializer"
+    slug: model-serializer
+    index: 6
+  - title: "Kiểm tra dữ liệu"
+    slug: data-validation
+    index: 7
+  - title: "Quan hệ và dữ liệu lồng"
+    slug: relationships-and-nested-data
+    index: 8
+  - title: "APIView"
+    slug: api-view
+    index: 9
+  - title: "Generic view"
+    slug: generic-views
+    index: 10
+  - title: "ViewSet"
+    slug: viewsets
+    index: 11
+  - title: "Router và URL"
+    slug: routers-and-urls
+    index: 12
+  - title: "Xác thực"
+    slug: authentication
+    index: 13
+  - title: "Phân quyền"
+    slug: permissions
+    index: 14
+  - title: "Quyền đối tượng"
+    slug: object-permissions
+    index: 15
+  - title: "Lọc và tìm kiếm"
+    slug: filtering-and-search
+    index: 16
+  - title: "Phân trang"
+    slug: pagination
+    index: 17
+  - title: "Phiên bản API"
+    slug: api-versioning
+    index: 18
+  - title: "Giới hạn truy cập"
+    slug: throttling
+    index: 19
+  - title: "Parser và renderer"
+    slug: parsers-and-renderers
+    index: 20
+  - title: "Lỗi và ngoại lệ"
+    slug: errors-and-exceptions
+    index: 21
+  - title: "Giao dịch và đồng thời"
+    slug: transactions-and-concurrency
+    index: 22
+  - title: "OpenAPI và tài liệu"
+    slug: openapi-and-documentation
+    index: 23
+  - title: "Kiểm thử API"
+    slug: api-testing
+    index: 24
+  - title: "Kiểm thử hợp đồng"
+    slug: contract-testing
+    index: 25
+  - title: "Tối ưu truy vấn"
+    slug: query-optimization
+    index: 26
+  - title: "Hiệu năng và cache"
+    slug: performance-and-caching
+    index: 27
+  - title: "Bảo mật API"
+    slug: api-security
+    index: 28
+  - title: "Tác vụ và tích hợp"
+    slug: tasks-and-integration
+    index: 29
+  - title: "Quan sát vận hành"
+    slug: operational-observability
+    index: 30
+  - title: "Triển khai"
+    slug: deployment
+    index: 31
+  - title: "Bảo trì API"
+    slug: api-maintenance
+    index: 32
+  - title: "Dự án thực hành"
+    slug: practice-project
+    index: 33

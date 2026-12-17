@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Ghép hồ sơ với khoản vay và lịch sử thanh toán theo tháng tại thời điểm quan sát. So sánh các lứa giải ngân ở cùng tháng tuổi, theo cả số khoản và dư nợ. Kiểm tra thiên lệch do khoản đã tất toán biến mất khỏi mẫu và do thời gian theo dõi khác nhau. Quy tắc hạch toán thuộc BUSINESS_DOMAIN_BANKING. Tín dụng quay vòng theo sao kê thuộc CREDIT_CARD_PORTFOLIO_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "LENDING_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích danh mục cho vay từ hồ sơ đến giải ngân, chuyển nhóm nợ, phục hồi, tất toán sớm và thu hồi theo tuổi khoản vay."
+  }
+}

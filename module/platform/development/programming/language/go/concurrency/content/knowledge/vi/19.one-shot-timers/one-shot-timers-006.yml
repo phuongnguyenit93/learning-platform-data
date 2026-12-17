@@ -1,0 +1,3 @@
+menuLevel1: Timer một lần
+menuLevel2: Ngăn các lần gọi lại chồng nhau khi Reset timer từ time.AfterFunc
+status: ""

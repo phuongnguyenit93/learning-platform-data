@@ -1,0 +1,60 @@
+roadmap:
+  - id: bo-chon-cascade-va-ke-thua
+    title: "Bộ chọn, cascade và kế thừa"
+    purpose: "Hiểu cách trình duyệt khớp quy tắc CSS và phân giải xung đột giữa nhiều khai báo."
+    objectives:
+      - "Kết hợp bộ chọn cơ bản, tổ hợp, lớp giả và phần tử giả để nhắm đúng thành phần."
+      - "Phân giải thứ tự ưu tiên qua cascade, độ đặc hiệu (specificity), `@layer` và kế thừa."
+
+  - id: mo-hinh-hop-va-kich-thuoc
+    title: "Mô hình hộp và kích thước"
+    purpose: "Kiểm soát không gian, đường viền và hành vi dòng chảy của phần tử trên trang."
+    objectives:
+      - "Phân biệt `content-box` và `border-box`, cách tính `margin`, `padding` và gộp lề."
+      - "Làm chủ chế độ hiển thị, thuộc tính logic (`inline`/`block`) và đơn vị kích thước tương đối."
+
+  - id: bo-cuc-flexbox-va-grid
+    title: "Bố cục Flexbox và Grid"
+    purpose: "Xây dựng bố cục một chiều và hai chiều linh hoạt cho thành phần và toàn trang."
+    objectives:
+      - "Căn chỉnh, phân bổ khoảng trống và xuống dòng theo trục chính/trục phụ với Flexbox."
+      - "Thiết kế lưới hai chiều bằng `grid-template`, `fr`, `minmax` và đặt vùng bố cục rõ ràng."
+
+  - id: thiet-ke-thich-ung-va-container-queries
+    title: "Thiết kế thích ứng và container queries"
+    purpose: "Giúp giao diện thích nghi theo cả kích thước khung nhìn lẫn kích thước vùng chứa."
+    objectives:
+      - "Áp dụng media queries và các hàm co giãn như `clamp()` cho bố cục linh hoạt."
+      - "Dùng container queries (`@container`) để thành phần tự thích ứng theo ngữ cảnh đặt nó."
+      - "Giữ tiêu đề đích trong tầm nhìn khi cuộn tới liên kết neo dưới thanh đầu cố định."
+
+  - id: kieu-chu-mau-sac-va-chuyen-dong
+    title: "Kiểu chữ, màu sắc và chuyển động"
+    purpose: "Kiểm soát thẩm mỹ thị giác, hệ biến thiết kế và chuyển tiếp mượt mà trong CSS."
+    objectives:
+      - "Thiết lập hệ thống kiểu chữ, màu sắc và biến CSS (`--custom-property`) nhất quán."
+      - "Tạo chuyển động hợp lý bằng `transition` và `@keyframes` cho phản hồi giao diện."
+
+  - id: kha-nang-tiep-can-va-bo-cuc-in
+    title: "Khả năng tiếp cận và bố cục khi in"
+    purpose: "Đảm bảo giao diện dùng tốt cho mọi người dùng và hiển thị gọn gàng khi in ấn."
+    objectives:
+      - "Giữ độ tương phản màu, trạng thái focus rõ ràng và tôn trọng `prefers-reduced-motion`."
+      - "Kiểm tra kích thước vùng bấm, thao tác vuốt và khả năng phóng to bằng cảm ứng."
+      - "Thử điều khiển biểu mẫu ở chế độ tương phản cao và khi thiếu hỗ trợ tùy biến select."
+      - "Tối ưu tài liệu khi xuất ra giấy hoặc PDF bằng `@media print` và `@page`."
+
+  - id: hieu-nang-hien-thi-css
+    title: "Hiệu năng hiển thị CSS"
+    purpose: "Giảm chi phí tính toán lại bố cục và vẽ lại khung hình trong quá trình trình duyệt kết xuất."
+    objectives:
+      - "Hiểu chuỗi Style → Layout → Paint → Composite để ưu tiên hoạt ảnh trên `transform` và `opacity`."
+      - "Dùng `contain` hoặc `content-visibility` có chọn lọc để giới hạn phạm vi tính toán trang lớn."
+
+  - id: thuc-hanh-giao-dien-hoi-thao
+    title: "Giao diện trang hội thảo"
+    purpose: "Hoàn thiện giao diện cho trang hội thảo đa ngôn ngữ trên màn hình và bản in."
+    objectives:
+      - "Bố trí lịch và biểu mẫu để đọc được trên màn hình hẹp và khi đổi chiều chữ."
+      - "Thử chủ đề sáng tối, thứ tự focus và cách ngắt bảng lịch khi in."
+      - "Đo độ xê dịch khi tải phông và đối chiếu trước sau khi chỉnh phông dự phòng."

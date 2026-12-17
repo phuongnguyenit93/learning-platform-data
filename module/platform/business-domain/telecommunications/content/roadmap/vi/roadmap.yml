@@ -1,0 +1,57 @@
+roadmap:
+  - id: doi-tuong-va-vong-doi
+    title: "Đối tượng và vòng đời"
+    purpose: "Hiểu các đối tượng và ranh giới nghiệp vụ trong vòng đời dịch vụ viễn thông."
+    objectives:
+      - "Phân biệt khách hàng, thuê bao, số điện thoại, SIM và tài khoản cước."
+      - "Liên kết đơn hàng, dịch vụ mạng, gói cước và trạng thái thuê bao."
+      - "Xác định điểm bàn giao giữa bán hàng, khai thác mạng và tính cước."
+  - id: dang-ky-va-kich-hoat
+    title: "Đăng ký và kích hoạt"
+    purpose: "Phân tích việc cấp số, gán SIM và đưa thuê bao vào sử dụng."
+    objectives:
+      - "Xác định điều kiện đăng ký và quyền sử dụng số theo bối cảnh áp dụng."
+      - "Theo dõi giữ số, cấp số, gán SIM và kích hoạt dịch vụ."
+      - "Xử lý kích hoạt dở dang, thay SIM và chênh lệch trạng thái giữa các hệ thống."
+  - id: goi-cuoc-va-quyen-loi
+    title: "Gói cước và quyền lợi"
+    purpose: "Mô hình hóa giá bán, hạn dùng và quyền sử dụng dịch vụ theo thời gian."
+    objectives:
+      - "Phân biệt phí định kỳ, phí một lần, cước sử dụng và ưu đãi."
+      - "Xác định hiệu lực đổi gói giữa kỳ và cách phân bổ phí, dung lượng."
+      - "Kiểm chứng gia hạn đồng thời, hủy gia hạn và thứ tự tiêu dùng quyền lợi."
+  - id: su-dung-va-ban-ghi-cuoc
+    title: "Sử dụng và bản ghi cước"
+    purpose: "Theo dấu sự kiện sử dụng từ mạng đến dữ liệu đủ điều kiện tính cước."
+    objectives:
+      - "Đọc các trường nghiệp vụ của bản ghi sử dụng dịch vụ CDR."
+      - "Phân biệt thời điểm sử dụng, tiếp nhận và xử lý bản ghi."
+      - "Xử lý bản ghi trùng, thiếu, sai và đến muộn mà giữ được dấu vết đối soát."
+  - id: tinh-cuoc-va-so-du
+    title: "Tính cước và số dư"
+    purpose: "Giải thích việc quy đổi sử dụng thành dung lượng bị trừ và số tiền phải trả."
+    objectives:
+      - "Theo dõi cấp, giữ, tiêu dùng và hoàn trả hạn mức sử dụng."
+      - "Tách số dư tiền, dung lượng còn lại và số tiền đã tính cước."
+      - "Đối chiếu cơ chế trả trước, trả sau và giới hạn chi tiêu."
+  - id: hoa-don-va-thanh-toan
+    title: "Hóa đơn và thanh toán"
+    purpose: "Kiểm soát chốt cước, lập hóa đơn và phân bổ tiền thanh toán."
+    objectives:
+      - "Xác định kỳ cước, mốc chốt và thành phần tiền trên hóa đơn."
+      - "Đối soát cước sử dụng, ưu đãi, thuế phí và công nợ theo cấu hình áp dụng."
+      - "Phân tích điều chỉnh sau chốt, thanh toán trùng và hoàn tiền."
+  - id: cham-soc-va-cham-dut
+    title: "Chăm sóc và chấm dứt"
+    purpose: "Giải quyết khiếu nại và kết thúc dịch vụ với đầy đủ nghĩa vụ còn lại."
+    objectives:
+      - "Truy vết khiếu nại từ hóa đơn về gói cước và sự kiện sử dụng."
+      - "Phân biệt khóa dịch vụ, khôi phục, chuyển mạng và chấm dứt thuê bao."
+      - "Xử lý cước đến muộn, số dư và thu hồi tài nguyên khi kết thúc dịch vụ."
+  - id: nghiem-thu-xuyen-suot
+    title: "Nghiệm thu xuyên suốt"
+    purpose: "Kiểm chứng tính nhất quán của toàn bộ vòng đời bằng dữ liệu và ngoại lệ thực tế."
+    objectives:
+      - "Dựng tình huống trả trước và trả sau với đối tượng, thời gian và số tiền cụ thể."
+      - "Kiểm chứng đổi gói giữa kỳ, gia hạn đồng thời và CDR trùng hoặc đến muộn."
+      - "Đối chiếu quyền lợi, số dư, hóa đơn và điều chỉnh sau chốt trước khi nghiệm thu."

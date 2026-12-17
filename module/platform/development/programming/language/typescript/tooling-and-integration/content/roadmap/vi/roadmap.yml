@@ -1,0 +1,64 @@
+roadmap:
+  - id: cau-hinh-tsconfig-va-trinh-bien-dich
+    title: "Cấu hình tsconfig và trình biên dịch"
+    purpose: "Thiết lập tệp tsconfig.json để kiểm soát biên dịch, độ chặt kiểu và phạm vi tệp nguồn."
+    objectives:
+      - "Phân biệt các nhóm tùy chọn kiểm tra kiểu, phát sinh mã và ánh xạ thư mục."
+      - "Kiểm tra strict theo phiên bản compiler và cấu hình riêng noUncheckedIndexedAccess khi cần."
+      - "Kế thừa cấu hình dùng chung thông qua thuộc tính extends."
+
+  - id: phan-giai-mo-dun-esm-va-bundler
+    title: "Phân giải mô-đun và tương thích"
+    purpose: "Chọn đúng chế độ module và moduleResolution khớp với Node.js hoặc bundler."
+    objectives:
+      - "Phân biệt hành vi phân giải của nodenext và bundler trong tệp cấu hình."
+      - "Cấu hình exports, types và phần mở rộng tệp khi dùng ESM hoặc CommonJS."
+      - "Khai báo paths không phụ thuộc vào baseUrl, kiểm tra import khi chạy và tách nhập kiểu với import type."
+
+  - id: tep-khai-bao-va-xuat-ban-thu-vien
+    title: "Tệp khai báo và xuất bản thư viện"
+    purpose: "Sinh và đóng gói tệp .d.ts giúp dự án sử dụng thư viện nhận đầy đủ thông tin kiểu."
+    objectives:
+      - "Bật declaration, declarationMap và tạo tệp .d.ts từ mã TypeScript."
+      - "Khai báo trường types và exports chuẩn trong package.json khi phát hành gói."
+      - "Viết ambient declaration cho tài nguyên tĩnh hoặc thư viện chưa có kiểu."
+
+  - id: to-chuc-du-an-nhieu-goi-voi-project-references
+    title: "Tổ chức dự án nhiều gói"
+    purpose: "Chia nhỏ mã nguồn monorepo bằng Project References để tăng tốc kiểm tra kiểu và biên dịch."
+    objectives:
+      - "Cấu hình composite và references để liên kết các gói phụ thuộc nội bộ."
+      - "Sử dụng tsc -b để biên dịch gia tăng theo đồ thị phụ thuộc."
+      - "Phối hợp cấu hình TypeScript với workspace của trình quản lý gói."
+
+  - id: chuyen-doi-tung-buoc-tu-javascript
+    title: "Chuyển đổi từng bước từ JavaScript"
+    purpose: "Di chuyển mã nguồn JavaScript sang TypeScript theo lộ trình an toàn mà không gián đoạn sản phẩm."
+    objectives:
+      - "Kết hợp allowJs và checkJs để kiểm tra kiểu ngay trên tệp .js bằng JSDoc."
+      - "Nâng mức strict theo từng giai đoạn khi chuyển đổi các mô-đun cốt lõi."
+      - "Kiểm soát vị trí phát sinh mã với rootDir và outDir để tránh ghi đè tệp cũ."
+
+  - id: kiem-tra-du-lieu-runtime-tai-bien-he-thong
+    title: "Kiểm tra dữ liệu bên ngoài khi chạy"
+    purpose: "Bảo vệ ranh giới runtime trước dữ liệu từ API, biểu mẫu hoặc biến môi trường."
+    objectives:
+      - "Hiểu giới hạn xóa kiểu khi biên dịch của TypeScript trước dữ liệu runtime."
+      - "Định nghĩa schema kiểm chứng bằng thư viện như Zod và suy diễn ngược kiểu tĩnh."
+      - "Xử lý kết quả kiểm tra an toàn tại lớp đầu vào API và cấu hình ứng dụng."
+
+  - id: phan-quyen-va-du-lieu-nhay-cam
+    title: "Phân quyền và dữ liệu nhạy cảm"
+    purpose: "Kết hợp kiểu dữ liệu với kiểm tra quyền trên máy chủ và giới hạn trường được trả về."
+    objectives:
+      - "Tách định danh đã kiểm tra khỏi quyền truy cập một tài nguyên cụ thể."
+      - "Kiểm thử trường hợp hai tổ chức dùng cùng kiểu định danh nhưng không được đọc dữ liệu của nhau."
+      - "Kiểm tra DTO công khai, phản hồi lỗi và log để phát hiện trường nội bộ bị lộ."
+
+  - id: tich-hop-lint-va-tu-dong-hoa-kiem-thu
+    title: "Tích hợp lint và tự động hóa kiểm thử"
+    purpose: "Kết hợp kiểm tra kiểu, phân tích tĩnh và chạy kiểm thử tự động trong quy trình phát triển."
+    objectives:
+      - "Thiết lập typescript-eslint với quy tắc có nhận thức kiểu (type-aware rules)."
+      - "Cấu hình công cụ kiểm thử như Vitest hỗ trợ TypeScript và tách bước typecheck."
+      - "Tự động hóa kiểm tra kiểu, lint và test trong pipeline CI trước khi phát hành."

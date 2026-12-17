@@ -1,0 +1,3 @@
+menuLevel1: Cấu hình Django
+menuLevel2: Đối chiếu settings hiệu lực giữa manage.py, WSGI, ASGI và tiến trình worker
+status: ""

@@ -1,0 +1,3 @@
+menuLevel1: Hàng đợi công việc
+menuLevel2: Đăng ký BullModule từ @nestjs/bullmq, tiêm Queue và triển khai consumer bằng WorkerHost
+status: ""

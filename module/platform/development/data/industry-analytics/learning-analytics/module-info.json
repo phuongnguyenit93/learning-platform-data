@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Liên kết đăng ký, quyền học, bài nộp, lần làm lại, câu hỏi và kỹ năng. Đối chiếu tiến bộ trên câu hỏi tương đương, kiểm tra độ khó và thiên lệch khi người học bỏ dở trước lần đánh giá sau. Phân biệt hoạt động truy cập với bằng chứng tiếp thu. BUSINESS_DOMAIN_EDUCATION phụ trách quy trình đào tạo. Các chỉ số tương tác chung thuộc PRODUCT_CUSTOMER_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "LEARNING_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đo cơ hội học, tiến bộ theo kỹ năng và kết quả học tập qua nhiều lần đăng ký, phiên bản học liệu và lần đánh giá."
+  }
+}

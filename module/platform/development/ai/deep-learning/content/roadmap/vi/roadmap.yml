@@ -1,0 +1,59 @@
+roadmap:
+  - id: nen-tang-mang-no-ron
+    title: "Nền tảng mạng nơ-ron"
+    purpose: "Hiểu cách mạng nơ-ron biến đổi đầu vào và học tham số từ dữ liệu."
+    objectives:
+      - "Giải thích tensor, lớp tuyến tính, hàm kích hoạt và mạng nhiều lớp."
+      - "Liên hệ hàm mất mát với mục tiêu phân loại hoặc hồi quy."
+      - "Theo dõi lan truyền xuôi, lan truyền ngược và tính đạo hàm tự động."
+  - id: du-lieu-va-bai-toan
+    title: "Dữ liệu và bài toán"
+    purpose: "Thiết kế đầu vào và cách chia dữ liệu phù hợp với cấu trúc bài toán."
+    objectives:
+      - "Biểu diễn ảnh, âm thanh, văn bản, chuỗi thời gian và đồ thị cho mô hình."
+      - "Tạo lô dữ liệu, chuẩn hóa và tăng cường dữ liệu phù hợp từng dạng."
+      - "Chia tập huấn luyện, xác thực và kiểm thử để tránh rò rỉ theo thời gian hoặc đối tượng."
+  - id: huan-luyen-va-toi-uu
+    title: "Huấn luyện và tối ưu"
+    purpose: "Xây dựng quy trình huấn luyện ổn định và kiểm soát khả năng khái quát hóa."
+    objectives:
+      - "Triển khai vòng lặp huấn luyện, xác thực và lưu trạng thái mô hình."
+      - "So sánh SGD, Adam và lịch điều chỉnh tốc độ học."
+      - "Phối hợp khởi tạo, chuẩn hóa, điều chuẩn và dừng sớm."
+      - "Đọc đường cong học để phát hiện quá khớp và vấn đề gradient."
+  - id: mang-tich-chap
+    title: "Mạng tích chập"
+    purpose: "Khai thác cấu trúc cục bộ để học đặc trưng từ ảnh và tín hiệu."
+    objectives:
+      - "Giải thích tích chập, vùng tiếp nhận, pooling và kết nối phần dư."
+      - "Thiết kế CNN cho ảnh, dạng sóng hoặc phổ thời gian-tần số của âm thanh."
+      - "So sánh mạng nhiều lớp và CNN bằng chất lượng dự đoán cùng chi phí tính toán."
+  - id: chuoi-va-attention
+    title: "Chuỗi và attention"
+    purpose: "Mô hình hóa quan hệ theo thứ tự và phụ thuộc xa trong dữ liệu."
+    objectives:
+      - "So sánh RNN, LSTM và Transformer cho dữ liệu tuần tự."
+      - "Giải thích embedding, attention, mã hóa vị trí và mặt nạ nhân quả."
+      - "Thực nghiệm với văn bản, nhận dạng âm thanh và dự báo chuỗi thời gian."
+  - id: mang-no-ron-do-thi
+    title: "Mạng nơ-ron đồ thị"
+    purpose: "Học từ thuộc tính và quan hệ giữa các đối tượng trong đồ thị."
+    objectives:
+      - "Biểu diễn nút, cạnh, thuộc tính và cấu trúc liên kết."
+      - "Giải thích truyền thông điệp, tổng hợp lân cận và biểu diễn toàn đồ thị."
+      - "Huấn luyện cho tác vụ nút, cạnh hoặc đồ thị với cách chia dữ liệu phù hợp."
+  - id: hoc-bieu-dien-va-chuyen-giao
+    title: "Biểu diễn và chuyển giao"
+    purpose: "Tận dụng dữ liệu chưa gán nhãn và tri thức từ mô hình có sẵn."
+    objectives:
+      - "Liên hệ mục tiêu có giám sát, tự giám sát và tái tạo với biểu diễn học được."
+      - "Khảo sát autoencoder, học tương phản và chất lượng embedding."
+      - "So sánh huấn luyện từ đầu, trích xuất đặc trưng và tinh chỉnh mô hình."
+  - id: danh-gia-thuc-nghiem
+    title: "Đánh giá thực nghiệm"
+    purpose: "Rút ra lựa chọn kiến trúc và phương pháp học từ bằng chứng có thể kiểm tra."
+    objectives:
+      - "Chọn mô hình cơ sở và thước đo phù hợp với từng tác vụ."
+      - "Giữ điều kiện so sánh nhất quán và loại bỏ từng thành phần để đo đóng góp."
+      - "Lặp nhiều lần chạy, báo cáo độ biến thiên và chi phí tính toán."
+      - "Phân tích lỗi, kiểm thử mô hình đã chọn và lưu cấu hình để tái lập."

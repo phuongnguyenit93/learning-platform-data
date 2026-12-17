@@ -1,0 +1,2410 @@
+menu:
+- slug: object-lifetimes
+  title: Bộ nhớ và vòng đời đối tượng
+  childs:
+  - slug: object-lifetimes-001
+    title: Phân biệt đối tượng, vùng lưu trữ và giá trị con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetimes-002
+    title: Phạm vi tên và thời gian sống của đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetimes-003
+    title: Thời hạn lưu trữ tự động và thời điểm khối kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetimes-004
+    title: Thời hạn lưu trữ tĩnh và trạng thái tồn tại suốt chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetimes-005
+    title: Thời hạn lưu trữ luồng và con trỏ thoát khỏi luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetimes-006
+    title: Thời gian sống của vùng nhớ được cấp phát động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetimes-007
+    title: Con trỏ tới biến cục bộ sau khi hàm trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetimes-008
+    title: Thời gian sống của compound literal trong từng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetimes-009
+    title: Con trỏ hết hiệu lực sau khi giải phóng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifetimes-010
+    title: Biểu diễn quan hệ thời gian sống bằng sơ đồ đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-types-and-access
+  title: Kiểu đối tượng và truy cập hợp lệ
+  childs:
+  - slug: object-types-and-access-001
+    title: Biểu diễn đối tượng và biểu diễn giá trị trong C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-types-and-access-002
+    title: Giá trị chưa xác định và nguy cơ đọc bộ nhớ chưa khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-types-and-access-003
+    title: Byte đệm và giới hạn của so sánh cấu trúc bằng memcmp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-types-and-access-004
+    title: Kiểu hiệu lực của vùng nhớ không có kiểu khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-types-and-access-005
+    title: Truy cập biểu diễn đối tượng bằng kiểu ký tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-types-and-access-006
+    title: Quy tắc aliasing khi nhiều con trỏ cùng trỏ tới dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-types-and-access-007
+    title: Sao chép bằng memcpy và kiểu hiệu lực của đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-types-and-access-008
+    title: Truy cập thành viên union và giới hạn tính khả chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-types-and-access-009
+    title: Ép kiểu con trỏ không tự tạo đối tượng hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-types-and-access-010
+    title: Vi phạm const và các giả định khi tối ưu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-layout-and-alignment
+  title: Bố trí dữ liệu và căn chỉnh
+  childs:
+  - slug: data-layout-and-alignment-001
+    title: Phân biệt sizeof phần tử và sizeof con trỏ khi tính dung lượng có dữ liệu đuôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-alignment-002
+    title: Truy vấn độ căn chỉnh trong C17 và C23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-alignment-003
+    title: Độ lệch thành viên và byte đệm trong cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-alignment-004
+    title: Thứ tự thành viên và kích thước thực tế của bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-alignment-005
+    title: Bố trí liên tiếp của mảng và mảng nhiều chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-alignment-006
+    title: Flexible array member và kích thước phần dữ liệu đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-alignment-007
+    title: Độ căn chỉnh cơ bản và vai trò của max_align_t
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-alignment-008
+    title: Yêu cầu căn chỉnh mở rộng của kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-alignment-009
+    title: Con trỏ tới thành viên và địa chỉ bên trong đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-alignment-010
+    title: Giới hạn của việc lưu trực tiếp biểu diễn cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pointers-and-bounds
+  title: Con trỏ và biên truy cập
+  childs:
+  - slug: pointers-and-bounds-001
+    title: Con trỏ null và các trạng thái hợp lệ của con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-bounds-002
+    title: Phép cộng con trỏ trong phạm vi một mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-bounds-003
+    title: Con trỏ ngay sau phần tử cuối và giới hạn giải tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-bounds-004
+    title: Phép trừ con trỏ và khả năng biểu diễn bằng ptrdiff_t
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-bounds-005
+    title: So sánh thứ tự con trỏ trong các đối tượng được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-bounds-006
+    title: Truy cập mảng qua con trỏ tới phần tử và con trỏ tới mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-bounds-007
+    title: Mang theo độ dài khi truyền vùng nhớ vào hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-bounds-008
+    title: Kiểm tra đoạn con bằng độ lệch và độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-bounds-009
+    title: Giới hạn chuyển đổi con trỏ đối tượng qua intptr_t và uintptr_t khi được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-bounds-010
+    title: Biên truy cập hợp lệ không thay thế kiểm tra thời gian sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sizes-and-overflow
+  title: Kích thước và tràn số
+  childs:
+  - slug: sizes-and-overflow-001
+    title: Vai trò của size_t trong kích thước và dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizes-and-overflow-002
+    title: Chuyển đổi giữa số có dấu và số không dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizes-and-overflow-003
+    title: Kiểm tra phép cộng trước khi tính kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizes-and-overflow-004
+    title: Kiểm tra phép nhân số phần tử với kích thước phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizes-and-overflow-005
+    title: Tính kích thước gồm phần đầu và phần dữ liệu biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizes-and-overflow-006
+    title: Làm tròn kích thước theo căn chỉnh mà không bị tràn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizes-and-overflow-007
+    title: Tăng dung lượng theo cấp số nhân trong giới hạn biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizes-and-overflow-008
+    title: Phép toán có kiểm tra trong stdckdint.h của C23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizes-and-overflow-009
+    title: Chuyển kích thước từ dữ liệu đầu vào sang size_t
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizes-and-overflow-010
+    title: Phân biệt kích thước biểu diễn được và kích thước được phép cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: standard-allocation
+  title: Cấp phát động tiêu chuẩn
+  childs:
+  - slug: standard-allocation-001
+    title: Hợp đồng của malloc và xử lý kết quả thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocation-002
+    title: Cấp phát mảng bằng calloc và giới hạn của các byte bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocation-003
+    title: Yêu cầu kích thước bằng không khi gọi malloc và calloc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocation-004
+    title: Khởi tạo nội dung sau khi cấp phát thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocation-005
+    title: Giải phóng đúng con trỏ gốc bằng free
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocation-006
+    title: Gọi free với con trỏ null và thiết kế hàm hủy gọi lại được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocation-007
+    title: Giải phóng hai lần và tác động của các con trỏ bí danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocation-008
+    title: Cân bằng các lần cấp phát và giải phóng trên mọi đường đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocation-009
+    title: Giải phóng bằng free_sized của C23 với kích thước phải khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-allocation-010
+    title: Đóng gói thao tác cấp phát thành hàm tạo đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-resizing
+  title: Thay đổi kích thước vùng nhớ
+  childs:
+  - slug: memory-resizing-001
+    title: Hợp đồng của realloc khi thay đổi kích thước khác không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-resizing-002
+    title: Giữ con trỏ cũ bằng biến tạm khi gọi realloc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-resizing-003
+    title: Bảo toàn dữ liệu và quyền sở hữu khi realloc thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-resizing-004
+    title: Mất hiệu lực của con trỏ cũ khi realloc thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-resizing-005
+    title: Khởi tạo phần dung lượng mới sau khi mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-resizing-006
+    title: Thu nhỏ vùng nhớ và xử lý dữ liệu bị loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-resizing-007
+    title: Tách nhánh giải phóng khi kích thước bằng 0 để tránh hành vi không xác định của realloc trong C23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-resizing-008
+    title: Kiểm tra tràn trong hàm đổi kích thước mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-resizing-009
+    title: Thay con trỏ bên trong vùng nhớ bằng độ lệch ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-resizing-010
+    title: Giới hạn của realloc đối với dữ liệu có liên kết nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: aligned-allocation
+  title: Cấp phát có căn chỉnh
+  childs:
+  - slug: aligned-allocation-001
+    title: Chọn yêu cầu căn chỉnh theo kiểu đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aligned-allocation-002
+    title: Điều kiện độ căn chỉnh và kích thước của aligned_alloc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aligned-allocation-003
+    title: Kiểm tra hỗ trợ đối với căn chỉnh mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aligned-allocation-004
+    title: Cấp phát mảng mà từng phần tử vẫn đúng căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aligned-allocation-005
+    title: Tính dung lượng dư khi tự căn chỉnh địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aligned-allocation-006
+    title: Lưu con trỏ gốc khi trả về địa chỉ đã căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aligned-allocation-007
+    title: Giải phóng đúng vùng cấp phát sau khi căn chỉnh thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aligned-allocation-008
+    title: Giải phóng bằng free_aligned_sized của C23 với tham số phải khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aligned-allocation-009
+    title: Thiết kế hợp đồng căn chỉnh cho bộ cấp phát tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aligned-allocation-010
+    title: Kiểm thử địa chỉ trả về với nhiều kích thước và căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ownership
+  title: Quy tắc sở hữu
+  childs:
+  - slug: ownership-001
+    title: Chủ sở hữu duy nhất và trách nhiệm giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-002
+    title: Bản sao giá trị con trỏ không tạo thêm quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-003
+    title: Con trỏ mượn và điều kiện còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-004
+    title: Quyền sửa dữ liệu và quyền giải phóng là hai hợp đồng riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-005
+    title: Chuyển quyền sở hữu qua tham số và giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-006
+    title: Sao chép nông và sao chép sâu của cấu trúc chứa con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-007
+    title: Chuyển tài nguyên giữa hai đối tượng trong C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-008
+    title: Tự gán và tự sao chép đối tượng có tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-009
+    title: Đồ thị sở hữu giữa đối tượng cha và đối tượng con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-010
+    title: Ghi lại quyền sở hữu và sự kiện làm mất hiệu lực con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lifetime-aware-apis
+  title: Thiết kế API có thời gian sống rõ ràng
+  childs:
+  - slug: lifetime-aware-apis-001
+    title: Cặp hàm tạo và hủy đối tượng có hợp đồng thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetime-aware-apis-002
+    title: Cặp hàm khởi tạo và kết thúc cho đối tượng do bên gọi lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetime-aware-apis-003
+    title: Kiểu opaque và giới hạn truy cập cấu trúc nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetime-aware-apis-004
+    title: Tham số đầu ra và quyền sở hữu khi hàm thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetime-aware-apis-005
+    title: Trạng thái tham số đầu ra khi hàm thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetime-aware-apis-006
+    title: Bộ đệm do bên gọi cung cấp và cách báo dung lượng cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetime-aware-apis-007
+    title: Trả về vùng nhìn mượn kèm độ dài và thời hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetime-aware-apis-008
+    title: Lưu callback và dữ liệu ngữ cảnh theo vòng đời đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetime-aware-apis-009
+    title: Handle có thế hệ để phát hiện tham chiếu đã lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifetime-aware-apis-010
+    title: Ràng buộc bộ cấp phát với tài nguyên được trả qua API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partial-initialization-and-cleanup
+  title: Khởi tạo và dọn dẹp từng phần
+  childs:
+  - slug: partial-initialization-and-cleanup-001
+    title: Xác lập trạng thái đối tượng có thể hủy an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-initialization-and-cleanup-002
+    title: Theo dõi tài nguyên đã sở hữu sau từng bước khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-initialization-and-cleanup-003
+    title: Dọn dẹp theo thứ tự ngược với quan hệ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-initialization-and-cleanup-004
+    title: Dùng nhãn cleanup để gom các đường thoát lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-initialization-and-cleanup-005
+    title: Hủy mảng theo số phần tử đã khởi tạo thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-initialization-and-cleanup-006
+    title: Hoàn tác khi tạo cấu trúc lồng nhau thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-initialization-and-cleanup-007
+    title: Tách bước chuẩn bị và bước công bố thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-initialization-and-cleanup-008
+    title: Giữ bất biến của đối tượng sau thao tác thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-initialization-and-cleanup-009
+    title: Truyền lỗi qua nhiều tầng mà vẫn giữ đúng chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partial-initialization-and-cleanup-010
+    title: Khởi tạo lại và thử lại sau khi đã dọn dẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: strings-and-byte-buffers
+  title: Chuỗi và vùng byte
+  childs:
+  - slug: strings-and-byte-buffers-001
+    title: Phân biệt chuỗi kết thúc bằng null và vùng byte có độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-byte-buffers-002
+    title: Dành chỗ cho ký tự kết thúc khi cấp phát chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-byte-buffers-003
+    title: Tìm ký tự kết thúc trong giới hạn vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-byte-buffers-004
+    title: Sao chép chuỗi có giới hạn và báo dữ liệu bị cắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-byte-buffers-005
+    title: Nối chuỗi động với kiểm tra độ dài và dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-byte-buffers-006
+    title: Vùng nguồn chồng lấn và lựa chọn giữa memcpy với memmove
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-byte-buffers-007
+    title: Vùng nhìn chuỗi và thời gian sống của bộ đệm gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-byte-buffers-008
+    title: Dữ liệu chứa byte null và hợp đồng của API chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-byte-buffers-009
+    title: Sửa bộ đệm tại chỗ khi đang có con trỏ mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-byte-buffers-010
+    title: Tạo bản sao chuỗi có quyền sở hữu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dynamic-arrays
+  title: Mảng động
+  childs:
+  - slug: dynamic-arrays-001
+    title: Bất biến giữa số phần tử, dung lượng và vùng cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-arrays-002
+    title: Thiết kế mảng động tổng quát theo kích thước phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-arrays-003
+    title: Reserve và kiểm tra kích thước trước khi mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-arrays-004
+    title: Chiến lược tăng dung lượng và chi phí cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-arrays-005
+    title: Thêm phần tử với hợp đồng giữ nguyên mảng khi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-arrays-006
+    title: Sao chép phần tử có tài nguyên vào mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-arrays-007
+    title: Xóa phần tử và gọi hàm hủy đúng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-arrays-008
+    title: Thu nhỏ dung lượng mà vẫn bảo toàn mảng khi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-arrays-009
+    title: Mất hiệu lực của iterator và con trỏ sau khi thay đổi mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-arrays-010
+    title: Dùng chỉ số làm tham chiếu và giới hạn ổn định của chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: node-structures-and-hash-tables
+  title: Cấu trúc nút và bảng băm
+  childs:
+  - slug: node-structures-and-hash-tables-001
+    title: Quyền sở hữu của danh sách và từng nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-structures-and-hash-tables-002
+    title: Thêm nút mà không làm mất đầu danh sách khi cấp phát lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-structures-and-hash-tables-003
+    title: Xóa nút bằng con trỏ tới con trỏ liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-structures-and-hash-tables-004
+    title: Duy trì liên kết hai chiều khi tháo và hủy nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-structures-and-hash-tables-005
+    title: Quyền sở hữu khóa và giá trị trong bảng băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-structures-and-hash-tables-006
+    title: Khởi tạo các bucket và dọn dẹp bảng chưa hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-structures-and-hash-tables-007
+    title: Rehash với bước công bố sau khi cấp phát thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-structures-and-hash-tables-008
+    title: Thay giá trị trùng khóa và xử lý tài nguyên cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-structures-and-hash-tables-009
+    title: Tách thao tác lấy phần tử ra khỏi thao tác hủy phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: node-structures-and-hash-tables-010
+    title: Hàm hủy phần tử và giới hạn gọi ngược vào container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: custom-allocators
+  title: Bộ cấp phát tùy biến
+  childs:
+  - slug: custom-allocators-001
+    title: Giao diện cấp phát với con trỏ ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-002
+    title: Hợp đồng thống nhất cho kích thước và căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-003
+    title: Quy định hành vi khi yêu cầu kích thước bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-004
+    title: Gắn danh tính bộ cấp phát với từng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-005
+    title: Ghép đúng hàm cấp phát và hàm giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-006
+    title: Mô phỏng đổi kích thước bằng cấp phát và sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-007
+    title: Lưu metadata mà vẫn giữ căn chỉnh của vùng trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-008
+    title: Lớp bọc thống kê số lần cấp phát và lượng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-009
+    title: Truyền bộ cấp phát qua các đối tượng lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: custom-allocators-010
+    title: Kiểm thử một API với nhiều cách triển khai bộ cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fixed-size-object-pools
+  title: Pool cho đối tượng cố định
+  childs:
+  - slug: fixed-size-object-pools-001
+    title: Chọn pool theo kích thước và thời gian sống đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-size-object-pools-002
+    title: Bố trí slot có đủ kích thước và căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-size-object-pools-003
+    title: Danh sách slot rảnh và trạng thái slot đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-size-object-pools-004
+    title: Khởi tạo đối tượng trong slot trước khi bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-size-object-pools-005
+    title: Thu hồi slot sau khi đối tượng đã kết thúc sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-size-object-pools-006
+    title: Mở rộng pool theo khối với xử lý lỗi từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-size-object-pools-007
+    title: Phát hiện trả lại sai pool và trả lại slot hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-size-object-pools-008
+    title: Thế hệ slot và con trỏ cũ sau khi tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-size-object-pools-009
+    title: Hủy pool và hợp đồng với các đối tượng còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fixed-size-object-pools-010
+    title: Đánh giá phần dung lượng lãng phí trong pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-scoped-arenas
+  title: Arena theo phạm vi công việc
+  childs:
+  - slug: task-scoped-arenas-001
+    title: Chọn arena cho các đối tượng có cùng thời điểm kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scoped-arenas-002
+    title: Cấp phát tăng dần với kiểm tra kích thước và căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scoped-arenas-003
+    title: Mở rộng arena qua danh sách khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scoped-arenas-004
+    title: Chính sách xử lý yêu cầu lớn hơn kích thước khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scoped-arenas-005
+    title: Checkpoint và hoàn tác các cấp phát sau một mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scoped-arenas-006
+    title: Reset arena và thời điểm mọi con trỏ mượn mất hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scoped-arenas-007
+    title: Ngăn đối tượng sống lâu giữ con trỏ vào arena ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scoped-arenas-008
+    title: Danh sách dọn dẹp cho tài nguyên ngoài vùng nhớ arena
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scoped-arenas-009
+    title: Giữ lại hay trả khối sau khi kết thúc công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scoped-arenas-010
+    title: Đo dung lượng đỉnh và phần bỏ trống trong arena
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-limits-and-fragmentation
+  title: Giới hạn và phân mảnh
+  childs:
+  - slug: memory-limits-and-fragmentation-001
+    title: Phân biệt dung lượng đang dùng, đã giữ và đỉnh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-and-fragmentation-002
+    title: Tính ngân sách gồm dữ liệu, dung lượng dự phòng và metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-and-fragmentation-003
+    title: Áp giới hạn trước khi cấp phát theo đầu vào bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-and-fragmentation-004
+    title: Phân bổ ngân sách giữa đối tượng cha và đối tượng con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-and-fragmentation-005
+    title: Phân mảnh nội bộ do căn chỉnh và lớp kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-and-fragmentation-006
+    title: Phân mảnh bên ngoài do thứ tự cấp phát và giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-and-fragmentation-007
+    title: Tái sử dụng bộ đệm và giới hạn dung lượng được giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-and-fragmentation-008
+    title: Thu hồi bộ nhớ dự phòng khi vượt ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-and-fragmentation-009
+    title: Chọn hành vi khi không thể đáp ứng yêu cầu bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-and-fragmentation-010
+    title: Đánh giá ngân sách với tải lớn và chu kỳ sử dụng dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-ownership
+  title: Sở hữu chia sẻ
+  childs:
+  - slug: shared-ownership-001
+    title: Chọn sao chép dữ liệu hay chia sẻ quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-002
+    title: Thiết kế khối điều khiển đếm tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-003
+    title: Khởi tạo, giữ thêm và thả tham chiếu theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-004
+    title: Hủy dữ liệu đúng thời điểm bộ đếm về không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-005
+    title: Kiểm tra tràn bộ đếm và thao tác thả tham chiếu không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-006
+    title: Phân biệt con trỏ mượn và tham chiếu được giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-007
+    title: Chu trình tham chiếu và tài nguyên không được thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-008
+    title: Dùng quan hệ không sở hữu để phá chu trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-ownership-009
+    title: Sao chép khi ghi và các điều kiện cho phép sửa tại chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multithreaded-lifetimes
+  title: Thời gian sống khi dùng nhiều luồng
+  childs:
+  - slug: multithreaded-lifetimes-001
+    title: Data race trên dữ liệu và metadata quản lý bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-lifetimes-002
+    title: Chuyển quyền sở hữu đối tượng giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-lifetimes-003
+    title: Công bố dữ liệu đã khởi tạo bằng đồng bộ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-lifetimes-004
+    title: Con trỏ atomic không tự bảo vệ thời gian sống đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-lifetimes-005
+    title: Giữ khóa xuyên suốt thời gian mượn đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-lifetimes-006
+    title: Đếm tham chiếu atomic và thời điểm hủy đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-lifetimes-007
+    title: Nguy cơ giữ thêm tham chiếu từ con trỏ không được bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-lifetimes-008
+    title: Hiện tượng ABA khi địa chỉ vùng nhớ được tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-lifetimes-009
+    title: Điều kiện cần cho cơ chế trì hoãn thu hồi bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multithreaded-lifetimes-010
+    title: Giải phóng cuối cùng và vòng đời ngữ cảnh bộ cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-layout-and-performance
+  title: Bố trí dữ liệu và hiệu năng
+  childs:
+  - slug: data-layout-and-performance-001
+    title: Đo chi phí quản lý bộ nhớ theo tải công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-performance-002
+    title: Tách thời gian cấp phát khỏi thời gian khởi tạo dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-performance-003
+    title: Độ cục bộ của mảng so với cấu trúc liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-performance-004
+    title: Chọn bố trí mảng cấu trúc hoặc cấu trúc mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-performance-005
+    title: Giảm số lần cấp phát bằng lưu dữ liệu cùng một khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-performance-006
+    title: Dùng độ lệch để giữ liên kết trong vùng nhớ có thể di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-performance-007
+    title: Giảm sao chép và kiểm soát thời gian sống của vùng nhìn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-performance-008
+    title: Ảnh hưởng của false sharing khi nhiều luồng ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-performance-009
+    title: Restrict và trách nhiệm bảo đảm các vùng truy cập không bí danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-and-performance-010
+    title: So sánh thời gian, dung lượng đỉnh và độ ổn định qua nhiều lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-error-diagnosis
+  title: Chẩn đoán lỗi bộ nhớ
+  childs:
+  - slug: memory-error-diagnosis-001
+    title: Phân loại rò rỉ, truy cập ngoài biên và dùng sau giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-error-diagnosis-002
+    title: Thu hẹp lỗi bằng đầu vào nhỏ có thể tái hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-error-diagnosis-003
+    title: Đọc stack trace của lần cấp phát và lần giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-error-diagnosis-004
+    title: Theo dõi chủ sở hữu khi xuất hiện giải phóng hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-error-diagnosis-005
+    title: Phân biệt lỗi ghi sai trước đó và vị trí chương trình bị dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-error-diagnosis-006
+    title: Quan sát địa chỉ, độ dài và trạng thái đối tượng trong debugger
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-error-diagnosis-007
+    title: Đặt watchpoint để tìm thao tác ghi hỏng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-error-diagnosis-008
+    title: Nhật ký cấp phát có định danh và nguồn yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-error-diagnosis-009
+    title: Mẫu byte đánh dấu và giới hạn của cách phát hiện thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: addresssanitizer-and-memcheck
+  title: AddressSanitizer và Memcheck
+  childs:
+  - slug: addresssanitizer-and-memcheck-001
+    title: Tạo bản dựng có thông tin gỡ lỗi để phân tích bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: addresssanitizer-and-memcheck-002
+    title: Chạy AddressSanitizer và đọc báo cáo vượt biên heap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: addresssanitizer-and-memcheck-003
+    title: Chẩn đoán dùng sau giải phóng bằng AddressSanitizer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: addresssanitizer-and-memcheck-004
+    title: Kiểm tra lỗi thời gian sống trên stack và giới hạn công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: addresssanitizer-and-memcheck-005
+    title: Chạy Memcheck để phát hiện truy cập không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: addresssanitizer-and-memcheck-006
+    title: Truy vết giá trị chưa khởi tạo bằng Memcheck
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: addresssanitizer-and-memcheck-007
+    title: Phân biệt bộ nhớ thất lạc và bộ nhớ còn truy cập được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: addresssanitizer-and-memcheck-008
+    title: Giữ khả năng phát hiện lỗi khi dùng pool và arena tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: addresssanitizer-and-memcheck-009
+    title: Đối chiếu báo cáo với hợp đồng sở hữu để sửa nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: addresssanitizer-and-memcheck-010
+    title: Tự động chạy công cụ kiểm tra và quản lý suppression có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: failure-path-testing
+  title: Kiểm thử đường lỗi
+  childs:
+  - slug: failure-path-testing-001
+    title: Chèn bộ cấp phát có thể chủ động báo thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-path-testing-002
+    title: Cho thất bại lần lượt từng lần cấp phát của một thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-path-testing-003
+    title: Kiểm chứng không rò rỉ sau khi khởi tạo từng phần thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-path-testing-004
+    title: Kiểm chứng đối tượng giữ trạng thái hợp lệ sau lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-path-testing-005
+    title: Kiểm thử realloc thất bại và tình huống buộc di chuyển vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-path-testing-006
+    title: Kiểm thử kích thước bằng không, sát biên và vượt giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-path-testing-007
+    title: Kiểm thử callback sao chép phần tử thất bại giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-path-testing-008
+    title: Sinh chuỗi thao tác tạo, sửa, chuyển sở hữu và hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-path-testing-009
+    title: Dùng fuzzing cho độ dài, độ lệch và dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: failure-path-testing-010
+    title: Đếm tài nguyên còn sống sau mỗi ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: record-store-design
+  title: Kho bản ghi với quyền sở hữu rõ ràng
+  childs:
+  - slug: record-store-design-001
+    title: Đặc tả bản ghi, khóa và các thao tác của kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-design-002
+    title: Đặt bất biến về số bản ghi, chỉ mục và ngân sách bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-design-003
+    title: Thiết kế API tạo, đọc, cập nhật và xóa bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-design-004
+    title: Chọn quyền sở hữu khóa, chuỗi và dữ liệu nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-design-005
+    title: Thiết kế vùng nhìn chỉ đọc và sự kiện làm mất hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-design-006
+    title: Chọn bố trí bản ghi và cấu trúc chỉ mục theo tải sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-design-007
+    title: Truyền bộ cấp phát và giới hạn dung lượng vào kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-design-008
+    title: Thiết kế thêm bản ghi theo bước chuẩn bị và công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-design-009
+    title: Thiết kế cập nhật giữ nguyên dữ liệu cũ khi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-design-010
+    title: Lập kế hoạch kiểm thử bất biến và các điểm cấp phát lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: record-store-implementation
+  title: Hoàn thiện kho bản ghi
+  childs:
+  - slug: record-store-implementation-001
+    title: Hiện thực tạo và hủy kho với dọn dẹp đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-002
+    title: Cấp phát một khối cho bản ghi có dữ liệu biến độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-003
+    title: Thêm bản ghi và cập nhật chỉ mục an toàn khi cấp phát lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-004
+    title: Đọc bản ghi qua vùng nhìn có thời hạn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-005
+    title: Thay dữ liệu bản ghi và vô hiệu hóa tham chiếu theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-006
+    title: Xóa bản ghi và trả quyền sở hữu theo từng thao tác API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-007
+    title: Giải phóng kho sau các chuỗi thao tác thành công lẫn thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-008
+    title: Chạy mô phỏng cấp phát lỗi tại mọi bước thay đổi kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-009
+    title: Kiểm tra kho bằng AddressSanitizer và Memcheck
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-010
+    title: Đo dung lượng đỉnh và chi phí với nhiều kích thước bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: record-store-implementation-011
+    title: Hoàn thiện tài liệu hợp đồng sở hữu bằng ví dụ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

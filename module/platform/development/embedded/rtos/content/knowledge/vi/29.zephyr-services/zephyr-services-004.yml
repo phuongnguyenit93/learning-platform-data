@@ -1,0 +1,3 @@
+menuLevel1: Dịch vụ Zephyr
+menuLevel2: Chọn UART polling, interrupt hoặc async theo driver và yêu cầu thời gian của board
+status: ""

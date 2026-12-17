@@ -1,0 +1,3 @@
+menuLevel1: Hàng đợi công việc
+menuLevel2: Dùng Redis riêng để kiểm thử thời điểm chạy, số lần thử lại và trạng thái thất bại của tác vụ BullMQ
+status: ""

@@ -1,0 +1,94 @@
+menu:
+  - title: "C# và .NET"
+    slug: csharp-and-dotnet
+    index: 0
+  - title: "Cấu trúc chương trình"
+    slug: program-structure
+    index: 1
+  - title: "Biến và hằng"
+    slug: variables-and-constants
+    index: 2
+  - title: "Kiểu dữ liệu"
+    slug: data-types
+    index: 3
+  - title: "Giá trị và tham chiếu"
+    slug: values-and-references
+    index: 4
+  - title: "Chuyển đổi kiểu"
+    slug: type-conversions
+    index: 5
+  - title: "Toán tử và biểu thức"
+    slug: operators-and-expressions
+    index: 6
+  - title: "Null và nullable"
+    slug: null-and-nullable-types
+    index: 7
+  - title: "Chuỗi và ký tự"
+    slug: strings-and-characters
+    index: 8
+  - title: "Nhập xuất console"
+    slug: console-io
+    index: 9
+  - title: "Rẽ nhánh và so khớp"
+    slug: branching-and-pattern-matching
+    index: 10
+  - title: "Vòng lặp"
+    slug: loops
+    index: 11
+  - title: "Mảng"
+    slug: arrays
+    index: 12
+  - title: "Phương thức"
+    slug: methods
+    index: 13
+  - title: "Tham số và kết quả"
+    slug: parameters-and-results
+    index: 14
+  - title: "Phạm vi và truy cập"
+    slug: scope-and-name-resolution
+    index: 15
+  - title: "Lớp và đối tượng"
+    slug: classes-and-objects
+    index: 16
+  - title: "Hàm tạo và khởi tạo"
+    slug: constructors-and-initialization
+    index: 17
+  - title: "Đóng gói và thành viên"
+    slug: encapsulation-and-members
+    index: 18
+  - title: "Thuộc tính và bộ chỉ mục"
+    slug: properties-and-indexers
+    index: 19
+  - title: "Struct và record"
+    slug: structs-and-records
+    index: 20
+  - title: "Enum và tuple"
+    slug: enums-and-tuples
+    index: 21
+  - title: "Kế thừa"
+    slug: inheritance
+    index: 22
+  - title: "Đa hình"
+    slug: polymorphism
+    index: 23
+  - title: "Giao diện"
+    slug: interfaces
+    index: 24
+  - title: "Generic"
+    slug: generics
+    index: 25
+  - title: "Tập hợp"
+    slug: collections
+    index: 26
+  - title: "Delegate và lambda"
+    slug: delegates-and-lambdas
+    index: 27
+  - title: "Ngoại lệ"
+    slug: exceptions
+    index: 28
+  - title: "Tài nguyên và giải phóng"
+    slug: resources-and-disposal
+    index: 29
+  - title: "Thực hành tổng hợp"
+    slug: integrated-exercises
+    index: 30

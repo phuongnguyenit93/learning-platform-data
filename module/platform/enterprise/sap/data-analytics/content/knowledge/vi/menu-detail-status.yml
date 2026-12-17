@@ -1,0 +1,3883 @@
+menu:
+- slug: analytics-landscape
+  title: Bản đồ phân tích SAP
+  childs:
+  - slug: analytics-landscape-001
+    title: Xác định báo cáo, kế hoạch và sản phẩm dữ liệu cần bàn giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-landscape-002
+    title: Phân biệt câu hỏi vận hành với nhu cầu lưu lịch sử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-landscape-003
+    title: Vẽ đường đi từ chứng từ SAP đến số liệu báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-landscape-004
+    title: Chọn phân tích nhúng theo độ mới và quyền truy nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-landscape-005
+    title: Chọn Datasphere hoặc BW/4HANA theo kho dữ liệu hiện có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-landscape-006
+    title: Đánh giá Business Data Cloud theo sản phẩm dữ liệu sẵn có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-landscape-007
+    title: Chọn SAP Analytics Cloud (SAC) cho báo cáo và lập kế hoạch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-landscape-008
+    title: Lập ma trận tính năng theo phiên bản, edition và giấy phép
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-landscape-009
+    title: Chốt ranh giới hệ thống và tiêu chí nghiệm thu từng phương án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metrics-and-source-documents
+  title: Chỉ tiêu và chứng từ
+  childs:
+  - slug: metrics-and-source-documents-001
+    title: Lập hồ sơ chỉ tiêu với nguồn, công thức và người xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-002
+    title: Chốt cấp chi tiết của hóa đơn, dòng hàng và hạch toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-003
+    title: Nhận diện khóa chứng từ theo hệ thống, công ty và năm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-004
+    title: Phân biệt ngày chứng từ, ngày hạch toán và kỳ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-005
+    title: Xác định trạng thái chứng từ được đưa vào báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-006
+    title: Theo dấu hóa đơn gốc, chứng từ đảo và chứng từ điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-007
+    title: Chọn dấu số tiền cho doanh thu, hoàn trả và bù trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-008
+    title: Kiểm tra quan hệ một-nhiều trước khi ghép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-009
+    title: Chốt chiều công ty, tổ chức bán hàng và trung tâm lợi nhuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-010
+    title: Tạo bộ chứng từ mẫu để kiểm tra công thức chỉ tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-source-documents-011
+    title: Lập bảng số kiểm soát theo công ty và kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: s4hana-embedded-analytics
+  title: Phân tích nhúng S/4HANA
+  childs:
+  - slug: s4hana-embedded-analytics-001
+    title: Xác minh ứng dụng phân tích theo edition và phiên bản S/4HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-embedded-analytics-002
+    title: Tìm báo cáo chuẩn phù hợp câu hỏi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-embedded-analytics-003
+    title: Kiểm tra nguồn dữ liệu và phạm vi số liệu của báo cáo chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-embedded-analytics-004
+    title: Chạy báo cáo với biến bắt buộc và khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-embedded-analytics-005
+    title: Lưu biến thể lọc để tái hiện kết quả đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-embedded-analytics-006
+    title: Đi từ số tổng hợp đến danh sách chứng từ liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-embedded-analytics-007
+    title: Kiểm tra số liệu khi chuyển ứng dụng qua điều hướng ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-embedded-analytics-008
+    title: So sánh kết quả giữa người dùng có phạm vi công ty khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-embedded-analytics-009
+    title: Đối chiếu kết quả xuất bảng với số đang hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-embedded-analytics-010
+    title: Ghi nhận khoảng thiếu của báo cáo chuẩn trước khi mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vdm-and-cds
+  title: VDM và CDS
+  childs:
+  - slug: vdm-and-cds-001
+    title: Đọc bản đồ lớp dữ liệu trong VDM của nguồn được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-002
+    title: Phân biệt CDS dùng cho đọc dữ liệu, phân tích và trích xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-003
+    title: Kiểm tra trạng thái phát hành và phạm vi sử dụng của CDS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-004
+    title: Tra khóa, trường số và thuộc tính trong công cụ được cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-005
+    title: Đọc liên kết giữa CDS và chứng từ nghiệp vụ gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-006
+    title: Kiểm tra số dòng khớp từng khóa trước khi dùng association
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-007
+    title: Phân biệt mã, tên và văn bản phụ thuộc ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-008
+    title: Nhận diện bộ lọc hoặc tham số làm thu hẹp dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-009
+    title: Kiểm tra chú giải tiền tệ, đơn vị và ngữ nghĩa tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-010
+    title: Chọn CDS chuẩn hoặc yêu cầu mở rộng có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vdm-and-cds-011
+    title: Lập hồ sơ nguồn CDS đủ để nhóm phát triển triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analytical-queries
+  title: Truy vấn phân tích
+  childs:
+  - slug: analytical-queries-001
+    title: Chọn cube và query phù hợp chỉ tiêu cần kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-queries-002
+    title: Tạo truy vấn bằng Custom Analytical Queries khi môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-queries-003
+    title: Đặt biến công ty, kỳ và trạng thái chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-queries-004
+    title: Tạo số đo hạn chế theo loại chứng từ đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-queries-005
+    title: Kiểm tra số đo tính toán ở cấp dòng và cấp tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-queries-006
+    title: Xử lý chỉ tiêu không được cộng dồn qua mọi chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-queries-007
+    title: So sánh kết quả khi thay đổi thứ tự tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-queries-008
+    title: Kiểm tra tham số ngày hiệu lực và văn bản theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-queries-009
+    title: Chạy truy vấn trên bộ chứng từ chuẩn để xác nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytical-queries-010
+    title: Ghi hợp đồng truy vấn cho bên xây dựng báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fiori-kpis
+  title: KPI và Fiori
+  childs:
+  - slug: fiori-kpis-001
+    title: Xác minh công cụ tạo KPI và nội dung Fiori được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-kpis-002
+    title: Chọn truy vấn nguồn cho thẻ KPI cần công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-kpis-003
+    title: Cấu hình giá trị KPI cùng bộ lọc và ngữ cảnh thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-kpis-004
+    title: Đặt ngưỡng cảnh báo theo đơn vị và chiều so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-kpis-005
+    title: Thiết kế màn hình chi tiết đủ để giải thích biến động KPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-kpis-006
+    title: Thiết lập đích điều hướng và tham số truy về chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-kpis-007
+    title: Kiểm tra catalog, vai trò và quyền truy cập ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-kpis-008
+    title: Đối chiếu KPI trên thẻ với truy vấn nguồn cùng bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fiori-kpis-009
+    title: Nghiệm thu KPI bằng kịch bản vượt ngưỡng và thiếu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: currency-and-time
+  title: Tiền tệ và thời gian
+  childs:
+  - slug: currency-and-time-001
+    title: Phân biệt tiền tệ chứng từ, công ty và báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-002
+    title: Chọn loại tỷ giá và ngày quy đổi cho chỉ tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-003
+    title: Kiểm tra số tiền trước và sau quy đổi trên chứng từ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-004
+    title: Ngăn cộng chung số tiền có đơn vị tiền tệ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-005
+    title: Đối chiếu sai lệch do làm tròn ở dòng và ở tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-006
+    title: Chuẩn hóa đơn vị tính trước khi tính tổng và tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-007
+    title: Kiểm tra quy đổi thùng sang chiếc theo từng vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-008
+    title: Ánh xạ năm và kỳ tài chính với lịch được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-009
+    title: Xử lý kỳ đặc biệt và chứng từ ghi nhận muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-010
+    title: Chốt múi giờ cho thời điểm cập nhật và thời điểm chốt số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: currency-and-time-011
+    title: Lập ca kiểm thử đổi tỷ giá, đổi kỳ và số âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: extraction-source-selection
+  title: Chọn nguồn trích xuất
+  childs:
+  - slug: extraction-source-selection-001
+    title: Lập danh mục nguồn được hỗ trợ cho từng edition SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-source-selection-002
+    title: Xác minh CDS có khả năng trích xuất trước khi thiết kế luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-source-selection-003
+    title: Kiểm tra khả năng dùng ODP theo nguồn và công cụ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-source-selection-004
+    title: Đánh giá API, tệp hoặc kết nối khác khi nguồn chính không có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-source-selection-005
+    title: Phân biệt nguồn dữ liệu giao dịch với dữ liệu chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-source-selection-006
+    title: Chọn trường khóa và cột thay đổi cần giữ ở đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-source-selection-007
+    title: Kiểm tra phạm vi trường dữ liệu và giới hạn bộ lọc nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-source-selection-008
+    title: Xác định tài khoản kết nối cùng quyền đọc tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-source-selection-009
+    title: Thử đọc một phạm vi nhỏ và lưu số kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extraction-source-selection-010
+    title: Chốt hợp đồng trích xuất có giới hạn và phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: initial-and-delta-loads
+  title: Nạp đầu và delta
+  childs:
+  - slug: initial-and-delta-loads-001
+    title: Chọn nạp đầy đủ, delta hoặc CDC theo khả năng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-002
+    title: Xác minh điều kiện CDC của CDS trước khi cam kết cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-003
+    title: Chốt mốc nạp đầu và điểm bắt đầu nhận thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-004
+    title: Theo dõi khởi tạo delta và hàng đợi khi dùng ODP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-005
+    title: Kiểm tra thay đổi mới, cập nhật và xóa được nguồn biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-006
+    title: Theo dõi chứng từ đảo xuất hiện sau lần nạp đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-007
+    title: Xử lý dữ liệu đến muộn trong cửa sổ chốt số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-008
+    title: Thiết kế nạp lại có khóa để không nhân bản chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-009
+    title: Kiểm tra ảnh hưởng của thay đổi cấu trúc nguồn đến delta
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-010
+    title: Khôi phục sau mất kết nối mà vẫn giữ được dấu vết nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: initial-and-delta-loads-011
+    title: Nghiệm thu delta qua chuỗi tạo, sửa, đảo và nạp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-load-reconciliation
+  title: Đối soát lượt nạp
+  childs:
+  - slug: data-load-reconciliation-001
+    title: Tạo mã lượt nạp và ghi nhận khoảng dữ liệu đã đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-load-reconciliation-002
+    title: Xác định mốc chốt số nguồn trước khi so sánh với đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-load-reconciliation-003
+    title: Đếm bản ghi theo công ty, kỳ và loại chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-load-reconciliation-004
+    title: Đối chiếu tổng tiền và lượng cùng tiền tệ, đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-load-reconciliation-005
+    title: Kiểm tra khóa trùng, khóa rỗng và chứng từ bị bỏ sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-load-reconciliation-006
+    title: Phân biệt bản ghi bị từ chối với bản ghi chưa đến hạn nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-load-reconciliation-007
+    title: Truy vết chênh lệch từ tổng công ty về từng khóa chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-load-reconciliation-008
+    title: Cách ly lượt nạp chưa đạt điều kiện công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-load-reconciliation-009
+    title: Thử nạp bù một phạm vi và kiểm tra kết quả sau chạy lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-load-reconciliation-010
+    title: Xuất biên bản đối soát có nguồn, đích và thời điểm kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hana-analytics
+  title: HANA cho phân tích
+  childs:
+  - slug: hana-analytics-001
+    title: Xác minh quyền truy cập HANA và phạm vi dữ liệu được đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-analytics-002
+    title: Khảo sát bảng hoặc view được phép dùng cho phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-analytics-003
+    title: Viết truy vấn SQL đọc số kiểm soát theo công ty và kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-analytics-004
+    title: Kiểm tra phép ghép gây tăng dòng trên chứng từ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-analytics-005
+    title: Xử lý giá trị rỗng, kiểu số và độ chính xác khi tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-analytics-006
+    title: Đọc luồng dữ liệu trong calculation view có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-analytics-007
+    title: Kiểm tra tham số đầu vào và chiều ngữ nghĩa của calculation view
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-analytics-008
+    title: Đối chiếu số đo tính toán trong HANA với nguồn chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-analytics-009
+    title: Kiểm tra analytical privileges bằng hai phạm vi người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hana-analytics-010
+    title: Đọc kế hoạch thực thi để xác định bước ghép hoặc lọc tốn kém
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: excel-and-external-bi
+  title: Excel và BI ngoài SAP
+  childs:
+  - slug: excel-and-external-bi-001
+    title: Xác minh giao diện kết nối được nguồn SAP hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-and-external-bi-002
+    title: Chọn Excel hoặc công cụ BI theo khả năng giữ ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-and-external-bi-003
+    title: Thiết lập kết nối thử với tài khoản người xem báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-and-external-bi-004
+    title: Kiểm tra việc truyền biến và bộ lọc tới truy vấn SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-and-external-bi-005
+    title: Đối chiếu số đo sau khi công cụ ngoài tự tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-and-external-bi-006
+    title: Kiểm tra mã, tên, phân cấp và tiền tệ khi nhập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-and-external-bi-007
+    title: Ngăn lộ dữ liệu qua tệp xuất và bộ nhớ đệm báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-and-external-bi-008
+    title: Kiểm tra làm mới, thông tin đăng nhập và giới hạn kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: excel-and-external-bi-009
+    title: Nghiệm thu cùng một chỉ tiêu trên SAP, Excel và công cụ BI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: datasphere-spaces
+  title: Không gian Datasphere
+  childs:
+  - slug: datasphere-spaces-001
+    title: Xác định phạm vi bài toán phù hợp SAP Datasphere
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-spaces-002
+    title: Thiết kế spaces theo chủ sở hữu và ranh giới dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-spaces-003
+    title: Phân bổ dung lượng và kiểm tra hạn mức của space
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-spaces-004
+    title: Gán vai trò quản trị, mô hình hóa và đọc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-spaces-005
+    title: Chọn cách chia sẻ dữ liệu giữa các space liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-spaces-006
+    title: Thống nhất tên đối tượng, ý nghĩa và chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-spaces-007
+    title: Thiết kế phân lớp nguồn, xử lý và công bố trong space
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-spaces-008
+    title: Chuẩn bị dữ liệu mẫu cùng tài khoản kiểm thử phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-spaces-009
+    title: Kiểm tra phụ thuộc trước khi triển khai đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-spaces-010
+    title: Lập sơ đồ mô hình và danh sách đầu ra của space
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: datasphere-connections
+  title: Kết nối Datasphere
+  childs:
+  - slug: datasphere-connections-001
+    title: Chọn loại connection tương thích hệ thống nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-connections-002
+    title: Kiểm tra điều kiện mạng và thành phần kết nối cần có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-connections-003
+    title: Cấu hình thông tin kết nối và kiểm thử quyền đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-connections-004
+    title: Chọn truy cập từ xa hoặc lưu cục bộ theo tải và độ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-connections-005
+    title: Tạo remote table và xác minh cấu trúc dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-connections-006
+    title: Kiểm tra bộ lọc được đẩy về nguồn khi đọc từ xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-connections-007
+    title: Nạp dữ liệu vào local table theo khóa đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-connections-008
+    title: Đánh giá tác động khi nguồn đổi trường hoặc kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-connections-009
+    title: Đo tải nguồn trước khi mở rộng phạm vi đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-connections-010
+    title: Lập phương án xử lý khi connection gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: datasphere-ingestion
+  title: Luồng nạp Datasphere
+  childs:
+  - slug: datasphere-ingestion-001
+    title: Xác minh nguồn, đích và chế độ nạp của replication flow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-002
+    title: Tạo replication flow cho bộ dữ liệu giao dịch mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-003
+    title: Chốt ánh xạ khóa và trường thời gian phục vụ đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-004
+    title: Thực hiện nạp đầu và kiểm tra dữ liệu vào đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-005
+    title: Bật delta khi nguồn hỗ trợ và kiểm tra bản ghi thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-006
+    title: Kiểm tra cách xử lý xóa, đảo và điều chỉnh từ nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-007
+    title: Theo dõi trạng thái, thông lượng và lỗi của replication flow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-008
+    title: Khoanh vùng đối tượng lỗi trong một luồng nhiều bảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-009
+    title: Thử khởi động lại luồng và kiểm tra khả năng chạy lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-010
+    title: Đối chiếu độ mới của bản sao với thời điểm nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-ingestion-011
+    title: Nghiệm thu nạp bù sau gián đoạn bằng số kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: datasphere-transformations
+  title: Biến đổi Datasphere
+  childs:
+  - slug: datasphere-transformations-001
+    title: Chọn graphical view, SQL view hoặc transformation flow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-002
+    title: Tạo graphical view ghép dữ liệu chủ với chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-003
+    title: Kiểm tra loại join và quan hệ một-một, một-nhiều, nhiều-nhiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-004
+    title: Viết SQL view để chuẩn hóa dấu tiền và mã công ty
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-005
+    title: Tách dữ liệu không hợp lệ trước khi tính số đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-006
+    title: Giữ khóa nguồn và dấu vết lượt nạp trong kết quả biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-007
+    title: Tạo transformation flow ghi kết quả vào bảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-008
+    title: Xác định phạm vi ghi và cách xử lý khi chạy lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-009
+    title: Kiểm tra tác động của thứ tự lọc, ghép và tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-010
+    title: So sánh kết quả đồ họa với truy vấn SQL kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-transformations-011
+    title: Lập kiểm thử hồi quy cho lần sửa logic biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: datasphere-modeling
+  title: Mô hình Datasphere
+  childs:
+  - slug: datasphere-modeling-001
+    title: Xác định cấp chi tiết của fact trước khi thêm các dimension
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-002
+    title: Tạo dimension có khóa, thuộc tính và văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-003
+    title: Xử lý dimension thay đổi theo thời gian hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-004
+    title: Thiết kế phân cấp công ty và tổ chức phục vụ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-005
+    title: Tạo fact từ nguồn đã đối soát và giữ khóa truy vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-006
+    title: Gán ngữ nghĩa số đo, tiền tệ và đơn vị tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-007
+    title: Thiết lập association và kiểm tra số dòng sau liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-008
+    title: Xây analytical model với số đo và chiều cần công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-009
+    title: Kiểm tra phép tính và tổng hợp ở nhiều cấp chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-010
+    title: Thử truy cập analytical model bằng công cụ báo cáo được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-modeling-011
+    title: Nghiệm thu mô hình với bảng số kiểm soát độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: datasphere-access-and-tasks
+  title: Quyền và tác vụ Datasphere
+  childs:
+  - slug: datasphere-access-and-tasks-001
+    title: Thiết kế bảng quyền theo người dùng và công ty
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-access-and-tasks-002
+    title: Tạo data access control từ nguồn cấp quyền đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-access-and-tasks-003
+    title: Áp dụng quyền dữ liệu vào đối tượng được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-access-and-tasks-004
+    title: Thử quyền bằng tài khoản thuộc hai công ty khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-access-and-tasks-005
+    title: Kiểm tra người dùng không có bản ghi cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-access-and-tasks-006
+    title: Kiểm tra đường chia sẻ dữ liệu có giữ đúng phạm vi quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-access-and-tasks-007
+    title: Tạo task chain theo phụ thuộc nạp và biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-access-and-tasks-008
+    title: Đặt lịch chạy với điều kiện dữ liệu nguồn sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-access-and-tasks-009
+    title: Chạy lại tác vụ lỗi và xác minh dữ liệu không bị nhân đôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datasphere-access-and-tasks-010
+    title: Bàn giao nhật ký chạy và ma trận quyền cho vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bw4hana-architecture
+  title: Kiến trúc BW/4HANA
+  childs:
+  - slug: bw4hana-architecture-001
+    title: Xác định phạm vi kho BW/4HANA trong hệ thống hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw4hana-architecture-002
+    title: Lập sơ đồ từ nguồn đến aDSO, CompositeProvider và Query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw4hana-architecture-003
+    title: Chọn lớp lưu dữ liệu theo nhu cầu lịch sử và đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw4hana-architecture-004
+    title: Chốt khóa nghiệp vụ và chiến lược lưu dấu vết nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw4hana-architecture-005
+    title: Thiết kế quy tắc đặt tên và quản lý đối tượng kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw4hana-architecture-006
+    title: Kiểm tra source system và phương thức trích xuất hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw4hana-architecture-007
+    title: Xác minh DataSource, trường khóa và cơ chế delta
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw4hana-architecture-008
+    title: Lập ánh xạ trường nguồn với InfoObject hoặc trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw4hana-architecture-009
+    title: Chuẩn bị dữ liệu chủ và thuộc tính cần cho báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw4hana-architecture-010
+    title: Chốt bộ số nghiệm thu cho thiết kế kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: adso-storage
+  title: Lưu dữ liệu bằng aDSO
+  childs:
+  - slug: adso-storage-001
+    title: Chọn cấu hình aDSO theo cách ghi và kích hoạt dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-002
+    title: Định nghĩa khóa cùng các trường dữ liệu trong aDSO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-003
+    title: Xác định cách lưu ảnh thay đổi từ nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-004
+    title: Nạp bộ dữ liệu đầu tiên và kiểm tra request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-005
+    title: Kích hoạt dữ liệu khi cấu hình yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-006
+    title: Đọc vùng dữ liệu và dấu vết thay đổi được cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-007
+    title: Kiểm tra bản ghi mới, cập nhật và xóa sau nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-008
+    title: Đánh giá tác động của khóa thiếu đến số liệu báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-009
+    title: Xử lý request lỗi theo phạm vi được phép khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-010
+    title: Thử nạp lại request và kiểm tra số tiền không tăng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adso-storage-011
+    title: Đối chiếu aDSO với nguồn theo công ty và kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bw-transformations-and-dtp
+  title: Biến đổi và DTP
+  childs:
+  - slug: bw-transformations-and-dtp-001
+    title: Lập ánh xạ từ DataSource hoặc aDSO nguồn sang đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-002
+    title: Thiết lập quy tắc chuyển đổi bằng chức năng chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-003
+    title: Kiểm tra chuyển mã, đơn vị và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-004
+    title: Thiết kế xử lý bản ghi thiếu dữ liệu chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-005
+    title: Chọn chế độ nạp và bộ lọc cho DTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-006
+    title: Kiểm tra cách truyền delta qua từng lớp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-007
+    title: Thiết lập xử lý lỗi và đọc bản ghi bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-008
+    title: Chạy DTP thử với bộ chứng từ đã biết kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-009
+    title: Đối chiếu số bản ghi trước và sau transformation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-010
+    title: Nạp bù phạm vi lỗi mà không ghi lặp dữ liệu đã đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-transformations-and-dtp-011
+    title: Ghi yêu cầu xử lý đặc thù khi quy tắc chuẩn chưa đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compositeprovider-and-bw-queries
+  title: CompositeProvider và Query
+  childs:
+  - slug: compositeprovider-and-bw-queries-001
+    title: Chọn union hoặc join theo quan hệ giữa các nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-002
+    title: Tạo CompositeProvider từ các đối tượng đã đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-003
+    title: Ánh xạ trường chung và phát hiện chiều bị bỏ trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-004
+    title: Kiểm tra nhân bản số tiền khi join nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-005
+    title: Tạo BW Query với chiều và số đo phục vụ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-006
+    title: Cấu hình biến công ty, kỳ và phạm vi chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-007
+    title: Thiết lập số đo hạn chế và số đo tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-008
+    title: Kiểm tra exception aggregation với chỉ tiêu không cộng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-009
+    title: Định nghĩa cấu trúc trình bày và xử lý giá trị rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-010
+    title: Thiết lập và thử analysis authorizations theo công ty
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compositeprovider-and-bw-queries-011
+    title: Đối chiếu BW Query trên các công cụ báo cáo được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bw-process-chains
+  title: Vận hành chuỗi BW
+  childs:
+  - slug: bw-process-chains-001
+    title: Tạo process chain theo phụ thuộc dữ liệu chủ và giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-process-chains-002
+    title: Đặt lịch kích hoạt theo thời điểm nguồn hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-process-chains-003
+    title: Kiểm tra điều kiện chạy tiếp sau từng bước nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-process-chains-004
+    title: Theo dõi request, thời gian chạy và điểm nghẽn trong chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-process-chains-005
+    title: Xác định bước cần chạy lại khi process chain lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-process-chains-006
+    title: Thử khôi phục chuỗi mà vẫn giữ đúng trạng thái delta
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-process-chains-007
+    title: Thiết kế nạp bù và kiểm tra ảnh hưởng đến báo cáo đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-process-chains-008
+    title: Quản lý dữ liệu lịch sử theo dung lượng và nhu cầu truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-process-chains-009
+    title: Kiểm tra quyền vận hành tách với quyền xem dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bw-process-chains-010
+    title: Bàn giao quy trình xử lý lỗi kèm số kiểm soát sau phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: business-data-cloud-products
+  title: Sản phẩm Business Data Cloud
+  childs:
+  - slug: business-data-cloud-products-001
+    title: Xác định SAP Business Data Cloud trong phương án dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-cloud-products-002
+    title: Phân biệt sản phẩm dữ liệu được quản lý và sản phẩm tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-cloud-products-003
+    title: Xác định sản phẩm thuộc gói dữ liệu nào trong SAP Business Data Cloud
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-cloud-products-004
+    title: Đọc phạm vi nghiệp vụ và cấp chi tiết của sản phẩm dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-cloud-products-005
+    title: Xác minh ngữ nghĩa chỉ tiêu, tiền tệ và thời gian công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-cloud-products-006
+    title: Kiểm tra khóa liên kết giữa các bộ dữ liệu trong sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-cloud-products-007
+    title: Đánh giá độ mới, lịch sử và giới hạn cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-cloud-products-008
+    title: Kiểm tra quyền truy cập và điều kiện chia sẻ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-cloud-products-009
+    title: So khớp sản phẩm sẵn có với hợp đồng chỉ tiêu của đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-cloud-products-010
+    title: Chốt lựa chọn sử dụng, bổ sung hoặc tự xây sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-product-discovery-and-use
+  title: Khám phá và sử dụng dữ liệu
+  childs:
+  - slug: data-product-discovery-and-use-001
+    title: Tìm sản phẩm trong catalog bằng chủ đề và nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-product-discovery-and-use-002
+    title: Đọc mô tả, chủ sở hữu và dấu vết nguồn trước khi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-product-discovery-and-use-003
+    title: Kiểm tra phiên bản và thay đổi ảnh hưởng đến bên sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-product-discovery-and-use-004
+    title: Kiểm tra quyền và điều kiện kích hoạt gói dữ liệu trên tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-product-discovery-and-use-005
+    title: Đánh giá khả năng kết hợp sản phẩm trong Datasphere
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-product-discovery-and-use-006
+    title: Kiểm tra cách dùng sản phẩm dữ liệu trong SAC khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-product-discovery-and-use-007
+    title: Xác minh giao diện cho hệ thống ngoài và quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-product-discovery-and-use-008
+    title: Đối chiếu sản phẩm dữ liệu với nguồn trên phạm vi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-product-discovery-and-use-009
+    title: Ghi nhận phụ thuộc và giới hạn của phương án sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-publishing-and-bw-modernization
+  title: Công bố và hiện đại hóa
+  childs:
+  - slug: data-publishing-and-bw-modernization-001
+    title: Xác minh điều kiện công bố sản phẩm dữ liệu tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-publishing-and-bw-modernization-002
+    title: Chốt chủ sở hữu và trách nhiệm chất lượng của sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-publishing-and-bw-modernization-003
+    title: Chuẩn bị ngữ nghĩa, số kiểm soát và hướng dẫn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-publishing-and-bw-modernization-004
+    title: Thiết kế phiên bản cùng quy tắc xử lý thay đổi không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-publishing-and-bw-modernization-005
+    title: Kiểm tra quyền công bố, chia sẻ và thu hồi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-publishing-and-bw-modernization-006
+    title: Thử nâng phiên bản với một báo cáo đang dùng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-publishing-and-bw-modernization-007
+    title: Khảo sát tài sản BW cần giữ khi đánh giá hiện đại hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-publishing-and-bw-modernization-008
+    title: Xác minh khả năng hiện đại hóa BW theo phiên bản và dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-publishing-and-bw-modernization-009
+    title: So sánh phương án giữ nguyên, tích hợp và chuyển từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-publishing-and-bw-modernization-010
+    title: Lập lộ trình có đối chiếu song song và điều kiện quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sac-modeling
+  title: Mô hình SAC
+  childs:
+  - slug: sac-modeling-001
+    title: Xác minh loại model và tính năng trên tenant SAC đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-002
+    title: Chọn live hoặc import theo nguồn, độ mới và yêu cầu lưu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-003
+    title: Kiểm tra nguồn được hỗ trợ trước khi tạo connection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-004
+    title: Thiết lập kết nối và xác minh danh tính người truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-005
+    title: Kiểm tra chiều, phân cấp và số đo của kết nối live
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-006
+    title: Tạo model import với khóa và kiểu dữ liệu đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-007
+    title: Thiết lập tiền tệ, đơn vị và chiều thời gian của model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-008
+    title: Cấu hình ánh xạ thành viên khi nhập dữ liệu nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-009
+    title: Chọn cách cập nhật import để tránh cộng lặp số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-010
+    title: Theo dõi lịch làm mới và xử lý bản ghi nhập lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-modeling-011
+    title: Đối chiếu model SAC với nguồn trước khi dựng story
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sac-stories
+  title: Báo cáo SAC
+  childs:
+  - slug: sac-stories-001
+    title: Chọn chế độ story theo tính năng tenant đang hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-002
+    title: Chốt câu hỏi và cấp tổng hợp cho từng trang báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-003
+    title: Tạo bảng đối chiếu theo công ty, kỳ và số đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-004
+    title: Chọn biểu đồ phù hợp doanh thu, biên lợi nhuận và biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-005
+    title: Hiển thị tiền tệ, đơn vị và ngày dữ liệu gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-006
+    title: Thiết lập biến nguồn và bộ lọc trang theo phạm vi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-007
+    title: Tạo phép tính trong story và kiểm chứng với model
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-008
+    title: Thiết kế drill theo phân cấp đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-009
+    title: Bổ sung trang truy vết chênh lệch đến khóa chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-010
+    title: Kiểm tra bố cục trên kích thước màn hình mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-stories-011
+    title: Nghiệm thu story bằng các câu hỏi nghiệp vụ đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sac-interactions-and-permissions
+  title: Tương tác và quyền SAC
+  childs:
+  - slug: sac-interactions-and-permissions-001
+    title: Thiết lập Linked Analysis để liên kết bộ lọc giữa các biểu đồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-interactions-and-permissions-002
+    title: Kiểm tra phạm vi tác động của bộ lọc trang và bộ lọc story
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-interactions-and-permissions-003
+    title: Xử lý liên kết giữa các model có chiều chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-interactions-and-permissions-004
+    title: Kiểm tra lựa chọn biểu đồ có làm lệch tổng so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-interactions-and-permissions-005
+    title: Phân biệt quyền nội dung SAC với quyền dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-interactions-and-permissions-006
+    title: Cấu hình quyền dữ liệu cho model import phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-interactions-and-permissions-007
+    title: Thử truyền danh tính và phạm vi quyền trên kết nối live
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-interactions-and-permissions-008
+    title: Kiểm tra chia sẻ story, xuất tệp và lịch phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-interactions-and-permissions-009
+    title: Thiết lập đường truy nguồn phù hợp connection và quyền người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-interactions-and-permissions-010
+    title: Thử toàn bộ story với người xem, người sửa và người bị giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sac-planning-design
+  title: Thiết kế kế hoạch SAC
+  childs:
+  - slug: sac-planning-design-001
+    title: Xác minh tính năng planning và quyền sử dụng trên tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-002
+    title: Chốt cấp chi tiết nhập kế hoạch theo công ty, kỳ và chỉ tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-003
+    title: Chọn cấu trúc model planning phù hợp phạm vi bài toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-004
+    title: Chuẩn bị chiều tài khoản, tổ chức, thời gian và tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-005
+    title: Nạp số thực tế đã đối soát làm cơ sở kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-006
+    title: Thiết lập phiên bản công khai và phiên bản riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-007
+    title: Tạo vùng nhập liệu có số gốc và số kế hoạch để so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-008
+    title: Kiểm tra quy tắc hợp lệ giữa các chiều khi nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-009
+    title: Cấu hình khóa dữ liệu theo kỳ và đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-010
+    title: Thử quyền nhập kế hoạch bằng hai đơn vị khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-design-011
+    title: Nghiệm thu một phiên bản kế hoạch trước khi mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sac-data-actions-and-allocations
+  title: Data Actions và phân bổ
+  childs:
+  - slug: sac-data-actions-and-allocations-001
+    title: Xác định thao tác kế hoạch cần tự động hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-data-actions-and-allocations-002
+    title: Tạo Data Action sao chép số liệu giữa các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-data-actions-and-allocations-003
+    title: Truyền tham số công ty, kỳ và phiên bản khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-data-actions-and-allocations-004
+    title: Kiểm tra phạm vi ghi đích trước khi thực thi hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-data-actions-and-allocations-005
+    title: Thiết kế phân bổ với nguồn, đích và tiêu thức đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-data-actions-and-allocations-006
+    title: Xử lý tiêu thức phân bổ bằng không hoặc bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-data-actions-and-allocations-007
+    title: Đối chiếu tổng trước và sau phân bổ theo đơn vị tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-data-actions-and-allocations-008
+    title: Thử chạy lặp để phát hiện cộng dồn ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-data-actions-and-allocations-009
+    title: Ghép bước thành Multi Action khi tenant hỗ trợ và cần điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-data-actions-and-allocations-010
+    title: Lưu bằng chứng kết quả cùng quyền thực thi hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sac-planning-cycle
+  title: Chu kỳ kế hoạch
+  childs:
+  - slug: sac-planning-cycle-001
+    title: Lập calendar cho nhập, kiểm tra và phê duyệt kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-cycle-002
+    title: Gán người phụ trách cùng hạn hoàn thành theo đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-cycle-003
+    title: Kiểm tra điều kiện mở kỳ và dữ liệu nền trước khi giao việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-cycle-004
+    title: Thu nhận phiên bản của đơn vị và phát hiện xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-cycle-005
+    title: Đối chiếu kế hoạch tổng với chi tiết trước khi phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-cycle-006
+    title: Xử lý yêu cầu sửa kế hoạch sau vòng rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-cycle-007
+    title: Công bố phiên bản sau khi số kiểm soát đã đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-cycle-008
+    title: Khóa phạm vi đã chốt và kiểm tra quyền sửa tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sac-planning-cycle-009
+    title: Bàn giao nhật ký phê duyệt và bảng so sánh kế hoạch với thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: period-end-financial-analysis
+  title: Tài chính cuối kỳ
+  childs:
+  - slug: period-end-financial-analysis-001
+    title: Chốt nguồn và phạm vi số liệu tài chính cần phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-002
+    title: Đối chiếu số dư đầu, phát sinh và số dư cuối trên nguồn được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-003
+    title: Kiểm tra công ty, sổ và kỳ tài chính trong cùng một báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-004
+    title: Truy vết chênh lệch do chứng từ đảo hoặc điều chỉnh muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-005
+    title: Tách ảnh hưởng tỷ giá khỏi chênh lệch dữ liệu chưa nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-006
+    title: Kiểm tra khoản phải thu theo khách hàng và ngày đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-007
+    title: Đối chiếu khoản phải trả theo nhà cung cấp và trạng thái chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-008
+    title: Phân tích chi phí theo trung tâm chi phí với quyền được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-009
+    title: Lập bảng ngoại lệ còn treo tại thời điểm chốt số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-010
+    title: Nghiệm thu gói báo cáo cuối kỳ với người sở hữu số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-011
+    title: Tái tính DSO, DIO và DPO theo cùng kỳ rồi đối chiếu từng số dư với ERP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: period-end-financial-analysis-012
+    title: Giải thích chênh lệch chu kỳ tiền mặt khi báo cáo dùng giá vốn thay cho mua chịu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: procurement-and-inventory-analytics
+  title: Mua hàng và tồn kho
+  childs:
+  - slug: procurement-and-inventory-analytics-001
+    title: Chốt quan hệ đơn mua, nhận hàng và hóa đơn nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-002
+    title: Kiểm tra ghép nhiều lần nhận hàng với một dòng đơn mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-003
+    title: Đối chiếu giá trị đặt, đã nhận và đã lập hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-004
+    title: Theo dõi hàng trả và chứng từ đảo trong số liệu mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-005
+    title: Phân tích giao hàng của nhà cung cấp theo mốc ngày đã thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-006
+    title: Chốt số tồn theo nhà máy, kho, vật tư và loại tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-007
+    title: Đối chiếu tồn đầu, nhập, xuất và tồn cuối theo lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-008
+    title: Kiểm tra giá trị tồn theo phạm vi định giá được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-009
+    title: Tính tuổi tồn theo quy ước nguồn và ngày tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-010
+    title: Phân biệt tồn lâu ngày với dữ liệu thiếu lịch sử dịch chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procurement-and-inventory-analytics-011
+    title: Nghiệm thu bảng mua hàng và tồn kho trên bộ vật tư mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: revenue-and-profitability-analysis
+  title: Doanh thu và lợi nhuận
+  childs:
+  - slug: revenue-and-profitability-analysis-001
+    title: Chốt doanh thu theo nguồn hóa đơn và trạng thái hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-002
+    title: Đối chiếu dòng hóa đơn với công ty và tổ chức bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-003
+    title: Kiểm tra hàng trả, giảm giá và chứng từ đảo trong doanh thu thuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-004
+    title: Ngăn nhân doanh thu khi ghép giao hàng và hạch toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-005
+    title: Chọn nguồn giá vốn tương thích cấp chi tiết doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-006
+    title: Tính biên lợi nhuận và kiểm tra tổng theo sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-007
+    title: Giải thích lệch kỳ giữa hóa đơn và ghi nhận trong nguồn so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-008
+    title: Phân tích biến động theo khách hàng với quyền được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-009
+    title: Kiểm tra khách hàng hoặc sản phẩm thiếu ánh xạ dữ liệu chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-010
+    title: Nghiệm thu báo cáo doanh thu bằng chứng từ và số tổng từng công ty
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-011
+    title: Dựng hai thước đo giá trị lập hóa đơn và doanh thu được ghi nhận trên cùng dòng dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-and-profitability-analysis-012
+    title: Phân biệt lệch kỳ hợp lệ với bản ghi bị thiếu bằng mốc nghiệm thu, ngày hạch toán và nhật ký nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-and-logistics-analytics
+  title: Sản xuất và kho vận
+  childs:
+  - slug: production-and-logistics-analytics-001
+    title: Chọn nguồn lệnh sản xuất và trạng thái đưa vào báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-002
+    title: Đối chiếu sản lượng xác nhận với lệnh và kỳ thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-003
+    title: Phân tích chênh lệch tiêu hao từ dữ liệu định mức và thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-004
+    title: Kiểm tra phế phẩm, hoàn nhập và điều chỉnh trong số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-005
+    title: Đối chiếu chênh lệch chi phí theo lệnh với nguồn đã thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-006
+    title: Xác minh nguồn kho vận từ phạm vi quản lý kho đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-007
+    title: Chốt sự kiện bắt đầu và kết thúc cho thời gian xử lý kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-008
+    title: Tính hiệu suất nhập, lấy hàng và xuất theo đơn vị vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-009
+    title: Kiểm tra tác vụ hủy, xác nhận lại và dữ liệu thời điểm thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-010
+    title: Nghiệm thu bảng sản xuất và kho bằng một ca vận hành mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-and-logistics-analytics-011
+    title: Đối chiếu tổng chi phí mẻ với giá trị phụ phẩm và phần phân bổ cho từng đồng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-and-hr-analytics
+  title: Dịch vụ và nhân sự
+  childs:
+  - slug: service-and-hr-analytics-001
+    title: Chọn nguồn lệnh dịch vụ hoặc bảo trì phù hợp hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-002
+    title: Chốt trạng thái mở, hoàn tất và đóng trong báo cáo lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-003
+    title: Đối chiếu chi phí, vật tư và công việc trên lệnh mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-004
+    title: Tính thời gian xử lý với các mốc sự kiện có dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-005
+    title: Kiểm tra lệnh mở lại và xác nhận muộn trong chỉ tiêu dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-006
+    title: Xác định nguồn nhân sự và trường dữ liệu được phép sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-007
+    title: Chốt cách đếm nhân sự theo ngày hiệu lực và đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-008
+    title: Giới hạn chi tiết cá nhân theo vai trò và mục đích báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-009
+    title: Thử quyền khi chuyển đơn vị hoặc chấm dứt quyền xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-010
+    title: Nghiệm thu báo cáo bằng dữ liệu tổng hợp và tài khoản hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-and-hr-analytics-011
+    title: Phân biệt số nhân viên tại ngày chốt với chi phí lương theo bộ phận khi có điều chuyển và truy lĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-freshness-and-performance
+  title: Độ mới và hiệu năng
+  childs:
+  - slug: data-freshness-and-performance-001
+    title: Đặt ngưỡng độ mới từ nguồn đến báo cáo theo từng phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-002
+    title: Theo dõi độ trễ của các chặng nạp và công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-003
+    title: Phát hiện lượt nạp thành công nhưng thiếu phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-004
+    title: Thiết lập cảnh báo có người nhận và bước xử lý cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-005
+    title: Đo thời gian phản hồi trên truy vấn và bộ lọc đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-006
+    title: Khoanh vùng chậm tại nguồn, mạng, mô hình hoặc story
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-007
+    title: Giảm dữ liệu đọc bằng bộ lọc và cột cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-008
+    title: Đánh giá lưu cục bộ hoặc tổng hợp trước bằng số đo thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-009
+    title: Kiểm tra tải đồng thời và ảnh hưởng lên hệ thống nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-010
+    title: Thử phục hồi sau gián đoạn với mục tiêu mất dữ liệu đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-freshness-and-performance-011
+    title: Ghi đường cơ sở hiệu năng và giới hạn vận hành khi bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: revenue-reconciliation-project
+  title: Dự án đối chiếu doanh thu
+  childs:
+  - slug: revenue-reconciliation-project-001
+    title: Chốt dự án doanh thu tháng với hai công ty và cùng tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-002
+    title: Lập mẫu công ty A có hóa đơn 120 triệu đồng và chứng từ đảo −120 triệu đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-003
+    title: Lập mẫu công ty B có lô doanh thu 120 triệu đồng chưa được nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-004
+    title: Chứng minh thiếu chứng từ đảo tại A làm báo cáo tăng 120 triệu đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-005
+    title: Chứng minh thiếu lô tại B làm báo cáo giảm 120 triệu đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-006
+    title: Phát hiện tổng tháng khớp vì hai chênh lệch theo công ty bù nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-007
+    title: Lần theo nguồn gốc và phụ thuộc từ chỉ tiêu doanh thu về chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-008
+    title: Chọn phạm vi nạp bù cho chứng từ đảo và lô doanh thu thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-009
+    title: Nạp bù và xác nhận A = 0, B = 120 triệu đồng, tổng tháng không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-010
+    title: Chạy lại phạm vi đã bù và chứng minh doanh thu không nhân đôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-011
+    title: Thử quyền công ty A và B trên chi tiết, tổng số và tệp xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-reconciliation-project-012
+    title: Bảo vệ kết quả bằng dấu vết nguồn, số kiểm soát và bằng chứng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analytics-acceptance-and-handover
+  title: Nghiệm thu và bàn giao
+  childs:
+  - slug: analytics-acceptance-and-handover-001
+    title: Chốt danh sách đầu ra theo phương án SAP thực tế đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-acceptance-and-handover-002
+    title: Đối chiếu chỉ tiêu từ báo cáo về nguồn trên bộ chứng từ nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-acceptance-and-handover-003
+    title: Kiểm tra tiền tệ, đơn vị, kỳ và trạng thái ở từng cấp tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-acceptance-and-handover-004
+    title: Thực hiện kiểm thử quyền bằng tài khoản có phạm vi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-acceptance-and-handover-005
+    title: Nghiệm thu độ mới, lịch chạy và kịch bản nạp bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-acceptance-and-handover-006
+    title: Xác nhận hiệu năng trên tải sử dụng đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-acceptance-and-handover-007
+    title: Bàn giao hợp đồng dữ liệu, ngữ nghĩa và danh sách phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-acceptance-and-handover-008
+    title: Bàn giao hướng dẫn xử lý sự cố cùng người chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-acceptance-and-handover-009
+    title: Ký biên bản nghiệm thu và chốt quyền sở hữu vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-acceptance-and-handover-010
+    title: Bảo vệ portfolio phân tích SAP bằng số kiểm soát theo công ty, ca thử quyền và nhật ký sửa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

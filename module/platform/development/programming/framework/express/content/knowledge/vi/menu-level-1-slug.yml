@@ -1,0 +1,106 @@
+menu:
+  - title: "Tổng quan Express"
+    slug: express-overview
+    index: 0
+  - title: "Khởi tạo dự án"
+    slug: service-setup
+    index: 1
+  - title: "Ứng dụng và cấu hình"
+    slug: application-configuration
+    index: 2
+  - title: "Yêu cầu HTTP"
+    slug: http-requests
+    index: 3
+  - title: "Định tuyến"
+    slug: routing
+    index: 4
+  - title: "Tổ chức Router"
+    slug: modular-routers
+    index: 5
+  - title: "Chuỗi middleware"
+    slug: middleware-chain
+    index: 6
+  - title: "Phân tích phần thân"
+    slug: request-body-parsing
+    index: 7
+  - title: "Kiểm tra đầu vào"
+    slug: input-validation
+    index: 8
+  - title: "Thiết kế phản hồi"
+    slug: http-responses
+    index: 9
+  - title: "Thiết kế API"
+    slug: rest-api-design
+    index: 10
+  - title: "Tài liệu và kiểm thử hợp đồng OpenAPI"
+    slug: openapi-contracts-and-testing
+    index: 11
+  - title: "Xử lý bất đồng bộ"
+    slug: async-request-handling
+    index: 12
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 13
+  - title: "Cookie"
+    slug: cookies
+    index: 14
+  - title: "Quản lý phiên"
+    slug: session-management
+    index: 15
+  - title: "Xác thực người dùng"
+    slug: user-authentication
+    index: 16
+  - title: "Phân quyền"
+    slug: access-control
+    index: 17
+  - title: "Tương tác trình duyệt"
+    slug: cors-and-csrf
+    index: 18
+  - title: "Bảo vệ ứng dụng"
+    slug: web-application-security
+    index: 19
+  - title: "Reverse proxy"
+    slug: reverse-proxies
+    index: 20
+  - title: "Tệp và nội dung tĩnh"
+    slug: files-and-static-assets
+    index: 21
+  - title: "Hiển thị phía máy chủ"
+    slug: server-side-templates
+    index: 22
+  - title: "Kết nối dữ liệu"
+    slug: database-access
+    index: 23
+  - title: "Tích hợp dịch vụ"
+    slug: service-integration
+    index: 24
+  - title: "Luồng dữ liệu thời gian thực"
+    slug: streaming-and-real-time-data
+    index: 25
+  - title: "Kiểm thử tuyến API"
+    slug: api-route-testing
+    index: 26
+  - title: "Kiểm thử middleware"
+    slug: middleware-testing
+    index: 27
+  - title: "TypeScript và cấu trúc mã"
+    slug: typescript-project-structure
+    index: 28
+  - title: "Hiệu năng và bộ nhớ đệm"
+    slug: performance-and-caching
+    index: 29
+  - title: "Log và quan sát"
+    slug: logging-and-observability
+    index: 30
+  - title: "Triển khai dịch vụ"
+    slug: service-deployment
+    index: 31
+  - title: "Nâng cấp ứng dụng"
+    slug: express-upgrades
+    index: 32
+  - title: "Dự án thực hành"
+    slug: resource-management-api
+    index: 33
+  - title: "Dự án API đăng ký khóa học với Express"
+    slug: course-enrollment-api
+    index: 34

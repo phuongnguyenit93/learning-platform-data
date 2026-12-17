@@ -1,0 +1,3 @@
+menuLevel1: Nối luồng dữ liệu
+menuLevel2: Truyền lỗi qua CloseWithError và tránh kẹt pipe khi bên kia dừng sớm
+status: ""

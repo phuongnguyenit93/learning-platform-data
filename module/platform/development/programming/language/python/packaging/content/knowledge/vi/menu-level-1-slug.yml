@@ -1,0 +1,106 @@
+menu:
+  - title: "Hệ sinh thái đóng gói"
+    slug: packaging-ecosystem
+    index: 0
+  - title: "Bố cục thư viện"
+    slug: library-layout
+    index: 1
+  - title: "Cấu hình dự án"
+    slug: project-configuration
+    index: 2
+  - title: "Phiên bản và yêu cầu"
+    slug: versions-and-requirements
+    index: 3
+  - title: "Nhóm phụ thuộc"
+    slug: dependency-groups-and-extras
+    index: 4
+  - title: "Khóa môi trường"
+    slug: environment-locking
+    index: 5
+  - title: "Quy trình với uv"
+    slug: uv-workflow
+    index: 6
+  - title: "Conda và Mamba tùy chọn"
+    slug: conda-and-mamba
+    index: 7
+  - title: "Quy trình với pip-tools"
+    slug: pip-tools-workflow
+    index: 8
+  - title: "Poetry và PDM"
+    slug: poetry-and-pdm
+    index: 9
+  - title: "Cơ chế build"
+    slug: build-process
+    index: 10
+  - title: "Chọn build backend"
+    slug: build-backend-selection
+    index: 11
+  - title: "Wheel và sdist"
+    slug: wheels-and-source-distributions
+    index: 12
+  - title: "Tài nguyên và điểm vào"
+    slug: resources-and-entry-points
+    index: 13
+  - title: "Index và cài đặt"
+    slug: indexes-and-installation
+    index: 14
+  - title: "Rà soát rủi ro phụ thuộc"
+    slug: dependency-risk-review
+    index: 15
+  - title: "Wheelhouse cho thư viện"
+    slug: library-wheelhouse
+    index: 16
+  - title: "Ranh giới API"
+    slug: public-api-boundaries
+    index: 17
+  - title: "Thiết kế hàm"
+    slug: function-design
+    index: 18
+  - title: "Thiết kế đối tượng"
+    slug: object-design
+    index: 19
+  - title: "Mô hình dữ liệu"
+    slug: public-data-models
+    index: 20
+  - title: "Lỗi và vận hành"
+    slug: errors-and-runtime-behavior
+    index: 21
+  - title: "Hệ thống plugin"
+    slug: plugin-systems
+    index: 22
+  - title: "Kiểu cho API"
+    slug: api-typing
+    index: 23
+  - title: "Phân phối thông tin kiểu"
+    slug: distributing-type-information
+    index: 24
+  - title: "Kiểm thử hợp đồng"
+    slug: contract-testing
+    index: 25
+  - title: "Tương thích và nâng cấp"
+    slug: compatibility-and-upgrades
+    index: 26
+  - title: "CI từ dự án sử dụng"
+    slug: consumer-project-ci
+    index: 27
+  - title: "Tài liệu API"
+    slug: api-documentation
+    index: 28
+  - title: "Chính sách phiên bản"
+    slug: versioning-policy
+    index: 29
+  - title: "Phát hành thử"
+    slug: test-releases
+    index: 30
+  - title: "Phát hành và nguồn gốc"
+    slug: publishing-and-provenance
+    index: 31
+  - title: "Bảo trì và hiện đại hóa"
+    slug: maintenance-and-modernization
+    index: 32
+  - title: "Dự án cấu hình và plugin"
+    slug: configuration-and-plugin-project
+    index: 33
+  - title: "Dự án thư viện có kiểu"
+    slug: typed-library-project
+    index: 34

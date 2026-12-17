@@ -1,0 +1,4558 @@
+menu:
+- slug: data-engineering-overview
+  title: Tổng quan kỹ thuật dữ liệu
+  childs:
+  - slug: data-engineering-overview-001
+    title: Vai trò của Data Engineer trong vòng đời và chuỗi giá trị dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-engineering-overview-002
+    title: Phân biệt hệ thống giao dịch, phân tích và phục vụ mô hình học máy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-engineering-overview-003
+    title: Các thành phần thu thập, lưu trữ, xử lý và cung cấp dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-engineering-overview-004
+    title: So sánh xử lý theo lô, vi lô và luồng liên tục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-engineering-overview-005
+    title: Phân biệt ETL, ELT và các mô hình xử lý kết hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-engineering-overview-006
+    title: Mối liên hệ giữa Data Engineering, DataOps, Analytics Engineering và quản trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-engineering-overview-007
+    title: Nhận diện đánh đổi giữa độ trễ, độ tin cậy, chi phí và độ phức tạp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-engineering-overview-008
+    title: Xây dựng lộ trình kỹ năng và môi trường thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-platform-requirements
+  title: Yêu cầu nền tảng
+  childs:
+  - slug: data-platform-requirements-001
+    title: Khảo sát người sử dụng, trường hợp phân tích và sản phẩm dữ liệu cần cung cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-platform-requirements-002
+    title: Xác định khối lượng, tốc độ phát sinh và đặc điểm dữ liệu nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-platform-requirements-003
+    title: Làm rõ yêu cầu độ tươi, độ đầy đủ, độ chính xác và thời gian sẵn sàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-platform-requirements-004
+    title: Xác định lịch sử cần lưu, thời gian lưu giữ và nhu cầu tái xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-platform-requirements-005
+    title: Thiết lập SLI, SLO và tiêu chí nghiệm thu pipeline
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-platform-requirements-006
+    title: Khảo sát yêu cầu bảo mật, quyền riêng tư và giới hạn truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-platform-requirements-007
+    title: Đánh giá năng lực vận hành, nguồn lực và ngân sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-platform-requirements-008
+    title: Ghi nhận giả định, phụ thuộc và ràng buộc của nguồn dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-platform-requirements-009
+    title: Ưu tiên trường hợp sử dụng theo giá trị và mức độ sẵn sàng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-architecture
+  title: Kiến trúc dữ liệu
+  childs:
+  - slug: data-architecture-001
+    title: Thiết kế các lớp nguồn, thu thập, xử lý, lưu trữ và phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-architecture-002
+    title: So sánh data warehouse, data lake và lakehouse theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-architecture-003
+    title: Phân tách lưu trữ với tài nguyên tính toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-architecture-004
+    title: Thiết kế kiến trúc tập trung, theo miền và mô hình kết hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-architecture-005
+    title: Đánh giá kiến trúc Lambda, Kappa và xử lý thống nhất lô với luồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-architecture-006
+    title: Thiết kế lớp dữ liệu thô, chuẩn hóa và dữ liệu nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-architecture-007
+    title: Xác định ranh giới batch, streaming và xử lý theo sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-architecture-008
+    title: Phân tích khả năng mở rộng, phụ thuộc và điểm lỗi đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-architecture-009
+    title: Lựa chọn công cụ theo năng lực cần có thay vì chỉ theo sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-architecture-010
+    title: Ghi nhận quyết định kiến trúc và kế hoạch phát triển theo giai đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sql-and-data-processing
+  title: SQL và xử lý dữ liệu
+  childs:
+  - slug: sql-and-data-processing-001
+    title: Sử dụng join, tổng hợp và truy vấn con trong biến đổi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-data-processing-002
+    title: Áp dụng window function cho xếp hạng, lịch sử và so sánh theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-data-processing-003
+    title: Xử lý null, dữ liệu trùng và quan hệ nhiều đối nhiều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-data-processing-004
+    title: Làm việc với ngày giờ, múi giờ và khoảng thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-data-processing-005
+    title: Xử lý JSON, mảng và dữ liệu bán cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-data-processing-006
+    title: Xây dựng biến đổi xác định, có thể kiểm thử và tái chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-data-processing-007
+    title: Đọc execution plan và phân tích chi phí truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-data-processing-008
+    title: Nhận diện full scan, join phình dữ liệu và tính toán dư thừa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-data-processing-009
+    title: Kiểm soát khác biệt phương ngữ SQL giữa các engine
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-data-processing-010
+    title: Tách logic nghiệp vụ khỏi mã kết nối và thao tác hạ tầng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-modeling
+  title: Mô hình dữ liệu
+  childs:
+  - slug: data-modeling-001
+    title: Xây dựng mô hình khái niệm, logic và vật lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-002
+    title: Xác định thực thể, quan hệ, khóa và ràng buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-003
+    title: Lựa chọn chuẩn hóa và phi chuẩn hóa theo kiểu truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-004
+    title: Xác định grain và ý nghĩa của từng bản ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-005
+    title: Quản lý khóa tự nhiên, khóa thay thế và định danh giữa các nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-006
+    title: Mô hình hóa lịch sử, trạng thái và dữ liệu có hiệu lực theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-007
+    title: Thiết kế mô hình cho dữ liệu sự kiện và dữ liệu tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-008
+    title: Phân tích tác động của dữ liệu đến muộn và chỉnh sửa hồi tố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-009
+    title: Xây dựng từ điển dữ liệu và quy ước đặt tên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-010
+    title: Kiểm chứng mô hình bằng truy vấn và trường hợp sử dụng thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-warehousing
+  title: Kho dữ liệu
+  childs:
+  - slug: data-warehousing-001
+    title: Thiết kế star schema, snowflake schema và data mart
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-002
+    title: Phân biệt fact giao dịch, periodic snapshot và accumulating snapshot
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-003
+    title: Lựa chọn dimension dùng chung và chuẩn hóa định nghĩa nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-004
+    title: Xử lý thuộc tính thay đổi bằng các chiến lược SCD phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-005
+    title: Quản lý late arriving fact, late arriving dimension và bản ghi chưa biết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-006
+    title: Phân tích measure cộng được, bán cộng được và không cộng được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-007
+    title: Thiết kế bridge table, dimension phân cấp và quan hệ nhiều giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-008
+    title: Lập kế hoạch tải dimension, fact và kiểm tra toàn vẹn tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-009
+    title: Đánh giá Data Vault và các mô hình tích hợp lịch sử khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-010
+    title: Phân tách lớp tích hợp, lớp nghiệp vụ và lớp tiêu thụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-011
+    title: Đối soát số liệu kho với hệ thống nguồn và báo cáo nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-012
+    title: Dựng hub, link và satellite cho khách hàng và đơn hàng rồi so sánh với mô hình hình sao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-warehousing-013
+    title: Tách thời điểm có hiệu lực và thời điểm nạp khi sửa hồi tố một thuộc tính SCD loại 2
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-lakes-and-storage
+  title: Data lake và lưu trữ
+  childs:
+  - slug: data-lakes-and-storage-001
+    title: Thiết kế vùng lưu trữ dữ liệu thô, đã chuẩn hóa và đã công bố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lakes-and-storage-002
+    title: Sử dụng object storage, distributed filesystem và kho cục bộ theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lakes-and-storage-003
+    title: Thiết kế đường dẫn, cấu trúc thư mục và quy ước tổ chức dataset
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lakes-and-storage-004
+    title: Phân tích consistency, thao tác liệt kê và chi phí truy cập đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lakes-and-storage-005
+    title: Lựa chọn định dạng hàng, cột và mức nén
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lakes-and-storage-006
+    title: Thiết kế partition theo đặc điểm truy vấn và phân bố dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lakes-and-storage-007
+    title: Xử lý nhiều tệp nhỏ, compaction và dữ liệu bị phân mảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lakes-and-storage-008
+    title: Quản lý vòng đời đối tượng, phân tầng lưu trữ và dữ liệu hết hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lakes-and-storage-009
+    title: Bảo vệ dữ liệu thô phục vụ truy vết và tái xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lakes-and-storage-010
+    title: Kiểm soát quyền, danh mục và khả năng tìm kiếm dữ liệu trong lake
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lakehouse-architecture
+  title: Kiến trúc lakehouse
+  childs:
+  - slug: lakehouse-architecture-001
+    title: Vai trò của metadata, transaction log và catalog trong lakehouse
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-002
+    title: Đánh giá Apache Iceberg, Delta Lake và Apache Hudi theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-003
+    title: Quản lý snapshot, transaction và cập nhật đồng thời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-004
+    title: Thiết kế insert, update, delete, merge và upsert
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-005
+    title: Sử dụng time travel và khôi phục trạng thái bảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-006
+    title: Quản lý schema evolution và thay đổi partition
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-007
+    title: Phân tích chiến lược ghi cùng biểu diễn dữ liệu bị xóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-008
+    title: Tối ưu metadata, file pruning và data skipping
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-009
+    title: Thực hiện compaction, hết hạn snapshot và dọn tệp không còn tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-010
+    title: Đánh giá tương thích đọc ghi giữa nhiều engine
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lakehouse-architecture-011
+    title: Thiết kế quản trị catalog và quyền truy cập bảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-formats-and-schemas
+  title: Định dạng và schema
+  childs:
+  - slug: file-formats-and-schemas-001
+    title: So sánh CSV, JSON, Avro, Parquet và ORC theo kiểu sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-formats-and-schemas-002
+    title: Thiết kế kiểu dữ liệu, độ chính xác số và biểu diễn thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-formats-and-schemas-003
+    title: Phân tích encoding, compression, row group và column pruning
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-formats-and-schemas-004
+    title: Quản lý trường tùy chọn, null và giá trị mặc định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-formats-and-schemas-005
+    title: Định nghĩa schema rõ ràng thay vì phụ thuộc suy luận tự động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-formats-and-schemas-006
+    title: Đánh giá tương thích ngược, tương thích xuôi và thay đổi phá vỡ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-formats-and-schemas-007
+    title: Sử dụng schema registry và kiểm soát phiên bản thông điệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-formats-and-schemas-008
+    title: Xử lý dữ liệu sai schema và chuyển vào vùng cách ly
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-formats-and-schemas-009
+    title: Quản lý thay đổi tên trường, kiểu trường và miền giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-formats-and-schemas-010
+    title: Kiểm thử trao đổi dữ liệu giữa các ngôn ngữ và công cụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: batch-ingestion
+  title: Thu thập theo lô
+  childs:
+  - slug: batch-ingestion-001
+    title: Lựa chọn tải toàn bộ, tải tăng dần và snapshot định kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-ingestion-002
+    title: Thu thập từ cơ sở dữ liệu, tệp, API và nguồn bên ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-ingestion-003
+    title: Thiết kế watermark hoặc con trỏ tiến độ thu thập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-ingestion-004
+    title: Xử lý phân trang, rate limit, retry và timeout của API
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-ingestion-005
+    title: Chia nhỏ đọc dữ liệu và hạn chế ảnh hưởng tới hệ thống nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-ingestion-006
+    title: Kiểm tra tệp hoàn tất, checksum và điều kiện sẵn sàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-ingestion-007
+    title: Lưu metadata về nguồn, thời điểm và phiên thu thập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-ingestion-008
+    title: Bảo đảm khả năng tái chạy và không ghi trùng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-ingestion-009
+    title: Xử lý dữ liệu nguồn bị sửa, bị xóa hoặc đến muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-ingestion-010
+    title: Đối soát số lượng và kiểm tra tính đầy đủ sau thu thập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-parquet-pipeline
+  title: Pipeline Python và Parquet
+  childs:
+  - slug: python-parquet-pipeline-001
+    title: Đọc giao dịch từ CSV theo lô bằng Python và khai báo schema thay vì đoán kiểu từ dòng đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-parquet-pipeline-002
+    title: Mô phỏng API phân trang trả lại trang cuối và lưu con trỏ sau khi đầu ra đã được xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-parquet-pipeline-003
+    title: Dùng PyArrow chuẩn hóa kiểu tiền, tách dòng sai và xuất báo cáo nguyên nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-parquet-pipeline-004
+    title: Ghi Parquet theo lô với danh sách tệp, số dòng, tổng tiền và khóa kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-parquet-pipeline-005
+    title: Truy vấn trực tiếp các tệp Parquet bằng DuckDB và so sánh kết quả với bộ đọc Python
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-parquet-pipeline-006
+    title: Đọc kế hoạch truy vấn để kiểm tra cột được chọn và điều kiện lọc có được đẩy xuống bước đọc tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-parquet-pipeline-007
+    title: Phân biệt khử trùng theo lượt thử với gộp theo đơn hàng khi tính tỷ lệ thu thành công
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-parquet-pipeline-008
+    title: Khôi phục sau lỗi giữa bước công bố tệp và cập nhật checkpoint rồi nạp lại cùng lô
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-parquet-pipeline-009
+    title: Đối chiếu khóa và giá trị từng dòng giữa lần chạy tăng dần và lần dựng lại toàn bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cdc-and-synchronization
+  title: CDC và đồng bộ
+  childs:
+  - slug: cdc-and-synchronization-001
+    title: Phân biệt CDC dựa trên log, truy vấn và trigger
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdc-and-synchronization-002
+    title: Thiết kế snapshot ban đầu kết hợp với tiếp nhận thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdc-and-synchronization-003
+    title: Mô hình hóa sự kiện insert, update, delete và tombstone
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdc-and-synchronization-004
+    title: Quản lý vị trí log, offset và khả năng tiếp tục sau sự cố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdc-and-synchronization-005
+    title: Duy trì thứ tự thay đổi và ranh giới transaction khi cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdc-and-synchronization-006
+    title: Xử lý schema nguồn thay đổi trong quá trình đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdc-and-synchronization-007
+    title: Khử trùng sự kiện và áp dụng thay đổi theo khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdc-and-synchronization-008
+    title: Theo dõi replication lag và giới hạn lưu giữ log nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdc-and-synchronization-009
+    title: Thực hiện resnapshot, tái đồng bộ và sửa sai dữ liệu đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdc-and-synchronization-010
+    title: Đánh giá công cụ CDC và mức ảnh hưởng tới hệ thống nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-fundamentals
+  title: Nền tảng streaming
+  childs:
+  - slug: streaming-fundamentals-001
+    title: Phân biệt event time, processing time và ingestion time
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-fundamentals-002
+    title: Thiết kế sự kiện với định danh, khóa và thời điểm nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-fundamentals-003
+    title: Phân tích dữ liệu đến muộn, sai thứ tự và lặp lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-fundamentals-004
+    title: Hiểu at most once, at least once và phạm vi bảo đảm exactly once
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-fundamentals-005
+    title: Thiết kế cửa sổ tumbling, sliding và session
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-fundamentals-006
+    title: Sử dụng watermark để quản lý dữ liệu trễ và trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-fundamentals-007
+    title: Phân biệt xử lý có trạng thái và không trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-fundamentals-008
+    title: Điều tiết tốc độ, backpressure và cân bằng thông lượng với độ trễ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-fundamentals-009
+    title: Thiết kế cơ chế replay và khôi phục luồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-fundamentals-010
+    title: Đánh giá khi nào streaming tạo đủ giá trị so với batch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: message-brokers
+  title: Broker và thông điệp
+  childs:
+  - slug: message-brokers-001
+    title: Mô hình hóa topic, partition, key và nhóm consumer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-brokers-002
+    title: Lựa chọn khóa phân vùng và phạm vi cần giữ thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-brokers-003
+    title: Quản lý producer acknowledgment, retry và khả năng phát trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-brokers-004
+    title: Quản lý consumer offset và thời điểm commit
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-brokers-005
+    title: Xử lý rebalance và thay đổi số lượng consumer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-brokers-006
+    title: Thiết kế retention, compaction và khả năng phát lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-brokers-007
+    title: Quản lý transaction và producer có tính idempotent khi công cụ hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-brokers-008
+    title: Xử lý thông điệp lỗi, dead letter queue và retry topic
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-brokers-009
+    title: Theo dõi consumer lag, mất cân bằng partition và broker quá tải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-brokers-010
+    title: Bảo vệ topic bằng xác thực, phân quyền và mã hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-pipeline-design
+  title: Thiết kế pipeline luồng
+  childs:
+  - slug: streaming-pipeline-design-001
+    title: Kết nối nguồn, xử lý và đích theo hợp đồng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-pipeline-design-002
+    title: Lọc, chuẩn hóa, làm giàu và định tuyến sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-pipeline-design-003
+    title: Thiết kế tổng hợp theo cửa sổ và cập nhật kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-pipeline-design-004
+    title: Join luồng với bảng tham chiếu và join giữa các luồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-pipeline-design-005
+    title: Quản lý state store, TTL và kích thước trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-pipeline-design-006
+    title: Kết hợp checkpoint với cơ chế ghi đích để phục hồi an toàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-pipeline-design-007
+    title: Xử lý sự kiện đến sau watermark theo chính sách nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-pipeline-design-008
+    title: Thiết kế sink có thể khử trùng hoặc ghi idempotent
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-pipeline-design-009
+    title: Thay đổi phiên bản pipeline mà vẫn quản lý được trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-pipeline-design-010
+    title: Kiểm thử replay, lỗi từng phần và kết quả sau phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: kafka-cdc-lab
+  title: Thực hành CDC với Kafka
+  childs:
+  - slug: kafka-cdc-lab-001
+    title: Định nghĩa khóa, vị trí log và phiên bản cho bộ thay đổi đơn hàng từ hai phân vùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kafka-cdc-lab-002
+    title: Cấu hình nguồn Debezium qua Kafka Connect trong môi trường thử và lưu thông tin lần chụp đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kafka-cdc-lab-003
+    title: Dựng lại bảng đích khi log phát lại sự kiện trùng với biên snapshot
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kafka-cdc-lab-004
+    title: Áp dụng cập nhật và xóa theo phiên bản để bản ghi đến muộn không làm sống lại đơn đã xóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kafka-cdc-lab-005
+    title: Phân biệt sự kiện xóa nghiệp vụ với tombstone của topic có compaction
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kafka-cdc-lab-006
+    title: Mô phỏng dừng sau khi ghi đích nhưng trước khi lưu offset và đối chiếu kết quả phát lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kafka-cdc-lab-007
+    title: Theo dõi độ trễ theo phân vùng và kiểm chứng lần tái đồng bộ bằng tập khóa chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-transformation
+  title: Biến đổi dữ liệu
+  childs:
+  - slug: data-transformation-001
+    title: Chuẩn hóa kiểu, định dạng, mã tham chiếu và đơn vị đo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-002
+    title: Làm sạch bản ghi thiếu, lỗi và không nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-003
+    title: Khử trùng theo khóa, phiên bản và thời điểm hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-004
+    title: Join nhiều nguồn và xử lý quan hệ làm tăng số lượng bản ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-005
+    title: Làm giàu dữ liệu bằng dimension và bảng tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-006
+    title: Tổng hợp, pivot, unpivot và biến đổi cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-007
+    title: Chuẩn hóa múi giờ và phân biệt thời gian phát sinh với thời gian cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-008
+    title: Thiết kế lớp staging, intermediate và dữ liệu phục vụ nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-009
+    title: Quản lý logic dùng chung và tránh lặp định nghĩa chỉ số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-010
+    title: Kiểm chứng tính xác định và khả năng tái lập của phép biến đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incremental-loading
+  title: Tải tăng dần
+  childs:
+  - slug: incremental-loading-001
+    title: Xác định khóa thay đổi, watermark và phạm vi dữ liệu cần xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-loading-002
+    title: Lựa chọn append, merge, upsert hoặc thay thế partition
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-loading-003
+    title: Thiết kế cửa sổ đọc lại để xử lý dữ liệu đến muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-loading-004
+    title: Duy trì tính idempotent khi chạy lại cùng một khoảng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-loading-005
+    title: Xử lý cập nhật hồi tố, dữ liệu bị xóa và lịch sử thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-loading-006
+    title: Tách thời gian nghiệp vụ, thời gian tải và thời gian điều phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-loading-007
+    title: Phát hiện khoảng trống tiến độ và dữ liệu bị bỏ sót
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-loading-008
+    title: Lập kế hoạch backfill không làm ảnh hưởng pipeline đang chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-loading-009
+    title: So sánh kết quả tăng dần với full refresh để phát hiện sai lệch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incremental-loading-010
+    title: Kiểm soát transaction và công bố dữ liệu khi một lần tải hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dbt-fundamentals
+  title: Nền tảng dbt
+  childs:
+  - slug: dbt-fundamentals-001
+    title: Vai trò của dbt trong biến đổi dữ liệu và Analytics Engineering
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-fundamentals-002
+    title: Thiết lập dự án, adapter, kết nối và môi trường chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-fundamentals-003
+    title: Tổ chức model, source, seed, snapshot và cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-fundamentals-004
+    title: Xây dựng đồ thị phụ thuộc bằng ref và source
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-fundamentals-005
+    title: Sử dụng biến, target và cấu hình theo môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-fundamentals-006
+    title: Chạy compile, run, test và build theo mục đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-fundamentals-007
+    title: Chọn phạm vi chạy bằng selector, tag và quan hệ phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-fundamentals-008
+    title: Đọc SQL đã biên dịch và chẩn đoán lỗi thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-fundamentals-009
+    title: Quản lý package, phiên bản và tính tương thích của adapter
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-fundamentals-010
+    title: Tổ chức quyền truy cập và thông tin kết nối an toàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dbt-modeling
+  title: Mô hình hóa với dbt
+  childs:
+  - slug: dbt-modeling-001
+    title: Thiết kế model staging, intermediate và mart theo trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-modeling-002
+    title: Lựa chọn materialization dạng view, table, incremental và ephemeral
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-modeling-003
+    title: Thiết kế incremental model theo khả năng của adapter
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-modeling-004
+    title: Quản lý unique key, dữ liệu trễ và thay đổi schema khi chạy tăng dần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-modeling-005
+    title: Sử dụng snapshot để lưu lịch sử thuộc tính thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-modeling-006
+    title: Tổ chức seed và dữ liệu tham chiếu có kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-modeling-007
+    title: Viết macro và sử dụng Jinja để tái sử dụng logic
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-modeling-008
+    title: Phân biệt sinh SQL lúc biên dịch với truy vấn dữ liệu lúc chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-modeling-009
+    title: Giảm phụ thuộc vòng và giới hạn độ phức tạp của DAG
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-modeling-010
+    title: Thiết kế model dùng chung, phiên bản model và hợp đồng đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dbt-data-quality
+  title: Chất lượng trong dbt
+  childs:
+  - slug: dbt-data-quality-001
+    title: Khai báo kiểm tra khóa duy nhất, null, quan hệ và miền giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-data-quality-002
+    title: Viết data test tùy chỉnh theo quy tắc nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-data-quality-003
+    title: Sử dụng unit test cho logic biến đổi khi phiên bản hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-data-quality-004
+    title: Kiểm tra độ tươi nguồn và xử lý cảnh báo theo mức ảnh hưởng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-data-quality-005
+    title: Khai báo mô tả model, cột và tài liệu nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-data-quality-006
+    title: Liên kết sản phẩm tiêu thụ với model bằng metadata phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-data-quality-007
+    title: Đánh giá model contract và giới hạn kiểm tra ở từng adapter
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-data-quality-008
+    title: Đọc manifest, run results và các artifact phục vụ tự động hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-data-quality-009
+    title: Thiết kế chiến lược kiểm thử khi có thay đổi model hoặc nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-data-quality-010
+    title: Tích hợp kiểm tra dbt vào quá trình review và CI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dbt-operations
+  title: Vận hành dbt
+  childs:
+  - slug: dbt-operations-001
+    title: Tách môi trường phát triển, kiểm thử và sản xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-operations-002
+    title: Điều phối chạy dbt theo độ sẵn sàng của nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-operations-003
+    title: Sử dụng state và defer để giảm phạm vi xây dựng khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-operations-004
+    title: Quản lý full refresh, backfill và khôi phục model lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-operations-005
+    title: Theo dõi thời gian chạy, lỗi, lượng dữ liệu và chi phí truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-operations-006
+    title: Kiểm soát chạy đồng thời và tranh chấp trên dữ liệu đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-operations-007
+    title: Triển khai thay đổi model theo phụ thuộc của sản phẩm dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-operations-008
+    title: Quản lý artifact, lịch sử thực thi và thông tin phiên bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-operations-009
+    title: Nâng cấp dbt, adapter và package có kiểm thử tương thích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dbt-operations-010
+    title: Xây dựng quy trình điều tra lỗi từ model đến dữ liệu nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spark-architecture
+  title: Kiến trúc Spark
+  childs:
+  - slug: spark-architecture-001
+    title: Vai trò của driver, executor và cluster manager
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-architecture-002
+    title: Hiểu application, job, stage, task và quan hệ thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-architecture-003
+    title: Phân biệt transformation, action và cơ chế đánh giá trì hoãn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-architecture-004
+    title: Nhận diện narrow dependency, wide dependency và shuffle
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-architecture-005
+    title: Phân tích partition và phân bố dữ liệu trên các executor
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-architecture-006
+    title: So sánh RDD, DataFrame, Dataset và Spark SQL theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-architecture-007
+    title: Thiết lập môi trường Spark cục bộ và cluster
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-architecture-008
+    title: Quản lý phiên Spark, cấu hình và phụ thuộc ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-architecture-009
+    title: Đọc Spark UI, event log và kế hoạch thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-architecture-010
+    title: Hiểu khả năng thực thi lại task và tác dụng phụ khi gọi dịch vụ ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spark-data-processing
+  title: Xử lý bằng Spark
+  childs:
+  - slug: spark-data-processing-001
+    title: Đọc ghi dữ liệu bằng DataFrame và schema tường minh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-data-processing-002
+    title: Sử dụng biểu thức cột, phép lọc và biến đổi kiểu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-data-processing-003
+    title: Join, group by, window function và tổng hợp nhiều chiều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-data-processing-004
+    title: Xử lý dữ liệu lồng nhau, array, map và struct
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-data-processing-005
+    title: Phân tích null, timestamp và múi giờ trong Spark SQL
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-data-processing-006
+    title: Lựa chọn hàm tích hợp, UDF và vectorized UDF
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-data-processing-007
+    title: Đọc ghi partition và kiểm soát chế độ append hoặc overwrite
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-data-processing-008
+    title: Quản lý dữ liệu lỗi và bản ghi không phân tích được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-data-processing-009
+    title: Tổ chức mã PySpark hoặc ứng dụng Spark có khả năng kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-data-processing-010
+    title: Tránh đưa dữ liệu lớn về driver và thao tác gây mất tính phân tán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spark-optimization
+  title: Tối ưu Spark
+  childs:
+  - slug: spark-optimization-001
+    title: Đọc logical plan, physical plan và thông tin runtime
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-002
+    title: Tối ưu predicate pushdown, projection và partition pruning
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-003
+    title: Lựa chọn broadcast join và chiến lược join phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-004
+    title: Nhận diện data skew, hot key và task kéo dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-005
+    title: Điều chỉnh số partition bằng repartition và coalesce
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-006
+    title: Đánh giá adaptive query execution và khả năng tự điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-007
+    title: Sử dụng cache, persist và checkpoint theo vòng đời dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-008
+    title: Tối ưu shuffle, spill, bộ nhớ executor và garbage collection
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-009
+    title: Quản lý kích thước tệp đầu ra và hiện tượng nhiều tệp nhỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-010
+    title: Phân tích chi phí serialization, UDF và trao đổi giữa Python với JVM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-optimization-011
+    title: Đo hiệu năng trên dữ liệu đại diện và kiểm tra hồi quy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spark-structured-streaming
+  title: Spark Structured Streaming
+  childs:
+  - slug: spark-structured-streaming-001
+    title: Thiết kế streaming DataFrame và truy vấn xử lý liên tục theo cơ chế hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-002
+    title: Lựa chọn nguồn, đích, trigger và output mode
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-003
+    title: Quản lý checkpoint location, offset và trạng thái truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-004
+    title: Xử lý event time, watermark và tổng hợp theo cửa sổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-005
+    title: Thiết kế stream static join và stream stream join
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-006
+    title: Khử trùng và giới hạn trạng thái trong dữ liệu luồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-007
+    title: Sử dụng foreachBatch cùng cơ chế ghi có thể tái chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-008
+    title: Đánh giá bảo đảm xử lý từ nguồn đến đích thay vì chỉ tại engine
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-009
+    title: Theo dõi streaming progress, độ trễ và số bản ghi tồn đọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-010
+    title: Khôi phục, nâng cấp và kiểm tra thay đổi không tương thích với checkpoint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spark-structured-streaming-011
+    title: Kiểm thử dữ liệu trễ, khởi động lại và lỗi trong quá trình ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flink-and-beam-windowing
+  title: Cửa sổ dữ liệu với Flink và Beam
+  childs:
+  - slug: flink-and-beam-windowing-001
+    title: Phân biệt thời điểm phát sinh, thời điểm nhận và mốc chốt báo cáo trên cùng tập giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flink-and-beam-windowing-002
+    title: Tính doanh thu theo cửa sổ thời gian sự kiện trong Flink rồi đo ảnh hưởng của watermark đến lần chốt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flink-and-beam-windowing-003
+    title: Biểu diễn cùng phép tổng hợp bằng Beam và so sánh kết quả tạm thời với bản cập nhật muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flink-and-beam-windowing-004
+    title: Thử phát lại bản ghi khi chuyển cửa sổ và kiểm tra khóa cập nhật để tránh cộng dồn kết quả tạm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flink-and-beam-windowing-005
+    title: Gửi một giao dịch sau khi cửa sổ đã hết hạn lưu và đối chiếu với báo cáo điều chỉnh theo lô
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flink-and-beam-windowing-006
+    title: Đối chiếu Spark, Flink và Beam trên cùng nhật ký khi chính sách nhận dữ liệu muộn thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workflow-orchestration
+  title: Điều phối tác vụ
+  childs:
+  - slug: workflow-orchestration-001
+    title: Mô hình hóa DAG, task và phụ thuộc giữa các dataset
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-002
+    title: Lựa chọn điều phối theo lịch, sự kiện và độ sẵn sàng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-003
+    title: Phân biệt thời gian lịch, khoảng dữ liệu và thời điểm thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-004
+    title: Thiết kế retry, timeout, backoff và giới hạn chạy đồng thời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-005
+    title: Quản lý sensor, điều kiện chờ và tài nguyên bị chiếm giữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-006
+    title: Thiết lập backfill, catchup và chạy lại một phần DAG
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-007
+    title: Truyền tham số và metadata thay vì truyền dataset lớn qua bộ điều phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-008
+    title: Phân tách mã pipeline với logic điều phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-009
+    title: Đánh giá Airflow, Dagster, Prefect và công cụ tương đương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-010
+    title: Theo dõi lịch sử, cảnh báo và các đường phụ thuộc quan trọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflow-orchestration-011
+    title: Thiết kế điều phối giữa batch, streaming, dbt và Spark
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: airflow-lab
+  title: Thực hành Airflow
+  childs:
+  - slug: airflow-lab-001
+    title: Xây dựng DAG TaskFlow cho dữ liệu giao dịch theo ngày và kiểm tra import cùng lần chạy thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: airflow-lab-002
+    title: Dùng data interval để chọn khoảng dữ liệu và đường dẫn đầu ra, không phụ thuộc thời điểm task thực chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: airflow-lab-003
+    title: Cấu hình Airflow Connections và tham số môi trường cho dbt hoặc Spark mà không ghi bí mật vào DAG
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: airflow-lab-004
+    title: Gọi dbt theo selector trong DAG, kiểm tra mã thoát và lưu manifest cùng run results theo lần chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: airflow-lab-005
+    title: Gửi job Spark từ Airflow rồi theo dõi job ID, trạng thái hoàn tất và xử lý job còn chạy khi task lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: airflow-lab-006
+    title: Thiết lập pool, giới hạn DAG run và cơ chế chờ để backfill không chiếm hết tài nguyên của lịch hằng ngày
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: airflow-lab-007
+    title: Cấu hình retry, backoff và timeout cho từng task rồi kiểm tra tác dụng phụ trước khi thực thi lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: airflow-lab-008
+    title: Chạy backfill nhiều data interval rồi so sánh khóa, số hàng và tổng giá trị để chứng minh không ghi trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: airflow-lab-009
+    title: Gắn kiểm tra dbt hoặc dữ liệu đầu ra làm quality gate và ngăn task công bố chạy khi kiểm tra thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: airflow-lab-010
+    title: Điều tra DAG chậm hoặc lỗi qua log, trạng thái task và job bên ngoài rồi chạy lại đúng phạm vi sau khắc phục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-quality
+  title: Chất lượng dữ liệu
+  childs:
+  - slug: data-quality-001
+    title: Xác định chiều chất lượng theo nhu cầu sử dụng thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-002
+    title: Kiểm tra độ đầy đủ, tính duy nhất, hợp lệ và nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-003
+    title: Đánh giá độ chính xác và khả năng đối chiếu với nguồn chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-004
+    title: Theo dõi độ tươi, khối lượng và thời gian sẵn sàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-005
+    title: Xây dựng quy tắc nghiệp vụ cùng chủ sở hữu dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-006
+    title: Kiểm tra phân bố, ngoại lệ và thay đổi bất thường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-007
+    title: Đặt quality gate tại thu thập, biến đổi và công bố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-008
+    title: Quản lý dữ liệu cách ly, ngoại lệ được chấp thuận và thời hạn xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-009
+    title: Thiết lập mức nghiêm trọng, ngưỡng và trách nhiệm xử lý cảnh báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-quality-010
+    title: Đo chất lượng theo dataset, miền nghiệp vụ và mức ảnh hưởng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pipeline-testing
+  title: Kiểm thử pipeline
+  childs:
+  - slug: pipeline-testing-001
+    title: Phân lớp unit test, integration test và end to end test
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-002
+    title: Thiết kế fixture nhỏ đại diện cho quy tắc và trường hợp biên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-003
+    title: Kiểm thử null, dữ liệu trùng, sự kiện trễ và thay đổi schema
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-004
+    title: Đối chiếu số lượng, tổng giá trị và kết quả giữa các lớp dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-005
+    title: Kiểm tra idempotency và tương đương giữa chạy lại với chạy lần đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-006
+    title: Kiểm thử incremental so với xử lý lại toàn bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-007
+    title: Mô phỏng lỗi nguồn, lỗi đích, task thất bại và mất kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-008
+    title: Kiểm tra khả năng replay, phục hồi và không mất dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-009
+    title: Sử dụng dữ liệu tổng hợp hoặc đã che thông tin nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-010
+    title: Đánh giá hiệu năng, khối lượng lớn và giới hạn tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-testing-011
+    title: Tự động hóa kiểm thử dbt, Spark và orchestration trong CI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metadata-and-catalogs
+  title: Metadata và catalog
+  childs:
+  - slug: metadata-and-catalogs-001
+    title: Phân biệt metadata kỹ thuật, nghiệp vụ và vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-catalogs-002
+    title: Lập danh mục dataset, bảng, cột và sản phẩm dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-catalogs-003
+    title: Quản lý glossary, định nghĩa chỉ số và thuật ngữ theo miền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-catalogs-004
+    title: Gắn chủ sở hữu, người quản trị và đầu mối hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-catalogs-005
+    title: Thu thập metadata từ nguồn, pipeline và công cụ phục vụ dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-catalogs-006
+    title: Phân loại dữ liệu nhạy cảm và gắn nhãn chính sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-catalogs-007
+    title: Quản lý schema, phiên bản, chất lượng và mức độ tin cậy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-catalogs-008
+    title: Thiết kế khả năng tìm kiếm, khám phá và yêu cầu quyền truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-catalogs-009
+    title: Theo dõi mức sử dụng và nhận diện dataset không còn được tiêu thụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-catalogs-010
+    title: Tích hợp catalog với quy trình phát triển và vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-lineage
+  title: Nguồn gốc dữ liệu
+  childs:
+  - slug: data-lineage-001
+    title: Mô hình hóa lineage từ nguồn đến báo cáo và sản phẩm tiêu thụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lineage-002
+    title: Phân biệt lineage cấp dataset, cột và lần thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lineage-003
+    title: Thu thập lineage từ truy vấn, artifact dbt và job Spark
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lineage-004
+    title: Kết nối run ID, phiên bản mã và dữ liệu đầu vào đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lineage-005
+    title: Theo dõi phép biến đổi, phụ thuộc và các bước thủ công
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lineage-006
+    title: Phân tích ảnh hưởng trước khi thay đổi bảng hoặc cột
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lineage-007
+    title: Truy nguyên lỗi chất lượng và tìm các sản phẩm bị ảnh hưởng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lineage-008
+    title: Đánh giá OpenLineage và các cách trao đổi metadata vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lineage-009
+    title: Kiểm tra độ đầy đủ và các khoảng trống của lineage tự động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lineage-010
+    title: Sử dụng lineage để hỗ trợ kiểm toán và tái lập kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-contracts
+  title: Hợp đồng dữ liệu
+  childs:
+  - slug: data-contracts-001
+    title: Xác định trách nhiệm giữa bên phát sinh và bên tiêu thụ dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-002
+    title: Khai báo schema, ý nghĩa, khóa và các quy tắc bắt buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-003
+    title: Thống nhất độ tươi, mức sẵn sàng và lịch thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-004
+    title: Thiết lập kiểm tra contract tại nguồn và điểm tiếp nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-005
+    title: Phân loại thay đổi tương thích và thay đổi phá vỡ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-006
+    title: Thiết kế phiên bản, thời gian chuyển tiếp và chính sách ngừng hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-007
+    title: Quản lý thông báo, phê duyệt và kế hoạch di chuyển consumer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-008
+    title: Phân tích tác động bằng lineage và số liệu sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-009
+    title: Xử lý vi phạm hợp đồng và phản hồi cho chủ sở hữu nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-010
+    title: Duy trì contract cùng mã nguồn, tài liệu và kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-security
+  title: Bảo mật dữ liệu
+  childs:
+  - slug: data-security-001
+    title: Xác định ranh giới tin cậy và mô hình đe dọa của nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-security-002
+    title: Thiết kế xác thực, danh tính dịch vụ và quyền tối thiểu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-security-003
+    title: Áp dụng phân quyền theo vai trò, thuộc tính và phạm vi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-security-004
+    title: Quản lý quyền cấp bảng, cột và hàng khi công cụ hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-security-005
+    title: Mã hóa khi truyền, khi lưu và quản lý khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-security-006
+    title: Quản lý secret, thông tin kết nối và luân chuyển thông tin xác thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-security-007
+    title: Cách ly mạng, môi trường và workload theo mức nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-security-008
+    title: Ghi audit log và theo dõi truy cập dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-security-009
+    title: Ngăn lộ dữ liệu trong log, tệp tạm và môi trường phát triển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-security-010
+    title: Rà soát quyền định kỳ và thu hồi quyền không còn cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-lifecycle-and-privacy
+  title: Vòng đời và riêng tư
+  childs:
+  - slug: data-lifecycle-and-privacy-001
+    title: Phân loại dữ liệu cá nhân và xác định mục đích sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lifecycle-and-privacy-002
+    title: Áp dụng giảm thiểu dữ liệu trong thiết kế thu thập và xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lifecycle-and-privacy-003
+    title: Lựa chọn masking, tokenization và ẩn danh theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lifecycle-and-privacy-004
+    title: Quản lý thời hạn lưu giữ và chính sách xóa dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lifecycle-and-privacy-005
+    title: Lan truyền yêu cầu chỉnh sửa hoặc xóa qua các lớp phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lifecycle-and-privacy-006
+    title: Đánh giá ảnh hưởng của snapshot, backup và dữ liệu phái sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lifecycle-and-privacy-007
+    title: Kiểm soát chia sẻ dữ liệu giữa nhóm, đối tác và khu vực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lifecycle-and-privacy-008
+    title: Ghi nhận bằng chứng thực thi chính sách và ngoại lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lifecycle-and-privacy-009
+    title: Phối hợp với chủ sở hữu chính sách khi yêu cầu riêng tư thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-lifecycle-and-privacy-010
+    title: Kiểm thử quy trình lưu giữ, xóa và ngừng sử dụng dataset
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dataops-development
+  title: Phát triển theo DataOps
+  childs:
+  - slug: dataops-development-001
+    title: Quản lý mã pipeline, cấu hình và schema bằng hệ thống phiên bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dataops-development-002
+    title: Tổ chức repository, package và ranh giới trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dataops-development-003
+    title: Thiết lập môi trường phát triển có thể tái lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dataops-development-004
+    title: Tách cấu hình môi trường khỏi logic xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dataops-development-005
+    title: Áp dụng review mã, kiểm tra định dạng và phân tích tĩnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dataops-development-006
+    title: Quản lý phụ thuộc và khóa phiên bản công cụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dataops-development-007
+    title: Tạo môi trường thử nghiệm với dữ liệu phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dataops-development-008
+    title: Phối hợp phát triển giữa đội nguồn, nền tảng và phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dataops-development-009
+    title: Quản lý tài liệu, runbook và quyết định thiết kế cùng mã nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dataops-development-010
+    title: Cải tiến tốc độ phát hành dựa trên lỗi và thời gian phản hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: continuous-integration-and-deployment
+  title: CI và triển khai
+  childs:
+  - slug: continuous-integration-and-deployment-001
+    title: Thiết kế pipeline CI cho SQL, dbt, Spark và cấu hình điều phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-002
+    title: Chạy kiểm thử, contract check và kiểm tra bảo mật trước khi hợp nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-003
+    title: Đóng gói artifact có thể truy vết và tái sử dụng giữa môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-004
+    title: Quản lý hạ tầng bằng mã và thay đổi cấu hình có kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-005
+    title: Tách triển khai mã khỏi thay đổi schema và tái xử lý dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-006
+    title: Thiết kế phát hành từng phần, shadow run và so sánh kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-007
+    title: Lập kế hoạch rollback mã và phục hồi dữ liệu tương ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-008
+    title: Quản lý phê duyệt theo mức ảnh hưởng của thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-009
+    title: Xác minh chất lượng và SLO sau triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-010
+    title: Lưu metadata phiên bản mã, cấu hình, artifact và lần chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-011
+    title: Chạy tác vụ dữ liệu trong container có giới hạn bộ nhớ rồi phân biệt lỗi tài nguyên với lỗi schema
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-and-deployment-012
+    title: Thử triển khai và quay lui một phiên bản pipeline khi schema đầu ra đã có người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pipeline-observability
+  title: Quan sát pipeline
+  childs:
+  - slug: pipeline-observability-001
+    title: Thiết kế log có cấu trúc theo dataset, task và run ID
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-observability-002
+    title: Theo dõi thời gian chạy, thông lượng, độ trễ và tỷ lệ lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-observability-003
+    title: Đo độ tươi, khối lượng, schema và thay đổi phân bố dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-observability-004
+    title: Theo dõi tài nguyên driver, executor, broker và kho dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-observability-005
+    title: Liên kết cảnh báo với lineage và mức ảnh hưởng tới consumer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-observability-006
+    title: Thiết lập dashboard từ nguồn đến sản phẩm dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-observability-007
+    title: Phân biệt lỗi vận hành với bất thường nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-observability-008
+    title: Giảm cảnh báo nhiễu bằng ngưỡng theo mùa vụ và điều kiện thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-observability-009
+    title: Tích hợp metric, log và thông tin thực thi của các công cụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-observability-010
+    title: Đánh giá mức bao phủ quan sát và các khoảng trống phát hiện lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operational-reliability
+  title: Độ tin cậy vận hành
+  childs:
+  - slug: operational-reliability-001
+    title: Thiết kế retry an toàn, idempotency và khôi phục theo checkpoint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reliability-002
+    title: Quản lý transaction, công bố nguyên tử và dữ liệu chưa hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reliability-003
+    title: Giới hạn phạm vi ảnh hưởng khi nguồn hoặc một pipeline thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reliability-004
+    title: Xử lý quá tải, backpressure và thiếu tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reliability-005
+    title: Thiết lập backup, phục hồi và mục tiêu RPO, RTO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reliability-006
+    title: Bảo vệ dữ liệu trước lỗi xóa, ghi đè và thay đổi logic
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reliability-007
+    title: Diễn tập khôi phục dữ liệu, metadata và trạng thái điều phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reliability-008
+    title: Thiết kế quy trình replay, backfill và sửa dữ liệu có kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reliability-009
+    title: Quản lý sự cố, phân công phản ứng và trao đổi với consumer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-reliability-010
+    title: Phân tích nguyên nhân gốc và thực hiện hành động phòng ngừa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-cost
+  title: Hiệu năng và chi phí
+  childs:
+  - slug: performance-and-cost-001
+    title: Lập đường cơ sở về thời gian, tài nguyên và chi phí mỗi pipeline
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-002
+    title: Phân tích chi phí lưu trữ, tính toán, quét dữ liệu và truyền dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-003
+    title: Tối ưu partition, clustering và thống kê theo kiểu truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-004
+    title: Giảm dữ liệu đọc bằng pruning, pushdown và projection
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-005
+    title: Tối ưu join, tổng hợp và xử lý dữ liệu lệch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-006
+    title: Chọn kích thước batch và mức song song phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-007
+    title: Cân bằng tiền tính toán, cache và truy vấn trực tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-008
+    title: Thiết lập ngân sách, phân bổ chi phí và nhãn tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-009
+    title: Đánh giá autoscaling, lịch chạy và tài nguyên nhàn rỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-010
+    title: So sánh chi phí với giá trị và SLO của sản phẩm dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-011
+    title: Theo dõi hồi quy sau thay đổi schema, dữ liệu hoặc engine
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-serving
+  title: Cung cấp dữ liệu
+  childs:
+  - slug: data-serving-001
+    title: Thiết kế data mart, bảng tổng hợp và dataset phục vụ phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-serving-002
+    title: Xây dựng semantic layer và định nghĩa chỉ số dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-serving-003
+    title: Lựa chọn truy vấn trực tiếp, trích xuất và công bố qua API
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-serving-004
+    title: Thiết kế dữ liệu phục vụ ứng dụng, tìm kiếm và phân tích thời gian thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-serving-005
+    title: Đánh giá reverse ETL và đồng bộ về hệ thống vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-serving-006
+    title: Phân biệt dữ liệu phục vụ BI với dữ liệu huấn luyện hoặc suy luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-serving-007
+    title: Quản lý tính nhất quán theo thời điểm cho dữ liệu học máy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-serving-008
+    title: Công bố schema, hợp đồng, mức chất lượng và lịch cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-serving-009
+    title: Theo dõi consumer, nhu cầu truy cập và mức sử dụng thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-serving-010
+    title: Quản lý phiên bản và ngừng hỗ trợ sản phẩm dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-for-ml-and-rag
+  title: Dữ liệu cho ML và RAG
+  childs:
+  - slug: data-for-ml-and-rag-001
+    title: Lập bảng sự kiện với thời điểm phát sinh và thời điểm dữ liệu thực sự có thể sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-for-ml-and-rag-002
+    title: Ghép đặc trưng theo thời điểm dự báo và phát hiện rò rỉ khi dùng bản cập nhật đến sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-for-ml-and-rag-003
+    title: So sánh giá trị huấn luyện và suy luận từ kho đặc trưng ngoại tuyến và trực tuyến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-for-ml-and-rag-004
+    title: Dùng Feast để truy xuất dữ liệu lịch sử và đối chiếu với truy vấn SQL trên mẫu đã biết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-for-ml-and-rag-005
+    title: Bàn giao tập huấn luyện có phiên bản, nguồn gốc và kiểm tra tái lập theo ngày chốt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-for-ml-and-rag-006
+    title: Gắn mã tài liệu, phiên bản, quyền đọc và nguồn vào từng đoạn trước khi tạo embedding
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-for-ml-and-rag-007
+    title: Cập nhật chỉ mục khi đổi quyền hoặc xóa tài liệu và kiểm tra bản cũ không còn được truy xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-for-ml-and-rag-008
+    title: Theo dõi độ trễ đồng bộ từ tài liệu gốc đến kết quả truy xuất bằng bộ câu hỏi cố định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: platform-infrastructure
+  title: Hạ tầng nền tảng
+  childs:
+  - slug: platform-infrastructure-001
+    title: Lựa chọn triển khai tại chỗ, đám mây hoặc kết hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-infrastructure-002
+    title: Đánh giá dịch vụ quản lý sẵn với công cụ tự vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-infrastructure-003
+    title: Thiết kế tài nguyên tính toán theo workload batch và streaming
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-infrastructure-004
+    title: Quản lý container, cluster và giới hạn tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-infrastructure-005
+    title: Thiết kế mạng, quyền dịch vụ và kết nối tới nguồn dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-infrastructure-006
+    title: Quản lý cấu hình catalog, warehouse và storage dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-infrastructure-007
+    title: Tự động hóa cấp phát môi trường và kiểm soát cấu hình lệch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-infrastructure-008
+    title: Thiết lập quota, lịch bảo trì và theo dõi khả năng mở rộng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-infrastructure-009
+    title: Đánh giá phụ thuộc nhà cung cấp và khả năng di chuyển dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-infrastructure-010
+    title: Kiểm tra tính tương thích của phiên bản engine, connector và table format
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: google-cloud-pipelines
+  title: Pipeline trên Google Cloud
+  childs:
+  - slug: google-cloud-pipelines-001
+    title: Chuẩn bị bộ giao dịch theo ngày trong Cloud Storage với schema, manifest và tổng kiểm soát cho bài thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-002
+    title: Nạp tệp Cloud Storage vào BigQuery staging bằng load job, kiểm tra kiểu dữ liệu và cách ly tệp không hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-003
+    title: Dùng dbt trên BigQuery để xây fact, dimension và mart có partition, clustering theo truy vấn tiêu thụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-004
+    title: Thiết kế nạp tăng dần bằng MERGE trong BigQuery và thử dữ liệu trùng, đến muộn hoặc sửa hồi tố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-005
+    title: Ghép tải nguồn, load job, dbt và công bố mart thành DAG Airflow có đầu ra gắn với từng data interval
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-006
+    title: Đối soát Cloud Storage với staging và mart bằng số hàng, khóa, tổng doanh thu cùng kiểm tra quan hệ fact dimension
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-007
+    title: Dùng dry run và metadata job BigQuery để đo dữ liệu quét, kiểm tra partition pruning và giới hạn chi phí bài chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-008
+    title: Mô phỏng thiếu tệp, load job lỗi hoặc vượt quota rồi khôi phục, backfill và so sánh mart với kết quả chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-009
+    title: Ánh xạ bài giao dịch từ Cloud Storage và BigQuery sang S3, Glue Data Catalog và Athena
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-010
+    title: Lập phương án nạp tăng dần với Azure Data Factory và kiểm tra kết quả trên Synapse
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-cloud-pipelines-011
+    title: So sánh chi phí quét, dữ liệu di chuyển và cách chạy lại cùng kỳ trên ba phương án đám mây
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-migration
+  title: Di chuyển dữ liệu
+  childs:
+  - slug: data-migration-001
+    title: Kiểm kê nguồn, pipeline, báo cáo và phụ thuộc trước di chuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migration-002
+    title: Lập bản đồ schema và chuyển đổi ý nghĩa dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migration-003
+    title: Lựa chọn di chuyển từng phần, chạy song song hoặc chuyển đổi tập trung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migration-004
+    title: Thiết kế tải lịch sử cùng đồng bộ thay đổi phát sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migration-005
+    title: Đối soát số lượng, giá trị và kết quả truy vấn giữa hai nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migration-006
+    title: Xử lý khác biệt kiểu dữ liệu, SQL, múi giờ và độ chính xác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migration-007
+    title: Di chuyển quyền, catalog, lineage và thông tin vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migration-008
+    title: Lập kế hoạch cutover, đóng băng thay đổi và phương án quay lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migration-009
+    title: Theo dõi consumer và hiệu năng sau khi chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-migration-010
+    title: Ngừng nền tảng cũ cùng chính sách lưu giữ và thu hồi quyền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-products-and-governance
+  title: Sản phẩm và quản trị
+  childs:
+  - slug: data-products-and-governance-001
+    title: Xác định miền nghiệp vụ, chủ sở hữu và trách nhiệm dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-products-and-governance-002
+    title: Thiết kế sản phẩm dữ liệu theo nhu cầu consumer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-products-and-governance-003
+    title: Thống nhất định nghĩa, chất lượng và chính sách công bố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-products-and-governance-004
+    title: Phối hợp quản trị tập trung với trách nhiệm phân tán theo miền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-products-and-governance-005
+    title: Xây dựng nền tảng tự phục vụ có giới hạn và kiểm soát phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-products-and-governance-006
+    title: Đánh giá nguyên tắc data mesh theo năng lực tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-products-and-governance-007
+    title: Quản lý danh mục sản phẩm và các phụ thuộc dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-products-and-governance-008
+    title: Đo giá trị bằng mức sử dụng, độ tin cậy và kết quả nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-products-and-governance-009
+    title: Lập kế hoạch năng lực, hỗ trợ consumer và cải tiến liên tục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-products-and-governance-010
+    title: Loại bỏ dataset trùng lặp hoặc không còn giá trị sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: master-and-reference-data
+  title: Dữ liệu chủ và tham chiếu
+  childs:
+  - slug: master-and-reference-data-001
+    title: Xác định khóa nguồn và mã khách hàng chung khi một người có nhiều hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-and-reference-data-002
+    title: Chuẩn hóa mã tham chiếu theo thời gian hiệu lực và giữ khả năng truy ngược giá trị gốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-and-reference-data-003
+    title: Chọn bản ghi chuẩn theo nguồn tin cậy và độ mới của từng thuộc tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-and-reference-data-004
+    title: Ghi nhận cặp hồ sơ chưa đủ bằng chứng vào hàng chờ xác minh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-and-reference-data-005
+    title: Tách lại hai khách hàng bị ghép nhầm và tính lại các bảng phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-and-reference-data-006
+    title: Kiểm tra doanh thu toàn hệ thống và theo khách hàng sau khi ánh xạ định danh thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capstone-projects
+  title: Thực hành tổng hợp
+  childs:
+  - slug: capstone-projects-001
+    title: Thiết kế kho dữ liệu từ mô hình nghiệp vụ đến fact và dimension
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-002
+    title: Xây dựng lakehouse có lịch sử bảng và quản lý schema thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-003
+    title: Thu thập dữ liệu API theo lô với watermark và kiểm tra đầy đủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-004
+    title: Đồng bộ CDC từ snapshot ban đầu đến cập nhật và xóa dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-005
+    title: Xây dựng pipeline dbt tăng dần có kiểm thử và tài liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-006
+    title: Xử lý dữ liệu lớn bằng Spark và tối ưu join bị lệch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-007
+    title: Thiết kế luồng sự kiện có watermark, checkpoint và sink idempotent
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-008
+    title: Điều phối batch, dbt và Spark bằng DAG có backfill
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-009
+    title: Tích hợp catalog, lineage và contract cho sản phẩm dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-010
+    title: Xây dựng CI cùng kiểm thử lỗi, tái chạy và phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-011
+    title: Điều tra sự cố độ tươi hoặc sai lệch số liệu từ nguồn đến báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-012
+    title: Đánh giá chi phí, SLO và giá trị của nền tảng sau vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-013
+    title: Bàn giao pipeline thanh toán với sơ đồ từ nguồn đến đích, lệnh chạy lại và bảng kiểm soát từng lô
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-014
+    title: Diễn tập xử lý sai lệch doanh thu do bỏ mất lượt thử rồi viết biên bản nguyên nhân và cách phòng ngừa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-015
+    title: Trình bày hồ sơ Data Engineer bằng số liệu chi phí, độ trễ và kết quả phục hồi có thể tái hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

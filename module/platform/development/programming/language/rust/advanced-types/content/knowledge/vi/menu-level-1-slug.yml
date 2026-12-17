@@ -1,0 +1,97 @@
+menu:
+  - title: "Bản đồ hệ kiểu"
+    slug: type-system-map
+    index: 0
+  - title: "Kiểu biểu đạt"
+    slug: expressive-types
+    index: 1
+  - title: "Generic"
+    slug: generics
+    index: 2
+  - title: "Trait và ràng buộc"
+    slug: traits-and-bounds
+    index: 3
+  - title: "Lifetime nâng cao"
+    slug: advanced-lifetimes
+    index: 4
+  - title: "HRTB và GAT"
+    slug: higher-ranked-bounds-and-gats
+    index: 5
+  - title: "Const generic"
+    slug: const-generics
+    index: 6
+  - title: "Coherence"
+    slug: trait-coherence
+    index: 7
+  - title: "Dispatch"
+    slug: dispatch
+    index: 8
+  - title: "Trait giá trị"
+    slug: value-traits
+    index: 9
+  - title: "Chuyển đổi kiểu"
+    slug: type-conversions
+    index: 10
+  - title: "Toán tử và truy cập"
+    slug: operators-and-access
+    index: 11
+  - title: "Closure"
+    slug: closures
+    index: 12
+  - title: "Iterator"
+    slug: iterators
+    index: 13
+  - title: "Iterator tùy chỉnh"
+    slug: custom-iterators
+    index: 14
+  - title: "Sở hữu gián tiếp"
+    slug: indirect-ownership
+    index: 15
+  - title: "Chia sẻ sở hữu"
+    slug: shared-ownership
+    index: 16
+  - title: "Nội biến"
+    slug: interior-mutability
+    index: 17
+  - title: "Send và Sync"
+    slug: send-and-sync
+    index: 18
+  - title: "DST và bố trí"
+    slug: dynamically-sized-types-and-layout
+    index: 19
+  - title: "Pin và Future"
+    slug: pin-and-future
+    index: 20
+  - title: "Typestate"
+    slug: typestate
+    index: 21
+  - title: "Ranh giới unsafe"
+    slug: unsafe-boundaries
+    index: 22
+  - title: "Macro khai báo"
+    slug: declarative-macros
+    index: 23
+  - title: "Macro nâng cao"
+    slug: advanced-macros
+    index: 24
+  - title: "Procedural macro"
+    slug: procedural-macros
+    index: 25
+  - title: "Thiết kế API"
+    slug: api-design
+    index: 26
+  - title: "Lỗi và hợp đồng"
+    slug: errors-and-contracts
+    index: 27
+  - title: "Tương thích API"
+    slug: api-compatibility
+    index: 28
+  - title: "Kiểm thử thư viện"
+    slug: library-testing
+    index: 29
+  - title: "Hiệu năng và công cụ"
+    slug: performance-and-tooling
+    index: 30
+  - title: "Thực hành thiết kế"
+    slug: design-exercises
+    index: 31

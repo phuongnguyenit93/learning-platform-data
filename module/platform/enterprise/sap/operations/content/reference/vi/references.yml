@@ -1,0 +1,41 @@
+references:
+  - title: "SAP Help Portal — ABAP Platform"
+    url: "https://help.sap.com/docs/ABAP_PLATFORM_NEW"
+    description: "Tài liệu chính thức của SAP về quản trị nền tảng ABAP, phân quyền, giám sát và hệ thống vận chuyển cấu hình."
+
+  - title: "SAP NetWeaver AS ABAP 7.52 Documentation"
+    url: "https://help.sap.com/docs/SAP_NETWEAVER_AS_ABAP_752"
+    description: "Tài liệu tham chiếu SAP Basis cho quản trị người dùng, vai trò PFCG, TMS/CTS và xử lý sự cố hệ thống."
+
+  - title: "SAP HANA Platform Documentation"
+    url: "https://help.sap.com/docs/SAP_HANA_PLATFORM"
+    description: "Bộ tài liệu quản trị và bảo mật SAP HANA gồm quản lý bộ nhớ, sao lưu, khôi phục và System Replication."
+
+  - title: "SAP S/4HANA Documentation (On-Premise)"
+    url: "https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE"
+    description: "Hướng dẫn chính thức về kiến trúc, chuyển đổi hệ thống lên SAP S/4HANA và các tác vụ hậu chuyển đổi."
+
+  - title: "SAP Support Content — S/4HANA"
+    url: "https://help.sap.com/docs/SUPPORT_CONTENT/s4hana"
+    description: "Kho tri thức hỗ trợ chính thức từ SAP cho các tình huống chuyển đổi, vận hành và xử lý sự cố S/4HANA."
+
+  - title: "SAP Learning — Discovering SAP Activate"
+    url: "https://learning.sap.com/learning-journeys/discovering-sap-activate-implementation-tools-and-methodology"
+    description: "Lộ trình học chính thức giới thiệu phương pháp luận SAP Activate qua sáu pha Discover, Prepare, Explore, Realize, Deploy và Run."
+
+  - title: "SAP Cloud ALM Documentation"
+    url: "https://help.sap.com/docs/cloud-alm"
+    description: "Tài liệu sử dụng SAP Cloud ALM để điều phối triển khai theo SAP Activate, giám sát và hỗ trợ vận hành."
+
+  - title: "SAP Solution Manager Documentation"
+    url: "https://help.sap.com/docs/SAP_SOLUTION_MANAGER"
+    description: "Hướng dẫn quản trị vòng đời ứng dụng SAP, kiểm soát thay đổi CTS+, giám sát hệ thống và xử lý sự cố."
+  - title: "Giới hạn truy cập theo vai trò nghiệp vụ"
+    url: "https://learning.sap.com/courses/exploring-core-sap-cloud-implementation-tasks/defining-restrictions-for-business-roles_dfa82489-0d45-4ec3-99c4-77cd6fb9e942"
+    description: "Đối chiếu catalog với loại hạn chế và phạm vi dữ liệu có thể cấp cho từng vai trò."
+  - title: "Chuẩn bị kiểm thử trong SAP Cloud ALM"
+    url: "https://help.sap.com/docs/cloud-alm/applicationhelp/test-preparation"
+    description: "Liên kết ca kiểm thử với quy trình và chuẩn bị bằng chứng nghiệm thu."
+  - title: "Phối hợp công cụ trong dự án SAP Activate"
+    url: "https://learning.sap.com/courses/project-manager-sap-activate/understanding-integrations-and-interplay-across-the-toolchain_b864df5a-1afe-41c9-b05f-22e4f676b175"
+    description: "Lần theo quan hệ giữa quy trình, ứng dụng và thay đổi khi sử dụng SAP Signavio, SAP LeanIX và SAP Cloud ALM."

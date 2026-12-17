@@ -1,0 +1,91 @@
+menu:
+  - title: "Quyết định trên chuyền"
+    slug: production-line-decisions
+    index: 0
+  - title: "Máy và thời gian chạy"
+    slug: machines-and-runtime
+    index: 1
+  - title: "Chất lượng dữ liệu xưởng"
+    slug: shop-floor-data-quality
+    index: 2
+  - title: "Lịch và ranh giới ca"
+    slug: shift-calendars-and-boundaries
+    index: 3
+  - title: "Cây tổn thất thời gian"
+    slug: time-loss-tree
+    index: 4
+  - title: "Dừng máy và dừng ngắn"
+    slug: downtime-and-minor-stops
+    index: 5
+  - title: "Đổi chuyền và khởi động"
+    slug: changeovers-and-startup
+    index: 6
+  - title: "Tốc độ và chu kỳ"
+    slug: speed-and-cycle-times
+    index: 7
+  - title: "Hiệu suất thiết bị"
+    slug: equipment-effectiveness
+    index: 8
+  - title: "Dòng sản phẩm và lô"
+    slug: product-and-batch-flow
+    index: 9
+  - title: "Sản lượng đạt lần đầu"
+    slug: first-pass-yield
+    index: 10
+  - title: "Vòng làm lại và loại bỏ"
+    slug: rework-and-scrap
+    index: 11
+  - title: "Cân bằng sản lượng"
+    slug: production-quantity-reconciliation
+    index: 12
+  - title: "Chất lượng phép đo"
+    slug: measurement-system-quality
+    index: 13
+  - title: "Biến động quá trình"
+    slug: process-variation
+    index: 14
+  - title: "Ổn định quá trình"
+    slug: process-stability
+    index: 15
+  - title: "Năng lực đáp ứng dung sai"
+    slug: process-capability
+    index: 16
+  - title: "Nút thắt dây chuyền"
+    slug: line-bottlenecks
+    index: 17
+  - title: "Tồn đang xử lý"
+    slug: work-in-progress
+    index: 18
+  - title: "Công suất khả dụng"
+    slug: available-production-capacity
+    index: 19
+  - title: "Cỡ lô và trình tự chạy"
+    slug: lot-sizing-and-sequencing
+    index: 20
+  - title: "Vật tư và điều kiện chạy"
+    slug: materials-and-operating-conditions
+    index: 21
+  - title: "Chi phí chất lượng"
+    slug: cost-of-quality
+    index: 22
+  - title: "Đánh giá cải tiến"
+    slug: improvement-evaluation
+    index: 23
+  - title: "Kịch bản sản lượng đạt"
+    slug: good-output-scenarios
+    index: 24
+  - title: "Điều hành sản xuất"
+    slug: production-monitoring
+    index: 25
+  - title: "Dự án tổn thất hai ca"
+    slug: two-shift-loss-project
+    index: 26
+  - title: "Dự án vòng làm lại"
+    slug: rework-loop-project
+    index: 27
+  - title: "Dự án ổn định và dung sai"
+    slug: stability-and-capability-project
+    index: 28
+  - title: "Dự án nút thắt và công suất"
+    slug: bottleneck-and-capacity-project
+    index: 29

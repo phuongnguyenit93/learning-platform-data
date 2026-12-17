@@ -1,0 +1,31 @@
+roadmap:
+  - id: lich-su-xac-minh
+    title: "Lịch sử xác minh"
+    purpose: "Tái hiện thông tin tại thời điểm ra quyết định."
+    objectives:
+      - "Tách lúc phát cảnh báo, chọn rà soát và kết luận."
+      - "Giữ riêng hồ sơ chưa xác minh."
+  - id: do-tre-ket-qua
+    title: "Độ trễ kết quả"
+    purpose: "So sánh các lứa đã được theo dõi đủ lâu."
+    objectives:
+      - "Dựng tỷ lệ có kết luận theo tuổi hồ sơ."
+      - "Ước lượng khoảng kết quả khi một phần còn chờ."
+  - id: sai-lech-chon-mau
+    title: "Sai lệch chọn mẫu"
+    purpose: "Xác định giới hạn suy rộng từ tập đã kiểm tra."
+    objectives:
+      - "Đối chiếu mẫu thường lệ với mẫu độc lập."
+      - "Đánh giá nhóm có xác suất được chọn quá thấp."
+  - id: ton-that-va-chi-phi
+    title: "Tổn thất và chi phí"
+    purpose: "Đo giá trị kinh tế của phương án rà soát."
+    objectives:
+      - "Đối chiếu tổn thất đã ghi nhận và số thu hồi."
+      - "Lượng hóa chi phí xử lý và từ chối nhầm."
+  - id: cong-suat-ra-soat
+    title: "Công suất rà soát"
+    purpose: "So sánh các cách sử dụng nguồn lực giới hạn."
+    objectives:
+      - "Đánh giá cùng tập hồ sơ và quỹ giờ kiểm tra."
+      - "Theo dõi chất lượng sau khi kết quả đến đủ."

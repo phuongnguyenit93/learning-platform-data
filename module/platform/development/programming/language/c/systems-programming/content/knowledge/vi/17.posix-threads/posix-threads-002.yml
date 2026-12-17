@@ -1,0 +1,3 @@
+menuLevel1: Luồng POSIX
+menuLevel2: Thu kết quả bằng pthread_join và chọn luồng detached
+status: ""

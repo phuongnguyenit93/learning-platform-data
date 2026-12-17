@@ -1,0 +1,66 @@
+roadmap:
+  - id: cong-cu-va-package
+    title: "Công cụ và package"
+    purpose: "Thiết lập quy trình phát triển một chương trình Go."
+    objectives:
+      - "Tạo module, tổ chức package và sử dụng import."
+      - "Chạy, biên dịch, định dạng và kiểm thử bằng bộ công cụ Go."
+      - "Phân biệt phiên bản toolchain với phiên bản ngôn ngữ trong go.mod."
+  - id: kieu-va-dieu-khien
+    title: "Kiểu và điều khiển"
+    purpose: "Nắm quy tắc khai báo, hệ kiểu và luồng thực thi."
+    objectives:
+      - "Khai báo biến, hằng và nhận diện giá trị zero."
+      - "Phân biệt kiểu định nghĩa, bí danh và chuyển đổi kiểu."
+      - "Sử dụng toán tử, if, switch và for đúng phạm vi biến."
+  - id: chuoi-va-tap-hop
+    title: "Chuỗi và tập hợp"
+    purpose: "Chọn cấu trúc dữ liệu và hiểu cách giá trị được chia sẻ."
+    objectives:
+      - "Phân biệt byte, rune và cách duyệt chuỗi UTF-8."
+      - "Sử dụng array, slice và map theo nhu cầu lưu trữ."
+      - "Giải thích len, cap, append và mảng nền của slice."
+      - "Nhận diện nil, sao chép giá trị và tra cứu map có kiểm tra tồn tại."
+  - id: ham-va-closure
+    title: "Hàm và closure"
+    purpose: "Tách hành vi thành các hàm có đầu vào và kết quả rõ ràng."
+    objectives:
+      - "Viết hàm nhiều kết quả và hàm nhận số đối số thay đổi."
+      - "Truyền hàm như giá trị và sử dụng closure."
+      - "Giải thích truyền tham số theo giá trị và thứ tự thực thi defer."
+  - id: struct-va-phuong-thuc
+    title: "Struct và phương thức"
+    purpose: "Mô hình hóa dữ liệu cùng hành vi trên kiểu tự định nghĩa."
+    objectives:
+      - "Xây dựng struct, sử dụng con trỏ và embedding."
+      - "Chọn receiver giá trị hoặc con trỏ theo nhu cầu thay đổi dữ liệu."
+      - "Giải thích tập phương thức của T và *T."
+  - id: interface-va-da-hinh
+    title: "Interface và đa hình"
+    purpose: "Thiết kế hợp đồng hành vi nhỏ dựa trên tập phương thức."
+    objectives:
+      - "Giải thích cách một kiểu thỏa interface ngầm định."
+      - "Phân biệt kiểu động, giá trị động và interface chứa con trỏ nil."
+      - "Sử dụng type assertion và type switch có kiểm tra an toàn."
+  - id: xu-ly-loi
+    title: "Xử lý lỗi"
+    purpose: "Biểu diễn và xử lý thất bại như một phần của luồng chương trình."
+    objectives:
+      - "Trả về error và bổ sung ngữ cảnh bằng lỗi bọc."
+      - "Kiểm tra lỗi bằng errors.Is và errors.As."
+      - "Phân biệt lỗi có thể xử lý với panic và phạm vi dùng recover."
+  - id: generic-va-rang-buoc
+    title: "Generic và ràng buộc"
+    purpose: "Tái sử dụng thuật toán có kiểm tra kiểu và giới hạn phiên bản rõ ràng."
+    objectives:
+      - "Viết hàm và kiểu generic từ Go 1.18 với suy luận tham số kiểu."
+      - "Dùng tập kiểu, dấu ~ và comparable để xác định ràng buộc."
+      - "Phân biệt phương thức của kiểu generic với tham số kiểu riêng từ Go 1.27."
+      - "Giải thích vì sao phương thức interface không khai báo tham số kiểu riêng."
+  - id: iterator-va-phien-ban
+    title: "Iterator và phiên bản"
+    purpose: "Duyệt dữ liệu bằng iterator phù hợp với phiên bản ngôn ngữ."
+    objectives:
+      - "Nhận diện thay đổi biến vòng lặp khai báo trong vòng lặp và range số nguyên từ Go 1.22."
+      - "Dùng range trên hàm iterator từ Go 1.23 với iter.Seq và iter.Seq2."
+      - "Dừng iterator khi yield trả false và đối chiếu phiên bản khi dùng tính năng mới."

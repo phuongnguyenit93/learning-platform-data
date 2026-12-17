@@ -1,0 +1,36 @@
+roadmap:
+- id: io
+  title: Giao diện hệ điều hành
+  purpose: Đọc hợp đồng I/O trên Linux.
+  objectives:
+  - Kiểm tra giá trị trả về và lỗi.
+  - Xử lý thao tác đọc ghi chưa đủ dữ liệu.
+  - So sánh vị trí đọc dùng chung với thao tác đọc tại offset chỉ định.
+- id: process
+  title: Vòng đời tiến trình
+  purpose: Quản lý việc tạo, thay thế và thu hồi tiến trình.
+  objectives:
+  - Kiểm soát descriptor kế thừa.
+  - Dừng theo tín hiệu và thời hạn.
+  - Phân biệt tiến trình con thoát bình thường với kết thúc do tín hiệu.
+- id: ipc
+  title: Kênh giao tiếp
+  purpose: Chọn cơ chế trao đổi phù hợp với dữ liệu.
+  objectives:
+  - Đóng khung bản ghi qua pipe hoặc socket.
+  - Đồng bộ khi chia sẻ vùng nhớ.
+  - Đóng đúng các đầu pipe để bên đọc nhận được EOF.
+- id: threads
+  title: Đồng thời và sự kiện
+  purpose: Điều phối công việc có giới hạn tài nguyên.
+  objectives:
+  - Bảo vệ hàng đợi bằng mutex và biến điều kiện.
+  - Xử lý nhiều kênh bằng poll.
+  - Chọn mô hình luồng hoặc vòng lặp sự kiện theo cách dữ liệu đến.
+- id: project
+  title: Bộ điều phối tệp
+  purpose: Kiểm tra kết quả khi tiến trình con gặp lỗi.
+  objectives:
+  - So sánh với bản tuần tự.
+  - Theo dõi lời gọi hệ thống và tài nguyên còn mở.
+  - Xác định phần việc chưa hoàn tất khi một tiến trình xử lý dừng sớm.

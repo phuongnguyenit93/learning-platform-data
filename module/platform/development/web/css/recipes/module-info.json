@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": ""
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "WEB_CSS_RECIPES"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Tra cứu và tái hiện các mẫu bố cục, thành phần giao diện, kiểu chữ, nền, hiệu ứng và chuyển động bằng HTML và CSS thuần. Mỗi mẫu có bản xem trước, mã chạy được, giải thích kỹ thuật và các biến thể để tùy chỉnh. Kiểm tra giao diện trên màn hình hẹp, khi dùng bàn phím và khi người dùng chọn giảm chuyển động."
+  }
+}

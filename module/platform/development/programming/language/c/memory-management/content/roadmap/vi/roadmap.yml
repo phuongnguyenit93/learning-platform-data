@@ -1,0 +1,29 @@
+roadmap:
+- id: bounds
+  title: Miền truy cập
+  purpose: Xác định vùng lưu trữ hợp lệ của từng con trỏ.
+  objectives:
+  - Theo dõi thời gian sống của đối tượng.
+  - Kiểm tra căn chỉnh và biên mảng.
+  - Duyệt một đoạn rỗng mà không giải tham chiếu địa chỉ cuối đoạn.
+- id: allocation
+  title: Cấp phát có kiểm soát
+  purpose: Bảo toàn dữ liệu khi thay đổi kích thước.
+  objectives:
+  - Phát hiện tràn khi tính dung lượng.
+  - Giữ trạng thái cũ nếu cấp phát thất bại.
+  - Dùng chỉ số để tìm lại phần tử sau khi realloc đổi địa chỉ.
+- id: ownership
+  title: Quyền sở hữu
+  purpose: Thiết kế hàm tạo, sao chép và hủy đối xứng.
+  objectives:
+  - Quản lý phần tử trong cấu trúc động.
+  - Chọn thời điểm thu hồi cả arena.
+  - Ghi rõ thao tác nào làm hết hiệu lực con trỏ mượn từ kho bản ghi.
+- id: testing
+  title: Kiểm chứng vòng đời
+  purpose: Đánh giá khả năng giữ nguyên dữ liệu và thu hồi bộ nhớ khi gặp lỗi.
+  objectives:
+  - Tái hiện lỗi bằng bộ cấp phát thử nghiệm.
+  - Đọc báo cáo sanitizer và Memcheck.
+  - Chứng minh một lần thêm thất bại vẫn giữ nguyên các bản ghi trước đó.

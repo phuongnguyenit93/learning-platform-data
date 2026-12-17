@@ -1,0 +1,3 @@
+menuLevel1: BLoC và Cubit
+menuLevel2: Tách phần dựng giao diện bằng BlocBuilder khỏi thông báo một lần bằng BlocListener
+status: ""

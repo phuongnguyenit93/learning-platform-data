@@ -1,0 +1,3946 @@
+menu:
+- slug: academic-operations
+  title: Bối cảnh đào tạo
+  childs:
+  - slug: academic-operations-001
+    title: Vòng đời người học từ dự tuyển đến công nhận tốt nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-operations-002
+    title: Cơ sở đào tạo, phân hiệu, khoa và đơn vị quản lý ngành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-operations-003
+    title: Hệ đào tạo, hình thức đào tạo và đối tượng người học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-operations-004
+    title: Ngành, chuyên ngành, chương trình và khóa tuyển sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-operations-005
+    title: Học phần, lớp học phần và lớp sinh hoạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-operations-006
+    title: Năm học, kỳ học, đợt học và thời gian đào tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-operations-007
+    title: Lần đăng ký học phần và lịch sử tham gia lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-operations-008
+    title: Lần học, lần thi và kết quả được công nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-operations-009
+    title: Trách nhiệm của đào tạo, khoa, khảo thí và tài chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-operations-010
+    title: Hồ sơ xuyên suốt khi một người học nhiều chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: academic-regulations
+  title: Quy chế học vụ
+  childs:
+  - slug: academic-regulations-001
+    title: Phạm vi áp dụng quy chế theo trường, hệ đào tạo và khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-regulations-002
+    title: Phiên bản chính sách và ngày bắt đầu hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-regulations-003
+    title: Thứ tự áp dụng quy định khi văn bản có nội dung khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-regulations-004
+    title: Điều khoản chuyển tiếp khi ban hành quy chế mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-regulations-005
+    title: Chốt bộ quy tắc dùng cho từng kỳ đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-regulations-006
+    title: Thẩm quyền phê duyệt ngoại lệ học vụ và điều kiện kèm theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-regulations-007
+    title: Gia hạn thời hạn học vụ cho từng nhóm sinh viên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-regulations-008
+    title: Truy vết căn cứ của quyết định học vụ đã ban hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-regulations-009
+    title: Xử lý quy định sửa đổi sau khi đã công bố kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-regulations-010
+    title: Nghiệm thu cùng tình huống với hai khóa dùng quy chế khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: admissions-planning
+  title: Kế hoạch tuyển sinh
+  childs:
+  - slug: admissions-planning-001
+    title: Đợt tuyển sinh và phạm vi ngành được tuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admissions-planning-002
+    title: Chỉ tiêu theo ngành, chương trình, cơ sở và phương thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admissions-planning-003
+    title: Điều kiện dự tuyển theo nhóm đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admissions-planning-004
+    title: Phương thức xét tuyển và bộ tiêu chí áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admissions-planning-005
+    title: Tổ hợp xét tuyển và quy tắc quy đổi kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admissions-planning-006
+    title: Nguyện vọng, thứ tự ưu tiên và lựa chọn chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admissions-planning-007
+    title: Phân bổ chỉ tiêu giữa các phương thức xét tuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admissions-planning-008
+    title: Lịch nhận hồ sơ, xét tuyển và xác nhận nhập học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: admissions-planning-009
+    title: Điều chỉnh kế hoạch tuyển sinh sau khi đã nhận hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: applications-and-selection
+  title: Hồ sơ và xét tuyển
+  childs:
+  - slug: applications-and-selection-001
+    title: Định danh thí sinh khi nộp nhiều bộ hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-002
+    title: Tiếp nhận minh chứng và kiểm tra tính đầy đủ của hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-003
+    title: Đối chiếu văn bằng, kết quả thi và điều kiện đầu vào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-004
+    title: Xác minh thông tin ưu tiên và diện tuyển thẳng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-005
+    title: Khóa hồ sơ tại thời điểm kết thúc nhận đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-006
+    title: Tính kết quả xét tuyển theo phiên bản tiêu chí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-007
+    title: Xử lý đồng điểm tại ranh giới chỉ tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-008
+    title: Hợp nhất kết quả từ nhiều phương thức xét tuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-009
+    title: Phê duyệt và công bố danh sách trúng tuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-010
+    title: Giải quyết phản hồi, sai minh chứng và thu hồi kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-selection-011
+    title: Nghiệm thu hồ sơ bổ sung sau hạn và kết quả xét tuyển lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: student-enrollment
+  title: Nhập học
+  childs:
+  - slug: student-enrollment-001
+    title: Thư mời nhập học và điều kiện phải hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-enrollment-002
+    title: Xác nhận nhập học và thời hạn giữ chỗ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-enrollment-003
+    title: Đối chiếu hồ sơ gốc tại thời điểm nhập học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-enrollment-004
+    title: Tiếp nhận sinh viên trúng tuyển có điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-enrollment-005
+    title: Cấp mã sinh viên và ngăn tạo hồ sơ trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-enrollment-006
+    title: Gán ngành, khóa và chương trình ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-enrollment-007
+    title: Thu khoản nhập học và đối soát người đã hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-enrollment-008
+    title: Xếp lớp sinh hoạt và phân công cố vấn ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-enrollment-009
+    title: Nhập học muộn, không đến nhập học và rút hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-enrollment-010
+    title: Bảo lưu kết quả trúng tuyển theo chính sách từng trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: student-records
+  title: Hồ sơ người học
+  childs:
+  - slug: student-records-001
+    title: Thông tin cá nhân và lịch sử điều chỉnh định danh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-records-002
+    title: Mã người học dùng chung cho nhiều hồ sơ đào tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-records-003
+    title: Hồ sơ theo học của từng chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-records-004
+    title: Quan hệ giữa sinh viên, khóa và lớp sinh hoạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-records-005
+    title: Thông tin liên hệ, người liên hệ và phạm vi sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-records-006
+    title: Văn bằng đầu vào và minh chứng đã xác thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-records-007
+    title: Diện chính sách và thời gian được hưởng quyền lợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-records-008
+    title: Chuyển cơ sở học và lịch sử đơn vị quản lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-records-009
+    title: Xác nhận tình trạng sinh viên tại một thời điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-records-010
+    title: Đính chính hồ sơ cá nhân đã sử dụng trên chứng từ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: curriculum-structure
+  title: Cấu trúc chương trình
+  childs:
+  - slug: curriculum-structure-001
+    title: Mục tiêu đào tạo và chuẩn đầu ra của chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-002
+    title: Khối kiến thức và tổng khối lượng tín chỉ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-003
+    title: Học phần bắt buộc và nhóm học phần tự chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-004
+    title: Nhóm lựa chọn một phần và điều kiện đủ nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-005
+    title: Chuyên ngành, định hướng và thời điểm phân nhánh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-006
+    title: Phân bổ học phần theo lộ trình khuyến nghị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-007
+    title: Liên kết học phần với chuẩn đầu ra chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-008
+    title: Thực tập, đồ án và khóa luận trong cấu trúc tốt nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-009
+    title: Khối lượng không tính vào điểm trung bình tích lũy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-010
+    title: Kiểm tra chương trình có lộ trình hoàn thành khả thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: curriculum-structure-011
+    title: Phê duyệt, công bố và lưu hồ sơ chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: course-catalog
+  title: Danh mục học phần
+  childs:
+  - slug: course-catalog-001
+    title: Mã học phần và định danh khi đổi tên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-002
+    title: Tín chỉ, giờ lý thuyết, thực hành và tự học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-003
+    title: Đề cương học phần và phiên bản áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-004
+    title: Học phần tiên quyết và mức kết quả phải đạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-005
+    title: Học phần học trước và bằng chứng đã tham gia
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-006
+    title: Học phần song hành và yêu cầu đăng ký cùng kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-007
+    title: Chuỗi điều kiện kết hợp nhiều học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-008
+    title: Học phần tương đương theo phạm vi công nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-009
+    title: Học phần thay thế khi học phần cũ ngừng mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-010
+    title: Học phần trùng nội dung không được tích lũy đồng thời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-catalog-011
+    title: Kiểm tra vòng phụ thuộc trong mạng điều kiện học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cohort-curricula
+  title: Chương trình theo khóa
+  childs:
+  - slug: cohort-curricula-001
+    title: Gán phiên bản chương trình cho từng khóa tuyển sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-curricula-002
+    title: Ngày hiệu lực của thay đổi trong chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-curricula-003
+    title: Đối chiếu chương trình gốc và chương trình điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-curricula-004
+    title: Ánh xạ mã học phần cũ sang mã mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-curricula-005
+    title: Chuyển nhóm tự chọn khi cấu trúc chương trình thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-curricula-006
+    title: Bảo toàn kết quả đã đạt khi chuyển phiên bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-curricula-007
+    title: Xử lý sinh viên kéo dài học cùng khóa mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-curricula-008
+    title: Chuyển chương trình và xác định phần phải học bổ sung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-curricula-009
+    title: Áp dụng ngoại lệ cá nhân có quyết định phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-curricula-010
+    title: Nghiệm thu hai sinh viên cùng học phần nhưng khác điều kiện tốt nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: academic-calendar
+  title: Lịch học vụ
+  childs:
+  - slug: academic-calendar-001
+    title: Cấu trúc năm học và các loại kỳ học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-calendar-002
+    title: Mốc bắt đầu, kết thúc và ngày chốt dữ liệu kỳ học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-calendar-003
+    title: Đợt đăng ký chính, đăng ký bổ sung và thời gian điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-calendar-004
+    title: Khoảng thời gian học, ôn tập, thi và trả điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-calendar-005
+    title: Kỳ ngắn hạn và học phần kéo dài qua nhiều kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-calendar-006
+    title: Lịch học vụ riêng của cơ sở hoặc chương trình liên kết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-calendar-007
+    title: Ngày nghỉ, tuần dự phòng và quỹ thời gian học bù
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-calendar-008
+    title: Gia hạn một mốc học vụ và các quy trình bị ảnh hưởng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-calendar-009
+    title: Chốt thời điểm xét tiến độ và xét tốt nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: course-demand-planning
+  title: Nhu cầu mở lớp
+  childs:
+  - slug: course-demand-planning-001
+    title: Dự báo nhu cầu từ lộ trình học tập từng khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-demand-planning-002
+    title: Nhu cầu học lại và học cải thiện tồn đọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-demand-planning-003
+    title: Khảo sát nguyện vọng học phần tự chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-demand-planning-004
+    title: Tổng hợp nhu cầu liên khóa và liên chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-demand-planning-005
+    title: Ước lượng số lớp từ nhu cầu và quy mô phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-demand-planning-006
+    title: Cân đối nguồn giảng viên và phòng chuyên dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-demand-planning-007
+    title: Ưu tiên học phần có nguy cơ chậm tốt nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-demand-planning-008
+    title: Đề xuất lớp bổ sung ngoài kế hoạch ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-demand-planning-009
+    title: Phê duyệt kế hoạch mở lớp theo đơn vị phụ trách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-demand-planning-010
+    title: Đối chiếu nhu cầu dự kiến với đăng ký thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: course-sections
+  title: Lớp học phần
+  childs:
+  - slug: course-sections-001
+    title: Định danh lớp học phần trong từng kỳ học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-002
+    title: Trạng thái đề xuất, được mở, nhận đăng ký và kết thúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-003
+    title: Lớp lý thuyết gắn với nhiều nhóm thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-004
+    title: Lớp ghép sinh viên từ nhiều ngành hoặc khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-005
+    title: Điều kiện nhận sinh viên ngoài chương trình chủ quản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-006
+    title: Sĩ số tối thiểu, sức chứa và phần chỉ tiêu dự phòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-007
+    title: Phân bổ chỗ theo nhóm đối tượng được ưu tiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-008
+    title: Mở lớp có điều kiện và thời điểm xác nhận chính thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-009
+    title: Tách lớp, ghép lớp và chuyển danh sách đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-010
+    title: Hủy lớp không đủ sĩ số và phương án học thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-sections-011
+    title: Đóng lớp sau khi hoàn tất điểm và nghĩa vụ đối soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: teaching-assignments
+  title: Phân công giảng dạy
+  childs:
+  - slug: teaching-assignments-001
+    title: Điều kiện giảng viên được phụ trách học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-assignments-002
+    title: Giảng viên chính, giảng viên phối hợp và trợ giảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-assignments-003
+    title: Phân công theo lớp, nhóm thực hành và từng giai đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-assignments-004
+    title: Khối lượng giảng dạy và giới hạn theo lịch khả dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-assignments-005
+    title: Phân công giảng viên thỉnh giảng có thời hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-assignments-006
+    title: Xung đột giữa phân công giảng dạy và công tác khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-assignments-007
+    title: Thay giảng viên giữa kỳ và bàn giao trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-assignments-008
+    title: Điều chỉnh phân công sau khi lớp bị tách hoặc ghép
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-assignments-009
+    title: Xác nhận giờ giảng đã thực hiện để phục vụ đối soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: class-scheduling
+  title: Xếp lịch học
+  childs:
+  - slug: class-scheduling-001
+    title: Tiết học, khung giờ, tuần học và lịch lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-002
+    title: Lịch học phần theo đợt hoặc theo tuần không liên tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-003
+    title: Phòng học, sức chứa và yêu cầu thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-004
+    title: Phòng thực hành chuyên dụng và giới hạn nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-005
+    title: Ràng buộc cứng và ưu tiên khi xếp lịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-006
+    title: Phát hiện trùng lịch giảng viên và phòng học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-007
+    title: Phát hiện trùng lịch sinh viên giữa các lớp đã đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-008
+    title: Kiểm tra lịch của tổ hợp lý thuyết và thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-009
+    title: Thời gian di chuyển giữa các cơ sở học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-010
+    title: Đổi lịch sau đăng ký và xử lý sinh viên bị ảnh hưởng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-011
+    title: Học bù, đổi phòng và hủy buổi học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-scheduling-012
+    title: Nghiệm thu lịch khác tuần, buổi giao nhau và lịch qua ngày
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: registration-eligibility
+  title: Điều kiện đăng ký
+  childs:
+  - slug: registration-eligibility-001
+    title: Quyền đăng ký theo trạng thái hồ sơ đào tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-002
+    title: Cửa sổ đăng ký theo khóa và nhóm ưu tiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-003
+    title: Kiểm tra tiên quyết theo chương trình đang áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-004
+    title: Xác định kết quả đủ điều kiện khi điểm chưa chốt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-005
+    title: Kiểm tra học trước, song hành và học phần thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-006
+    title: Giới hạn tín chỉ theo tình trạng học tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-007
+    title: Điều kiện tài chính được phép đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-008
+    title: Ràng buộc đối tượng, cơ sở và hình thức học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-009
+    title: Chặn đăng ký trùng học phần hoặc nội dung tương đương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-010
+    title: Ngoại lệ do cố vấn hoặc đơn vị có thẩm quyền duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registration-eligibility-011
+    title: Nghiệm thu kết quả tiên quyết được công nhận sát giờ mở đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: course-registration
+  title: Giao dịch đăng ký
+  childs:
+  - slug: course-registration-001
+    title: Trạng thái dự kiến, gửi đăng ký và được xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-002
+    title: Phân biệt chọn lớp với phát sinh lần đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-003
+    title: Đăng ký đồng thời lớp lý thuyết và nhóm thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-004
+    title: Giữ chỗ tạm thời và điều kiện hết hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-005
+    title: Xác nhận đăng ký khi kiểm tra điều kiện hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-006
+    title: Xử lý hai sinh viên cùng tranh một suất cuối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-007
+    title: Xử lý gửi lại yêu cầu khi chưa nhận được kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-008
+    title: Đăng ký nhiều học phần với kết quả thành công một phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-009
+    title: Tái kiểm tra điều kiện thay đổi trong lúc đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-010
+    title: Chốt danh sách đăng ký tại thời hạn công bố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-registration-011
+    title: Đối soát số chỗ còn lại với các lần đăng ký đang có hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: course-waitlists
+  title: Danh sách chờ
+  childs:
+  - slug: course-waitlists-001
+    title: Điều kiện tham gia danh sách chờ của một lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-002
+    title: Thứ tự chờ theo thời điểm và diện ưu tiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-003
+    title: Vị trí chờ khi sinh viên có nhiều nguyện vọng lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-004
+    title: Phân biệt chỗ trống thực tế và chỗ đang được giữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-005
+    title: Thông báo mời nhận chỗ và thời hạn phản hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-006
+    title: Kiểm tra lại tiên quyết, trùng lịch và công nợ khi nhận chỗ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-007
+    title: Chuyển quyền nhận chỗ khi người trước từ chối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-008
+    title: Thu hồi lời mời hết hạn và mời người tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-009
+    title: Tăng sĩ số và phân bổ phần chỗ mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-010
+    title: Đóng danh sách chờ khi hết thời hạn đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-waitlists-011
+    title: Nghiệm thu trả chỗ và nhận chỗ xảy ra cùng thời điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: course-adds-and-drops
+  title: Điều chỉnh đăng ký
+  childs:
+  - slug: course-adds-and-drops-001
+    title: Đổi lớp cùng học phần trong giai đoạn điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-002
+    title: Chuyển nhóm thực hành và kiểm tra quan hệ lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-003
+    title: Hủy đăng ký trước khi bắt đầu giảng dạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-004
+    title: Rút học phần trong thời gian được phép
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-005
+    title: Rút muộn theo trường hợp được xét riêng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-006
+    title: Đăng ký bổ sung sau hạn có phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-007
+    title: Chuyển lớp do đơn vị đào tạo điều chỉnh kế hoạch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-008
+    title: Khôi phục đăng ký bị hủy do sai xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-009
+    title: Phân biệt lịch sử hủy, rút và lớp bị nhà trường hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-010
+    title: Tác động của điều chỉnh đăng ký đến học phí và điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: course-adds-and-drops-011
+    title: Nghiệm thu đổi lớp khi lớp mới vừa hết chỗ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retakes-and-grade-improvement
+  title: Học lại và cải thiện
+  childs:
+  - slug: retakes-and-grade-improvement-001
+    title: Phân biệt học lại bắt buộc và học cải thiện tự nguyện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-grade-improvement-002
+    title: Điều kiện được học cải thiện học phần đã đạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-grade-improvement-003
+    title: Liên kết các lần đăng ký với cùng nghĩa vụ học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-grade-improvement-004
+    title: Học lại bằng học phần tương đương hoặc thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-grade-improvement-005
+    title: Chọn lớp học lại khi chương trình cũ không còn mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-grade-improvement-006
+    title: Thi lại và học lại theo quy chế của từng cơ sở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-grade-improvement-007
+    title: Học lại học phần có nhiều cấu phần đánh giá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-grade-improvement-008
+    title: Quy định bảo lưu điểm thành phần khi học lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-grade-improvement-009
+    title: Giới hạn số lần học hoặc thời gian được hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retakes-and-grade-improvement-010
+    title: Nghiệm thu đăng ký học cải thiện trong lúc có phúc khảo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: teaching-and-attendance
+  title: Giảng dạy và chuyên cần
+  childs:
+  - slug: teaching-and-attendance-001
+    title: Kế hoạch giảng dạy theo từng buổi của lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-and-attendance-002
+    title: Danh sách người học có hiệu lực tại ngày lên lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-and-attendance-003
+    title: Điểm danh theo buổi và theo nhóm thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-and-attendance-004
+    title: Vắng có phép, vắng không phép và minh chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-and-attendance-005
+    title: Đính chính chuyên cần sau khi giảng viên xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-and-attendance-006
+    title: Bù thực hành và hoàn thành hoạt động bắt buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-and-attendance-007
+    title: Theo dõi nội dung giảng dạy khi đổi lịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-and-attendance-008
+    title: Điều kiện chuyên cần để được đánh giá cuối kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-and-attendance-009
+    title: Cảnh báo thiếu hoạt động bắt buộc trước hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: teaching-and-attendance-010
+    title: Nghiệm thu sinh viên đổi lớp giữa hai buổi điểm danh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: online-learning
+  title: Học tập trực tuyến
+  childs:
+  - slug: online-learning-001
+    title: Đồng bộ lớp học phần sang hệ thống quản lý học tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-learning-002
+    title: Quyền vào lớp trực tuyến theo trạng thái đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-learning-003
+    title: Thời gian tham gia khi học phần mở theo nhiều đợt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-learning-004
+    title: Nhóm học trực tuyến và nhóm thực hành độc lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-learning-005
+    title: Giao bài, hạn nộp và gia hạn cho từng người học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-learning-006
+    title: Nộp bài nhiều lần và phiên bản bài được chấm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-learning-007
+    title: Điểm hoạt động trực tuyến và điểm chính thức của học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-learning-008
+    title: Xử lý sự cố truy cập ảnh hưởng quyền nộp bài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-learning-009
+    title: Đối soát sinh viên đã rút học phần còn trong lớp trực tuyến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: assessment-design
+  title: Thiết kế đánh giá
+  childs:
+  - slug: assessment-design-001
+    title: Thành phần đánh giá và trọng số trong đề cương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-design-002
+    title: Thang điểm của từng hoạt động và học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-design-003
+    title: Điểm tối thiểu của thành phần bắt buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-design-004
+    title: Đánh giá theo tiêu chí và bảng mô tả mức đạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-design-005
+    title: Đánh giá nhóm và phân bổ kết quả cho cá nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-design-006
+    title: Quy tắc làm tròn tại từng bước tính điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-design-007
+    title: Điều kiện miễn đánh giá và điểm được thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-design-008
+    title: Ngân hàng câu hỏi, ma trận và phiên bản đề thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-design-009
+    title: Phê duyệt phương án đánh giá trước khi tổ chức lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assessment-design-010
+    title: Thay đổi cấu phần đánh giá sau khi sinh viên đã học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exam-scheduling
+  title: Kế hoạch thi
+  childs:
+  - slug: exam-scheduling-001
+    title: Đợt thi, môn thi và ca thi của từng kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-002
+    title: Xác lập danh sách đủ điều kiện dự thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-003
+    title: Gộp sinh viên nhiều lớp vào một đợt thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-004
+    title: Phòng thi, chỗ ngồi và yêu cầu thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-005
+    title: Kiểm tra trùng lịch thi của từng sinh viên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-006
+    title: Thời gian di chuyển giữa các điểm thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-007
+    title: Phân công cán bộ coi thi và tránh xung đột trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-008
+    title: Hỗ trợ dự thi theo nhu cầu đã được phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-009
+    title: Phân phối đề thi và theo dõi phiên bản được sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-010
+    title: Thay ca, đổi phòng và công bố lịch thi điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-scheduling-011
+    title: Nghiệm thu sinh viên được bổ sung sau khi đã chốt danh sách thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exam-attempts-and-exceptions
+  title: Lần thi và ngoại lệ
+  childs:
+  - slug: exam-attempts-and-exceptions-001
+    title: Định danh lần thi gắn với lần học của sinh viên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-002
+    title: Đăng ký dự thi và xác nhận có mặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-003
+    title: Vắng thi có lý do và vắng thi không lý do
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-004
+    title: Hoãn thi và chuyển nghĩa vụ sang đợt thi sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-005
+    title: Thi bổ sung cho người đủ điều kiện đặc biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-006
+    title: Thi lại theo quy chế áp dụng cho khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-007
+    title: Biên bản sự cố làm gián đoạn buổi thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-008
+    title: Xử lý thi trực tuyến bị mất kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-009
+    title: Vi phạm thi và quyết định xử lý kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-010
+    title: Thi được tổ chức lại và hiệu lực của lần thi cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exam-attempts-and-exceptions-011
+    title: Nghiệm thu một lần học có nhiều lần thi nhưng một kết quả được chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: grade-management
+  title: Quản lý điểm
+  childs:
+  - slug: grade-management-001
+    title: Nhập điểm thành phần cho đúng danh sách lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-002
+    title: Điểm số, điểm chữ và các ký hiệu chưa có kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-003
+    title: Tính điểm tổng kết theo phương án đánh giá đã duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-004
+    title: Phân biệt điểm nháp, điểm được duyệt và điểm công bố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-005
+    title: Đối chiếu bảng điểm nhập tay với biên bản chấm thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-006
+    title: Chấm nhiều vòng và thống nhất điểm chính thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-007
+    title: Điểm thiếu do chưa hoàn thành một thành phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-008
+    title: Duyệt điểm theo trách nhiệm giảng viên và đơn vị quản lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-009
+    title: Khóa bảng điểm và điều kiện được mở lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-010
+    title: Công bố điểm cho sinh viên và ghi nhận thời điểm bắt đầu phúc khảo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-management-011
+    title: Nghiệm thu trọng số, làm tròn và ngưỡng đạt ở giá trị biên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: grade-appeals-and-corrections
+  title: Phúc khảo và sửa điểm
+  childs:
+  - slug: grade-appeals-and-corrections-001
+    title: Điều kiện tiếp nhận yêu cầu phúc khảo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-002
+    title: Thời hạn phúc khảo tính từ lần công bố điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-003
+    title: Nội dung được phúc khảo theo hình thức đánh giá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-004
+    title: Thu phí phúc khảo và điều kiện hoàn phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-005
+    title: Phân công chấm phúc khảo và tách trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-006
+    title: Đối chiếu điểm trước và sau phúc khảo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-007
+    title: Phê duyệt quyết định thay đổi kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-008
+    title: Phân biệt phúc khảo với đính chính lỗi nhập điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-009
+    title: Điều chỉnh kết quả đã đưa vào bảng điểm tích lũy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-010
+    title: Xử lý phúc khảo khi sinh viên đang được xét tốt nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grade-appeals-and-corrections-011
+    title: Nghiệm thu sửa điểm sau khi đã cấp bảng điểm xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credits-and-academic-standing
+  title: Tích lũy và xếp loại
+  childs:
+  - slug: credits-and-academic-standing-001
+    title: Tín chỉ đăng ký, tín chỉ đã học và tín chỉ tích lũy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-002
+    title: Điểm trung bình kỳ học và phạm vi học phần được tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-003
+    title: Điểm trung bình tích lũy theo chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-004
+    title: Chọn kết quả giữa nhiều lần học theo quy chế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-005
+    title: Xử lý điểm bảo lưu, miễn học và tín chỉ được công nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-006
+    title: Học phần tương đương và ngăn cộng tín chỉ hai lần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-007
+    title: Phân bổ học phần đạt vào nhóm tự chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-008
+    title: Điểm chưa hoàn thành và thời điểm tính lại kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-009
+    title: Xếp loại học lực và điều kiện nâng hoặc hạ mức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-010
+    title: Chốt ảnh chụp kết quả tại từng đợt xét học vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credits-and-academic-standing-011
+    title: Nghiệm thu đổi quy tắc chọn điểm với hai khóa khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credit-recognition
+  title: Công nhận tín chỉ
+  childs:
+  - slug: credit-recognition-001
+    title: Hồ sơ đề nghị công nhận kết quả học tập đã có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-002
+    title: Nguồn tín chỉ từ chuyển trường, trao đổi và liên thông
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-003
+    title: Đối chiếu chuẩn đầu ra, nội dung và khối lượng học tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-004
+    title: Quy đổi thang điểm và cách ghi trên bảng điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-005
+    title: Công nhận toàn bộ hoặc một phần nghĩa vụ học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-006
+    title: Giới hạn tín chỉ được công nhận theo chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-007
+    title: Thẩm quyền thẩm định và quyết định công nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-008
+    title: Ngày hiệu lực của kết quả được công nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-009
+    title: Tín chỉ được công nhận và quyền đăng ký học phần tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-010
+    title: Thu hồi hoặc điều chỉnh quyết định công nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-recognition-011
+    title: Nghiệm thu kết quả đã công nhận khi sinh viên chuyển chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tuition-and-fee-schedules
+  title: Biểu phí đào tạo
+  childs:
+  - slug: tuition-and-fee-schedules-001
+    title: Đơn giá học phí theo chương trình, khóa và kỳ học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tuition-and-fee-schedules-002
+    title: Tính học phí theo tín chỉ hoặc khoản thu trọn kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tuition-and-fee-schedules-003
+    title: Đơn giá riêng cho học lại, cải thiện và học ngoài kế hoạch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tuition-and-fee-schedules-004
+    title: Khoản thu thực hành, thực tập và hoạt động đặc thù
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tuition-and-fee-schedules-005
+    title: Thời điểm phát sinh nghĩa vụ từ đăng ký học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tuition-and-fee-schedules-006
+    title: Phiên bản biểu phí và nguyên tắc chốt đơn giá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tuition-and-fee-schedules-007
+    title: Mức tạm thu và quyết toán theo đăng ký được xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tuition-and-fee-schedules-008
+    title: Tính lại học phí khi thay đổi tín chỉ hoặc học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tuition-and-fee-schedules-009
+    title: Khoản thu không thuộc học phí và phạm vi hạch toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tuition-and-fee-schedules-010
+    title: Nghiệm thu đổi lớp giữa hai nhóm có mức thu khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: student-payments-and-balances
+  title: Thanh toán và công nợ
+  childs:
+  - slug: student-payments-and-balances-001
+    title: Thông báo thu và hạn thanh toán theo kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-002
+    title: Đối chiếu giao dịch thanh toán với đúng hồ sơ người học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-003
+    title: Phân bổ một khoản nộp cho nhiều nghĩa vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-004
+    title: Thanh toán một phần và số dư phải nộp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-005
+    title: Khoản nộp thừa và số dư được chuyển kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-006
+    title: Giao dịch chậm xác nhận hoặc không khớp mã sinh viên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-007
+    title: Đối soát tiền thu từ cổng thanh toán và ngân hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-008
+    title: Gia hạn, chia đợt nộp và cam kết thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-009
+    title: Điều kiện chặn học vụ do công nợ theo chính sách trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-010
+    title: Gỡ chặn khi thanh toán được xác nhận sau giờ đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-payments-and-balances-011
+    title: Biên lai, chứng từ điều chỉnh và dấu vết đối soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: financial-aid-and-fee-refunds
+  title: Hỗ trợ và hoàn phí
+  childs:
+  - slug: financial-aid-and-fee-refunds-001
+    title: Đối tượng miễn giảm học phí và minh chứng đủ điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-002
+    title: Thời gian hưởng chính sách và kỳ học được áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-003
+    title: Xếp thứ tự áp dụng khi có nhiều chế độ hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-004
+    title: Học bổng theo kết quả và học bổng theo hoàn cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-005
+    title: Điều kiện xét học bổng theo khối lượng đã học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-006
+    title: Đối trừ miễn giảm sau khi đã phát sinh thông báo thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-007
+    title: Hoàn học phí khi lớp bị nhà trường hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-008
+    title: Hoàn hoặc bảo lưu khoản thu khi sinh viên rút học phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-009
+    title: Hoàn phí khi thôi học hoặc chuyển chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-010
+    title: Điều chỉnh quyền lợi sau phúc khảo hoặc thay đổi trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-aid-and-fee-refunds-011
+    title: Phê duyệt hoàn tiền và xác nhận đã chi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: academic-progress-and-alerts
+  title: Tiến độ và cảnh báo
+  childs:
+  - slug: academic-progress-and-alerts-001
+    title: Lộ trình cá nhân so với chương trình của khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-progress-and-alerts-002
+    title: Xác định học phần còn thiếu và điểm nghẽn tiên quyết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-progress-and-alerts-003
+    title: Dự báo nguy cơ chậm tốt nghiệp do thiếu lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-progress-and-alerts-004
+    title: Cảnh báo theo kết quả kỳ học và tích lũy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-progress-and-alerts-005
+    title: Cảnh báo nhiều kỳ liên tiếp theo phiên bản quy chế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-progress-and-alerts-006
+    title: Phân công cố vấn và theo dõi biện pháp hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-progress-and-alerts-007
+    title: Kế hoạch học tập sau một quyết định cảnh báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-progress-and-alerts-008
+    title: Giới hạn khối lượng đăng ký của sinh viên có cảnh báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-progress-and-alerts-009
+    title: Chấm dứt cảnh báo khi kết quả đã được điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-progress-and-alerts-010
+    title: Nghiệm thu phúc khảo làm thay đổi quyết định cảnh báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: student-status
+  title: Trạng thái học tập
+  childs:
+  - slug: student-status-001
+    title: Trạng thái đang học và thời điểm có hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-002
+    title: Nghỉ học tạm thời và điều kiện bảo lưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-003
+    title: Tính thời gian nghỉ vào giới hạn đào tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-004
+    title: Tiếp nhận trở lại sau thời gian nghỉ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-005
+    title: Chuyển ngành, chuyên ngành và chương trình đào tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-006
+    title: Chuyển trường và bàn giao hồ sơ học tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-007
+    title: Học đồng thời hai chương trình và điều kiện tiếp tục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-008
+    title: Tạm đình chỉ học tập theo quyết định xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-009
+    title: Thôi học theo nguyện vọng và hoàn tất nghĩa vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-010
+    title: Buộc thôi học và các kết quả được bảo lưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-status-011
+    title: Nghiệm thu thay đổi trạng thái giữa kỳ có lớp đang học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: internships-and-theses
+  title: Thực tập và khóa luận
+  childs:
+  - slug: internships-and-theses-001
+    title: Điều kiện được đăng ký thực tập hoặc khóa luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-002
+    title: Chỉ tiêu đề tài và năng lực tiếp nhận của đơn vị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-003
+    title: Phân công người hướng dẫn và giới hạn số sinh viên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-004
+    title: Đăng ký đề tài cá nhân hoặc theo nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-005
+    title: Thỏa thuận thực tập và lịch làm việc ngoài trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-006
+    title: Theo dõi mốc tiến độ, nhật ký và xác nhận hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-007
+    title: Đổi đề tài, đổi nơi thực tập và gia hạn thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-008
+    title: Kiểm tra điều kiện được bảo vệ khóa luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-009
+    title: Thành lập hội đồng và tránh xung đột trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-010
+    title: Chấm kết quả, yêu cầu sửa chữa và nghiệm thu sau bảo vệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-011
+    title: Chuyển từ khóa luận sang học phần thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internships-and-theses-012
+    title: Nghiệm thu không hoàn thành thực tập trong kỳ dự kiến tốt nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-outcomes
+  title: Chuẩn đầu ra
+  childs:
+  - slug: learning-outcomes-001
+    title: Chuẩn đầu ra ngoài khối lượng tín chỉ chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcomes-002
+    title: Ngoại ngữ và điều kiện chứng chỉ được chấp nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcomes-003
+    title: Tin học hoặc năng lực đặc thù theo chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcomes-004
+    title: Giáo dục thể chất, quốc phòng và điều kiện hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcomes-005
+    title: Tiếp nhận minh chứng và xác thực với đơn vị cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcomes-006
+    title: Thời hạn chứng chỉ tại mốc xét đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcomes-007
+    title: Quy đổi chuẩn đầu ra khi trường thay đổi danh mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcomes-008
+    title: Miễn yêu cầu đầu ra theo đối tượng được phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcomes-009
+    title: Kết quả thi chuẩn đầu ra nội bộ và lần thi lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-outcomes-010
+    title: Nghiệm thu chứng chỉ hết hạn giữa ngày nộp và ngày xét
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: graduation-eligibility
+  title: Xét tốt nghiệp
+  childs:
+  - slug: graduation-eligibility-001
+    title: Đợt xét tốt nghiệp và danh sách sinh viên được xét
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-002
+    title: Đối chiếu đúng phiên bản chương trình của từng sinh viên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-003
+    title: Kiểm tra tín chỉ bắt buộc và khối lượng tự chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-004
+    title: Kiểm tra điểm tích lũy và các điều kiện xếp loại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-005
+    title: Đối chiếu chuẩn đầu ra và minh chứng còn hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-006
+    title: Kiểm tra thời gian đào tạo và tình trạng kỷ luật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-007
+    title: Kiểm tra nghĩa vụ tài chính theo quy định của trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-008
+    title: Tạm hoãn xét khi có điểm hoặc phúc khảo chưa hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-009
+    title: Phê duyệt danh sách và ban hành quyết định tốt nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-010
+    title: Điều chỉnh danh sách sau khi phát hiện dữ liệu sai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graduation-eligibility-011
+    title: Nghiệm thu đủ tổng tín chỉ nhưng còn thiếu một nhóm bắt buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transcripts-and-diplomas
+  title: Bảng điểm và văn bằng
+  childs:
+  - slug: transcripts-and-diplomas-001
+    title: Bảng điểm toàn khóa và nguồn kết quả chính thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-002
+    title: Thể hiện học lại, miễn học và tín chỉ chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-003
+    title: Bảng điểm song ngữ và tên học phần theo phiên bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-004
+    title: Xác nhận hoàn thành chương trình trước khi cấp bằng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-005
+    title: Đối chiếu họ tên và thông tin in trên văn bằng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-006
+    title: Số hiệu, số vào sổ và đợt cấp văn bằng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-007
+    title: Phát hành, bàn giao và xác nhận người nhận bằng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-008
+    title: Cấp bản sao hoặc xác nhận từ sổ gốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-009
+    title: Đính chính văn bằng khi thông tin cá nhân thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-010
+    title: Thu hồi văn bằng theo quyết định và xử lý hồ sơ liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transcripts-and-diplomas-011
+    title: Nghiệm thu bảng điểm đã cấp sau quyết định sửa điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: academic-reporting
+  title: Báo cáo đào tạo
+  childs:
+  - slug: academic-reporting-001
+    title: Chỉ tiêu tuyển sinh, trúng tuyển và nhập học thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-002
+    title: Sĩ số lớp theo thời điểm và theo trạng thái đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-003
+    title: Mức đáp ứng nhu cầu mở lớp của từng khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-004
+    title: Tình hình hoàn thành đánh giá và trả điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-005
+    title: Tỷ lệ đạt học phần theo lần học và nhóm người học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-006
+    title: Tiến độ tích lũy và nợ học phần theo chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-007
+    title: Tình hình công nợ học phí theo kỳ và khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-008
+    title: Tỷ lệ duy trì học tập, thôi học và hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-009
+    title: Kết quả xét tốt nghiệp và thời gian hoàn thành thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-010
+    title: Đối soát định nghĩa số liệu giữa các đơn vị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: academic-reporting-011
+    title: Kiểm tra dữ liệu thiếu, trùng và sai liên kết trước khi chốt báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: education-data-interoperability
+  title: Liên thông dữ liệu
+  childs:
+  - slug: education-data-interoperability-001
+    title: Nguồn dữ liệu chính thức của hồ sơ, đăng ký, điểm và công nợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-002
+    title: Định danh dùng chung giữa quản lý đào tạo và hệ thống học tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-003
+    title: Ánh xạ kỳ học, học phần, lớp và lần đăng ký khi trao đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-004
+    title: Phạm vi tham khảo Edu-API cho dữ liệu quản trị đại học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-005
+    title: Phạm vi tham khảo OneRoster cho danh sách lớp và kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-006
+    title: Phạm vi tham khảo QTI cho câu hỏi, đề thi và kết quả đánh giá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-007
+    title: Đối soát dữ liệu gửi lặp, đến muộn hoặc sai thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-008
+    title: Đồng bộ hủy đăng ký, sửa điểm và thu hồi kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-009
+    title: Quyền xem điểm theo sinh viên, giảng viên và đơn vị quản lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-010
+    title: Bảo vệ minh chứng tuyển sinh, thông tin hỗ trợ và hồ sơ kỷ luật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: education-data-interoperability-011
+    title: Lịch sử truy cập hồ sơ và thời hạn lưu theo chính sách áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: student-lifecycle-case-study
+  title: Thực hành xuyên suốt
+  childs:
+  - slug: student-lifecycle-case-study-001
+    title: Dữ liệu giả lập của Trường Minh Sơn cho hai khóa 2024 và 2025 theo quy chế HV-2026.1
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-002
+    title: Nhập học SV0241 và gán chương trình CT2024 trong kỳ 2026-1
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-003
+    title: Đối chiếu điều kiện tiên quyết của học phần Cơ sở dữ liệu (CSDL) giữa CT2024 và CT2025
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-004
+    title: Mở CSDL-261-01 với 40 chỗ, 39 sinh viên đã xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-005
+    title: Xử lý SV0241 và SV0242 cùng đăng ký suất thứ 40
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-006
+    title: Xét lại điều kiện tiên quyết của SV0242 sau khi công nhận tín chỉ HP101
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-007
+    title: Mời SV0242 từ danh sách chờ và kiểm tra lịch thực hành trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-008
+    title: Đổi lịch CSDL-261-01 và chuyển sinh viên sang lớp còn chỗ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-009
+    title: Tính học phí CSDL cho 3 tín chỉ với đơn giá giả định 450.000 đồng mỗi tín chỉ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-010
+    title: Rút CSDL trước hạn và đối soát hoàn phí, trả chỗ, quyền vào lớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-011
+    title: Phân biệt lần thi được hoãn, lịch thi bù và lần thi lại theo quy chế HV-2026.1
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-012
+    title: Phúc khảo từ 4,8 lên 5,2 và cập nhật quyền đăng ký học lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-013
+    title: Xét tốt nghiệp CT2024 khi có tín chỉ chuyển đổi và nhóm tự chọn thiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: student-lifecycle-case-study-014
+    title: Đối soát hồ sơ, đăng ký, lần thi, công nợ và quyết định đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

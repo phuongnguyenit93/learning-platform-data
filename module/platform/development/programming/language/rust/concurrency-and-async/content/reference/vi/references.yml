@@ -1,0 +1,34 @@
+references:
+- title: Rust Standard Library — std::thread
+  url: https://doc.rust-lang.org/std/thread/
+  description: Luồng hệ điều hành, tạo luồng, join, scoped thread và vòng đời công việc.
+- title: The Rust Programming Language — Send and Sync
+  url: https://doc.rust-lang.org/book/ch16-04-extensible-concurrency-sync-and-send.html
+  description: Ý nghĩa Send, Sync và điều kiện chuyển hoặc chia sẻ dữ liệu giữa các luồng.
+- title: Rust Standard Library — Future
+  url: https://doc.rust-lang.org/std/future/trait.Future.html
+  description: Hợp đồng poll, trạng thái sẵn sàng, Waker và yêu cầu thúc đẩy tiến độ của Future.
+- title: Rust Standard Library — std::pin
+  url: https://doc.rust-lang.org/std/pin/
+  description: Pinning, giá trị nhạy với địa chỉ, Unpin và bảo đảm liên quan đến việc di chuyển dữ liệu.
+- title: Tokio Tutorial — Shared state
+  url: https://tokio.rs/tokio/tutorial/shared-state
+  description: Chia sẻ trạng thái, chọn loại Mutex và kiểm soát phạm vi giữ khóa quanh await.
+- title: Tokio Tutorial — Channels
+  url: https://tokio.rs/tokio/tutorial/channels
+  description: Truyền thông điệp, quản lý tài nguyên bằng tác vụ riêng và giới hạn hàng đợi để tạo backpressure.
+- title: Tokio — JoinHandle
+  url: https://docs.rs/tokio/latest/tokio/task/struct.JoinHandle.html
+  description: Chờ tác vụ, xử lý kết quả, abort và hành vi tách tác vụ khi bỏ handle.
+- title: Tokio — spawn_blocking
+  url: https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html
+  description: Tách mã blocking khỏi worker async, giới hạn tải CPU và khả năng dừng công việc đã bắt đầu.
+- title: Tokio — select
+  url: https://docs.rs/tokio/latest/tokio/macro.select.html
+  description: Chờ nhiều nhánh future và đánh giá cancellation safety khi nhánh bị bỏ trước lúc hoàn tất.
+- title: Tokio — Semaphore
+  url: https://docs.rs/tokio/latest/tokio/sync/struct.Semaphore.html
+  description: Giới hạn truy cập tài nguyên và số công việc đồng thời bằng permit được cấp bất đồng bộ.
+- title: Tokio Topics — Graceful Shutdown
+  url: https://tokio.rs/tokio/topics/shutdown
+  description: Nhận tín hiệu dừng, truyền yêu cầu hủy hợp tác và chờ các tác vụ kết thúc.

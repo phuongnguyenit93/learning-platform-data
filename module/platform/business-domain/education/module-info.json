@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "4"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ giáo dục và đào tạo. Phân biệt học phần, lớp học phần, kỳ học, lần đăng ký và lần thi. Dùng chương trình áp dụng cho từng khóa để kiểm chứng điều kiện tiên quyết, trùng lịch, tranh suất cuối, danh sách chờ, học lại, phúc khảo và công nhận tín chỉ. Các quy định học vụ phải gắn với cơ sở đào tạo và phiên bản chính sách cụ thể."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_EDUCATION"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích quản lý đào tạo từ tuyển sinh, nhập học và xây dựng chương trình đến mở lớp, đăng ký học phần, xếp lịch, tổ chức thi, quản lý điểm, học phí và xét tốt nghiệp."
+  }
+}

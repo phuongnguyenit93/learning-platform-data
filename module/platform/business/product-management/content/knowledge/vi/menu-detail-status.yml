@@ -1,0 +1,3882 @@
+menu:
+- slug: product-fundamentals
+  title: Tổng quan sản phẩm
+  childs:
+  - slug: product-fundamentals-001
+    title: Sản phẩm, dịch vụ, dự án và sự khác nhau về cách tạo giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-fundamentals-002
+    title: Quản trị sản phẩm trong toàn bộ vòng đời từ khám phá đến ngừng cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-fundamentals-003
+    title: Giá trị cho người dùng, giá trị kinh doanh và khả năng thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-fundamentals-004
+    title: Phân biệt đầu vào, hoạt động, đầu ra, kết quả và tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-fundamentals-005
+    title: Các giai đoạn trước ra mắt, tìm độ phù hợp và mở rộng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-fundamentals-006
+    title: Đặc điểm quản trị sản phẩm số, sản phẩm nội bộ và sản phẩm nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-fundamentals-007
+    title: Phân biệt tăng trưởng chỉ số với cải thiện trải nghiệm và giá trị thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-fundamentals-008
+    title: Hệ thống tài liệu, quyết định và bằng chứng trong quản trị sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-manager-role
+  title: Vai trò Product Manager
+  childs:
+  - slug: product-manager-role-001
+    title: Trách nhiệm của Product Manager và phạm vi quyền quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-role-002
+    title: Phân biệt Product Manager, Product Owner, Project Manager và Business Analyst
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-role-003
+    title: Phối hợp giữa sản phẩm, thiết kế, kỹ thuật, dữ liệu và kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-role-004
+    title: Tổ chức nhóm sản phẩm theo hành trình, miền nghiệp vụ hoặc kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-role-005
+    title: Nhóm được trao quyền và nhóm nhận yêu cầu triển khai tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-role-006
+    title: Quản lý phụ thuộc giữa các nhóm và trách nhiệm ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-role-007
+    title: Vai trò của lãnh đạo sản phẩm trong định hướng và phân bổ nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-role-008
+    title: Thích nghi với startup, doanh nghiệp lớn và tổ chức chuyển đổi số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-role-009
+    title: Thiết lập thỏa thuận làm việc và kỳ vọng cho nhóm liên chức năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-thinking
+  title: Tư duy sản phẩm
+  childs:
+  - slug: product-thinking-001
+    title: Bắt đầu từ vấn đề và kết quả cần đạt thay vì danh sách tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-thinking-002
+    title: Tư duy lấy người dùng làm trung tâm và giới hạn của việc làm theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-thinking-003
+    title: Tư duy hệ thống và tác động dây chuyền của quyết định sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-thinking-004
+    title: Phân biệt sự kiện, giả định, suy luận và quan điểm cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-thinking-005
+    title: Thiên kiến xác nhận, thiên kiến người sống sót và hiệu ứng chi phí chìm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-thinking-006
+    title: Ra quyết định khi thiếu dữ liệu và thể hiện mức độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-thinking-007
+    title: Cân bằng tốc độ học hỏi, chất lượng và chi phí cơ hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-thinking-008
+    title: Nhận diện quyết định có thể đảo ngược và quyết định khó đảo ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-thinking-009
+    title: Thiết lập vòng lặp học hỏi qua quan sát, thử nghiệm và điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-and-competitor-analysis
+  title: Thị trường và đối thủ
+  childs:
+  - slug: market-and-competitor-analysis-001
+    title: Xác định thị trường, ngành và ranh giới cạnh tranh của sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-and-competitor-analysis-002
+    title: Phân tích xu hướng thị trường và thay đổi trong hành vi khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-and-competitor-analysis-003
+    title: Ước lượng TAM, SAM, SOM và kiểm tra giả định đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-and-competitor-analysis-004
+    title: Phân biệt đối thủ trực tiếp, gián tiếp và giải pháp thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-and-competitor-analysis-005
+    title: Phân tích cách người dùng giải quyết vấn đề khi chưa dùng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-and-competitor-analysis-006
+    title: Lập bản đồ đối thủ theo phân khúc, giá trị, giá và kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-and-competitor-analysis-007
+    title: Đánh giá lợi thế cạnh tranh, rào cản gia nhập và khả năng sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-and-competitor-analysis-008
+    title: Kết hợp nghiên cứu thứ cấp với bằng chứng từ khách hàng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-and-competitor-analysis-009
+    title: Theo dõi động thái cạnh tranh và phân biệt tín hiệu với nhiễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-and-competitor-analysis-010
+    title: Chuyển phát hiện thị trường thành giả thuyết chiến lược có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-segmentation
+  title: Phân khúc khách hàng
+  childs:
+  - slug: customer-segmentation-001
+    title: Phân biệt người sử dụng, người mua, người trả tiền và người quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-segmentation-002
+    title: Phân khúc theo nhu cầu, hành vi, bối cảnh và mức độ sẵn sàng chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-segmentation-003
+    title: Lựa chọn phân khúc khởi đầu và xác định nhóm khách hàng không phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-segmentation-004
+    title: Xây dựng Ideal Customer Profile cho sản phẩm B2B
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-segmentation-005
+    title: Xây dựng persona dựa trên nghiên cứu và tránh khuôn mẫu nhân khẩu học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-segmentation-006
+    title: Phân biệt early adopters với nhóm khách hàng đại chúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-segmentation-007
+    title: Đánh giá quy mô, khả năng tiếp cận và sức hấp dẫn của từng phân khúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-segmentation-008
+    title: Nhận diện nhu cầu khác nhau trong cùng một tổ chức khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-segmentation-009
+    title: Tuyển người tham gia nghiên cứu đại diện cho phân khúc mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-segmentation-010
+    title: Cập nhật phân khúc khi dữ liệu sử dụng và thị trường thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-research
+  title: Nghiên cứu người dùng
+  childs:
+  - slug: user-research-001
+    title: Lập kế hoạch nghiên cứu theo câu hỏi, quyết định và mức độ bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-002
+    title: Lựa chọn phỏng vấn, quan sát, nhật ký, khảo sát và nghiên cứu khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-003
+    title: Thiết kế kịch bản phỏng vấn dựa trên hành vi đã xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-004
+    title: Đặt câu hỏi mở, đào sâu nguyên nhân và tránh dẫn dắt câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-005
+    title: Quan sát công việc thực tế bằng contextual inquiry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-006
+    title: Tìm hiểu giải pháp hiện tại, chi phí chuyển đổi và trở ngại áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-007
+    title: Thiết kế khảo sát, lựa chọn mẫu và nhận diện sai lệch phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-008
+    title: Thu thập sự đồng ý, bảo vệ dữ liệu nghiên cứu và thông tin nhận dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-009
+    title: Ghi chép, mã hóa và tổng hợp dữ liệu định tính bằng affinity mapping
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-010
+    title: Phân biệt lời nói, hành vi quan sát được và ý định trong tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-011
+    title: Đối chiếu nghiên cứu định tính với dữ liệu định lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-research-012
+    title: Chia sẻ insight kèm bằng chứng, giới hạn và câu hỏi còn bỏ ngỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-journeys
+  title: Hành trình người dùng
+  childs:
+  - slug: user-journeys-001
+    title: Lập customer journey từ nhận biết nhu cầu đến đạt kết quả mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journeys-002
+    title: Phân biệt hành trình khách hàng, user flow và service blueprint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journeys-003
+    title: Xác định điểm chạm, tác vụ, cảm xúc và trở ngại trên hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journeys-004
+    title: Áp dụng Jobs to Be Done để hiểu động lực thay đổi giải pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journeys-005
+    title: Phân tích yếu tố thúc đẩy, thu hút, lo ngại và thói quen
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journeys-006
+    title: Nhận diện khoảnh khắc giá trị và điểm gãy trong trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journeys-007
+    title: Liên kết hành trình trực tuyến với quy trình ngoài sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journeys-008
+    title: Tìm các bước thủ công, chờ đợi và chuyển giao gây mất giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-journeys-009
+    title: Ưu tiên nghiên cứu tại các điểm có ảnh hưởng lớn đến kết quả người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: problem-framing
+  title: Xác định vấn đề
+  childs:
+  - slug: problem-framing-001
+    title: Viết problem statement theo người dùng, bối cảnh, trở ngại và hậu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-002
+    title: Phân biệt triệu chứng, nguyên nhân gốc và giải pháp được đề xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-003
+    title: Đào sâu nguyên nhân bằng Five Whys và sơ đồ nhân quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-004
+    title: Đánh giá mức độ nghiêm trọng, tần suất và phạm vi của vấn đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-005
+    title: Định lượng thời gian, chi phí và cơ hội bị mất của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-006
+    title: Xác nhận vấn đề bằng nhiều nguồn bằng chứng độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-007
+    title: Kiểm tra sự phù hợp giữa vấn đề người dùng và mục tiêu doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-008
+    title: Phân biệt vấn đề đáng giải quyết với vấn đề nhóm có khả năng giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-009
+    title: Xác định ranh giới, giả định và điều kiện của một cơ hội sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-010
+    title: Đề xuất tiêu chí thành công trước khi lựa chọn giải pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-framing-011
+    title: Trình bày problem brief để thống nhất hiểu biết trong nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: opportunity-discovery
+  title: Khám phá cơ hội
+  childs:
+  - slug: opportunity-discovery-001
+    title: Thiết lập continuous discovery và nhịp tiếp xúc khách hàng thường xuyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-discovery-002
+    title: Xây dựng opportunity solution tree từ kết quả đến cơ hội và thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-discovery-003
+    title: Thu thập cơ hội từ nghiên cứu, dữ liệu, hỗ trợ và kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-discovery-004
+    title: Nhóm cơ hội theo nhu cầu thay vì nhóm theo yêu cầu tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-discovery-005
+    title: Đánh giá quy mô cơ hội, độ chắc chắn và thời gian cần học hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-discovery-006
+    title: Lựa chọn cơ hội ưu tiên theo chiến lược và bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-discovery-007
+    title: Liên kết giả thuyết giải pháp với từng cơ hội cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-discovery-008
+    title: Phối hợp product trio trong khám phá và ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-discovery-009
+    title: Cân bằng khám phá liên tục với cam kết phát triển đang thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: opportunity-discovery-010
+    title: Theo dõi cơ hội đã loại bỏ và điều kiện để xem xét lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vision-and-strategy
+  title: Tầm nhìn và chiến lược
+  childs:
+  - slug: vision-and-strategy-001
+    title: Phân biệt tầm nhìn, sứ mệnh, chiến lược, mục tiêu và lộ trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-002
+    title: Viết tầm nhìn sản phẩm rõ đối tượng và thay đổi muốn tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-003
+    title: Chẩn đoán bối cảnh và xác định thách thức trọng tâm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-004
+    title: Lựa chọn thị trường, phân khúc, nhu cầu và cách tạo lợi thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-005
+    title: Xây dựng nguyên tắc chiến lược và các lựa chọn không theo đuổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-006
+    title: Xác định năng lực cốt lõi và khoảng trống cần đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-007
+    title: Liên kết chiến lược sản phẩm với chiến lược doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-008
+    title: Lập giả thuyết chiến lược và các dấu hiệu cần thay đổi hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-009
+    title: Cân bằng khai thác sản phẩm hiện tại với khám phá cơ hội mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-010
+    title: Phân bổ nguồn lực theo danh mục cơ hội và mức độ rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-011
+    title: Phân bổ ngân sách giữa nhiều sản phẩm bằng giá trị tăng thêm, mức độ chắc chắn và chi phí cơ hội của từng phương
+      án đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-012
+    title: Đánh giá tác động giữa các sản phẩm khi bán chéo, thay thế doanh thu của nhau hoặc làm phân mảnh trải nghiệm của
+      cùng nhóm khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-013
+    title: Cân nhắc dừng hoặc giảm đầu tư dựa trên giá trị còn lại của danh mục và tác động đến khách hàng dùng nhiều sản
+      phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-014
+    title: Mô phỏng danh mục ba sản phẩm để điều chỉnh ngân sách khi tỷ lệ giữ chân, biên lợi nhuận hoặc tác động chéo thay
+      đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-015
+    title: Truyền đạt chiến lược qua product strategy brief
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vision-and-strategy-016
+    title: Rà soát chiến lược theo bằng chứng và thay đổi của thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: value-proposition-and-positioning
+  title: Giá trị và định vị
+  childs:
+  - slug: value-proposition-and-positioning-001
+    title: Xây dựng value proposition theo nhu cầu, lợi ích và kết quả mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-proposition-and-positioning-002
+    title: Phân biệt tính năng, lợi ích và giá trị được người dùng cảm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-proposition-and-positioning-003
+    title: Định vị theo khách hàng mục tiêu, bối cảnh và giải pháp thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-proposition-and-positioning-004
+    title: Xác định điểm khác biệt có ý nghĩa và bằng chứng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-proposition-and-positioning-005
+    title: Lựa chọn khung tham chiếu và danh mục sản phẩm để người mua hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-proposition-and-positioning-006
+    title: Viết positioning statement ngắn gọn và nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-proposition-and-positioning-007
+    title: Kiểm chứng thông điệp bằng phỏng vấn, landing page và thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-proposition-and-positioning-008
+    title: Điều chỉnh định vị cho từng phân khúc mà vẫn giữ giá trị cốt lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-proposition-and-positioning-009
+    title: Phối hợp định vị với thương hiệu, trải nghiệm và chiến lược giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-proposition-and-positioning-010
+    title: Nhận diện khi cần tái định vị sản phẩm theo bằng chứng thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: business-models
+  title: Mô hình kinh doanh
+  childs:
+  - slug: business-models-001
+    title: Lập Business Model Canvas hoặc Lean Canvas cho giả thuyết kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-models-002
+    title: Phân biệt giá trị cung cấp, cách phân phối và cơ chế thu doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-models-003
+    title: So sánh mô hình thuê bao, giao dịch, quảng cáo, cấp phép và freemium
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-models-004
+    title: Xác định cấu trúc chi phí cố định, biến đổi và chi phí phục vụ khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-models-005
+    title: Hiểu doanh thu, biên lợi nhuận, dòng tiền và tác động của tăng trưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-models-006
+    title: Ước lượng CAC, LTV, thời gian hoàn vốn và giới hạn của giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-models-007
+    title: Đánh giá unit economics theo khách hàng, đơn hàng hoặc giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-models-008
+    title: Kiểm tra tính khả thi thương mại trước khi mở rộng quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-models-009
+    title: Mô hình hóa các kịch bản cơ sở, thuận lợi và bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-models-010
+    title: Kết nối quyết định tính năng với doanh thu, chi phí và rủi ro kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pricing-and-packaging
+  title: Giá và đóng gói
+  childs:
+  - slug: pricing-and-packaging-001
+    title: Xác định mục tiêu định giá theo tăng trưởng, lợi nhuận và vị thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-and-packaging-002
+    title: Phân biệt định giá theo chi phí, đối thủ và giá trị khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-and-packaging-003
+    title: Nghiên cứu mức sẵn sàng chi trả và khả năng phân biệt phân khúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-and-packaging-004
+    title: Lựa chọn đơn vị tính giá theo người dùng, mức sử dụng hoặc kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-and-packaging-005
+    title: Thiết kế gói dịch vụ, giới hạn tính năng và lộ trình nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-and-packaging-006
+    title: Đánh giá trial, freemium, chiết khấu và ưu đãi theo vòng đời khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-and-packaging-007
+    title: Kiểm chứng giá bằng thử nghiệm phù hợp và quan sát hành vi mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-and-packaging-008
+    title: Phân tích ảnh hưởng của giá đến chuyển đổi, giữ chân và unit economics
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-and-packaging-009
+    title: Lập kế hoạch thay đổi giá cho khách hàng hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pricing-and-packaging-010
+    title: Truyền đạt giá minh bạch và tránh cơ chế gây hiểu lầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-hypotheses
+  title: Giả thuyết sản phẩm
+  childs:
+  - slug: product-hypotheses-001
+    title: Chuyển giả định thành giả thuyết rõ ràng và có thể bác bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-hypotheses-002
+    title: Phân loại rủi ro về giá trị, khả dụng, kỹ thuật và kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-hypotheses-003
+    title: Lập assumption map theo tác động và mức độ chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-hypotheses-004
+    title: Ưu tiên giả định rủi ro cao cần kiểm chứng trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-hypotheses-005
+    title: Xác định đối tượng, hành vi, kết quả và bối cảnh của giả thuyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-hypotheses-006
+    title: Chọn bằng chứng phù hợp với quyết định cần đưa ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-hypotheses-007
+    title: Đặt ngưỡng thành công, thất bại và điều kiện dừng trước thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-hypotheses-008
+    title: Ước lượng chi phí học hỏi và thời gian tạo bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-hypotheses-009
+    title: Quản lý experiment backlog và kết quả học hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-hypotheses-010
+    title: Phân biệt giả thuyết bị bác bỏ với thử nghiệm không đủ chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: discovery-experiments
+  title: Thử nghiệm khám phá
+  childs:
+  - slug: discovery-experiments-001
+    title: Lựa chọn phương pháp thử nghiệm theo giả thuyết và mức độ rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-002
+    title: Kiểm chứng nhu cầu bằng landing page và đăng ký quan tâm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-003
+    title: Dùng smoke test hoặc fake door với cơ chế minh bạch phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-004
+    title: Thử nghiệm concierge để phục vụ thủ công và quan sát nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-005
+    title: Thử nghiệm Wizard of Oz để kiểm tra trải nghiệm trước khi tự động hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-006
+    title: Kiểm chứng giá trị qua prototype và kịch bản tác vụ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-007
+    title: Đánh giá khả thi kỹ thuật bằng spike hoặc proof of concept
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-008
+    title: Thu thập cam kết mạnh hơn lời hứa qua pilot và ý định mua có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-009
+    title: Thiết kế mẫu, thời gian và cách ghi nhận kết quả thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-010
+    title: Kiểm soát thiên kiến chọn mẫu, người điều phối và bối cảnh thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-011
+    title: Tổng hợp kết quả thành quyết định tiếp tục, điều chỉnh hoặc dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discovery-experiments-012
+    title: Lưu hồ sơ thử nghiệm để nhóm tái sử dụng bằng chứng và tránh lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: solution-design
+  title: Thiết kế giải pháp
+  childs:
+  - slug: solution-design-001
+    title: Tạo nhiều phương án giải quyết cùng một vấn đề trước khi lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solution-design-002
+    title: Áp dụng brainstorming, sketching và design studio trong nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solution-design-003
+    title: Đánh giá giải pháp theo giá trị, mức độ sử dụng được và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solution-design-004
+    title: Thiết kế user flow, thông tin và điểm quyết định trong trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solution-design-005
+    title: Lựa chọn độ trung thực phù hợp cho wireframe và prototype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solution-design-006
+    title: Phối hợp với thiết kế về khả năng tiếp cận và nhu cầu đa dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solution-design-007
+    title: Thiết kế trạng thái lỗi, trạng thái rỗng và luồng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solution-design-008
+    title: Tổ chức usability testing theo tác vụ và tiêu chí quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solution-design-009
+    title: Phân biệt vấn đề khả dụng với vấn đề giá trị hoặc định vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solution-design-010
+    title: Chuyển phản hồi thử nghiệm thành quyết định thiết kế có lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mvp-and-product-market-fit
+  title: MVP và độ phù hợp
+  childs:
+  - slug: mvp-and-product-market-fit-001
+    title: Xác định MVP theo câu hỏi cần học thay vì số lượng tính năng tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-002
+    title: Phân biệt MVP, prototype, proof of concept và sản phẩm pilot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-003
+    title: Cắt phạm vi theo hành trình đạt giá trị cốt lõi từ đầu đến cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-004
+    title: Thiết lập chất lượng tối thiểu cho độ tin cậy và niềm tin người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-005
+    title: Chọn phân khúc thử nghiệm và tiêu chí khách hàng đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-006
+    title: Lập kế hoạch hỗ trợ thủ công cho những phần chưa tự động hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-007
+    title: Đánh giá problem-solution fit từ hành vi và kết quả khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-008
+    title: Đánh giá product-market fit bằng nhiều tín hiệu bổ sung cho nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-009
+    title: Phân tích giữ chân, giới thiệu tự nhiên và mức sẵn sàng trả tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-010
+    title: Phân biệt lực kéo bền vững với hiệu ứng ra mắt hoặc khuyến mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mvp-and-product-market-fit-011
+    title: Quyết định mở rộng, tập trung lại hoặc tiếp tục kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-prioritization
+  title: Ưu tiên sản phẩm
+  childs:
+  - slug: product-prioritization-001
+    title: Thiết lập tiêu chí ưu tiên gắn với chiến lược và kết quả cần đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-002
+    title: So sánh ưu tiên vấn đề, cơ hội, sáng kiến và tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-003
+    title: Áp dụng RICE và xác minh cách ước lượng reach, impact, confidence, effort
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-004
+    title: Áp dụng ICE và nhận diện giới hạn của điểm số chủ quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-005
+    title: Sử dụng value-effort matrix để sàng lọc nhanh phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-006
+    title: Áp dụng Kano để hiểu nhu cầu cơ bản và yếu tố tạo khác biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-007
+    title: Hiểu cost of delay và sử dụng WSJF khi phù hợp bối cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-008
+    title: Kết hợp phụ thuộc, rủi ro, độ khẩn cấp và công việc bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-009
+    title: Cân bằng đầu tư cho tăng trưởng, giữ chân, chất lượng và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-010
+    title: Xử lý yêu cầu từ khách hàng lớn và áp lực của các bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-011
+    title: Thể hiện độ bất định và tránh độ chính xác giả trong bảng chấm điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-prioritization-012
+    title: Rà soát ưu tiên khi bằng chứng, nguồn lực hoặc chiến lược thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: goals-and-okrs
+  title: Mục tiêu và OKR
+  childs:
+  - slug: goals-and-okrs-001
+    title: Chuyển chiến lược thành kết quả đo được theo chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-okrs-002
+    title: Phân biệt KPI vận hành, OKR thay đổi và chỉ số chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-okrs-003
+    title: Viết Objective rõ ý nghĩa và hướng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-okrs-004
+    title: Viết Key Results phản ánh kết quả thay vì danh sách công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-okrs-005
+    title: Thiết lập baseline, target, thời hạn và chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-okrs-006
+    title: Liên kết mục tiêu doanh nghiệp, sản phẩm và nhóm thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-okrs-007
+    title: Chọn chỉ số dẫn dắt, chỉ số kết quả và chỉ số bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-okrs-008
+    title: Cân bằng mục tiêu tham vọng với cam kết nguồn lực thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-okrs-009
+    title: Tổ chức check-in mục tiêu và điều chỉnh kế hoạch theo tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-okrs-010
+    title: Đánh giá cuối kỳ, ghi nhận học hỏi và tránh tối ưu chỉ để đạt điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-roadmaps
+  title: Lộ trình sản phẩm
+  childs:
+  - slug: product-roadmaps-001
+    title: Vai trò của roadmap trong truyền đạt định hướng và lựa chọn đầu tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-002
+    title: Thiết kế roadmap theo kết quả, chủ đề hoặc cơ hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-003
+    title: Sử dụng now-next-later và thể hiện mức độ tin cậy theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-004
+    title: Phân biệt roadmap, release plan và kế hoạch dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-005
+    title: Liên kết sáng kiến với mục tiêu, giả thuyết và chỉ số thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-006
+    title: Cân đối năng lực nhóm, phụ thuộc và nhu cầu bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-007
+    title: Lập nhiều kịch bản khi nguồn lực hoặc điều kiện thị trường thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-008
+    title: Quản lý mốc thời gian bắt buộc và cam kết với khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-009
+    title: Tùy chỉnh cách trình bày roadmap cho lãnh đạo và nhóm thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-010
+    title: Truyền đạt thay đổi, lý do và ảnh hưởng đến các bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-roadmaps-011
+    title: Rà soát roadmap định kỳ và loại bỏ sáng kiến không còn giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: requirements-and-backlog
+  title: Đặc tả và backlog
+  childs:
+  - slug: requirements-and-backlog-001
+    title: Chuyển vấn đề và bằng chứng thành product brief hoặc PRD
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-002
+    title: Mô tả người dùng, bối cảnh, kết quả mong muốn và giới hạn phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-003
+    title: Viết user story kèm giá trị thay vì chỉ mô tả giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-004
+    title: Xây dựng acceptance criteria theo hành vi có thể kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-005
+    title: Sử dụng story mapping để giữ góc nhìn hành trình tổng thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-006
+    title: Chia nhỏ công việc theo lát cắt tạo giá trị có thể phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-007
+    title: Xác định yêu cầu phi chức năng về hiệu năng, an toàn và khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-008
+    title: Mô tả luồng ngoại lệ, quyền truy cập và quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-009
+    title: Liên kết yêu cầu với giả thuyết, thiết kế và kế hoạch đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-010
+    title: Refinement backlog cùng kỹ thuật, thiết kế và kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-011
+    title: Quản lý thay đổi phạm vi và ghi nhận quyết định đánh đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-backlog-012
+    title: Giữ backlog có chủ đích và loại bỏ yêu cầu đã lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-collaboration
+  title: Phối hợp phát triển
+  childs:
+  - slug: development-collaboration-001
+    title: Lựa chọn Scrum, Kanban hoặc cách làm phù hợp với dòng công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-collaboration-002
+    title: Phối hợp discovery và delivery trong cùng nhóm sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-collaboration-003
+    title: Làm rõ mục tiêu, phạm vi và bối cảnh trước khi nhóm lập kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-collaboration-004
+    title: Phân biệt ước lượng kỹ thuật, dự báo tiến độ và cam kết kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-collaboration-005
+    title: Giải quyết câu hỏi trong quá trình phát triển và giảm thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-collaboration-006
+    title: Phối hợp thiết kế, kỹ thuật và kiểm thử từ sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-collaboration-007
+    title: Theo dõi tiến độ qua dòng chảy công việc và trở ngại thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-collaboration-008
+    title: Xử lý phát sinh, thay đổi ưu tiên và giới hạn công việc đang làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-collaboration-009
+    title: Tổ chức demo để kiểm tra giá trị và thu thập phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-collaboration-010
+    title: Retrospective để cải thiện cách làm mà không biến thành đánh giá cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quality-and-risk
+  title: Chất lượng và rủi ro
+  childs:
+  - slug: quality-and-risk-001
+    title: Định nghĩa chất lượng theo trải nghiệm, độ tin cậy và nhu cầu sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-risk-002
+    title: Đánh giá rủi ro theo xác suất, mức độ ảnh hưởng và khả năng phát hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-risk-003
+    title: Ưu tiên lỗi theo tác động người dùng và mục tiêu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-risk-004
+    title: Cân bằng nợ kỹ thuật, tốc độ phát triển và chi phí vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-risk-005
+    title: Thiết lập tiêu chí sẵn sàng phát hành cùng kỹ thuật và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-risk-006
+    title: Đưa quyền riêng tư, bảo mật và tối thiểu hóa dữ liệu vào thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-risk-007
+    title: Thiết kế khả năng tiếp cận và tránh loại trừ nhóm người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-risk-008
+    title: Nhận diện dark patterns, xung đột lợi ích và tác hại ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-risk-009
+    title: Làm việc với chuyên gia pháp lý hoặc tuân thủ khi sản phẩm có yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-risk-010
+    title: Chuẩn bị xử lý sự cố, thông báo ảnh hưởng và học hỏi sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-launch
+  title: Ra mắt sản phẩm
+  childs:
+  - slug: product-launch-001
+    title: Xác định mục tiêu ra mắt, phân khúc và hành vi cần thúc đẩy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-002
+    title: Lập go-to-market plan gắn sản phẩm, thông điệp và kênh tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-003
+    title: Phân biệt alpha, beta, pilot, soft launch và ra mắt rộng rãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-004
+    title: Lựa chọn chiến lược phát hành theo rủi ro và mức độ sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-005
+    title: Thiết kế feature flag, rollout từng phần và tiêu chí mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-006
+    title: Chuẩn bị định vị, trang giới thiệu, demo và tài liệu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-007
+    title: Đào tạo đội bán hàng, hỗ trợ và đối tác về giá trị sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-008
+    title: Lập kế hoạch chuyển đổi dữ liệu, hướng dẫn và thông báo thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-009
+    title: Thiết lập tiêu chí go/no-go, chủ sở hữu và phương án rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-010
+    title: Theo dõi chỉ số, lỗi và phản hồi trong giai đoạn đầu ra mắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-011
+    title: Phối hợp truyền thông nội bộ, khách hàng và các kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-launch-012
+    title: Đánh giá sau ra mắt theo kết quả kinh doanh và mức độ sử dụng thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-metrics
+  title: Đo lường sản phẩm
+  childs:
+  - slug: product-metrics-001
+    title: Chuyển mục tiêu sản phẩm thành câu hỏi đo lường cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-002
+    title: Xây dựng North Star Metric và các yếu tố đầu vào tạo giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-003
+    title: Lập metric tree liên kết hành vi người dùng với kết quả kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-004
+    title: Phân biệt vanity metrics, actionable metrics và chỉ số bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-005
+    title: Xác định đơn vị phân tích, cửa sổ thời gian và định nghĩa người dùng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-006
+    title: Thiết kế tracking plan cho event, thuộc tính và định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-007
+    title: Chuẩn hóa taxonomy và quản lý phiên bản sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-008
+    title: Phối hợp ghi nhận dữ liệu phía client và server để giảm thiếu hụt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-009
+    title: Kiểm tra chất lượng dữ liệu, trùng sự kiện và thay đổi định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-010
+    title: Thiết kế dashboard theo người xem và quyết định cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-011
+    title: Quản lý truy cập, thời gian lưu và quyền riêng tư trong phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-metrics-012
+    title: Thiết lập cảnh báo và quy trình điều tra khi chỉ số thay đổi bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: behavioral-analytics
+  title: Phân tích hành vi
+  childs:
+  - slug: behavioral-analytics-001
+    title: Phân tích funnel để tìm bước chuyển đổi bị mất người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-002
+    title: Phân tích cohort theo thời điểm gia nhập và hành vi cốt lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-003
+    title: Đo retention theo tần suất sử dụng phù hợp với giá trị sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-004
+    title: Phân tích activation và thời gian đạt giá trị đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-005
+    title: Phân đoạn dữ liệu theo nhóm khách hàng, thiết bị và kênh tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-006
+    title: Phân tích đường đi, tìm kiếm nội bộ và điểm bỏ dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-007
+    title: Kết hợp session replay, heatmap và nghiên cứu có bảo vệ quyền riêng tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-008
+    title: Phân biệt tương quan, quan hệ nhân quả và yếu tố gây nhiễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-009
+    title: Nhận diện nghịch lý Simpson, mùa vụ và thay đổi cơ cấu người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-010
+    title: Đối chiếu dữ liệu hành vi với phản hồi để giải thích nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavioral-analytics-011
+    title: Viết bản phân tích có kết luận, giới hạn và hành động đề xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ab-testing
+  title: Thử nghiệm A/B
+  childs:
+  - slug: ab-testing-001
+    title: Xác định khi nào cần A/B test và khi nào chưa phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-002
+    title: Viết giả thuyết thay đổi cùng chỉ số chính và chỉ số bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-003
+    title: Lựa chọn đơn vị ngẫu nhiên và phân bổ nhóm thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-004
+    title: Hiểu cỡ mẫu, mức ý nghĩa, statistical power và minimum detectable effect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-005
+    title: Xác định thời gian chạy theo chu kỳ hành vi và quy mô lưu lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-006
+    title: Kiểm tra triển khai bằng A/A test và phát hiện sample ratio mismatch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-007
+    title: Ngăn nhiễm chéo giữa nhóm và xử lý hiệu ứng mạng lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-008
+    title: Tránh xem kết quả tùy tiện, dừng sớm và so sánh nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-009
+    title: Diễn giải khoảng tin cậy, ý nghĩa thống kê và ý nghĩa kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-010
+    title: Đánh giá tác động theo phân khúc mà không tìm kiếm kết quả có lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-011
+    title: Quyết định triển khai, chạy lại hoặc loại bỏ biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ab-testing-012
+    title: Theo dõi tác động dài hạn và ghi lại kết quả trong experiment repository
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-growth
+  title: Tăng trưởng sản phẩm
+  childs:
+  - slug: product-growth-001
+    title: Lập mô hình tăng trưởng dựa trên cách sản phẩm tạo và phân phối giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-002
+    title: Phân biệt acquisition, activation, retention, referral và revenue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-003
+    title: Đánh giá kênh thu hút theo chất lượng người dùng và hiệu quả chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-004
+    title: Thiết kế growth loop và phân biệt với funnel tuyến tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-005
+    title: Tối ưu onboarding theo nhu cầu và mức độ sẵn sàng của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-006
+    title: Giảm time to value và hướng người dùng đến hành động cốt lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-007
+    title: Thiết kế giới thiệu, chia sẻ và cộng tác tạo giá trị cho người tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-008
+    title: Thử nghiệm chuyển đổi từ dùng thử hoặc miễn phí sang trả phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-009
+    title: Cân bằng tăng trưởng với niềm tin, chất lượng và khả năng vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-growth-010
+    title: Ưu tiên growth experiments theo nút thắt của mô hình tăng trưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-retention
+  title: Giữ chân người dùng
+  childs:
+  - slug: user-retention-001
+    title: Xác định chu kỳ giá trị tự nhiên và định nghĩa giữ chân phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-retention-002
+    title: Phân biệt churn khách hàng, churn doanh thu và giảm mức sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-retention-003
+    title: Phân tích nguyên nhân rời bỏ từ hành vi và phỏng vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-retention-004
+    title: Thiết kế trải nghiệm quay lại dựa trên nhu cầu có thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-retention-005
+    title: Cá nhân hóa trải nghiệm và quản lý quyền kiểm soát của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-retention-006
+    title: Sử dụng thông báo, email và nhắc việc với tần suất phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-retention-007
+    title: Phối hợp customer success để tăng kết quả đạt được của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-retention-008
+    title: Xác định tín hiệu rủi ro và can thiệp trước khi người dùng rời bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-retention-009
+    title: Thiết kế chiến dịch tái kích hoạt và đánh giá hiệu quả tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-retention-010
+    title: Đo mở rộng tài khoản, gia hạn và net revenue retention cho sản phẩm phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-feedback
+  title: Phản hồi khách hàng
+  childs:
+  - slug: customer-feedback-001
+    title: Thiết lập nguồn tiếp nhận phản hồi từ sản phẩm, hỗ trợ và bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-002
+    title: Phân loại phản hồi theo vấn đề, phân khúc, mức độ ảnh hưởng và bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-003
+    title: Phân biệt yêu cầu tính năng với nhu cầu phía sau yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-004
+    title: Đánh giá tiếng nói của khách hàng lớn so với cơ hội toàn thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-005
+    title: Xử lý phản hồi tiêu cực và kiểm tra mức độ đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-006
+    title: Sử dụng NPS, CSAT, CES cùng dữ liệu hành vi và kết quả thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-007
+    title: Khép kín vòng phản hồi bằng thông báo quyết định và kết quả xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-008
+    title: Xây dựng kho insight có thể tra cứu và liên kết với cơ hội sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-feedback-009
+    title: Đo tác động của cải tiến sau khi phản hồi được xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-lifecycle
+  title: Vòng đời sản phẩm
+  childs:
+  - slug: product-lifecycle-001
+    title: Điều chỉnh cách quản trị ở giai đoạn hình thành, tăng trưởng và trưởng thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-002
+    title: Đánh giá độ phù hợp giữa sản phẩm, phân khúc và mô hình kinh doanh theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-003
+    title: Nhận diện sản phẩm hoặc tính năng có giá trị thấp và chi phí duy trì cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-004
+    title: Quyết định cải tiến, tái định vị, mở rộng hoặc thu hẹp phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-005
+    title: Xác định tín hiệu và căn cứ để pivot sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-006
+    title: Phân biệt pivot về phân khúc, vấn đề, giải pháp và mô hình doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-007
+    title: Quản lý tương thích, di chuyển dữ liệu và chuyển đổi khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-008
+    title: Lập kế hoạch ngừng tính năng, hết hỗ trợ và thay thế sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-009
+    title: Truyền đạt sunset plan và bảo vệ quyền lợi khách hàng trong chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-lifecycle-010
+    title: Đánh giá chi phí cơ hội khi tiếp tục đầu tư vào sản phẩm suy giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-types
+  title: Sản phẩm đặc thù
+  childs:
+  - slug: product-types-001
+    title: Quản trị B2C với quy mô người dùng lớn và chu kỳ sử dụng đa dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-types-002
+    title: Quản trị B2B với nhiều vai trò mua hàng, triển khai và sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-types-003
+    title: Quản trị SaaS theo thuê bao, mở rộng tài khoản và giá trị vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-types-004
+    title: Quản trị marketplace với cân bằng cung cầu, thanh khoản và niềm tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-types-005
+    title: Quản trị nền tảng và API với trải nghiệm nhà phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-types-006
+    title: Quản trị sản phẩm nội bộ với giá trị năng suất và mức độ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-types-007
+    title: Quản trị ứng dụng di động với phân phối, phiên bản và hành vi theo thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-types-008
+    title: Quản trị sản phẩm dữ liệu với chất lượng, độ tươi và khả năng diễn giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-types-009
+    title: Quản trị tính năng AI với chất lượng đầu ra, chi phí và giám sát của con người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-types-010
+    title: Thích ứng phương pháp khám phá và đo lường theo đặc điểm từng loại sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stakeholder-management
+  title: Các bên liên quan
+  childs:
+  - slug: stakeholder-management-001
+    title: Lập stakeholder map theo ảnh hưởng, nhu cầu và mức độ tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-002
+    title: Thiết lập quyền quyết định và trách nhiệm bằng mô hình phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-003
+    title: Trình bày đề xuất bằng vấn đề, bằng chứng, lựa chọn và đánh đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-004
+    title: Kể câu chuyện sản phẩm cho lãnh đạo, kỹ thuật và khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-005
+    title: Đàm phán phạm vi, thời điểm và nguồn lực theo mục tiêu chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-006
+    title: Nói không hoặc trì hoãn yêu cầu kèm lý do và điều kiện xem xét lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-007
+    title: Giải quyết xung đột giữa doanh thu ngắn hạn và giá trị dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-008
+    title: Tạo đồng thuận mà vẫn giữ rõ trách nhiệm quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-009
+    title: Viết cập nhật sản phẩm theo kết quả, rủi ro và quyết định cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-010
+    title: Quản lý kỳ vọng khi roadmap, tiến độ hoặc giả thuyết thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stakeholder-management-011
+    title: Ghi lại quyết định quan trọng để giữ bối cảnh và giảm tranh luận lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-operations
+  title: Vận hành sản phẩm
+  childs:
+  - slug: product-operations-001
+    title: Thiết lập nhịp vận hành cho discovery, delivery và đánh giá kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-operations-002
+    title: Tổ chức product review dựa trên bằng chứng và quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-operations-003
+    title: Xây dựng nguồn thông tin thống nhất cho chiến lược, roadmap và chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-operations-004
+    title: Quản lý kho nghiên cứu, tài liệu và khả năng tìm lại insight
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-operations-005
+    title: Chuẩn hóa mẫu tài liệu vừa đủ theo mức độ phức tạp của quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-operations-006
+    title: Quản lý công cụ và tích hợp giữa phản hồi, backlog và dữ liệu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-operations-007
+    title: Theo dõi sức khỏe danh mục sáng kiến và năng lực nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-operations-008
+    title: Đánh giá hiệu quả quy trình qua thời gian học hỏi và kết quả tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-operations-009
+    title: Phối hợp Product Operations khi số nhóm và sản phẩm tăng lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-operations-010
+    title: Thực hiện postmortem cho quyết định sản phẩm và cải thiện cách làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-management-tools
+  title: Công cụ quản lý sản phẩm
+  childs:
+  - slug: product-management-tools-001
+    title: Gắn mã nguồn cho trích đoạn phỏng vấn trong Notion để truy lại bối cảnh từng nhận định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-tools-002
+    title: Nhóm bằng chứng trên Miro và đánh dấu ý kiến trái chiều khi lập bản đồ cơ hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-tools-003
+    title: Liên kết ý tưởng trong Jira Product Discovery với phản hồi khách hàng và công việc triển khai trên Jira
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-tools-004
+    title: Dựng nguyên mẫu Figma cho luồng nhận thưởng bị gián đoạn và ghi lại điểm người thử hiểu sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-tools-005
+    title: Chuyển phương án đã chọn thành các đầu việc trong Linear với điều kiện chấp nhận và liên kết thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-tools-006
+    title: Lưu phiên bản PRD cùng lý do thay đổi và người duyệt trên Confluence
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-tools-007
+    title: Dựng phễu kích hoạt trên Amplitude và kiểm tra thứ tự bước cùng khoảng thời gian chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-tools-008
+    title: Đối chiếu một nhóm người dùng trong Mixpanel với dữ liệu gốc khi số người quay lại thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-tools-009
+    title: Chọn nơi lưu bản chính cho từng loại thông tin để tránh hai backlog lệch trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-templates
+  title: Biểu mẫu sản phẩm
+  childs:
+  - slug: product-templates-001
+    title: Viết Product Brief một trang cho vấn đề người chơi không biết mình đã nhận thưởng hay chưa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-templates-002
+    title: Điền mẫu đánh giá cơ hội với quy mô ảnh hưởng, bằng chứng phản bác và chi phí trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-templates-003
+    title: Soạn PRD gồm luồng thành công, mất phản hồi, yêu cầu gửi lại và phần ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-templates-004
+    title: Lập bảng sự kiện ghi rõ lúc phát, thuộc tính, đơn vị đếm và ví dụ dữ liệu mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-templates-005
+    title: Viết kế hoạch thử nghiệm với chỉ số chính, ngưỡng bảo vệ, thời hạn và quy tắc dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-templates-006
+    title: Lập danh sách kiểm tra ra mắt có người xác nhận, bằng chứng sẵn sàng và phương án quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-templates-007
+    title: Lưu quyết định sau phát hành kèm dự kiến ban đầu, kết quả thực tế và ngày xem xét lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ai-for-product-managers
+  title: AI hỗ trợ Product Manager
+  childs:
+  - slug: ai-for-product-managers-001
+    title: Chọn dữ liệu nghiên cứu được phép sử dụng và ẩn thông tin nhận dạng trước khi tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-product-managers-002
+    title: Yêu cầu AI nhóm phản hồi theo nhu cầu và giữ mã trích đoạn cho từng kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-product-managers-003
+    title: Soát lại nhóm ý kiến ít gặp bị bỏ sót và phát hiện câu trích dẫn không có trong nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-product-managers-004
+    title: Dùng AI phác thảo các phương án giải pháp rồi tách giả định mới khỏi sự kiện đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-product-managers-005
+    title: Rà bản nháp PRD để tìm luồng ngoại lệ bị thiếu và chỉ số không đo được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-product-managers-006
+    title: Kiểm tra đề xuất ưu tiên của AI khi thay đổi chi phí hoặc mức tin cậy của bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-for-product-managers-007
+    title: Ghi nhận phần được người phụ trách sửa và duyệt trước khi chuyển tài liệu cho nhóm phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-manager-skills
+  title: Năng lực Product Manager
+  childs:
+  - slug: product-manager-skills-001
+    title: Đánh giá năng lực về khám phá, chiến lược, thực thi và đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-skills-002
+    title: Phát triển hiểu biết kỹ thuật đủ để trao đổi về đánh đổi và phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-skills-003
+    title: Phát triển hiểu biết dữ liệu và khả năng đặt câu hỏi phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-skills-004
+    title: Rèn kỹ năng phỏng vấn, tổng hợp và giao tiếp bằng văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-skills-005
+    title: Rèn ảnh hưởng trong tổ chức khi không có quyền quản lý trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-skills-006
+    title: Quản lý thời gian giữa công việc chiến lược, vận hành và yêu cầu phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-skills-007
+    title: Xây dựng kế hoạch học tập từ khoảng trống năng lực thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-skills-008
+    title: Phản tư về quyết định đã làm và chất lượng bằng chứng đã sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-manager-skills-009
+    title: Xây dựng product case study trình bày vấn đề, quyết định và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: launch-decisions
+  title: Quyết định ra mắt
+  childs:
+  - slug: launch-decisions-001
+    title: Chốt trước ngưỡng dừng theo tỷ lệ phiên gặp lỗi và mức độ sai lệch quyền lợi người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: launch-decisions-002
+    title: Điều tra thử nghiệm chia đều nhưng ghi nhận 6.000 và 4.000 tài khoản trước khi đọc mức cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: launch-decisions-003
+    title: Đối chiếu nhật ký phân nhóm với sự kiện hiển thị để khoanh vùng nguyên nhân lệch tỷ lệ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: launch-decisions-004
+    title: Ước lượng mức tăng tỷ lệ tài khoản thấy xác nhận thưởng trong 60 giây và so khoảng tin cậy với ngưỡng kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: launch-decisions-005
+    title: Quyết định phạm vi triển khai khi tỷ lệ thấy xác nhận trong 60 giây tăng nhưng tỷ lệ phiên bị văng lên 1,4% so
+      với ngưỡng 1%
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: launch-decisions-006
+    title: Chọn mở rộng, giữ quy mô thử hoặc quay lui theo tác động và khả năng khôi phục của từng phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: launch-decisions-007
+    title: Viết khuyến nghị một trang nêu điều chưa biết, người quyết định và điều kiện thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-case-studies
+  title: Tình huống theo sản phẩm
+  childs:
+  - slug: product-case-studies-001
+    title: SaaS B2B có nhiều tài khoản đăng ký nhưng ít nhóm mời đồng nghiệp cùng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-case-studies-002
+    title: Cửa hàng trực tuyến tăng đơn nhờ miễn phí vận chuyển nhưng giảm lợi nhuận trên mỗi đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-case-studies-003
+    title: Ứng dụng di động rút ngắn đăng ký nhưng tăng yêu cầu trợ giúp trên thiết bị cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-case-studies-004
+    title: Sản phẩm AI trả lời nhanh hơn nhưng tăng số câu phải sửa và chi phí cho mỗi tác vụ đạt yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-case-studies-005
+    title: Phân tích vì sao người chơi Hành Trình Sao nhấn nhận lại Q01 dù sổ giao dịch chỉ cấp 100 vàng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-case-studies-006
+    title: Chọn bằng chứng bổ sung để phân biệt lỗi hiển thị với lỗi thực cấp tài sản trong mùa M01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-case-studies-007
+    title: Thống nhất với Project Manager phạm vi tối thiểu khi nhà cung cấp giao trễ và công bố tiêu chí ra mắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-management-capstone
+  title: Thực hành tổng hợp
+  childs:
+  - slug: product-management-capstone-001
+    title: Nghiên cứu phân khúc và xác định vấn đề từ phỏng vấn người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-002
+    title: Lập hành trình và Jobs to Be Done cho một nhu cầu cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-003
+    title: Xây dựng chiến lược, value proposition và định vị sản phẩm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-004
+    title: Thiết kế mô hình kinh doanh và kiểm chứng giả định giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-005
+    title: Lập assumption map và thực hiện thử nghiệm cho giả định rủi ro nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-006
+    title: Thiết kế prototype, usability test và phạm vi MVP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-007
+    title: Ưu tiên cơ hội và xây dựng roadmap gắn với mục tiêu đo được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-008
+    title: Viết PRD, user story và kế hoạch đo lường cho một sáng kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-009
+    title: Lập go-to-market plan và diễn tập ra mắt có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-010
+    title: Phân tích funnel, cohort và đề xuất thử nghiệm cải thiện sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-011
+    title: Đánh giá kết quả thử nghiệm và quyết định tiếp tục, điều chỉnh hoặc dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-management-capstone-012
+    title: Hoàn thiện hồ sơ sản phẩm từ bằng chứng ban đầu đến bài học sau ra mắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

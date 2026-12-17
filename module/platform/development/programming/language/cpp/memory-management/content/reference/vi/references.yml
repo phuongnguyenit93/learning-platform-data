@@ -1,0 +1,24 @@
+references:
+  - title: "cppreference: Object lifetime"
+    url: "https://en.cppreference.com/cpp/language/lifetime"
+    description: "Tài liệu chuẩn về vòng đời đối tượng, khởi tạo, hủy và phạm vi truy cập hợp lệ trong C++."
+
+  - title: "cppreference: RAII"
+    url: "https://en.cppreference.com/cpp/language/raii"
+    description: "Giải thích kỹ thuật RAII gắn vòng đời tài nguyên với vòng đời đối tượng để đảm bảo an toàn ngoại lệ."
+
+  - title: "cppreference: Dynamic memory management"
+    url: "https://en.cppreference.com/cpp/memory"
+    description: "Tổng quan thư viện <memory>, các con trỏ thông minh và tiện ích quản lý bộ nhớ động."
+
+  - title: "cppreference: Move constructors"
+    url: "https://en.cppreference.com/cpp/language/move_constructor"
+    description: "Đặc tả hàm dựng di chuyển, tham chiếu rvalue và cơ chế chuyển giao tài nguyên trong C++."
+
+  - title: "C++ Core Guidelines: Resource Management"
+    url: "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#r-resource-management"
+    description: "Bộ quy tắc thực hành của ISO C++ về RAII, mô hình sở hữu và sử dụng con trỏ thông minh."
+
+  - title: "LLVM Clang: AddressSanitizer"
+    url: "https://clang.llvm.org/docs/AddressSanitizer.html"
+    description: "Hướng dẫn sử dụng AddressSanitizer và LeakSanitizer để phát hiện rò rỉ bộ nhớ và use-after-free."

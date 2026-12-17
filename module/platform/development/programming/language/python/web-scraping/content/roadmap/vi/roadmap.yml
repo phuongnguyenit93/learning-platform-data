@@ -1,0 +1,57 @@
+roadmap:
+  - id: nguon-va-pham-vi
+    title: "Nguồn được phép"
+    purpose: "Xác định nguồn, quyền truy cập và giới hạn trước khi thu thập."
+    objectives:
+      - "Ưu tiên API hoặc bản xuất dữ liệu được cung cấp."
+      - "Đọc robots.txt và đặt ngân sách yêu cầu theo nguồn."
+      - "Dừng khi nguồn từ chối hoặc phạm vi cho phép thay đổi."
+  - id: http-va-ma-hoa
+    title: "HTTP và dữ liệu gốc"
+    purpose: "Tải nội dung bằng HTTPX với kết nối và lỗi được kiểm soát."
+    objectives:
+      - "Quản lý client, timeout và giới hạn pool kết nối."
+      - "Kiểm tra mã trạng thái, chuyển hướng và charset."
+      - "Giới hạn thử lại và lưu dấu nguồn phản hồi."
+  - id: trich-xuat-html
+    title: "Trích xuất HTML"
+    purpose: "Biến HTML thành bản ghi bằng BeautifulSoup và lxml."
+    objectives:
+      - "Chọn phần tử bằng CSS hoặc XPath theo ngữ cảnh."
+      - "Xử lý HTML lỗi, trường thiếu và URL tương đối."
+      - "Chuẩn hóa giá trị cùng khóa bản ghi ổn định."
+  - id: duyet-va-cap-nhat
+    title: "Duyệt và cập nhật"
+    purpose: "Duyệt trang có giới hạn và chạy lại mà không nhân bản dữ liệu."
+    objectives:
+      - "Theo phân trang trong phạm vi tên miền được phép."
+      - "Chống trùng URL và bản ghi theo hai cơ chế riêng."
+      - "Lưu tiến độ và nhận diện dữ liệu mới hoặc thay đổi."
+  - id: scrapy-co-kiem-soat
+    title: "Thu thập với Scrapy"
+    purpose: "Tổ chức crawler có pipeline, xuất dữ liệu và điều tiết tải."
+    objectives:
+      - "Kết nối spider, request, response, selector và Item Pipeline."
+      - "Cấu hình Feed Exports, middleware và AutoThrottle."
+      - "Dùng JOBDIR để chạy tiếp sau dừng sạch và đánh giá lỗi đột ngột."
+  - id: trang-dong-va-tep
+    title: "Trang động và tệp"
+    purpose: "Chọn Playwright hoặc WebDriver khi nguồn cần trình duyệt."
+    objectives:
+      - "Chọn locator ổn định và kiểm tra dữ liệu đã tải đủ trước khi trích xuất."
+      - "Giới hạn số trang mở, lưu tệp tải về và giải phóng tài nguyên khi lỗi."
+      - "Phân biệt chạy tiếp crawl với tải tiếp tệp bằng HTTP Range."
+  - id: chat-luong-va-nguon-goc
+    title: "Chất lượng và nguồn gốc"
+    purpose: "Phát hiện thay đổi cấu trúc và kiểm chứng kết quả có thể truy vết."
+    objectives:
+      - "Kiểm tra schema drift, trang rỗng hợp lệ và bản ghi lỗi."
+      - "Dùng HTML fixtures, snapshots và đối chiếu giữa các trang."
+      - "Ghi nhật ký có kiểm soát và xóa dữ liệu nhạy cảm."
+  - id: du-an-danh-muc-sach
+    title: "Dự án danh mục sách"
+    purpose: "Hoàn thiện bộ thu thập tĩnh và động có thể chạy lại trên nguồn mẫu."
+    objectives:
+      - "Thu thập Books to Scrape và trang động cục bộ cùng schema."
+      - "Chứng minh chống trùng, cập nhật tăng dần và phục hồi có giới hạn."
+      - "Bàn giao dữ liệu, nguồn gốc và báo cáo chất lượng tái lập được."

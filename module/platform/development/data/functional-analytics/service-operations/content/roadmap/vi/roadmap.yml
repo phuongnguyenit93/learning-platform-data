@@ -1,0 +1,32 @@
+roadmap:
+  - id: vong-doi-yeu-cau
+    title: "Vòng đời yêu cầu"
+    purpose: "Nối các lần liên hệ thành vụ việc có thể theo dõi."
+    objectives:
+      - "Ghép yêu cầu chuyển kênh bằng định danh gốc."
+      - "Phân biệt mở lại với phát sinh mới."
+  - id: dong-vao-va-ton-ca
+    title: "Dòng vào và tồn ca"
+    purpose: "Cân đối công việc ở cấp nhóm và toàn trung tâm."
+    objectives:
+      - "Đếm chuyển đến, chuyển đi và đóng trong ca."
+      - "Khử chuyển nội bộ khi tổng hợp toàn hệ thống."
+  - id: thoi-gian-cho
+    title: "Thời gian chờ"
+    purpose: "Xác định khâu gây trễ cho khách."
+    objectives:
+      - "Tách chờ phục vụ, xử lý và chờ bổ sung."
+      - "Tính đến trường hợp bỏ chờ và vụ chưa kết thúc."
+  - id: tai-va-ky-nang
+    title: "Tải và kỹ năng"
+    purpose: "Đánh giá năng lực phục vụ từng khung giờ."
+    objectives:
+      - "Đo thời gian bận khi xử lý đồng thời."
+      - "Xác định thiếu hụt theo nhóm kỹ năng."
+      - "Đối chiếu Erlang C với mô phỏng có khách bỏ chờ."
+  - id: chat-luong-theo-ca
+    title: "Chất lượng theo ca"
+    purpose: "Chọn lịch phục vụ trên cùng dòng yêu cầu."
+    objectives:
+      - "So sánh chi phí và tỷ lệ đáp ứng đúng hạn."
+      - "Theo dõi liên hệ lại để kiểm tra chất lượng giải quyết."

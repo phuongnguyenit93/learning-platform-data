@@ -1,0 +1,100 @@
+menu:
+  - title: "Quyết định nhân lực"
+    slug: workforce-decisions
+    index: 0
+  - title: "Người và hợp đồng"
+    slug: workers-and-contracts
+    index: 1
+  - title: "Lịch sử hiệu lực"
+    slug: effective-dated-history
+    index: 2
+  - title: "Vị trí và cơ cấu"
+    slug: positions-and-structure
+    index: 3
+  - title: "Số người và FTE"
+    slug: headcount-and-fte
+    index: 4
+  - title: "Biến động nhân sự"
+    slug: workforce-movements
+    index: 5
+  - title: "Đối chiếu dữ liệu"
+    slug: data-reconciliation
+    index: 6
+  - title: "Thời gian và ca làm"
+    slug: working-time-and-shifts
+    index: 7
+  - title: "Năng lực sẵn có"
+    slug: available-workforce-capacity
+    index: 8
+  - title: "Cơ cấu nhân lực"
+    slug: workforce-composition
+    index: 9
+  - title: "Dịch chuyển nội bộ"
+    slug: internal-mobility
+    index: 10
+  - title: "Phát triển vai trò"
+    slug: career-progression-and-succession
+    index: 11
+  - title: "Nghỉ việc"
+    slug: employee-turnover
+    index: 12
+  - title: "Thời gian ở lại"
+    slug: employment-duration
+    index: 13
+  - title: "Đánh giá tái cơ cấu"
+    slug: restructuring-evaluation
+    index: 14
+  - title: "Lứa ứng viên"
+    slug: applicant-cohorts
+    index: 15
+  - title: "Phễu tuyển dụng"
+    slug: recruitment-funnels
+    index: 16
+  - title: "Vị trí trống"
+    slug: position-vacancies
+    index: 17
+  - title: "Nguồn tuyển và kết quả"
+    slug: recruitment-sources-and-outcomes
+    index: 18
+  - title: "Kỹ năng và khoảng thiếu"
+    slug: skills-gaps
+    index: 19
+  - title: "Đào tạo và phát triển"
+    slug: training-and-development
+    index: 20
+  - title: "Cơ cấu đãi ngộ"
+    slug: compensation-mix
+    index: 21
+  - title: "So sánh đãi ngộ"
+    slug: compensation-comparisons
+    index: 22
+  - title: "Chi phí nhân lực"
+    slug: workforce-costs
+    index: 23
+  - title: "Nhu cầu lao động"
+    slug: labor-demand
+    index: 24
+  - title: "Cân đối cung cầu"
+    slug: workforce-supply-demand
+    index: 25
+  - title: "Kịch bản nhân lực"
+    slug: workforce-scenarios
+    index: 26
+  - title: "Bảo vệ người lao động"
+    slug: workforce-data-protection
+    index: 27
+  - title: "Điều hành nhân lực"
+    slug: workforce-monitoring
+    index: 28
+  - title: "Dự án đối chiếu nhân lực"
+    slug: workforce-reconciliation-project
+    index: 29
+  - title: "Dự án tái cơ cấu"
+    slug: restructuring-project
+    index: 30
+  - title: "Dự án kế hoạch kỹ năng"
+    slug: skills-planning-project
+    index: 31
+  - title: "Dự án hiệu quả tuyển"
+    slug: recruitment-effectiveness-project
+    index: 32

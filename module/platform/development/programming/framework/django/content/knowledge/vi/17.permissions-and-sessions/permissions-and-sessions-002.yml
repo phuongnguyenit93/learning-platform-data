@@ -1,0 +1,3 @@
+menuLevel1: Quyền và phiên
+menuLevel2: Áp dụng login_required, permission_required và PermissionRequiredMixin ngay tại view
+status: ""

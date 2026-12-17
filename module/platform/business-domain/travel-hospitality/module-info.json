@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ du lịch và lưu trú. Phân biệt loại phòng, phòng thực tế, số đêm, suất dịch vụ và mã đặt chỗ của từng kênh. Dùng lịch phòng, chính sách giá và hồ sơ đặt chỗ để kiểm chứng giữ chỗ hết hạn, đặt vượt công suất theo chính sách, đổi ngày, hủy một phần, khách không đến và đối soát hoa hồng với đại lý."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_TRAVEL_HOSPITALITY"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích nghiệp vụ du lịch và lưu trú từ xây dựng gói dịch vụ, quản lý giá và phòng trống đến đặt chỗ qua nhiều kênh, nhận phòng, sử dụng dịch vụ, trả phòng và thanh toán."
+  }
+}

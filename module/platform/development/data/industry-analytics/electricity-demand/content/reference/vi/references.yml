@@ -1,0 +1,7 @@
+references:
+  - title: "U.S. EIA – Hourly Electric Grid Monitor"
+    url: "https://www.eia.gov/electricity/930-content/about.html"
+    description: "Xem chuỗi phụ tải, dự báo theo giờ và các lưu ý về thời điểm báo cáo."
+  - title: "Open Energy Data Initiative – Demand-Side Grid Building Load Profiles"
+    url: "https://data.openei.org/submissions/8446"
+    description: "Khai thác dạng phụ tải mô phỏng của các nhóm công trình theo thời gian."

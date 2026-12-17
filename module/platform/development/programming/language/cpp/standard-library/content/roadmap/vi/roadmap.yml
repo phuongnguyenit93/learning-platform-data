@@ -1,0 +1,50 @@
+roadmap:
+  - id: container-tuan-tu
+    title: "Container tuần tự"
+    purpose: "Chọn đúng container lưu trữ tuyến tính theo bố cục bộ nhớ và đặc tính truy cập."
+    objectives:
+      - "Phân biệt std::array, std::vector, std::deque, std::list và std::forward_list."
+      - "Đánh giá tính liên tục bộ nhớ, cấp phát lại và chi phí chèn, xóa, truy cập ngẫu nhiên."
+      - "Áp dụng container adaptor như std::stack, std::queue và std::priority_queue."
+  - id: container-lien-ket-va-bang-bam
+    title: "Container liên kết và Bảng băm"
+    purpose: "Tổ chức dữ liệu theo khóa với cây cân bằng hoặc bảng băm để tra cứu nhanh."
+    objectives:
+      - "So sánh container có thứ tự (set, map) và không thứ tự (unordered_set, unordered_map)."
+      - "Đánh giá độ phức tạp tìm kiếm, chèn, xóa và tác động của hàm băm hay bộ so sánh."
+      - "Chọn đúng kiểu khóa, tránh sao chép thừa và tối ưu cấp phát node."
+  - id: bo-lap-va-mat-hieu-luc
+    title: "Bộ lặp và Mất hiệu lực"
+    purpose: "Dùng bộ lặp làm cầu nối dữ liệu và nhận diện điều kiện khiến bộ lặp bị vô hiệu."
+    objectives:
+      - "Phân loại input, forward, bidirectional, random-access và contiguous iterator."
+      - "Xác định thao tác chèn, xóa hoặc tái cấp phát làm mất hiệu lực iterator, con trỏ và tham chiếu."
+      - "Viết vòng lặp an toàn khi thay đổi container trong lúc duyệt."
+  - id: thuat-toan-chuan
+    title: "Thuật toán chuẩn"
+    purpose: "Thay thế vòng lặp thủ công bằng thuật toán chuẩn rõ nghĩa và tối ưu."
+    objectives:
+      - "Sử dụng các nhóm thuật toán tìm kiếm, sắp xếp, biến đổi, phân vùng và tích lũy."
+      - "Kết hợp cặp iterator, predicate và lambda để tùy biến hành vi xử lý."
+      - "Đánh giá điều kiện tiên quyết như dãy đã sắp xếp hoặc yêu cầu loại iterator."
+  - id: ranges-va-view-hien-dai
+    title: "Ranges và View"
+    purpose: "Kết hợp chuỗi biến đổi dữ liệu khai báo và đánh giá lười với C++ Ranges."
+    objectives:
+      - "Truyền trực tiếp range và projection vào các thuật toán trong std::ranges."
+      - "Xây dựng pipeline lọc và biến đổi không cấp phát trung gian bằng std::views."
+      - "Nhận diện ranh giới sở hữu dữ liệu và tránh lỗi dangling view hoặc iterator."
+  - id: chuoi-va-thoi-gian
+    title: "Chuỗi và Thời gian"
+    purpose: "Xử lý văn bản hiệu quả và đo đạc, tính toán thời gian an toàn kiểu với chrono."
+    objectives:
+      - "Phân biệt quyền sở hữu giữa std::string và chế độ xem không sở hữu std::string_view."
+      - "Tránh lỗi vòng đời khi trả về hoặc lưu giữ std::string_view trỏ tới chuỗi tạm."
+      - "Sử dụng duration, time_point và các đồng hồ (system_clock, steady_clock) trong std::chrono."
+  - id: luong-vao-ra-va-he-thong-tep
+    title: "Luồng vào ra và Hệ thống tệp"
+    purpose: "Đọc ghi dữ liệu qua luồng chuẩn và thao tác đường dẫn, tệp tin đa nền tảng."
+    objectives:
+      - "Làm việc với std::iostream, std::fstream, std::stringstream và kiểm tra trạng thái luồng."
+      - "Định dạng dữ liệu xuất nhập và tách biệt thao tác đệm với hiệu năng I/O."
+      - "Thao tác đường dẫn, thư mục và thuộc tính tệp an toàn bằng std::filesystem."

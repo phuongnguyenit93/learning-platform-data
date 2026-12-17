@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Đo nguồn cung thực sự đủ điều kiện phục vụ từng yêu cầu trong cùng vùng và khung giờ. Kiểm tra nguồn cung đồng thời xuất hiện ở nhiều vùng, nhu cầu bị thay thế và giao dịch chuyển từ vùng lân cận. Đánh giá trợ giá trên toàn thị trường với thiết kế phù hợp khi các nhóm ảnh hưởng lẫn nhau. Đơn bán lẻ thuộc RETAIL_ECOMMERCE_ANALYTICS, giao nhận thuộc LOGISTICS_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "MARKETPLACE_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích khả năng ghép cung cầu của sàn hai phía, thời gian chờ, mức tập trung nhà cung cấp và hiệu quả trợ giá theo địa bàn."
+  }
+}

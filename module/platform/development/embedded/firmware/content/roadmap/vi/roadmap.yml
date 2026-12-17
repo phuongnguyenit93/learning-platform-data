@@ -1,0 +1,57 @@
+roadmap:
+  - id: c-tren-vi-dieu-khien
+    title: "C trên vi điều khiển"
+    purpose: "Viết C phù hợp với bộ nhớ và cách thực thi của firmware."
+    objectives:
+      - "Dùng kiểu số nguyên có độ rộng xác định và phép toán bit cho dữ liệu thiết bị."
+      - "Kiểm soát con trỏ, vòng đời dữ liệu và giới hạn bộ đệm."
+      - "Giải thích vai trò của volatile và nhu cầu đồng bộ dữ liệu dùng chung với ngắt."
+  - id: bien-dich-lien-ket
+    title: "Biên dịch và liên kết"
+    purpose: "Tạo ảnh firmware bằng chuỗi công cụ đúng với vi điều khiển đích."
+    objectives:
+      - "Phân biệt máy phát triển, thiết bị đích và trình biên dịch chéo."
+      - "Theo dõi mã nguồn qua biên dịch, liên kết và tạo ảnh để nạp."
+      - "Đọc linker script và map file để xác định cách bố trí mã, dữ liệu trong Flash và RAM."
+  - id: khoi-dong-ngat
+    title: "Khởi động và ngắt"
+    purpose: "Hiểu những gì xảy ra từ reset đến vòng lặp ứng dụng."
+    objectives:
+      - "Theo dõi chuỗi reset, mã khởi động và lời gọi main."
+      - "Giải thích việc thiết lập stack, sao chép vùng .data và khởi tạo vùng .bss."
+      - "Liên hệ bảng vector, cấu hình ngoại vi và trình phục vụ ngắt."
+  - id: driver-ngoai-vi
+    title: "Driver ngoại vi"
+    purpose: "Đóng gói truy cập phần cứng thành giao diện dễ dùng và kiểm chứng."
+    objectives:
+      - "Tách driver đọc cảm biến và truyền UART khỏi logic bộ ghi."
+      - "Thiết kế khởi tạo, đọc ghi, timeout và mã lỗi theo tài liệu thiết bị."
+      - "Giữ trình phục vụ ngắt ngắn và bảo vệ dữ liệu dùng chung."
+  - id: may-trang-thai
+    title: "Máy trạng thái"
+    purpose: "Điều phối bộ ghi cảm biến với thời gian chờ và bộ đệm có giới hạn."
+    objectives:
+      - "Mô hình hóa các trạng thái lấy mẫu, chờ truyền và xử lý lỗi."
+      - "Lập lịch bằng mốc thời gian để tránh chặn vòng lặp kéo dài."
+      - "Xác định cách xử lý khi cảm biến lỗi hoặc bộ đệm đầy."
+  - id: luu-cau-hinh
+    title: "Lưu cấu hình"
+    purpose: "Giữ tham số vận hành qua reset và cập nhật cấu hình có kiểm soát."
+    objectives:
+      - "Thiết kế bản ghi có phiên bản, kiểm tra toàn vẹn và giá trị mặc định."
+      - "Dành vùng Flash riêng và tuân thủ kích thước, căn chỉnh khi xóa ghi."
+      - "Giữ bản cấu hình hợp lệ khi cập nhật và hạn chế số lần xóa ghi."
+  - id: toi-uu-tai-nguyen
+    title: "Tối ưu tài nguyên"
+    purpose: "Cải thiện firmware dựa trên số liệu đo và ngân sách thiết bị."
+    objectives:
+      - "Đọc map file và đánh giá mức dùng Flash, RAM cùng nhu cầu stack."
+      - "Đo thời gian xử lý, độ trễ và mức đầy bộ đệm dưới tải."
+      - "So sánh lựa chọn kiểu dữ liệu và mức tối ưu trình biên dịch theo kết quả đo."
+  - id: kiem-thu-go-loi
+    title: "Kiểm thử và gỡ lỗi"
+    purpose: "Chứng minh bộ ghi hoạt động đúng trong điều kiện bình thường và có lỗi."
+    objectives:
+      - "Kiểm thử logic trên máy phát triển bằng driver giả và dữ liệu biên."
+      - "Dùng log, breakpoint và quan sát phần cứng để khoanh vùng lỗi trên bo."
+      - "Thử reset, mất nguồn khi lưu cấu hình và kiểm tra dữ liệu khôi phục."

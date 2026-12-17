@@ -1,0 +1,73 @@
+roadmap:
+  - id: http-va-router
+    title: "HTTP và router"
+    purpose: "Xây dựng dịch vụ Express với các tuyến có trách nhiệm rõ ràng."
+    objectives:
+      - "Hiểu vai trò của Node.js, Express, request và response."
+      - "Ánh xạ phương thức HTTP, đường dẫn và tham số vào handler."
+      - "Tổ chức Router theo chức năng và tách logic nghiệp vụ khỏi tuyến."
+      - "Trả mã trạng thái, header và nội dung phản hồi phù hợp."
+  - id: chuoi-middleware
+    title: "Chuỗi middleware"
+    purpose: "Kiểm soát các bước xử lý xuyên suốt vòng đời một yêu cầu."
+    objectives:
+      - "Giải thích thứ tự thực thi và cách chuyển tiếp bằng next."
+      - "Phân biệt middleware cấp ứng dụng, cấp router và middleware xử lý lỗi."
+      - "Đặt bộ đọc body, Multer, Morgan và middleware kiểm tra quyền đúng phạm vi."
+      - "Nhận diện yêu cầu bị treo hoặc phản hồi bị gửi nhiều lần."
+  - id: kiem-tra-du-lieu
+    title: "Kiểm tra dữ liệu"
+    purpose: "Chuyển đầu vào không tin cậy thành dữ liệu hợp lệ theo hợp đồng của API."
+    objectives:
+      - "Xác định nguồn dữ liệu từ params, query, body và header."
+      - "Kiểm tra kiểu và quy tắc nghiệp vụ bằng express-validator hoặc schema Zod."
+      - "Phân biệt kiểm tra hợp lệ với chuẩn hóa và giới hạn kích thước đầu vào."
+      - "Chuẩn hóa lỗi theo trường và mô tả dữ liệu đầu vào cùng phản hồi trong OpenAPI."
+  - id: phien-va-truy-cap
+    title: "Phiên và truy cập"
+    purpose: "Duy trì trạng thái người dùng và bảo vệ tuyến cần quyền truy cập."
+    objectives:
+      - "Phân biệt cookie chứa mã phiên với dữ liệu phiên được lưu phía máy chủ."
+      - "Chọn session store và cấu hình thời hạn, bí mật cùng thuộc tính cookie."
+      - "Tạo lại mã phiên khi thay đổi danh tính và hủy phiên khi đăng xuất."
+      - "Kết hợp xác thực, phân quyền và bảo vệ yêu cầu dùng cookie theo nhu cầu."
+  - id: xu-ly-loi
+    title: "Xử lý lỗi"
+    purpose: "Thu thập lỗi và trả phản hồi có thể dự đoán ở mọi bước xử lý."
+    objectives:
+      - "Giải thích khi nào Express 5 tự chuyển lỗi Promise và khi nào callback cần gọi next(err)."
+      - "Phân biệt không tìm thấy tuyến, lỗi đầu vào, lỗi nghiệp vụ và lỗi hệ thống."
+      - "Đặt middleware lỗi đúng vị trí và xử lý khi header đã được gửi."
+      - "Ghi ngữ cảnh chẩn đoán và giới hạn thông tin nội bộ trong phản hồi."
+  - id: kiem-thu-api
+    title: "Kiểm thử API"
+    purpose: "Xác minh hợp đồng HTTP và tương tác giữa các bước middleware."
+    objectives:
+      - "Tách việc tạo ứng dụng khỏi mở cổng để thuận tiện kiểm thử."
+      - "Dùng SuperTest gửi yêu cầu và đối chiếu mã trạng thái, header, body với hợp đồng OpenAPI."
+      - "Dùng request.agent(app) giữ cookie để kiểm thử đăng nhập, thiếu quyền và đăng xuất."
+      - "Kiểm soát dữ liệu, phụ thuộc và kiểm tra đường đi lỗi bất đồng bộ."
+  - id: proxy-va-van-hanh
+    title: "Proxy và vận hành"
+    purpose: "Cấu hình dịch vụ phù hợp với đường đi yêu cầu trong môi trường triển khai."
+    objectives:
+      - "Mô tả quan hệ giữa client, reverse proxy và tiến trình Express."
+      - "Cấu hình trust proxy theo các proxy tin cậy và kiểm tra thông tin được chuyển tiếp."
+      - "Xác minh giao thức, địa chỉ client và cookie bảo mật sau proxy."
+      - "Cấu hình log, kiểm tra readiness, liveness và cách dịch vụ dừng khi nhận SIGTERM."
+  - id: nang-cap-ung-dung
+    title: "Nâng cấp ứng dụng"
+    purpose: "Duy trì ứng dụng khi Express, Node.js và middleware thay đổi phiên bản."
+    objectives:
+      - "Kiểm tra phiên bản được hỗ trợ và khả năng tương thích của phụ thuộc."
+      - "Kiểm thử đường dẫn gốc, wildcard, tham số tùy chọn và lỗi callback của app.listen trên Express 5."
+      - "Chạy codemod và kiểm tra hồi quy với Promise bị từ chối, req.body và req.query."
+      - "Triển khai từng bước và chuẩn bị quay lại phiên bản trước khi cần."
+  - id: du-an-api-dang-ky-khoa-hoc
+    title: "Dự án API đăng ký khóa học"
+    purpose: "Cung cấp dịch vụ Express cho hai ứng dụng Angular và Vue theo cùng hợp đồng."
+    objectives:
+      - "Xây dựng danh sách khóa học có lọc, phân trang và tài liệu dùng thử trong Swagger UI."
+      - "Xác thực hồ sơ, kiểm tra quyền theo tổ chức và ngăn tạo đăng ký trùng khi gửi lại."
+      - "Phát sự kiện xét duyệt qua SSE và kiểm thử kết nối lại khi sự kiện bị gián đoạn."
+      - "Chạy kiểm thử hợp đồng trong CI, tạo image Docker và thử dừng container khi còn yêu cầu."

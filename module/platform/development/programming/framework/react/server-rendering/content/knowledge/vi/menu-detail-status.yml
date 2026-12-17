@@ -1,0 +1,2218 @@
+menu:
+- slug: rendering-models
+  title: Mô hình kết xuất
+  childs:
+  - slug: rendering-models-001
+    title: Vai trò của SSR trong trải nghiệm tải trang, khả năng lập chỉ mục và chi phí vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-models-002
+    title: So sánh CSR, SSR theo yêu cầu, tạo trang tĩnh và kết xuất kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-models-003
+    title: Phân biệt HTML ban đầu, hydration và cập nhật giao diện sau tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-models-004
+    title: Phân biệt SSR truyền thống, streaming SSR và React Server Components
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-models-005
+    title: Mối quan hệ giữa cây React, cây DOM, HTML và dữ liệu kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-models-006
+    title: Trách nhiệm của React, framework, bundler và máy chủ HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-models-007
+    title: Khả năng hỗ trợ API theo phiên bản React, runtime và framework đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-models-008
+    title: Lựa chọn kiến trúc theo mức tương tác, tính cá nhân hóa và yêu cầu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: request-lifecycle
+  title: Vòng đời yêu cầu
+  childs:
+  - slug: request-lifecycle-001
+    title: Theo dõi một yêu cầu từ URL đến HTML, tài nguyên trình duyệt và hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-002
+    title: Chuẩn bị ngữ cảnh yêu cầu từ tham số đường dẫn, cookie và thông tin phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-003
+    title: Tạo cây React riêng cho từng yêu cầu và truyền dữ liệu khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-004
+    title: Phân biệt mã chạy khi kết xuất, khi hydrate và khi người dùng tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-005
+    title: Giữ quá trình render thuần khiết và đưa tác dụng phụ vào đúng giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-006
+    title: Thiết lập mã trạng thái, header và cookie trước khi gửi phần đầu phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-007
+    title: Hủy công việc khi hết thời gian chờ hoặc khi trình duyệt ngắt kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-008
+    title: Tách cấu hình môi trường, tài nguyên tĩnh và xử lý yêu cầu động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ssr-basics
+  title: SSR cơ bản
+  childs:
+  - slug: ssr-basics-001
+    title: Tổ chức điểm vào máy chủ và điểm vào trình duyệt cho cùng một ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-basics-002
+    title: Kết xuất HTML bằng renderToString và hiểu giới hạn đối với Suspense
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-basics-003
+    title: Dùng renderToStaticMarkup cho nội dung tĩnh không cần hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-basics-004
+    title: Tạo khung tài liệu HTML và gắn vùng gốc React một cách nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-basics-005
+    title: Nạp bundle phía trình duyệt và truyền dữ liệu khởi tạo an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-basics-006
+    title: Xử lý tài nguyên được build, đường dẫn public và manifest của bundler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-basics-007
+    title: Tích hợp SSR với máy chủ Node.js và đối chiếu với runtime dùng Web Streams
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-basics-008
+    title: Xây dựng ứng dụng SSR tối thiểu và kiểm tra HTML khi tắt JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-ssr
+  title: Streaming SSR
+  childs:
+  - slug: streaming-ssr-001
+    title: Kết xuất luồng bằng renderToPipeableStream trong môi trường Node.js
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ssr-002
+    title: Kết xuất luồng bằng renderToReadableStream trong runtime tương thích Web Streams
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ssr-003
+    title: Thiết kế shell để gửi nội dung hữu ích trước khi hoàn tất toàn bộ trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ssr-004
+    title: Sử dụng onShellReady, onAllReady và allReady theo API tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ssr-005
+    title: Xử lý lỗi trước khi có shell, lỗi trong luồng và giới hạn thay đổi HTTP status
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ssr-006
+    title: Thiết lập bootstrap script, module khởi động và nonce cho Content Security Policy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ssr-007
+    title: Kết nối luồng với HTTP response và xử lý backpressure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ssr-008
+    title: Đặt thời hạn, gọi abort và xử lý các vùng kết xuất chưa hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-ssr-009
+    title: Chọn thời điểm gửi nội dung cho người dùng, trình thu thập dữ liệu và tác vụ tạo trang tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: suspense
+  title: Suspense
+  childs:
+  - slug: suspense-001
+    title: Hiểu cơ chế tạm dừng kết xuất và vai trò của fallback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suspense-002
+    title: Đặt Suspense boundary theo các phần nội dung có giá trị độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suspense-003
+    title: Tổ chức boundary lồng nhau và thứ tự nội dung được tiết lộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suspense-004
+    title: Kết hợp Suspense với nguồn dữ liệu được framework hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suspense-005
+    title: Phân biệt dữ liệu làm suspend với thao tác fetch trong Effect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suspense-006
+    title: Tách tải mã bằng lazy và phối hợp với tải dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suspense-007
+    title: Thiết kế skeleton ổn định để giảm dịch chuyển bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suspense-008
+    title: Giữ nội dung đã hiển thị phù hợp khi tải dữ liệu cho lần cập nhật tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hydration
+  title: Hydration
+  childs:
+  - slug: hydration-001
+    title: Khởi tạo hydration bằng hydrateRoot trên HTML do máy chủ tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-002
+    title: Đảm bảo cây React và dữ liệu đầu vào ban đầu nhất quán giữa hai môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-003
+    title: Theo dõi quá trình tải mã, gắn xử lý sự kiện và tiếp quản tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-004
+    title: Hiểu selective hydration và vai trò của Suspense boundary
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-005
+    title: Hiểu cách tương tác của người dùng ảnh hưởng đến ưu tiên hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-006
+    title: Dùng useId và identifierPrefix nhất quán khi có nhiều React root
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-007
+    title: Phân biệt hydrateRoot, createRoot và cập nhật root sau hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-008
+    title: Xử lý thành phần phụ thuộc DOM, layout và thư viện chỉ chạy trong trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-009
+    title: Theo dõi lỗi hydration qua callback phù hợp với phiên bản React
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prerendering-and-resuming
+  title: Dựng trước và tiếp tục SSR
+  childs:
+  - slug: prerendering-and-resuming-001
+    title: Chọn prerender cho Web Streams và prerenderToNodeStream cho luồng Node.js
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-resuming-002
+    title: Dùng AbortSignal để dừng dựng trước khi một ranh giới Suspense vẫn đang chờ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-resuming-003
+    title: Kiểm tra HTML trong prelude và xác định trường hợp không còn trạng thái postponed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-resuming-004
+    title: Gắn prelude và trạng thái postponed với cùng phiên bản cây React và bản dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-resuming-005
+    title: Tiếp tục kết xuất bằng resume hoặc resumeToPipeableStream từ trạng thái đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prerendering-and-resuming-006
+    title: Ghép phần HTML dựng trước với luồng trả về rồi kiểm tra hydration tại từng ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hydration-mismatches
+  title: Sai lệch hydration
+  childs:
+  - slug: hydration-mismatches-001
+    title: Nhận diện sai lệch nội dung, thuộc tính và cấu trúc DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-mismatches-002
+    title: Sửa HTML lồng sai quy tắc và thay đổi DOM do trình duyệt tự chuẩn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-mismatches-003
+    title: Đồng bộ thời gian, múi giờ, ngôn ngữ và định dạng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-mismatches-004
+    title: Loại bỏ dữ liệu ngẫu nhiên và giá trị không ổn định khỏi lần render ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-mismatches-005
+    title: Xử lý kiểm tra window, localStorage và kích thước màn hình đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-mismatches-006
+    title: Giữ snapshot dữ liệu giữa máy chủ và trình duyệt nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-mismatches-007
+    title: Áp dụng render hai giai đoạn khi cần giao diện riêng cho trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-mismatches-008
+    title: Hiểu phạm vi và giới hạn của suppressHydrationWarning
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hydration-mismatches-009
+    title: Điều tra DOM bị thay đổi bởi extension, script bên thứ ba hoặc lớp trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-loading
+  title: Nạp dữ liệu
+  childs:
+  - slug: data-loading-001
+    title: Xác định dữ liệu bắt buộc cho shell và dữ liệu có thể gửi sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-loading-002
+    title: Tải song song các nguồn dữ liệu độc lập để tránh waterfall
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-loading-003
+    title: Tổ chức dữ liệu theo route, layout và thành phần sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-loading-004
+    title: Phân biệt lấy dữ liệu trước khi render với lấy dữ liệu trong Server Components
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-loading-005
+    title: Khử yêu cầu trùng lặp trong phạm vi một lần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-loading-006
+    title: Truyền trạng thái thành công, rỗng và lỗi vào giao diện kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-loading-007
+    title: Phối hợp hủy yêu cầu dữ liệu, timeout và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-loading-008
+    title: Chọn thời điểm làm mới dữ liệu sau hydration và sau thao tác ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-and-context
+  title: Trạng thái và ngữ cảnh
+  childs:
+  - slug: state-and-context-001
+    title: Phân chia trạng thái máy chủ, trạng thái URL và trạng thái tương tác cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-context-002
+    title: Khởi tạo store riêng cho từng yêu cầu để tránh chia sẻ dữ liệu người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-context-003
+    title: Hydrate trạng thái dùng chung từ snapshot ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-context-004
+    title: Dùng getServerSnapshot của useSyncExternalStore cho nguồn trạng thái bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-context-005
+    title: Đặt Context provider trong cây Client Components ở vị trí phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-context-006
+    title: Đồng bộ thông tin phiên, ngôn ngữ và giao diện sáng tối qua ranh giới môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-context-007
+    title: Tránh đưa kết nối dữ liệu, đối tượng yêu cầu và bí mật vào trạng thái phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: server-components
+  title: Server Components
+  childs:
+  - slug: server-components-001
+    title: Hiểu mục đích và vòng đời kết xuất của React Server Components
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-components-002
+    title: Phân biệt payload Server Components với HTML của SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-components-003
+    title: Dùng thành phần bất đồng bộ để đọc dữ liệu ở phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-components-004
+    title: Truy cập cơ sở dữ liệu và dịch vụ nội bộ qua lớp truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-components-005
+    title: Hiểu giới hạn đối với state, Effect, sự kiện và API trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-components-006
+    title: Phối hợp Server Components với SSR và hydration của Client Components
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-components-007
+    title: Phân biệt Server Components với Server Functions và chỉ thị use server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-components-008
+    title: Đánh giá yêu cầu tích hợp framework, bundler và giao thức truyền payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: server-client-boundaries
+  title: Ranh giới Server–Client
+  childs:
+  - slug: server-client-boundaries-001
+    title: Đặt use client tại điểm vào cần trạng thái, sự kiện hoặc API trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-client-boundaries-002
+    title: Hiểu ảnh hưởng của ranh giới client lên đồ thị phụ thuộc mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-client-boundaries-003
+    title: Hiểu vì sao Client Components vẫn có thể được kết xuất HTML trên máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-client-boundaries-004
+    title: Giữ truy cập dữ liệu và phụ thuộc chỉ dùng trên máy chủ ngoài bundle client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-client-boundaries-005
+    title: Truyền Server Components qua children hoặc props từ thành phần máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-client-boundaries-006
+    title: Phân biệt quan hệ import mô-đun với quan hệ cha con trong cây kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-client-boundaries-007
+    title: Bao bọc thư viện tương tác bên thứ ba bằng Client Component phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-client-boundaries-008
+    title: Thu hẹp ranh giới client để giảm mã tải xuống và chi phí hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-boundary-data
+  title: Dữ liệu qua ranh giới
+  childs:
+  - slug: cross-boundary-data-001
+    title: Tuân thủ các kiểu giá trị được React hỗ trợ khi truyền props qua ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-data-002
+    title: Phân biệt tuần tự hóa của React với giả định chỉ truyền được dữ liệu JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-data-003
+    title: Chuyển dữ liệu thành mô hình hiển thị và loại bỏ trường nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-data-004
+    title: Hiểu giới hạn khi truyền hàm thông thường, đối tượng lớp và tài nguyên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-data-005
+    title: Truyền Promise và đọc bằng use trong phạm vi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-data-006
+    title: Đặt Suspense và Error Boundary quanh phần giao diện phụ thuộc Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-boundary-data-007
+    title: Kiểm soát kích thước payload và tránh truyền dữ liệu trùng lặp không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: caching
+  title: Bộ nhớ đệm
+  childs:
+  - slug: caching-001
+    title: Phân biệt memoization, cache dữ liệu, cache HTML và cache tài nguyên tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-002
+    title: Dùng cache của React cho công việc trong phạm vi kết xuất Server Components
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-003
+    title: Hiểu định danh hàm, tham số và kết quả lỗi trong cơ chế ghi nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-004
+    title: So sánh số lần gọi hàm đã bọc bằng cache khi truyền cùng đối tượng và bản sao có cùng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-005
+    title: Gọi lại hàm đã lưu lỗi trong cache ở cùng yêu cầu rồi đối chiếu với một yêu cầu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-006
+    title: Truyền cacheSignal() cho fetch trong Server Component và kiểm tra khi kết xuất bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-007
+    title: Phân biệt hành vi cache của React với cơ chế cache do framework cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-008
+    title: Thiết kế khóa cache theo người dùng, quyền truy cập, ngôn ngữ và tham số yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-009
+    title: Làm mới dữ liệu và vô hiệu hóa cache sau thao tác ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-010
+    title: Kiểm tra tính nhất quán giữa cache máy chủ, CDN và dữ liệu đã có ở trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-011
+    title: Chọn TTL và điều kiện làm mới cho trang có giá bán thay đổi thường xuyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-012
+    title: Tái hiện trường hợp phản hồi cũ đến sau thao tác làm mới cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-013
+    title: Đo tỷ lệ trúng cache và lượng dữ liệu cũ được trả sau mỗi lần cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: server-functions
+  title: Server Functions
+  childs:
+  - slug: server-functions-001
+    title: Khai báo Server Function với use server ở phạm vi hàm hoặc mô-đun phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-functions-002
+    title: Hiểu vai trò của framework trong tạo tham chiếu và vận chuyển lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-functions-003
+    title: Gọi Server Function từ Client Component và từ luồng xử lý Action
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-functions-004
+    title: Thiết kế tham số và kết quả bất đồng bộ theo quy tắc tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-functions-005
+    title: Dùng bind và closure có kiểm soát để truyền ngữ cảnh thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-functions-006
+    title: Phân biệt giá trị closure tại thời điểm kết xuất với dữ liệu hiện hành trên máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-functions-007
+    title: Đặt xác thực, phân quyền và kiểm tra dữ liệu ngay trong thao tác máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-functions-008
+    title: Phân biệt Server Function phục vụ cập nhật với cơ chế đọc dữ liệu và endpoint công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms-and-actions
+  title: Biểu mẫu và Actions
+  childs:
+  - slug: forms-and-actions-001
+    title: Kết nối form action và nút formAction với hàm xử lý tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-002
+    title: Đọc và chuẩn hóa FormData, trường nhiều giá trị và dữ liệu tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-003
+    title: Dùng useActionState để biểu diễn kết quả xử lý và lỗi xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-004
+    title: Dùng useFormStatus trong thành phần con để hiển thị trạng thái gửi biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-005
+    title: Thiết kế progressive enhancement và kiểm tra hành vi trước khi JavaScript sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-006
+    title: Giữ giá trị nhập và hiển thị lỗi theo trường khi thao tác thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-007
+    title: Hiểu việc đặt lại trường không kiểm soát sau Action thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-008
+    title: Phối hợp cập nhật dữ liệu, làm mới giao diện và chuyển hướng qua framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-009
+    title: Thiết kế thông báo trạng thái và thao tác bàn phím dễ tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-010
+    title: Theo dõi kết quả useActionState khi gửi biểu mẫu trước khi hydration hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-actions-011
+    title: Kiểm tra useFormStatus trên hai biểu mẫu gửi độc lập trong cùng một trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interactive-updates
+  title: Cập nhật tương tác
+  childs:
+  - slug: interactive-updates-001
+    title: Dùng useTransition để biểu diễn cập nhật có thể chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-updates-002
+    title: Dùng useOptimistic để phản hồi ngay khi thao tác máy chủ chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-updates-003
+    title: Đối chiếu trạng thái lạc quan với dữ liệu chính thức khi có kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-updates-004
+    title: Khôi phục giao diện và giải thích lỗi khi thao tác ghi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-updates-005
+    title: Xử lý lời gọi đồng thời, kết quả đến sai thứ tự và dữ liệu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-updates-006
+    title: Thiết kế thao tác lặp an toàn và kiểm soát gửi biểu mẫu nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-updates-007
+    title: Giữ lựa chọn, vị trí cuộn và trạng thái cục bộ khi dữ liệu máy chủ được cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling
+  title: Xử lý lỗi
+  childs:
+  - slug: error-handling-001
+    title: Phân biệt lỗi lấy dữ liệu, lỗi render, lỗi hydration và lỗi cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-002
+    title: Hiểu giới hạn của Error Boundary đối với kết xuất trên máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-003
+    title: Phối hợp Suspense, fallback và phục hồi phía trình duyệt khi streaming gặp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-004
+    title: Xử lý lỗi shell bằng phản hồi dự phòng trước khi gửi HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-005
+    title: Thiết kế trang không tìm thấy, chuyển hướng và lỗi phân quyền qua framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-006
+    title: Phân biệt lỗi nghiệp vụ có thể hiển thị với lỗi hệ thống cần ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-007
+    title: Thiết kế thử lại có giới hạn và ngăn vòng lặp gửi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-008
+    title: Ẩn chi tiết nội bộ và liên kết lỗi giữa máy chủ với trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-009
+    title: Chia ngân sách thời gian cho truy vấn, kết xuất và toàn bộ yêu cầu HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-010
+    title: Đối soát trạng thái khi Server Function thành công nhưng kết nối bị ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: security
+  title: Bảo mật
+  childs:
+  - slug: security-001
+    title: Ngăn XSS khi chèn dữ liệu khởi tạo, HTML thô và nội dung do người dùng cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-002
+    title: Thiết lập Content Security Policy phù hợp với script được dùng trong streaming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-003
+    title: Giữ biến môi trường, khóa truy cập và thông tin nội bộ ngoài payload client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-004
+    title: Xác thực và phân quyền từng lời gọi Server Function bằng dữ liệu đáng tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-005
+    title: Kiểm tra đầu vào và giới hạn kích thước dữ liệu, tệp và số lượng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-006
+    title: Đánh giá bảo vệ CSRF và kiểm tra nguồn yêu cầu trong tích hợp framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-007
+    title: Ngăn rò rỉ dữ liệu giữa người dùng qua state dùng chung và cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-008
+    title: Quản lý cookie phiên, thông tin nhận dạng và thời hạn phiên trong SSR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-009
+    title: Kiểm soát truy vấn dữ liệu và URL bên ngoài khi đầu vào có thể bị thao túng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resources-and-seo
+  title: Tài nguyên và SEO
+  childs:
+  - slug: resources-and-seo-001
+    title: Quản lý title, meta và liên kết tài liệu theo khả năng của React và framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-seo-002
+    title: Kết xuất nội dung chính, liên kết điều hướng và dữ liệu có cấu trúc trên máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-seo-003
+    title: Thiết lập canonical, robots và metadata chia sẻ theo từng URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-seo-004
+    title: Dùng preload, preinit, preconnect và prefetchDNS theo mục đích tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-seo-005
+    title: Phối hợp stylesheet, phông chữ và ảnh quan trọng với nội dung streaming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-seo-006
+    title: Tích hợp CSS-in-JS hoặc CSS theo mô-đun để giữ thứ tự và tránh nhấp nháy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-seo-007
+    title: Kiểm tra HTML và metadata mà trình thu thập dữ liệu thực sự nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-seo-008
+    title: Đảm bảo ngữ nghĩa HTML và khả năng truy cập từ lần hiển thị đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance
+  title: Hiệu năng
+  childs:
+  - slug: performance-001
+    title: Đo TTFB, FCP, LCP, INP và CLS trong toàn bộ hành trình tải trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-002
+    title: Tách thời gian truy vấn dữ liệu, render máy chủ, truyền tải và hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-003
+    title: Tối ưu shell và vị trí Suspense để đưa nội dung quan trọng đến sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-004
+    title: Giảm JavaScript phía trình duyệt bằng ranh giới Server–Client phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-005
+    title: Đo kích thước HTML, payload Server Components và bundle client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-006
+    title: Giảm CPU và bộ nhớ trên máy chủ khi nhiều yêu cầu diễn ra đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-007
+    title: Đánh giá nén luồng, cache CDN và hiện tượng đệm làm mất lợi ích streaming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-008
+    title: Kiểm tra trải nghiệm trên mạng chậm, thiết bị yếu và dữ liệu có độ trễ cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: routing
+  title: Định tuyến
+  childs:
+  - slug: routing-001
+    title: Liên kết URL, tham số, layout và dữ liệu cần thiết cho một lần kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-002
+    title: Phân biệt tải trang đầu bằng SSR với điều hướng phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-003
+    title: Giữ trạng thái layout và đặt boundary cho từng vùng định tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-004
+    title: Phối hợp tải trước mã, dữ liệu và payload theo khả năng của framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-005
+    title: Chọn route tĩnh, route động và thời điểm làm mới nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-006
+    title: Đồng bộ chuyển hướng, trạng thái không tìm thấy và mã phản hồi HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-007
+    title: Đánh giá framework theo hỗ trợ SSR, RSC, Actions và mô hình triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-008
+    title: Kiểm tra lịch sử trình duyệt, vị trí cuộn và tiêu điểm khi chuyển giữa hai route cùng layout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routing-009
+    title: So sánh nội dung khi mở trực tiếp URL và khi quay lại bằng nút Back sau một lần cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing
+  title: Kiểm thử
+  childs:
+  - slug: testing-001
+    title: Kiểm thử HTML máy chủ, mã trạng thái, header và dữ liệu theo URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-002
+    title: Kiểm thử hydration thực tế trong trình duyệt và phát hiện cảnh báo sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-003
+    title: Kiểm thử tương tác khi hydration chưa hoàn tất và khi JavaScript tải chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-004
+    title: Kiểm thử streaming với dữ liệu chậm, lỗi giữa luồng và yêu cầu bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-005
+    title: Kiểm thử biểu mẫu khi chưa có JavaScript và sau khi đã hydrate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-006
+    title: Kiểm thử Server Functions với đầu vào sai, thiếu quyền và lời gọi lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-007
+    title: Kiểm thử cô lập dữ liệu giữa các yêu cầu và các tài khoản khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-008
+    title: Kiểm thử ngôn ngữ, múi giờ, giao diện và khả năng truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-009
+    title: Kết hợp kiểm thử thành phần, tích hợp và đầu cuối cho luồng SSR quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: end-to-end-ssr-testing
+  title: Kiểm thử SSR đầu cuối
+  childs:
+  - slug: end-to-end-ssr-testing-001
+    title: Ngắt kết nối sau khi nhận shell và xác nhận truy vấn cùng tài nguyên được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-ssr-testing-002
+    title: Mô phỏng mất phản hồi sau khi ghi dữ liệu và kiểm tra kết quả của lần gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-ssr-testing-003
+    title: Thay đổi quyền trong phiên đang mở và kiểm tra HTML sau khi tải lại qua CDN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-ssr-testing-004
+    title: Đổi tài khoản trên cùng trình duyệt rồi dùng nút Quay lại để kiểm tra dữ liệu của tài khoản cũ có còn hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-ssr-testing-005
+    title: Kiểm tra trạng thái chờ, cập nhật lạc quan và phục hồi sau lỗi bằng trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-ssr-testing-006
+    title: Chặn một tệp JavaScript và đối chiếu lỗi console với yêu cầu tải tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-ssr-testing-007
+    title: Kiểm tra tiêu điểm bàn phím khi nội dung thật thay thế fallback của Suspense
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-ssr-testing-008
+    title: Chạy cùng kịch bản trên hai trình duyệt với mạng chậm rồi mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observability-and-diagnostics
+  title: Quan sát và chẩn đoán
+  childs:
+  - slug: observability-and-diagnostics-001
+    title: Gắn mã tương quan cho yêu cầu HTTP, truy vấn dữ liệu và lời gọi Server Function
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-002
+    title: Ghi thời điểm shell sẵn sàng, kết xuất hoàn tất và luồng bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-003
+    title: Theo dõi lỗi có thể phục hồi và lỗi không được xử lý trong hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-004
+    title: Liên kết lỗi hydration của trình duyệt với phiên bản máy chủ và tệp JavaScript đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-005
+    title: Lần theo một Server Function từ giao dịch ghi tới lần làm mới dữ liệu trên trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-006
+    title: Phân biệt log render phía máy chủ với log tương tác phía trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-007
+    title: Dùng công cụ trình duyệt và React DevTools để điều tra tải mã và cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-008
+    title: Thu thập số liệu thực tế về tốc độ hiển thị, khả năng tương tác và tỷ lệ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-009
+    title: Thiết kế log và báo cáo lỗi đủ ngữ cảnh mà không chứa dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-010
+    title: Đặt cảnh báo khi shell vẫn đến sớm nhưng thời gian hoàn tất luồng tăng mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-011
+    title: Thu gọn lỗi phụ thuộc thời điểm thành kịch bản có thể phát lại với độ trễ cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment
+  title: Triển khai
+  childs:
+  - slug: deployment-001
+    title: Chọn Node.js, môi trường serverless hoặc runtime tương thích Web Streams
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-002
+    title: Kiểm tra thư viện, API hệ thống và giới hạn tài nguyên của runtime đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-003
+    title: Cấu hình reverse proxy và CDN để truyền luồng, nén và giữ header phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-004
+    title: Đặt timeout, giới hạn kết nối và cơ chế dừng máy chủ có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-005
+    title: Triển khai nhiều instance với session, cache và dữ liệu dùng chung phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-006
+    title: Đồng bộ build máy chủ, bundle client và tài nguyên được đánh dấu phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-007
+    title: Xử lý phiên trình duyệt cũ và tham chiếu Server Function qua các lần phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-008
+    title: Thiết kế health check, giám sát tải và quay lui bản triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: migration-and-practice
+  title: Di chuyển và thực hành
+  childs:
+  - slug: migration-and-practice-001
+    title: Chuyển ứng dụng CSR sang SSR theo từng route và kiểm tra các phụ thuộc trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-and-practice-002
+    title: Nâng từ renderToString sang streaming với shell và Suspense boundary rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-and-practice-003
+    title: Tách ứng dụng thành Server Components và Client Components theo nhu cầu tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-and-practice-004
+    title: Xây dựng trang sản phẩm có nội dung chính sớm và đánh giá được tải sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-and-practice-005
+    title: Xây dựng trang cá nhân hóa với phiên đăng nhập và dữ liệu cô lập theo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-and-practice-006
+    title: Xây dựng biểu mẫu cập nhật bằng Server Function với xác thực và phản hồi lạc quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-and-practice-007
+    title: Chẩn đoán một lỗi hydration bằng dữ liệu đầu vào và HTML thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-and-practice-008
+    title: Đánh giá trước và sau khi chuyển đổi bằng hiệu năng, độ ổn định và chi phí vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ssr-validation-project
+  title: Dự án kiểm chứng SSR
+  childs:
+  - slug: ssr-validation-project-001
+    title: Chọn một trang sản phẩm làm mốc đo với dữ liệu cố định và bản dựng dùng để triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-validation-project-002
+    title: Mô phỏng ba nguồn dữ liệu có độ trễ khác nhau cho giá, tồn kho và đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-validation-project-003
+    title: Đối chiếu thời điểm nhận từng phần HTML khi kết nối trực tiếp và khi qua reverse proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-validation-project-004
+    title: Kiểm tra dữ liệu công khai và giá riêng của thành viên trong HTML cùng dữ liệu gửi tới client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-validation-project-005
+    title: Thử cập nhật giỏ hàng khi mất phản hồi và xác nhận số lượng sau khi mở lại trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-validation-project-006
+    title: So sánh thời gian hiện giá, thời gian tương tác và chi phí máy chủ qua các lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssr-validation-project-007
+    title: Diễn tập quay lui khi phát hành lỗi và kiểm tra lại luồng HTML trên phiên trình duyệt cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

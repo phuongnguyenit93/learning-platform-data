@@ -1,0 +1,136 @@
+menu:
+  - title: "Tổng quan AI và ML"
+    slug: ai-and-ml-overview
+    index: 0
+  - title: "Mô hình hóa bài toán"
+    slug: problem-formulation
+    index: 1
+  - title: "Toán học nền tảng"
+    slug: mathematical-foundations
+    index: 2
+  - title: "Công cụ thực hành"
+    slug: practical-ml-toolkit
+    index: 3
+  - title: "Tìm kiếm cơ bản"
+    slug: search-fundamentals
+    index: 4
+  - title: "Tìm kiếm heuristic"
+    slug: heuristic-search
+    index: 5
+  - title: "Tìm kiếm đối kháng"
+    slug: adversarial-search
+    index: 6
+  - title: "Ràng buộc và kế hoạch"
+    slug: constraints-and-planning
+    index: 7
+  - title: "Tri thức và suy luận"
+    slug: knowledge-and-reasoning
+    index: 8
+  - title: "Mô hình xác suất"
+    slug: probabilistic-models
+    index: 9
+  - title: "Dữ liệu và gán nhãn"
+    slug: data-and-labeling
+    index: 10
+  - title: "Khám phá dữ liệu"
+    slug: exploratory-data-analysis
+    index: 11
+  - title: "Tiền xử lý dữ liệu"
+    slug: data-preprocessing
+    index: 12
+  - title: "Xây dựng đặc trưng"
+    slug: feature-engineering
+    index: 13
+  - title: "Đặc trưng theo miền"
+    slug: domain-specific-features
+    index: 14
+  - title: "Chọn đặc trưng"
+    slug: feature-selection
+    index: 15
+  - title: "Hồi quy tuyến tính"
+    slug: linear-regression
+    index: 16
+  - title: "Phân loại tuyến tính"
+    slug: linear-classification
+    index: 17
+  - title: "Láng giềng gần nhất"
+    slug: nearest-neighbors
+    index: 18
+  - title: "Máy vector hỗ trợ"
+    slug: support-vector-machines
+    index: 19
+  - title: "Phân loại xác suất"
+    slug: probabilistic-classification
+    index: 20
+  - title: "Cây quyết định"
+    slug: decision-trees
+    index: 21
+  - title: "Mô hình tổ hợp"
+    slug: ensemble-learning
+    index: 22
+  - title: "Phân cụm"
+    slug: clustering
+    index: 23
+  - title: "Giảm chiều"
+    slug: dimensionality-reduction
+    index: 24
+  - title: "Phát hiện bất thường"
+    slug: anomaly-detection
+    index: 25
+  - title: "Luật kết hợp"
+    slug: association-rules
+    index: 26
+  - title: "Hệ gợi ý"
+    slug: recommender-systems
+    index: 27
+  - title: "Mô hình chuỗi"
+    slug: sequence-models
+    index: 28
+  - title: "Chuỗi thời gian"
+    slug: time-series-forecasting
+    index: 29
+  - title: "Học bán giám sát"
+    slug: semi-supervised-learning
+    index: 30
+  - title: "Học tăng cường"
+    slug: reinforcement-learning
+    index: 31
+  - title: "Hàm mục tiêu và tối ưu"
+    slug: loss-functions-and-optimization
+    index: 32
+  - title: "Khả năng khái quát"
+    slug: model-generalization
+    index: 33
+  - title: "Đánh giá mô hình"
+    slug: model-evaluation
+    index: 34
+  - title: "Kiểm định và chia tập"
+    slug: validation-and-statistical-testing
+    index: 35
+  - title: "Tìm siêu tham số"
+    slug: hyperparameter-search
+    index: 36
+  - title: "Dữ liệu mất cân bằng"
+    slug: imbalanced-data
+    index: 37
+  - title: "Phân tích sai số"
+    slug: error-analysis
+    index: 38
+  - title: "Giải thích mô hình"
+    slug: model-interpretability
+    index: 39
+  - title: "Độ tin cậy và công bằng"
+    slug: reliability-and-fairness
+    index: 40
+  - title: "Tái lập thực nghiệm"
+    slug: experiment-reproducibility
+    index: 41
+  - title: "Triển khai mô hình"
+    slug: model-deployment
+    index: 42
+  - title: "So sánh thực nghiệm"
+    slug: experimental-comparisons
+    index: 43
+  - title: "Dự án thực hành"
+    slug: practical-projects
+    index: 44

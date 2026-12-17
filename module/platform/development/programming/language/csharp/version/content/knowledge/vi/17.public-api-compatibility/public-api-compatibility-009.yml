@@ -1,0 +1,3 @@
+menuLevel1: Tương thích public API
+menuLevel2: Nint và nuint trong public signatures cùng tương tác với IntPtr, UIntPtr và metadata
+status: ""

@@ -1,0 +1,48 @@
+roadmap:
+  - id: nen-tang-expo
+    title: "Nền tảng React Native và Expo"
+    purpose: "Hiểu kiến trúc cốt lõi của React Native và cách khởi tạo, vận hành ứng dụng với Expo trên Android và iOS."
+    objectives:
+      - "Giải thích cơ chế ánh xạ thành phần React sang giao diện gốc của Android và iOS."
+      - "Khởi tạo dự án Expo và chạy thử ứng dụng trên trình giả lập hoặc thiết bị thật."
+      - "Hiểu vai trò của Metro bundler và luồng cập nhật nhanh khi phát triển."
+
+  - id: giao-dien-va-bo-cuc
+    title: "Thành phần gốc và bố cục"
+    purpose: "Xây dựng giao diện di động chuẩn bằng các thành phần lõi, Flexbox và danh sách hiệu năng cao."
+    objectives:
+      - "Sử dụng các thành phần cơ bản như View, Text, Image, ScrollView và Pressable."
+      - "Thiết kế bố cục thích ứng đa màn hình bằng Flexbox, StyleSheet và vùng an toàn."
+      - "Hiển thị danh sách dữ liệu lớn mượt mà với FlatList hoặc SectionList và xử lý khác biệt nền tảng."
+
+  - id: dieu-huong-man-hinh
+    title: "Điều hướng và cấu trúc màn hình"
+    purpose: "Tổ chức luồng di chuyển đa màn hình theo chuẩn Android và iOS bằng Expo Router hoặc React Navigation."
+    objectives:
+      - "Thiết kế cấu trúc điều hướng dạng Stack, Tab và Modal phù hợp hành vi di động."
+      - "Truyền tham số giữa các màn hình và xử lý nút quay lại hệ thống."
+      - "Cấu hình liên kết sâu (deep linking) và bố cục dùng chung cho từng nhóm màn hình."
+
+  - id: trang-thai-va-luong-du-lieu
+    title: "Trạng thái, biểu mẫu và dữ liệu"
+    purpose: "Tổ chức trạng thái ứng dụng, biểu mẫu nhập liệu và luồng dữ liệu bất đồng bộ một cách rõ ràng."
+    objectives:
+      - "Phân tách trạng thái giao diện cục bộ, trạng thái chia sẻ và dữ liệu từ máy chủ."
+      - "Xây dựng biểu mẫu thân thiện với bàn phím di động, kiểm tra hợp lệ và phản hồi lỗi."
+      - "Xử lý tải dữ liệu, trạng thái chờ, lỗi mạng và lưu trữ cục bộ cơ bản trên thiết bị."
+
+  - id: cu-chi-va-hoat-anh
+    title: "Cử chỉ và hoạt ảnh mượt mà"
+    purpose: "Tạo tương tác chạm tự nhiên và chuyển động mượt mà trên luồng giao diện gốc."
+    objectives:
+      - "Phân biệt luồng JavaScript và luồng UI để tránh nghẽn khung hình khi chạy hoạt ảnh."
+      - "Xử lý các cử chỉ chạm, kéo, vuốt phức tạp bằng React Native Gesture Handler."
+      - "Xây dựng hoạt ảnh chuyển cảnh và phản hồi tương tác mượt với Reanimated hoặc Animated."
+
+  - id: kiem-thu-va-toi-uu
+    title: "Kiểm thử tương tác và tối ưu"
+    purpose: "Kiểm chứng hành vi giao diện và đảm bảo ứng dụng vận hành ổn định trên cả Android và iOS."
+    objectives:
+      - "Viết kiểm thử thành phần và luồng tương tác người dùng với React Native Testing Library."
+      - "Gỡ lỗi hiệu năng hiển thị, danh sách dài và các vấn đề đặc thù theo từng nền tảng."
+      - "Kiểm tra khả năng truy cập và nghiệm thu trải nghiệm thực tế trên thiết bị Android và iOS."

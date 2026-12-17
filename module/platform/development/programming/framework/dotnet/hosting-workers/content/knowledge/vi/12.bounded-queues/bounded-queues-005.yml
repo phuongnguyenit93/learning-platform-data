@@ -1,0 +1,3 @@
+menuLevel1: Hàng đợi có giới hạn
+menuLevel2: Chờ đọc, chờ ghi và truyền CancellationToken vào thao tác channel
+status: ""

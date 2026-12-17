@@ -1,0 +1,48 @@
+roadmap:
+  - id: kieu-du-lieu-va-luu-tru
+    title: "Kiểu giá trị và kiểu tham chiếu"
+    purpose: "Nắm vững hệ thống kiểu C# và sự khác biệt về sao chép dữ liệu giữa value type và reference type."
+    objectives:
+      - "Phân biệt biến kiểu giá trị (int, bool, struct, enum) và kiểu tham chiếu (class, string, mảng)."
+      - "Giải thích hành vi gán biến và tác động của giá trị null với từng nhóm kiểu dữ liệu."
+      - "Chọn kiểu dữ liệu phù hợp để đảm bảo tính an toàn và rõ ràng của chương trình."
+
+  - id: bieu-thuc-va-luong-dieu-khien
+    title: "Biểu thức và luồng điều khiển"
+    purpose: "Xây dựng logic xử lý chương trình C# bằng biểu thức, toán tử và cấu trúc rẽ nhánh, lặp."
+    objectives:
+      - "Kết hợp toán tử số học, so sánh, logic và toán tử điều kiện trong biểu thức C#."
+      - "Điều hướng luồng thực thi bằng câu lệnh if, switch và các vòng lặp for, foreach, while."
+      - "Kiểm soát nhánh thoát và luồng lặp rõ ràng bằng break, continue và return."
+
+  - id: phuong-thuc-va-truyen-tham-so
+    title: "Phương thức và truyền tham số"
+    purpose: "Tổ chức mã nguồn thành các phương thức tái sử dụng với cơ chế truyền tham số phù hợp."
+    objectives:
+      - "Khai báo chữ ký phương thức, kiểu trả về và quá tải phương thức (overloading)."
+      - "Phân biệt truyền tham số theo giá trị với truyền theo tham chiếu (ref, out, in)."
+      - "Thiết kế phương thức gọn gàng với phạm vi biến cục bộ và tham số tùy chọn hợp lý."
+
+  - id: lop-va-thuoc-tinh
+    title: "Thiết kế lớp và thuộc tính"
+    purpose: "Đóng gói trạng thái và hành vi thành các lớp có tính toàn vẹn dữ liệu cao."
+    objectives:
+      - "Định nghĩa trường dữ liệu, constructor và phạm vi truy cập (public, private, internal)."
+      - "Sử dụng thuộc tính (get, set, init) để kiểm soát việc đọc và cập nhật dữ liệu."
+      - "Phân tách rạch ròi trạng thái nội bộ với giao diện công khai của lớp."
+
+  - id: ke-thua-da-hinh-va-giao-dien
+    title: "Kế thừa, đa hình và giao diện"
+    purpose: "Mở rộng và trừu tượng hóa hành vi bằng kế thừa lớp và hợp đồng giao diện."
+    objectives:
+      - "Thiết lập kế thừa với base, lớp trừu tượng (abstract) và phương thức virtual/override."
+      - "Vận dụng tính đa hình để xử lý đồng nhất các đối tượng khác nhau qua kiểu nền hoặc giao diện."
+      - "Định nghĩa và triển khai interface để tách rời hợp đồng hành vi khỏi cài đặt cụ thể."
+
+  - id: xu-ly-ngoai-le
+    title: "Xử lý ngoại lệ và phục hồi lỗi"
+    purpose: "Phát hiện, bắt giữ và truyền đạt lỗi thời gian chạy một cách có kiểm soát."
+    objectives:
+      - "Sử dụng khối try, catch và finally để xử lý lỗi và dọn dẹp tài nguyên an toàn."
+      - "Ném ngoại lệ chuẩn hoặc tự định nghĩa ngoại lệ phù hợp với ngữ cảnh nghiệp vụ."
+      - "Tránh bắt nuốt ngoại lệ chung chung và bảo toàn thông tin dấu vết ngăn xếp."

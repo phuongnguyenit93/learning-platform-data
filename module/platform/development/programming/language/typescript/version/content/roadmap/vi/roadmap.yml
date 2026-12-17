@@ -1,0 +1,57 @@
+roadmap:
+  - id: doc-moc-phat-hanh
+    title: "Mốc và trạng thái"
+    purpose: "Chọn đúng phiên bản và nguồn đối chiếu trước khi so sánh thay đổi."
+    objectives:
+      - "Phân biệt stable, beta, RC và nightly bằng thông báo phát hành chính thức."
+      - "Theo dõi cả bản phát hành chính và bản cập nhật nhỏ có thay đổi đáng kể."
+      - "Ghi rõ compiler, cấu hình và môi trường chạy cho từng ví dụ."
+  - id: typescript-1-den-3
+    title: "TypeScript 1.x–3.x"
+    purpose: "Nhận diện những mốc hình thành hệ thống kiểu và cách tổ chức dự án."
+    objectives:
+      - "Đối chiếu union, strictNullChecks và kiểm tra theo luồng qua các mốc ban đầu."
+      - "Theo dõi sự xuất hiện của keyof, mapped type, conditional type và unknown."
+      - "So sánh project references, const assertion và optional chaining ở các bản tương ứng."
+  - id: typescript-4
+    title: "TypeScript 4.x"
+    purpose: "Quan sát các thay đổi giúp biểu diễn kiểu và tích hợp module chính xác hơn."
+    objectives:
+      - "So sánh tuple biến độ dài, template literal type và cải tiến narrowing."
+      - "Đối chiếu cách phân giải module cho Node.js qua các bản được chọn."
+      - "Thử satisfies của 4.9 và kiểm tra thông tin suy luận được giữ lại."
+  - id: typescript-5
+    title: "TypeScript 5.x"
+    purpose: "Theo dõi cú pháp, suy luận và công cụ qua những bản minor quan trọng."
+    objectives:
+      - "Đối chiếu decorator, const type parameter và cấu hình module từ 5.0."
+      - "So sánh suy luận type predicate trước và sau 5.5 bằng cùng ví dụ lọc dữ liệu."
+      - "Kiểm tra thay đổi của 5.9 về module, thư viện kiểu và hành vi suy luận."
+  - id: typescript-6
+    title: "TypeScript 6.0"
+    purpose: "Đánh giá bản chuyển tiếp và chuẩn bị cho các thay đổi tương thích."
+    objectives:
+      - "So sánh cấu hình mặc định, chẩn đoán và vị trí đầu ra với bản 5.x."
+      - "Phát hiện tùy chọn sắp bị loại bỏ và thực hiện ví dụ chuyển đổi tương ứng."
+      - "Kiểm chứng phần mã hoặc công cụ còn phụ thuộc vào hành vi compiler cũ."
+  - id: typescript-7
+    title: "TypeScript 7.x"
+    purpose: "Đối chiếu compiler native và tách thay đổi ổn định khỏi nội dung thử nghiệm."
+    objectives:
+      - "So sánh 6.0 với 7.0 về kết quả kiểm tra, build và trải nghiệm công cụ."
+      - "Kiểm chứng tương thích của công cụ dùng Compiler API và language service."
+      - "Ghi riêng trạng thái RC của 7.1 theo mốc xác minh trước khi thử tính năng mới."
+  - id: so-sanh-dau-ra
+    title: "So sánh đầu ra"
+    purpose: "Giải thích khác biệt bằng các kết quả có thể quan sát và tái hiện."
+    objectives:
+      - "Chạy cùng mã nguồn dưới hai compiler với cấu hình được kiểm soát."
+      - "Đối chiếu kiểu suy luận, mã chẩn đoán và trường hợp được chấp nhận hoặc từ chối."
+      - "So sánh JavaScript và .d.ts phát ra cùng tác động tới môi trường chạy hoặc dự án dùng thư viện."
+  - id: chuyen-doi-va-tuong-thich
+    title: "Chuyển đổi và tương thích"
+    purpose: "Biến kết quả so sánh thành cách nâng cấp có thể kiểm chứng."
+    objectives:
+      - "Phân biệt lỗi từ compiler, lib, gói khai báo kiểu và công cụ tích hợp."
+      - "Kiểm thử ví dụ chuyển đổi với phiên bản compiler và runtime được hỗ trợ."
+      - "Lưu cấu hình, thay đổi đầu ra và kết quả hồi quy để tái hiện quyết định nâng cấp."

@@ -1,0 +1,4 @@
+menuLevel1: Kiểm thử ứng dụng
+menuLevel2: Kiểm chứng lifespan ASGI, timeout, cancellation và việc đóng client, connection cùng task khi thành công hoặc
+  thất bại
+status: WRITTEN

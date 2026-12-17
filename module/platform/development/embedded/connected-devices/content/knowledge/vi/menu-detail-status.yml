@@ -1,0 +1,3157 @@
+menu:
+- slug: connectivity-requirements
+  title: Yêu cầu kết nối
+  childs:
+  - slug: connectivity-requirements-001
+    title: Vẽ luồng số đo, lệnh, cấu hình và trạng thái giữa thiết bị với dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-requirements-002
+    title: Xác định nhiệm vụ cục bộ phải tiếp tục khi mất mạng hoặc dịch vụ ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-requirements-003
+    title: Lập ngân sách năng lượng cho lấy mẫu, kết nối, truyền dữ liệu và ngủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-requirements-004
+    title: Tính băng thông, độ trễ, tần suất báo cáo và thời gian ngoại tuyến cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-requirements-005
+    title: Đặt giới hạn mất mẫu, dữ liệu trùng và thời gian khôi phục có thể chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-requirements-006
+    title: So sánh Wi-Fi, Ethernet, LTE-M và NB-IoT trên cùng bộ yêu cầu triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-requirements-007
+    title: Đánh giá vùng phủ sóng, hạ tầng, chi phí thuê bao và khả năng bảo trì tại hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-requirements-008
+    title: Chốt giới hạn RAM, Flash, nguồn cấp và phần cứng vô tuyến trước khi chọn giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connectivity-requirements-009
+    title: Lập tiêu chí nghiệm thu bộ ghi nhiệt độ ESP32 hoạt động trên mạng chập chờn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ip-networking
+  title: Mạng IP
+  childs:
+  - slug: ip-networking-001
+    title: Theo dấu một bản tin qua giao diện mạng, ngăn xếp IP và ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ip-networking-002
+    title: Phân biệt Ethernet MAC, PHY, địa chỉ MAC và trạng thái đường truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ip-networking-003
+    title: Kiểm tra cấu hình PHY, dây mạng và sự kiện link up hoặc link down
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ip-networking-004
+    title: Cấu hình IPv4 tĩnh, DHCP, gateway và subnet đúng cho thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ip-networking-005
+    title: Hiểu địa chỉ IPv6, link-local, SLAAC và yêu cầu của mạng triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ip-networking-006
+    title: Chẩn đoán thiết bị có địa chỉ IP nhưng chưa truy cập được dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ip-networking-007
+    title: Xử lý cấp lại DHCP, thay đổi DNS và bộ nhớ đệm phân giải tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ip-networking-008
+    title: Phân biệt luồng byte TCP với bản tin UDP khi đóng gói dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ip-networking-009
+    title: Đọc và ghi TCP khi chỉ truyền được một phần bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ip-networking-010
+    title: Chẩn đoán mất gói, MTU, phân mảnh và lỗi định tuyến trong mạng thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: network-stacks-and-resources
+  title: Ngăn xếp và tài nguyên
+  childs:
+  - slug: network-stacks-and-resources-001
+    title: Chọn lwIP raw API hay socket API theo mô hình thực thi của firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-stacks-and-resources-002
+    title: Tuân thủ ngữ cảnh callback, luồng mạng và quyền sở hữu dữ liệu trong lwIP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-stacks-and-resources-003
+    title: Quản lý vòng đời socket, trạng thái đóng và lỗi kết nối nửa mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-stacks-and-resources-004
+    title: Tính RAM cho packet buffer, pbuf, cửa sổ TCP và bộ đệm TLS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-stacks-and-resources-005
+    title: Giới hạn kích thước thông điệp và số kết nối đồng thời để tránh cạn bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-stacks-and-resources-006
+    title: Tách tác vụ lấy mẫu khỏi thao tác mạng có thể chặn lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-stacks-and-resources-007
+    title: Đặt thời hạn cho DNS, kết nối TCP, bắt tay TLS và truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-stacks-and-resources-008
+    title: Thử áp lực bộ nhớ và xác định hành vi thiết bị khi cấp phát thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: wifi-connectivity
+  title: Wi-Fi
+  childs:
+  - slug: wifi-connectivity-001
+    title: Chọn chế độ station, access point hoặc phối hợp cho từng giai đoạn vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-002
+    title: Quét mạng và chọn access point theo cấu hình, độ tin cậy và vùng phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-003
+    title: Thiết kế onboarding Wi-Fi có giới hạn thời gian và cách thoát khi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-004
+    title: Lưu, thay và xóa thông tin Wi-Fi bằng cơ chế phù hợp của nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-005
+    title: Theo dõi quá trình association, xác thực và nhận địa chỉ IP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-006
+    title: Xây máy trạng thái kết nối từ các sự kiện Wi-Fi và IP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-007
+    title: Phục hồi khi access point khởi động lại, đổi mật khẩu hoặc mất DHCP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-008
+    title: Đánh giá RSSI, chất lượng liên kết, nhiễu và số lần truyền lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-009
+    title: Đo ảnh hưởng của chế độ tiết kiệm điện tới độ trễ và khả năng nhận lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-010
+    title: Xử lý chuyển mạng và yêu cầu cấu hình lại mà không chặn lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wifi-connectivity-011
+    title: Thực hành phân biệt lỗi vô tuyến, lỗi địa chỉ, lỗi DNS và lỗi dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cellular-connectivity
+  title: Kết nối di động
+  childs:
+  - slug: cellular-connectivity-001
+    title: Phân biệt LTE-M và NB-IoT theo độ trễ, lưu lượng, tính di động và vùng phủ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cellular-connectivity-002
+    title: Kiểm tra băng tần, chứng nhận modem và dịch vụ nhà mạng trước khi chọn phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cellular-connectivity-003
+    title: Thiết kế nguồn cấp, dòng đỉnh và anten cho modem di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cellular-connectivity-004
+    title: Theo dõi đăng ký mạng, SIM, APN và thiết lập phiên dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cellular-connectivity-005
+    title: Tổ chức giao tiếp AT hoặc PPP bằng máy trạng thái có timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cellular-connectivity-006
+    title: Đánh giá PSM và eDRX theo lịch báo cáo và yêu cầu nhận lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cellular-connectivity-007
+    title: Phục hồi mất đăng ký mạng và giới hạn ngân sách thử lại để bảo vệ pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cellular-connectivity-008
+    title: Đo năng lượng, dữ liệu tiêu thụ và thời gian gửi trên Wi-Fi, Ethernet và di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bluetooth-low-energy
+  title: Bluetooth Low Energy
+  childs:
+  - slug: bluetooth-low-energy-001
+    title: Phân biệt vai trò central, peripheral, broadcaster và observer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-002
+    title: Thiết kế advertising payload và scan response trong giới hạn kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-003
+    title: Chọn cửa sổ quét và chu kỳ quảng bá theo thời gian phát hiện mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-004
+    title: Theo dõi kết nối GAP, timeout và thương lượng tham số kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-005
+    title: Mô hình hóa cảm biến bằng GATT service, characteristic và descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-006
+    title: Chọn read, write, notification hay indication theo yêu cầu xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-007
+    title: Cấu hình CCCD và phục hồi đăng ký nhận dữ liệu sau khi kết nối lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-008
+    title: Tính payload theo ATT MTU và chia bản tin thành các phần có thể ráp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-009
+    title: Phân biệt pairing, bonding, danh tính thiết bị và địa chỉ riêng tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-010
+    title: Chọn chính sách ghép đôi và xóa bonding khi bàn giao thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-011
+    title: Đo tác động của connection interval, peripheral latency và PHY tới năng lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bluetooth-low-energy-012
+    title: Giới hạn tốc độ notification và xử lý bên nhận chậm hoặc mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thread-zigbee-and-matter
+  title: Thread, Zigbee và Matter
+  childs:
+  - slug: thread-zigbee-and-matter-001
+    title: Nắm khung truyền IEEE 802.15.4, kênh vô tuyến và giới hạn gói tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-002
+    title: Phân biệt Thread router, end device và sleepy end device
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-003
+    title: Theo dõi quan hệ parent-child và cách Thread end device duy trì kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-004
+    title: Giải thích vai trò Thread border router khi nối mesh IPv6 với mạng IP khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-005
+    title: Đánh giá việc đổi parent và phục hồi mạng Thread khi mất một nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-006
+    title: Phân biệt Zigbee coordinator, router và end device trong cùng một mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-007
+    title: So sánh Thread và Zigbee về định tuyến, vai trò nút và kết nối với ứng dụng IP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-008
+    title: Phân biệt lớp ứng dụng Matter với đường truyền Thread hoặc Wi-Fi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-009
+    title: Thiết kế commissioning và quản lý quyền cho thiết bị Matter trong mạng thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-010
+    title: Chọn topology mesh và bố trí nút theo nguồn cấp, vùng phủ và giới hạn phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-zigbee-and-matter-011
+    title: Đánh giá nhiễu đồng kênh giữa IEEE 802.15.4, Wi-Fi và BLE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lora-and-lorawan
+  title: LoRa và LoRaWAN
+  childs:
+  - slug: lora-and-lorawan-001
+    title: Phân biệt điều chế LoRa, liên kết điểm tới điểm và hệ thống LoRaWAN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lora-and-lorawan-002
+    title: Theo dấu uplink và downlink qua end device, gateway và network server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lora-and-lorawan-003
+    title: So sánh lớp thiết bị LoRaWAN A, B và C theo lịch nhận và năng lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lora-and-lorawan-004
+    title: Chọn tốc độ dữ liệu, spreading factor và kích thước payload theo vùng phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lora-and-lorawan-005
+    title: Tính thời gian chiếm sóng, giới hạn truyền và ngân sách downlink của khu vực triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lora-and-lorawan-006
+    title: Thiết kế định danh, khóa và quy trình gia nhập mạng được cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lora-and-lorawan-007
+    title: Xử lý mất gateway, uplink không xác nhận và dữ liệu gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lora-and-lorawan-008
+    title: So sánh LoRaWAN, BLE, Thread và mạng di động theo tầm xa, thông lượng và nguồn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iot-protocol-selection
+  title: Chọn giao thức IoT
+  childs:
+  - slug: iot-protocol-selection-001
+    title: So sánh MQTT, HTTPS và CoAP theo mô hình trao đổi, tài nguyên và bảo vệ đường truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iot-protocol-selection-002
+    title: Chọn publish-subscribe, request-response hoặc quan sát tài nguyên cho từng luồng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iot-protocol-selection-003
+    title: Phân biệt độ tin cậy của đường truyền, giao thức và việc lưu dữ liệu ở ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iot-protocol-selection-004
+    title: Ước tính chi phí bắt tay, duy trì kết nối và kích thước header trên thiết bị nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iot-protocol-selection-005
+    title: Chọn giao thức cho telemetry, cấu hình, lệnh điều khiển và tải firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iot-protocol-selection-006
+    title: Thiết kế giới hạn payload, thời hạn xử lý và phản hồi lỗi giữa thiết bị với dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iot-protocol-selection-007
+    title: Quyết định kết nối trực tiếp hay qua gateway khi thiết bị thiếu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mqtt
+  title: MQTT
+  childs:
+  - slug: mqtt-001
+    title: Thiết kế cây topic, broker và subscription theo danh tính từng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-002
+    title: Chọn QoS 0, 1 hoặc 2 và phân tích trường hợp bản tin được giao lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-003
+    title: Phân biệt xác nhận MQTT từ broker với xác nhận lưu bền của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-004
+    title: Cấu hình phiên MQTT, session expiry và hành vi khi thiết bị kết nối lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-005
+    title: Dùng retained message cho trạng thái phù hợp và phân biệt với lịch sử số đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-006
+    title: Thiết kế last will, keepalive và trạng thái online có xét độ trễ phát hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-007
+    title: Xử lý subscription, publish đang chờ và mã lỗi khi broker khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-008
+    title: Giới hạn số bản tin MQTT đang chờ xác nhận (in-flight) và theo dõi backpressure từ thư viện MQTT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-009
+    title: Phân biệt outbox trong RAM của ESP-MQTT với hàng đợi lưu bền qua reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-010
+    title: Đặt ACL topic cho telemetry, cấu hình, lệnh và xác nhận của từng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-011
+    title: Thực hành publish và subscribe MQTT qua TLS trên ESP32 bằng cấu hình tin cậy mẫu và danh tính thử được cấp riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mqtt-012
+    title: Thử mất kết nối ở các thời điểm nhận xác nhận để quan sát bản tin lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: https-and-coap
+  title: HTTPS và CoAP
+  childs:
+  - slug: https-and-coap-001
+    title: Tổ chức HTTP request, mã trạng thái và phản hồi lỗi có thể thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: https-and-coap-002
+    title: Đọc HTTP response theo luồng để không giữ toàn bộ nội dung trong RAM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: https-and-coap-003
+    title: Phân biệt Content-Length, chunked transfer và luồng dữ liệu tải chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: https-and-coap-004
+    title: Thiết kế API gửi lô số đo với mã yêu cầu ổn định và kết quả từng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: https-and-coap-005
+    title: Áp dụng timeout, giới hạn redirect và kiểm tra endpoint khi tải qua HTTPS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: https-and-coap-006
+    title: Mô hình hóa CoAP resource, phương thức và mã phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: https-and-coap-007
+    title: Phân biệt CoAP confirmable, non-confirmable, token và message ID
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: https-and-coap-008
+    title: Dùng CoAP Observe và xử lý mất quan sát hoặc cập nhật đến trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: https-and-coap-009
+    title: Đánh giá DTLS hoặc OSCORE theo thư viện, mô hình tin cậy và tài nguyên sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: https-and-coap-010
+    title: Chọn truyền theo khối khi tài nguyên hoặc gói dữ liệu vượt giới hạn thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-contracts
+  title: Hợp đồng dữ liệu
+  childs:
+  - slug: data-contracts-001
+    title: Thiết kế bản ghi nhiệt độ có đơn vị, mã thiết bị, mã bản ghi và phiên bản định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-002
+    title: Tách thời điểm lấy mẫu, thời điểm gửi và thời điểm dịch vụ tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-003
+    title: Biểu diễn chất lượng cảm biến, chất lượng dấu thời gian và lý do thiếu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-004
+    title: So sánh JSON, CBOR và payload nhị phân bằng kích thước cùng chi phí xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-005
+    title: Chọn kiểu số, thang đo và giới hạn giá trị để tránh mất độ chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-006
+    title: Giới hạn kích thước và xác thực cấu trúc trước khi xử lý bản tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-007
+    title: Thiết kế phiên bản schema tương thích giữa firmware cũ và dịch vụ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-008
+    title: Phân biệt mã thiết bị, mã lần khởi động, số thứ tự và mã bản ghi ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-009
+    title: Định nghĩa hợp đồng lệnh có mã yêu cầu, thời hạn và kết quả thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-010
+    title: Tạo bộ dữ liệu mẫu cho bản ghi hợp lệ, thiếu trường, sai phiên bản và sai đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-sampling
+  title: Lấy mẫu ngoại tuyến
+  childs:
+  - slug: offline-sampling-001
+    title: Tách lịch lấy mẫu, xử lý cảm biến, lưu bản ghi và truyền mạng thành các bước độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-sampling-002
+    title: Chọn đồng hồ đơn điệu để giữ nhịp lấy mẫu khi giờ hệ thống thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-sampling-003
+    title: Duy trì lấy mẫu khi DNS, TLS hoặc broker phản hồi chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-sampling-004
+    title: Thiết kế luồng store-and-forward với bộ đệm có dung lượng hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-sampling-005
+    title: Tính số bản ghi và dung lượng cần cho thời gian mất mạng dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-sampling-006
+    title: Chọn chính sách bỏ mới, bỏ cũ hoặc giảm tần suất khi hàng đợi đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-sampling-007
+    title: Ghi nhận mất mẫu và quyết định bỏ dữ liệu để dịch vụ có thể giải thích khoảng trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-sampling-008
+    title: Giới hạn RAM và điều phối producer-consumer khi tốc độ lấy mẫu vượt tốc độ gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: durable-queues
+  title: Hàng đợi lưu bền
+  childs:
+  - slug: durable-queues-001
+    title: Chọn NVS, hệ thống tệp hoặc vùng Flash riêng theo đặc tính ghi của hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-002
+    title: Thiết kế bản ghi có độ dài, mã ổn định, phiên bản và kiểm tra toàn vẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-003
+    title: Dùng chỉ dấu hoàn tất để phân biệt bản ghi đã ghi xong với bản ghi dở dang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-004
+    title: Thiết kế cập nhật đầu đọc và đầu ghi chịu được reset giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-005
+    title: Khôi phục hàng đợi sau khởi động bằng cách quét và loại phần đuôi chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-006
+    title: Lưu tiến độ xác nhận sao cho mất nguồn không làm mất bản ghi chưa được ứng dụng nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-007
+    title: Tổ chức vòng đệm và thu hồi vùng Flash mà không xóa nhầm dữ liệu còn chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-008
+    title: Tính hao mòn Flash từ tần suất ghi, erase block và chiến lược gom lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-009
+    title: Chừa dung lượng cho metadata, thu hồi vùng nhớ và tình huống hàng đợi gần đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-010
+    title: Xử lý bản ghi hỏng, lỗi đọc ghi và vùng lưu trữ không thể tiếp tục sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-011
+    title: Đặt chính sách lưu giữ theo dung lượng, tuổi dữ liệu và mức ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-012
+    title: Thử cắt nguồn khi ghi bản ghi, cập nhật con trỏ và thu hồi vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-queues-013
+    title: Đối chiếu dữ liệu trước và sau reset để xác minh cam kết lưu bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reconnection-strategies
+  title: Kết nối lại
+  childs:
+  - slug: reconnection-strategies-001
+    title: Thiết kế máy trạng thái cho đường truyền, IP, TLS, phiên ứng dụng và đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconnection-strategies-002
+    title: Phân biệt lỗi tạm thời với lỗi cấu hình, sai quyền hoặc chứng chỉ không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconnection-strategies-003
+    title: Áp dụng exponential backoff có jitter và khoảng chờ tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconnection-strategies-004
+    title: Đặt ngân sách thử lại theo thời gian, năng lượng và chi phí dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconnection-strategies-005
+    title: Hủy thao tác đã quá hạn và giải phóng socket trước lần thử tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconnection-strategies-006
+    title: Tránh nhiều tác vụ cùng khởi tạo kết nối lại hoặc gửi trùng một bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconnection-strategies-007
+    title: Phục hồi theo sự kiện mạng mà không tạo vòng lặp thử lại liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconnection-strategies-008
+    title: Điều tiết kết nối lại khi nhiều thiết bị cùng có điện hoặc mạng cùng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconnection-strategies-009
+    title: Thử mạng chập chờn, kết nối nửa mở và dịch vụ chỉ hoạt động một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-synchronization
+  title: Đồng bộ dữ liệu
+  childs:
+  - slug: data-synchronization-001
+    title: Giới hạn tốc độ gửi bù để cân bằng dữ liệu tồn đọng với số đo mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-002
+    title: Chọn thứ tự gửi và kích thước lô theo RAM, độ trễ và giới hạn dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-003
+    title: Giữ mã bản ghi ổn định qua gửi lại, reset và thay đổi kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-004
+    title: Thiết kế bên nhận xử lý lặp bằng khóa bản ghi và ràng buộc lưu trữ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-005
+    title: Xác định thời điểm dịch vụ đã lưu số đo bền vững trước khi gửi xác nhận ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-006
+    title: Thiết kế xác nhận theo bản ghi hoặc dải liên tục có xét khoảng trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-007
+    title: Xóa bản ghi cục bộ chỉ sau mức xác nhận đã được hợp đồng dữ liệu quy định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-008
+    title: Xử lý mất xác nhận sau khi dịch vụ đã lưu dữ liệu và thiết bị buộc phải gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-009
+    title: Phục hồi tiến độ gửi sau reset mà không bỏ sót bản ghi chưa xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-010
+    title: Xử lý lô chỉ được chấp nhận một phần, bản ghi bị từ chối và hàng đợi bị tắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-011
+    title: Thiết kế lệnh idempotent và lưu kết quả để yêu cầu lặp không lặp tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-012
+    title: Đo tốc độ giải phóng hàng đợi và thời gian bắt kịp dữ liệu thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timekeeping-and-data-expiry
+  title: Thời gian dữ liệu
+  childs:
+  - slug: timekeeping-and-data-expiry-001
+    title: Đồng bộ giờ qua SNTP hoặc nguồn thời gian phù hợp và kiểm tra độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-data-expiry-002
+    title: Phân biệt giờ thực, thời gian đơn điệu và số thứ tự lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-data-expiry-003
+    title: Gắn dấu thời gian khi thiết bị chưa có giờ tin cậy sau khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-data-expiry-004
+    title: Ước tính sai số đồng hồ và ghi chất lượng thời gian khi mất mạng kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-data-expiry-005
+    title: Phục hồi mốc thời gian sau khi có mạng mà không sửa âm thầm lịch sử đã phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-data-expiry-006
+    title: Xử lý đồng hồ nhảy lùi, nhảy tiến và thay đổi mốc giữa hai lần khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-data-expiry-007
+    title: Đặt tuổi tối đa của số đo, lệnh và cấu hình theo yêu cầu ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-data-expiry-008
+    title: Quyết định dữ liệu nào được gửi muộn, đánh dấu quá hạn hoặc loại bỏ có thống kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timekeeping-and-data-expiry-009
+    title: Phối hợp mức sẵn sàng của đồng hồ với kiểm tra hạn chứng chỉ và thời hạn lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: device-identity
+  title: Danh tính thiết bị
+  childs:
+  - slug: device-identity-001
+    title: Lập tài sản cần bảo vệ và ranh giới tin cậy từ cảm biến tới dịch vụ quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-identity-002
+    title: Chọn danh tính và chứng chỉ riêng cho từng thiết bị thay vì dùng chung một bí mật cho cả lô thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-identity-003
+    title: Thiết kế provisioning tại xưởng và enrollment vào dịch vụ trong quy trình được ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-identity-004
+    title: Xác thực thiết bị và người vận hành trước khi cấp hoặc thay thông tin truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-identity-005
+    title: Liên kết danh tính thiết bị với serial phần cứng, hồ sơ triển khai và quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-identity-006
+    title: Tách thông tin bootstrap với thông tin xác thực dùng trong vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-identity-007
+    title: Giới hạn quyền publish, subscribe, tải cấu hình và cập nhật theo từng danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-identity-008
+    title: Kiểm tra thiết bị không thể đọc hoặc điều khiển thiết bị khác trong môi trường thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-identity-009
+    title: Đặt quy trình bàn giao, thu hồi quyền và ngừng sử dụng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-identity-010
+    title: Khôi phục enrollment bị gián đoạn mà không tạo danh tính hoặc quyền truy cập thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tls-and-secret-keys
+  title: TLS và khóa bí mật
+  childs:
+  - slug: tls-and-secret-keys-001
+    title: Xác minh chuỗi chứng chỉ máy chủ, hostname và trust anchor trong TLS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-002
+    title: Phân biệt xác thực máy chủ với xác thực thiết bị bằng mTLS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-003
+    title: Chọn nơi lưu khóa bằng secure element hoặc cơ chế phần cứng khi nền tảng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-004
+    title: Đánh giá giới hạn bảo vệ khi khóa phải nằm trong bộ nhớ của vi điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-005
+    title: Kiểm tra nguồn entropy và khởi tạo bộ sinh số ngẫu nhiên đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-006
+    title: Xử lý chứng chỉ hết hạn, đồng hồ chưa sẵn sàng và lỗi xác minh mà không bỏ qua kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-007
+    title: Thay chứng chỉ thiết bị với giai đoạn chuyển tiếp và khả năng phục hồi khi mất mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-008
+    title: Cập nhật trust anchor trước khi chứng chỉ máy chủ hoặc CA cũ ngừng được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-009
+    title: Thu hồi thông tin xác thực và xóa bí mật khi thiết bị nghỉ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-010
+    title: Thử từ chối máy chủ không tin cậy, hostname sai và chứng chỉ hết hạn trong hệ thống có quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tls-and-secret-keys-011
+    title: Thực hành cấu hình trust anchor, hostname và danh tính thử trên ESP32 rồi xác minh kết nối MQTT/TLS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: firmware-security
+  title: Bảo vệ firmware
+  childs:
+  - slug: firmware-security-001
+    title: Xác thực độ dài, kiểu dữ liệu và phạm vi giá trị của mọi đầu vào từ mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-002
+    title: Giới hạn bộ nhớ, thời gian xử lý và độ sâu phân tích bản tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-003
+    title: Phân tách tác vụ có quyền và bảo vệ vùng nhớ bằng MPU khi phần cứng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-004
+    title: Phân biệt miền secure và non-secure trên nền tảng có TrustZone
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-005
+    title: Ghi rõ các cơ chế bảo vệ không có trên phần cứng mục tiêu và biện pháp thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-006
+    title: Đặt chính sách cổng debug, nạp lại firmware và quyền truy cập cho bản sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-007
+    title: Thực hiện khóa cấu hình bảo mật bằng kế hoạch có kiểm chứng trước thao tác không thể đảo ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-008
+    title: Giảm dữ liệu nhạy cảm trong log, crash dump, telemetry và giao diện chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-009
+    title: Lập danh mục thư viện, phiên bản SDK và nguồn thành phần phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-010
+    title: Đánh giá cập nhật bảo mật theo ảnh hưởng, khả năng tương thích và lộ trình triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-security-011
+    title: Thử khả năng từ chối đầu vào lỗi và yêu cầu sai quyền trong môi trường thử được ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-management
+  title: Quản lý cấu hình
+  childs:
+  - slug: configuration-management-001
+    title: Mô hình hóa cấu hình mong muốn và cấu hình đã áp dụng trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-002
+    title: Gắn phiên bản, mã yêu cầu và thời hạn hiệu lực cho thay đổi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-003
+    title: Đồng bộ cấu hình khi thiết bị kết nối lại và phát hiện chênh lệch với dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-004
+    title: Kiểm tra khoảng giá trị, quan hệ giữa tham số và giới hạn phần cứng trước khi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-005
+    title: Áp dụng cấu hình có tính nguyên tử và lưu bền phiên bản đã chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-006
+    title: Phân biệt đã nhận yêu cầu, đã áp dụng và đã xác minh cấu hình hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-007
+    title: Xử lý cấu hình lặp, đến sai thứ tự, quá hạn hoặc dựa trên phiên bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-008
+    title: Xác nhận lỗi cấu hình mà không làm tắc kênh telemetry hoặc lần đồng bộ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-009
+    title: Phục hồi khi mất nguồn trong lúc ghi hoặc chuyển sang cấu hình mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-010
+    title: Thiết kế đường cứu hộ khi đổi Wi-Fi, endpoint hoặc thông tin xác thực làm mất liên lạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-management-011
+    title: Theo dõi lịch sử thay đổi và quyền thực hiện lệnh quản lý thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: device-observability
+  title: Quan sát thiết bị
+  childs:
+  - slug: device-observability-001
+    title: Báo danh tính, phần cứng, phiên bản firmware và phiên bản cấu hình đã áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-observability-002
+    title: Theo dõi trạng thái đường truyền, phiên ứng dụng và lần liên lạc thành công gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-observability-003
+    title: Đo mức đầy hàng đợi, tuổi bản ghi cũ nhất và số dữ liệu bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-observability-004
+    title: Phân loại lỗi DNS, TLS, broker, dịch vụ và lưu trữ để chẩn đoán tại hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-observability-005
+    title: Theo dõi reset reason, watchdog, heap và thời gian hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-observability-006
+    title: Phân biệt mất mạng với thiết bị tắt nguồn từ dấu hiệu có thể quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-observability-007
+    title: Thiết kế LED, OLED hoặc nút cục bộ để hỗ trợ vận hành khi không có mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-observability-008
+    title: Giới hạn tần suất log và telemetry tình trạng để không làm cạn pin hoặc nghẽn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-observability-009
+    title: Đặt cảnh báo theo thời gian ngoại tuyến, tốc độ đầy hàng đợi và lỗi lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: boot-chain
+  title: Chuỗi khởi động
+  childs:
+  - slug: boot-chain-001
+    title: Phân biệt boot ROM, bootloader giai đoạn đầu và bootloader ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-chain-002
+    title: Theo dấu chuỗi khởi động từ reset tới tác vụ ứng dụng đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-chain-003
+    title: Đọc image header và metadata về phần cứng, phiên bản và điểm vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-chain-004
+    title: Kiểm tra vector, con trỏ ngăn xếp và địa chỉ vào theo kiến trúc MCU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-chain-005
+    title: Chuẩn bị ngắt, DMA, clock và ngoại vi trước khi chuyển điều khiển sang ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-chain-006
+    title: Đặt trách nhiệm khởi tạo C runtime, bộ nhớ và scheduler giữa bootloader với ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-chain-007
+    title: Phân biệt cold boot, reset phần mềm, watchdog và reset do nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-chain-008
+    title: Ghi boot reason cùng trạng thái ảnh để chẩn đoán vòng lặp khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-chain-009
+    title: Thiết kế timeout khởi động và điều kiện vào chế độ phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: boot-chain-010
+    title: So sánh luồng handoff tổng quát với cơ chế boot do SDK của nền tảng quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flash-layout-and-recovery
+  title: Phân vùng và cứu hộ
+  childs:
+  - slug: flash-layout-and-recovery-001
+    title: Lập bản đồ Flash cho bootloader, metadata, cấu hình, hàng đợi và ảnh ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-002
+    title: Tính kích thước slot từ ảnh lớn nhất dự kiến, căn chỉnh và giới hạn bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-003
+    title: Thiết kế hai slot A/B và giữ ảnh đang chạy trong quá trình chuẩn bị ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-004
+    title: Phân biệt phân vùng factory, ảnh cứu hộ và ảnh OTA dự phòng đã hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-005
+    title: Đọc partition table và vai trò otadata trong lựa chọn ảnh khởi động của ESP-IDF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-006
+    title: Thiết kế phương án phục hồi ESP-IDF khi có phân vùng factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-007
+    title: Chọn OTA slot dự phòng hợp lệ khi ESP-IDF không có phân vùng factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-008
+    title: Kiểm tra điều kiện bootloader và chính sách bảo mật cho phép khởi động ảnh dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-009
+    title: Thiết kế chế độ cứu hộ cục bộ và cập nhật qua cổng serial được cấp quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-010
+    title: Bảo toàn hoặc di chuyển dữ liệu cấu hình khi thay đổi bố trí Flash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-layout-and-recovery-011
+    title: Kiểm tra firmware mới và cũ cùng đọc được dữ liệu cần cho rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: firmware-trust
+  title: Tin cậy firmware
+  childs:
+  - slug: firmware-trust-001
+    title: Phân biệt phát hiện ảnh hỏng bằng hash với xác thực nguồn ảnh bằng chữ ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-002
+    title: Xây chuỗi tin cậy từ gốc tin cậy phần cứng tới ảnh ứng dụng được ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-003
+    title: Chọn cơ chế secure boot theo chip, bootloader và cấu hình sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-004
+    title: Kiểm tra chữ ký cùng metadata được bảo vệ trước khi cho phép kích hoạt ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-005
+    title: Tách khóa ký phát hành khỏi thiết bị, kho mã và môi trường phát triển thường ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-006
+    title: Thiết kế thay khóa ký và giai đoạn tin cậy chuyển tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-007
+    title: Phân biệt phiên bản hiển thị với security version và bộ đếm chống quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-008
+    title: Tách bài thử có factory vì anti-rollback ESP-IDF trên ESP32 không hỗ trợ phân vùng factory/test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-009
+    title: Xác định ảnh khôi phục còn được chính sách bảo mật chấp nhận sau mỗi đợt cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-010
+    title: Kiểm tra tương thích phần cứng, bootloader, partition layout và định dạng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-011
+    title: Thực hành ký ảnh thử bằng MCUboot và đọc thông tin xác minh ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-trust-012
+    title: Phân biệt cơ chế xác nhận ảnh của MCUboot với cơ chế OTA của ESP-IDF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: update-download-and-installation
+  title: Tải và cài cập nhật
+  childs:
+  - slug: update-download-and-installation-001
+    title: So sánh cập nhật cục bộ qua serial với cập nhật qua mạng theo điều kiện cứu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-002
+    title: Phân biệt OTA ảnh ứng dụng dùng hai slot với cập nhật bootloader hoặc bảng phân vùng trên ESP-IDF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-003
+    title: Phân tích nguy cơ thiết bị không khởi động nếu sao chép bootloader hoặc bảng phân vùng bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-004
+    title: Thiết kế manifest chứa phiên bản, kích thước, hash, chữ ký và điều kiện tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-005
+    title: Tải ảnh theo từng phần vào vùng cập nhật phù hợp mà không ghi đè ảnh đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-006
+    title: Giới hạn bộ đệm tải và điều phối thao tác Flash với nhiệm vụ lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-007
+    title: Kiểm tra đủ dung lượng và từ chối ảnh vượt kích thước slot trước khi cài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-008
+    title: Xác định khả năng tải tiếp theo phiên bản SDK, máy chủ và giao thức sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-009
+    title: Lưu tiến độ tải cùng định danh ảnh để không ghép các phần của hai bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-010
+    title: Xác minh kích thước, tính toàn vẹn, chữ ký và tương thích sau khi tải hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-011
+    title: Chỉ cập nhật metadata chọn ảnh sau khi ứng viên đã đạt đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-012
+    title: Phục hồi khi mất mạng, reset hoặc mất nguồn ở từng giai đoạn tải và cài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: update-download-and-installation-013
+    title: Thực hành ESP HTTPS OTA với kiểm tra lỗi và chính sách thử lại có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trial-boot-and-recovery
+  title: Khởi động thử và phục hồi
+  childs:
+  - slug: trial-boot-and-recovery-001
+    title: Mô hình hóa trạng thái ảnh mới, khởi động thử, xác nhận và bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-002
+    title: Chọn kiểm tra sức khỏe cho cảm biến, lưu trữ, cấu hình và chức năng cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-003
+    title: Tránh coi mất mạng tạm thời là bằng chứng duy nhất rằng firmware mới bị lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-004
+    title: Đặt thời hạn tự kiểm tra và phát hiện crash hoặc watchdog trước xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-005
+    title: Xác nhận ảnh ESP-IDF sau khi tự kiểm tra thành công theo cấu hình rollback của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-006
+    title: Thực hành xác nhận ảnh MCUboot và quan sát cơ chế revert khi chưa xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-007
+    title: Phục hồi về ảnh trước chỉ khi ảnh đó còn hợp lệ và được chính sách bảo mật cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-008
+    title: Xử lý trường hợp không còn ảnh dự phòng hợp lệ bằng chế độ cứu hộ đã thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-009
+    title: Thử mất nguồn trước, trong và sau khi ghi trạng thái xác nhận ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-010
+    title: Ngăn vòng lặp cài lại cùng ảnh lỗi và báo nguyên nhân thất bại cho dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trial-boot-and-recovery-011
+    title: Đối chiếu boot reason, trạng thái slot và phiên bản chạy sau mỗi lần phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: firmware-update-operations
+  title: Vận hành cập nhật
+  childs:
+  - slug: firmware-update-operations-001
+    title: Phân nhóm thiết bị theo phần cứng, phiên bản nền và điều kiện kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-update-operations-002
+    title: Triển khai thử trên nhóm nhỏ với tiêu chí tiếp tục hoặc dừng rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-update-operations-003
+    title: Đặt cửa sổ cập nhật theo nguồn cấp, pin, lịch lấy mẫu và mức đầy hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-update-operations-004
+    title: Giới hạn số thiết bị tải đồng thời và phân tán thời điểm khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-update-operations-005
+    title: Theo dõi trạng thái tải, xác minh, khởi động thử, xác nhận và phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-update-operations-006
+    title: Dừng mở rộng khi tỷ lệ lỗi hoặc mất liên lạc vượt ngưỡng nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-update-operations-007
+    title: Xử lý thiết bị ngoại tuyến lâu ngày khi quay lại một lộ trình cập nhật đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-update-operations-008
+    title: Lưu bằng chứng phát hành, ảnh đã ký và khả năng truy nguyên từng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fault-testing-and-acceptance
+  title: Thử lỗi và nghiệm thu
+  childs:
+  - slug: fault-testing-and-acceptance-001
+    title: Lập ma trận lỗi mạng, nguồn, bộ nhớ, xác thực và phiên bản trong phòng thử có quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-002
+    title: Thử mất mạng dài hơn thời gian ngoại tuyến đã thiết kế và xác minh chính sách khi đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-003
+    title: Thử reset khi lấy mẫu, ghi Flash, gửi bản ghi và chờ xác nhận ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-004
+    title: Thử mất nguồn khi ghi cấu hình, thu hồi vùng hàng đợi và cài firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-005
+    title: Thử bản tin lặp, đảo thứ tự, chậm và phản hồi lô không đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-006
+    title: Thử DNS lỗi, broker ngừng hoạt động và dịch vụ mất khả năng lưu bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-007
+    title: Thử từ chối sai quyền, chứng chỉ không tin cậy và lệnh hết hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-008
+    title: Thử từ chối ảnh hỏng, chữ ký sai, phần cứng sai và security version không được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-009
+    title: Đo thời gian kết nối lại, khôi phục lấy mẫu và gửi hết dữ liệu tồn đọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-010
+    title: Đối chiếu bản ghi đã lấy mẫu, đã lưu, đã xác nhận, bị trùng và bị mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-011
+    title: Đánh giá sai số dấu thời gian và thứ tự số đo sau nhiều lần mất mạng hoặc reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-012
+    title: Đo năng lượng, RAM, Flash và hao mòn dự kiến ở điều kiện bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-testing-and-acceptance-013
+    title: Viết biên bản nghiệm thu nêu kết quả, giới hạn giữ dữ liệu và điều kiện cần vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-ble-sensor-project
+  title: Dự án cảm biến BLE
+  childs:
+  - slug: zephyr-ble-sensor-project-001
+    title: Chốt yêu cầu nút cảm biến Zephyr về chu kỳ đo, kết nối và thời lượng pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-002
+    title: Khai báo devicetree overlay và kiểm tra sensor binding trên bo mạch thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-003
+    title: Lấy mẫu định kỳ bằng delayable work và xử lý cảm biến trả lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-004
+    title: Xây GATT service tùy chỉnh với characteristic số đo và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-005
+    title: Đóng gói số đo theo MTU và giới hạn tốc độ notification
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-006
+    title: Phục hồi quảng bá, kết nối và đăng ký nhận dữ liệu sau khi central rời mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-007
+    title: Đưa thiết bị vào ngủ giữa các lần lấy mẫu theo khả năng phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-008
+    title: Đo biểu đồ dòng điện khi ngủ, lấy mẫu, quảng bá và truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-009
+    title: Ước tính tuổi pin từ dòng đo được và kiểm tra giả định sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-010
+    title: Dùng ztest cho logic lấy mẫu, đóng gói và xử lý cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-ble-sensor-project-011
+    title: Nghiệm thu trên bo mạch với mất kết nối, ghép đôi lại và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: esp32-room-monitor-project
+  title: Dự án giám sát phòng
+  childs:
+  - slug: esp32-room-monitor-project-001
+    title: Thiết kế bộ ghi nhiệt độ ESP32 với hợp đồng số đo và tiêu chí mất mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-002
+    title: Chọn cảm biến nhiệt độ, giao diện và sơ đồ nối dây cho bo ESP32 của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-003
+    title: Với cảm biến analog, chọn chân và kênh ADC theo dải điện áp, độ phân giải và giới hạn bo mạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-004
+    title: Nhận diện giới hạn dùng chung ADC2 với Wi-Fi theo biến thể ESP32 và phiên bản SDK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-005
+    title: Đo tín hiệu cảm biến analog khi tắt Wi-Fi, bật Wi-Fi và đang gửi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-006
+    title: Đối chiếu số đo với mẫu chuẩn để đánh giá nhiễu, sai lệch và hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-007
+    title: Với cảm biến số, cấu hình đúng bus I2C, SPI hoặc 1-Wire của cảm biến và nhận biết lỗi giao tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-008
+    title: Triển khai Wi-Fi onboarding và máy trạng thái từ sự kiện kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-009
+    title: Gửi MQTT telemetry qua TLS với danh tính riêng và ACL topic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-010
+    title: Tách tác vụ lấy mẫu khỏi mạng và lưu số đo vào hàng đợi Flash hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-011
+    title: Khôi phục hàng đợi sau reset và kiểm tra mã bản ghi không thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-012
+    title: Gửi bù có điều tiết và chờ xác nhận ứng dụng đã lưu bền trước khi xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-013
+    title: Cho phép đổi chu kỳ báo cáo bằng cấu hình có phiên bản và xác nhận áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-014
+    title: Hiển thị mạng, hàng đợi và lỗi trên OLED cùng nút điều khiển cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-015
+    title: Gắn chất lượng dấu thời gian khi khởi động chưa có giờ hoặc mất mạng lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-016
+    title: Thử access point mất điện, broker ngừng hoạt động và mạng phục hồi chập chờn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-017
+    title: Thử cắt nguồn khi ghi số đo, nhận xác nhận và áp dụng cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-018
+    title: Đo năng lượng cho mỗi lần upload và so sánh gửi lẻ với gửi theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: esp32-room-monitor-project-019
+    title: Đối chiếu dữ liệu đầu cuối để nghiệm thu mất mẫu, dữ liệu trùng và thời gian phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: secure-firmware-update-project
+  title: Dự án cập nhật an toàn
+  childs:
+  - slug: secure-firmware-update-project-001
+    title: Chọn nền tảng và lập kế hoạch hai slot cùng đường cứu hộ được phép sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-002
+    title: Tạo partition layout phù hợp và kiểm tra dung lượng ảnh hiện tại lẫn ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-003
+    title: Thiết lập khóa thử riêng và ký một ảnh firmware dùng trong phòng thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-004
+    title: Tạo manifest, tải ứng viên và xác minh nguồn gốc cùng tính tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-005
+    title: Kích hoạt khởi động thử và thực hiện startup self-test có thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-006
+    title: Xác nhận ảnh đạt yêu cầu và kiểm tra trạng thái bền vững sau reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-007
+    title: Gây lỗi tự kiểm tra để quan sát phục hồi sang ảnh trước còn được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-008
+    title: Kiểm tra phục hồi ESP-IDF trên hai sơ đồ phân vùng có và không có ảnh factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-009
+    title: Từ chối ảnh bị sửa, sai chữ ký, sai phần cứng hoặc vi phạm anti-rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-010
+    title: Thử mất mạng và nguồn khi tải, ghi ảnh, đổi metadata và xác nhận ứng dụng A/B trên thiết bị thử có thể cứu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-011
+    title: Phục hồi lần cài bị gián đoạn mà vẫn giữ dữ liệu và cấu hình cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-012
+    title: Triển khai thử theo nhóm nhỏ và thu thập bằng chứng xác nhận hoặc phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secure-firmware-update-project-013
+    title: Nghiệm thu đường cứu hộ, giới hạn chính sách phiên bản và khả năng truy nguyên bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

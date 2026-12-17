@@ -1,0 +1,2071 @@
+menu:
+- slug: api-contract-design
+  title: Thiết kế hợp đồng API
+  childs:
+  - slug: api-contract-design-001
+    title: Vai trò của hệ thống kiểu trong biểu đạt quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contract-design-002
+    title: Lựa chọn class, struct, interface và record cho hợp đồng công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contract-design-003
+    title: Phân biệt kiểm tra lúc biên dịch, kiểm tra lúc chạy và tài liệu hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contract-design-004
+    title: Xác định trách nhiệm, đầu vào, đầu ra và điều kiện bất biến của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contract-design-005
+    title: Cân bằng tính tổng quát, khả năng khám phá và sự đơn giản khi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contract-design-006
+    title: Thiết kế lỗi sử dụng API, ngoại lệ và giá trị biểu diễn thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contract-design-007
+    title: Đánh giá tương thích mã nguồn và tương thích nhị phân khi đổi hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generic-declarations
+  title: Khai báo generic
+  childs:
+  - slug: generic-declarations-001
+    title: Khai báo lớp, cấu trúc, interface và record generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-declarations-002
+    title: Khai báo phương thức generic và phạm vi tham số kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-declarations-003
+    title: Sử dụng nhiều tham số kiểu và quy ước đặt tên thể hiện vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-declarations-004
+    title: Phân biệt kiểu generic mở, kiểu generic đóng và kiểu được dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-declarations-005
+    title: Kết hợp kiểu generic lồng nhau với tham số kiểu của lớp chứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-declarations-006
+    title: Khai báo delegate generic và sử dụng kiểu generic làm hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-declarations-007
+    title: Trạng thái static riêng biệt giữa các kiểu generic đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-declarations-008
+    title: Giá trị mặc định của tham số kiểu với default và default(T)
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-declarations-009
+    title: Ảnh hưởng của kiểu giá trị, kiểu tham chiếu và boxing trong mã generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-constraints
+  title: Ràng buộc kiểu
+  childs:
+  - slug: type-constraints-001
+    title: Cú pháp where và thứ tự khai báo các nhóm ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-constraints-002
+    title: Ràng buộc lớp cơ sở và interface để bảo đảm thao tác khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-constraints-003
+    title: Ràng buộc class và class? trong ngữ cảnh nullable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-constraints-004
+    title: Ràng buộc struct và khác biệt với kiểu giá trị nullable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-constraints-005
+    title: Ràng buộc unmanaged và giới hạn của việc bảo đảm an toàn bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-constraints-006
+    title: Ràng buộc notnull và cảnh báo khi đối số kiểu không đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-constraints-007
+    title: Ràng buộc new() và giới hạn của khởi tạo đối tượng generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-constraints-008
+    title: Ràng buộc Enum và Delegate trong API chuyên biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-constraints-009
+    title: Ràng buộc giữa các tham số kiểu và kết hợp nhiều điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-constraints-010
+    title: Giới hạn biểu đạt của ràng buộc và kiểm tra bổ sung lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-inference-and-overloads
+  title: Suy luận và overload
+  childs:
+  - slug: type-inference-and-overloads-001
+    title: Suy luận đối số kiểu từ tham số của phương thức generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-and-overloads-002
+    title: Các trường hợp phải chỉ rõ đối số kiểu và cách thiết kế để tránh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-and-overloads-003
+    title: Vai trò của kiểu đích khi dùng lambda và method group
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-and-overloads-004
+    title: Lựa chọn overload giữa phương thức generic và không generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-and-overloads-005
+    title: Chuyển đổi ngầm định, null và các lời gọi overload mơ hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-and-overloads-006
+    title: Giới hạn của overload theo kiểu trả về và ràng buộc generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-inference-and-overloads-007
+    title: Ảnh hưởng của việc thêm overload đến mã gọi hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generic-variance
+  title: Phương sai generic
+  childs:
+  - slug: generic-variance-001
+    title: Bất biến, đồng biến và nghịch biến trong quan hệ giữa các kiểu generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-variance-002
+    title: Khai báo tham số out trong interface và delegate đồng biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-variance-003
+    title: Khai báo tham số in trong interface và delegate nghịch biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-variance-004
+    title: Vị trí hợp lệ của tham số kiểu trong đầu vào và đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-variance-005
+    title: Chuyển đổi phương sai trên kiểu tham chiếu và giới hạn với kiểu giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-variance-006
+    title: Áp dụng phương sai với IEnumerable, IComparer, Func và Action
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-variance-007
+    title: Thiết kế interface chỉ đọc và interface tiếp nhận dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-variance-008
+    title: Phân biệt phương sai generic với đồng biến mảng và rủi ro lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generic-api-design
+  title: API generic
+  childs:
+  - slug: generic-api-design-001
+    title: Thiết kế container và kết quả thao tác với tham số kiểu rõ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-api-design-002
+    title: Tách interface theo khả năng đọc, ghi và biến đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-api-design-003
+    title: Truyền IEqualityComparer và IComparer để tùy biến ngữ nghĩa kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-api-design-004
+    title: Dùng factory thay cho việc mở rộng ràng buộc khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-api-design-005
+    title: Thành viên static abstract của interface trong thuật toán generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-api-design-006
+    title: Kết hợp ràng buộc với kiểm tra dữ liệu đầu vào của từng thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-api-design-007
+    title: Tránh generic không mang thêm bảo đảm và tránh làm lộ chi tiết triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-api-design-008
+    title: Đánh giá chi phí boxing, cấp phát và cách đo hiệu năng API generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delegates
+  title: Delegate
+  childs:
+  - slug: delegates-001
+    title: Khai báo kiểu delegate và hợp đồng chữ ký của phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delegates-002
+    title: Chuyển method group thành delegate và lựa chọn phương thức tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delegates-003
+    title: Sử dụng Func, Action và Predicate trong API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delegates-004
+    title: Khi nào cần delegate có tên riêng để diễn đạt ý nghĩa nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delegates-005
+    title: Gọi delegate, kiểm tra null và toán tử gọi có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delegates-006
+    title: Kết hợp, loại bỏ delegate và thứ tự trong invocation list
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delegates-007
+    title: Giá trị trả về và hành vi ngoại lệ của multicast delegate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delegates-008
+    title: So sánh delegate theo đối tượng đích và phương thức được tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delegates-009
+    title: Phân biệt delegate, interface chiến lược và con trỏ hàm ở mức lựa chọn API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lambdas-and-closures
+  title: Lambda và closure
+  childs:
+  - slug: lambdas-and-closures-001
+    title: Cú pháp lambda biểu thức, lambda khối lệnh và anonymous method
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lambdas-and-closures-002
+    title: Khai báo tham số tường minh và suy luận chữ ký lambda
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lambdas-and-closures-003
+    title: Capture biến cục bộ, tham số và đối tượng this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lambdas-and-closures-004
+    title: Closure giữ biến và quan sát thay đổi sau khi delegate được tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lambdas-and-closures-005
+    title: Capture biến trong vòng lặp và cách tạo trạng thái riêng cho từng callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lambdas-and-closures-006
+    title: Lambda static để ngăn capture ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lambdas-and-closures-007
+    title: Vòng đời closure, cấp phát và tham chiếu giữ đối tượng sống lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lambdas-and-closures-008
+    title: Phân biệt lambda biên dịch thành delegate với cây biểu thức Expression
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: callback-contracts
+  title: Hợp đồng callback
+  childs:
+  - slug: callback-contracts-001
+    title: Xác định thời điểm gọi, số lần gọi và thứ tự thực thi callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callback-contracts-002
+    title: Quy định callback đồng bộ, bất đồng bộ và kiểu trả về Task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callback-contracts-003
+    title: Truyền CancellationToken trong callback có thể hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callback-contracts-004
+    title: Quy ước xử lý ngoại lệ, thất bại từng phần và callback tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callback-contracts-005
+    title: Bảo vệ trạng thái khi callback tái nhập thao tác đang thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callback-contracts-006
+    title: Quy định luồng thực thi và tránh ngầm giả định ngữ cảnh giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: callback-contracts-007
+    title: Lựa chọn callback, event hoặc interface theo hướng giao tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: events
+  title: Sự kiện
+  childs:
+  - slug: events-001
+    title: Mô hình publisher và subscriber với từ khóa event
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-002
+    title: Phân biệt khả năng truy cập event với trường delegate công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-003
+    title: Thiết kế sự kiện theo EventHandler và EventHandler<TEventArgs>
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-004
+    title: Xây dựng dữ liệu sự kiện và hợp đồng của sender
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-005
+    title: Đăng ký, hủy đăng ký và ảnh hưởng của đăng ký trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-006
+    title: Phát sự kiện an toàn với delegate cục bộ và lời gọi có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-007
+    title: Mẫu phương thức OnEventName cho lớp có thể kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-008
+    title: Triển khai accessor add và remove cho sự kiện tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-009
+    title: Sự kiện trong interface, lớp cơ sở và lớp triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-lifetimes
+  title: Vòng đời sự kiện
+  childs:
+  - slug: event-lifetimes-001
+    title: Quyền sở hữu đăng ký và thời điểm hủy đăng ký theo vòng đời đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-lifetimes-002
+    title: Lưu delegate của lambda để có thể hủy đăng ký chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-lifetimes-003
+    title: Rò rỉ bộ nhớ do publisher giữ tham chiếu đến subscriber
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-lifetimes-004
+    title: Đăng ký có thể Dispose và các trường hợp cần mô hình sự kiện yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-lifetimes-005
+    title: Thay đổi danh sách subscriber trong khi phát sự kiện và giới hạn đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-lifetimes-006
+    title: Ngoại lệ, thứ tự xử lý và chính sách cô lập lỗi giữa các subscriber
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-lifetimes-007
+    title: Hạn chế của async void trong event handler và thiết kế sự kiện bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: extension-methods
+  title: Phương thức mở rộng
+  childs:
+  - slug: extension-methods-001
+    title: Khai báo extension method trong lớp static và tham số this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-methods-002
+    title: Khả năng truy cập và namespace quyết định phạm vi tìm kiếm extension
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-methods-003
+    title: Quy tắc ưu tiên thành viên instance và lựa chọn extension overload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-methods-004
+    title: Viết extension generic với ràng buộc kiểu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-methods-005
+    title: Mở rộng interface để hỗ trợ nhiều kiểu triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-methods-006
+    title: Xử lý receiver null và diễn đạt hợp đồng nullable của extension
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-methods-007
+    title: Giới hạn truy cập thành viên và việc extension không thay đổi kiểu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-methods-008
+    title: Ảnh hưởng của kiểu giá trị, sao chép dữ liệu và tham số this ref hoặc this in
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-methods-009
+    title: Thiết kế API fluent và chuỗi lời gọi có tác dụng phụ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-methods-010
+    title: Tránh trùng tên, xung đột namespace và thay đổi hành vi khi thư viện tiến hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: records
+  title: Record
+  childs:
+  - slug: records-001
+    title: Khai báo record class và sự khác biệt với class thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: records-002
+    title: Khai báo record struct và readonly record struct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: records-003
+    title: Record vị trí, constructor chính và các thành viên được trình biên dịch sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: records-004
+    title: Thuộc tính init, thuộc tính có thể thay đổi và giới hạn của bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: records-005
+    title: Biểu thức with để sao chép record và cập nhật một số thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: records-006
+    title: Deconstruct và phân rã record vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: records-007
+    title: Biểu diễn record bằng ToString và dữ liệu xuất hiện trong chuỗi kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: records-008
+    title: Kế thừa record class và ảnh hưởng đến hợp đồng bình đẳng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: records-009
+    title: Tùy chỉnh thành viên của record mà vẫn giữ hợp đồng nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: records-010
+    title: Lựa chọn record cho DTO, giá trị nghiệp vụ và mô hình dữ liệu công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: immutability-and-equality
+  title: Bất biến và bình đẳng
+  childs:
+  - slug: immutability-and-equality-001
+    title: Phân biệt bình đẳng tham chiếu, bình đẳng giá trị và định danh nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutability-and-equality-002
+    title: Hợp đồng giữa Equals, GetHashCode và các toán tử so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutability-and-equality-003
+    title: Bình đẳng của record với thành viên tham chiếu và collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutability-and-equality-004
+    title: Sao chép nông của with và dữ liệu được chia sẻ giữa các bản sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutability-and-equality-005
+    title: Thiết kế bất biến sâu bằng thành viên và collection phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutability-and-equality-006
+    title: Rủi ro thay đổi trạng thái của khóa trong Dictionary và phần tử HashSet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutability-and-equality-007
+    title: Bảo vệ điều kiện bất biến khi khởi tạo, sao chép và cập nhật mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: immutability-and-equality-008
+    title: Lựa chọn comparer riêng khi một kiểu có nhiều tiêu chí bình đẳng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pattern-matching
+  title: Đối sánh mẫu
+  childs:
+  - slug: pattern-matching-001
+    title: Biểu thức is và khai báo biến khi mẫu khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-002
+    title: Mẫu hằng, mẫu null, discard và mẫu var
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-003
+    title: Mẫu kiểu và xử lý cấu trúc phân cấp kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-004
+    title: Mẫu thuộc tính, mẫu thuộc tính lồng nhau và thuộc tính mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-005
+    title: Mẫu vị trí, tuple và phương thức Deconstruct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-006
+    title: Mẫu quan hệ và tổ hợp and, or, not
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-007
+    title: Mẫu danh sách, độ dài và phần lát cắt trong dữ liệu tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-008
+    title: Switch expression và biểu thức kết quả của từng nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-009
+    title: Switch statement với pattern và điều kiện bảo vệ when
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-010
+    title: Thứ tự nhánh, mẫu bao phủ và nhánh không thể đạt tới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-matching-011
+    title: Tính đầy đủ của switch và hành vi khi không có mẫu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pattern-based-control-flow
+  title: Luồng xử lý theo mẫu
+  childs:
+  - slug: pattern-based-control-flow-001
+    title: Dùng pattern để kiểm tra null kết hợp kiểm tra hình dạng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-based-control-flow-002
+    title: Biểu diễn kết quả thành công và thất bại bằng record kết hợp pattern
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-based-control-flow-003
+    title: Mô hình hóa trạng thái và chuyển trạng thái với switch expression
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-based-control-flow-004
+    title: Xử lý cây đối tượng và cấu trúc dữ liệu lồng nhau bằng mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-based-control-flow-005
+    title: Đánh giá ảnh hưởng khi bổ sung kiểu con, trạng thái hoặc giá trị enum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-based-control-flow-006
+    title: Tránh getter có tác dụng phụ và điều kiện mẫu quá khó đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pattern-based-control-flow-007
+    title: Lựa chọn pattern matching, đa hình hoặc bảng ánh xạ theo khả năng mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unions-and-closed-hierarchies
+  title: Union và phân cấp đóng
+  childs:
+  - slug: unions-and-closed-hierarchies-001
+    title: Khai báo union trong C# 15 cho ba kết quả thành công, thiếu dữ liệu và lỗi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unions-and-closed-hierarchies-002
+    title: Chọn kiểu đại diện cho từng trường hợp và nhận diện chuyển đổi ngầm mơ hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unions-and-closed-hierarchies-003
+    title: Dùng switch expression để phát hiện nhánh còn thiếu khi thêm kết quả mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unions-and-closed-hierarchies-004
+    title: So sánh union của các kiểu có sẵn với hệ phân cấp đóng dùng chung hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unions-and-closed-hierarchies-005
+    title: Kiểm tra giới hạn kế thừa trực tiếp của lớp closed từ một assembly khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unions-and-closed-hierarchies-006
+    title: Đối chiếu xử lý null, giá trị mặc định và dữ liệu không hợp lệ khi giải tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unions-and-closed-hierarchies-007
+    title: Biên dịch lại mã gọi khi thêm trường hợp mới và kiểm tra hành vi của mã cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nullable-reference-types
+  title: Tham chiếu nullable
+  childs:
+  - slug: nullable-reference-types-001
+    title: Phân biệt kiểu tham chiếu nullable với Nullable<T> của kiểu giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-reference-types-002
+    title: Bật nullable context cho dự án hoặc vùng mã bằng chỉ thị nullable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-reference-types-003
+    title: Chú thích T và T? cho tham số, thuộc tính và giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-reference-types-004
+    title: Phân tích luồng trạng thái null và các tình huống trình biên dịch cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-reference-types-005
+    title: Khởi tạo trường, thuộc tính và bảo đảm trạng thái sau constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-reference-types-006
+    title: Toán tử ! và giới hạn của việc tắt cảnh báo tại một biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-reference-types-007
+    title: Sử dụng ?. , ?? và ??= trong thao tác với dữ liệu có thể null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-reference-types-008
+    title: Guard clause và kiểm tra null tại ranh giới API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-reference-types-009
+    title: Nullable trong generic có hoặc không có ràng buộc kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-reference-types-010
+    title: Tương tác với thư viện chưa chú thích null và chuyển đổi mã nguồn hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nullability-contracts
+  title: Hợp đồng null
+  childs:
+  - slug: nullability-contracts-001
+    title: Diễn đạt đầu vào được phép null bằng AllowNull và DisallowNull
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullability-contracts-002
+    title: Diễn đạt đầu ra với MaybeNull và NotNull
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullability-contracts-003
+    title: Mô hình Try với out và NotNullWhen hoặc MaybeNullWhen
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullability-contracts-004
+    title: Liên hệ trạng thái null giữa tham số và kết quả bằng NotNullIfNotNull
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullability-contracts-005
+    title: Bảo đảm thành viên được khởi tạo bằng MemberNotNull và MemberNotNullWhen
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullability-contracts-006
+    title: Biểu đạt đường đi không trả về bằng DoesNotReturn và DoesNotReturnIf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullability-contracts-007
+    title: Giữ hợp đồng nullable nhất quán khi override và triển khai interface
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullability-contracts-008
+    title: Nullable trên delegate, event, callback và extension method
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullability-contracts-009
+    title: Giới hạn của phân tích tĩnh khi dùng reflection, dynamic và dữ liệu bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullability-contracts-010
+    title: Chú thích null không thay thế kiểm tra dữ liệu và bảo vệ hợp đồng lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nullable-migration
+  title: Chuyển đổi sang nullable
+  childs:
+  - slug: nullable-migration-001
+    title: Kiểm kê đường dữ liệu có thể đưa null vào một thư viện đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-migration-002
+    title: Phân loại cảnh báo theo lỗi thật, hợp đồng còn thiếu và giới hạn phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-migration-003
+    title: Sửa chữ ký API trước khi xử lý cảnh báo nullable trong phần triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-migration-004
+    title: Thử dữ liệu thiếu trường khi đọc qua serializer và thư viện chưa chú thích nullable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-migration-005
+    title: Tránh thêm giá trị mặc định làm mất ý nghĩa dữ liệu bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-migration-006
+    title: Đặt ngưỡng cảnh báo trong CI và phát hiện cảnh báo mới theo từng dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nullable-migration-007
+    title: So sánh cảnh báo tại mã gọi trước và sau khi sửa chú thích null của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attribute-declarations
+  title: Khai báo attribute
+  childs:
+  - slug: attribute-declarations-001
+    title: Vai trò của attribute như metadata gắn với phần tử mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-declarations-002
+    title: Khai báo lớp attribute kế thừa System.Attribute và quy ước đặt tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-declarations-003
+    title: Tham số constructor, đối số đặt tên và kiểu dữ liệu được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-declarations-004
+    title: Giới hạn đối số attribute với hằng, typeof và mảng hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-declarations-005
+    title: Cấu hình AttributeUsage và các vị trí AttributeTargets
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-declarations-006
+    title: AllowMultiple và thiết kế nhiều metadata trên cùng một đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-declarations-007
+    title: Inherited và phạm vi kế thừa metadata giữa các phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-declarations-008
+    title: Chỉ định đích attribute cho assembly, return, param, property và field
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-declarations-009
+    title: Đặt attribute đúng đích trên tham số vị trí của record
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-declarations-010
+    title: Thiết kế metadata nhỏ gọn, ổn định và không có tác dụng phụ trong constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: attribute-applications
+  title: Ứng dụng attribute
+  childs:
+  - slug: attribute-applications-001
+    title: Dùng Obsolete để thông báo và kiểm soát quá trình ngừng sử dụng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-applications-002
+    title: Dùng Conditional và hiểu sự khác biệt với điều kiện thực thi lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-applications-003
+    title: Đọc attribute bằng reflection và lựa chọn cách xử lý metadata kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-applications-004
+    title: Phân biệt tạo đối tượng attribute với đọc CustomAttributeData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-applications-005
+    title: Xây dựng bộ quy tắc kiểm tra dữ liệu dựa trên attribute tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-applications-006
+    title: Tách metadata khỏi thành phần thực thi và xác định bên chịu trách nhiệm xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-applications-007
+    title: Bộ nhớ đệm metadata và giới hạn của reflection trong môi trường trimming hoặc AOT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: attribute-applications-008
+    title: Duy trì tương thích của constructor và thuộc tính attribute trong thư viện công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reflection-practice
+  title: Thực hành reflection
+  childs:
+  - slug: reflection-practice-001
+    title: Tra kiểu, thành viên và đối số generic từ một tập kiểu đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-practice-002
+    title: Dựng bảng ánh xạ từ attribute và phát hiện hai kiểu đăng ký trùng khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-practice-003
+    title: Kiểm tra chữ ký trước khi gọi thành viên qua reflection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-practice-004
+    title: Tạo delegate có kiểu tĩnh sau bước khám phá bằng reflection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-practice-005
+    title: Đo chi phí đọc metadata lặp lại và kiểm tra bộ đệm khi nạp lại thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reflection-practice-006
+    title: So sánh danh sách thành viên trước và sau khi phát hành có trimming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analyzers-and-code-generation
+  title: Analyzer và sinh mã
+  childs:
+  - slug: analyzers-and-code-generation-001
+    title: Chọn quy tắc để compiler kiểm tra và quy tắc cần Roslyn analyzer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analyzers-and-code-generation-002
+    title: Dùng analyzer phát hiện khai báo thiếu attribute bắt buộc trong mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analyzers-and-code-generation-003
+    title: Thiết kế chẩn đoán có vị trí và hướng sửa cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analyzers-and-code-generation-004
+    title: Kiểm thử analyzer trên ca hợp lệ, thiếu metadata và khai báo trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analyzers-and-code-generation-005
+    title: Sinh bảng ánh xạ từ attribute bằng source generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analyzers-and-code-generation-006
+    title: So sánh bảng ánh xạ sinh lúc biên dịch với bảng dựng bằng reflection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analyzers-and-code-generation-007
+    title: Kiểm tra đầu ra khi sửa một khai báo hoặc xóa một kiểu đã đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-postconditions
+  title: Lỗi và hậu điều kiện
+  childs:
+  - slug: errors-and-postconditions-001
+    title: Phân biệt ngoại lệ do dùng sai API với kết quả nghiệp vụ có thể dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-postconditions-002
+    title: Lựa chọn exception, Try pattern hoặc kiểu kết quả theo nhu cầu người gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-postconditions-003
+    title: Tránh dùng null để gộp nhiều nguyên nhân thất bại khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-postconditions-004
+    title: Giữ bất biến khi callback, event hoặc phương thức mở rộng thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-postconditions-005
+    title: Viết kiểm thử hậu điều kiện khi thao tác hoàn tất hoặc phát sinh ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-compatibility
+  title: Tương thích API
+  childs:
+  - slug: api-compatibility-001
+    title: Biên dịch cùng một ứng dụng với hai phiên bản thư viện sau khi thêm overload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-002
+    title: Kiểm tra mã gọi khi siết constraint hoặc đổi phương sai của generic API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-003
+    title: Đối chiếu equality, mã băm và deconstruction khi đổi cấu trúc record
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-004
+    title: Thử đọc lại metadata công khai từ một công cụ đã biên dịch với thư viện cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-005
+    title: Chọn phiên bản ngôn ngữ tối thiểu và ma trận nền tảng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-006
+    title: Biên dịch mã gọi cũ khi Obsolete chuyển từ cảnh báo sang lỗi rồi thay thế API đã ngừng dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-compatibility-007
+    title: Chạy cả ứng dụng cũ và bản biên dịch lại để tách lỗi nhị phân khỏi thay đổi hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-and-testing
+  title: Tích hợp và kiểm thử
+  childs:
+  - slug: integration-and-testing-001
+    title: Thiết kế API kết quả generic bằng record và ràng buộc kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-testing-002
+    title: Kết hợp delegate chiến lược với extension method cho quy trình xử lý dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-testing-003
+    title: Phát sự kiện thay đổi trạng thái với dữ liệu bất biến và vòng đời đăng ký rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-testing-004
+    title: Dùng pattern matching và hợp đồng nullable để xử lý kết quả an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-testing-005
+    title: Áp dụng attribute cho quy tắc khai báo và thành phần đọc metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-testing-006
+    title: Kiểm tra khả năng sử dụng API qua các ví dụ phải biên dịch và phải bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-testing-007
+    title: Kiểm thử bình đẳng, hash code, sao chép record và trường hợp null biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-testing-008
+    title: Kiểm thử callback, ngoại lệ, tái nhập và đăng ký sự kiện nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-and-testing-009
+    title: Rà soát tính nhất quán, tài liệu hợp đồng và ảnh hưởng tương thích khi mở rộng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

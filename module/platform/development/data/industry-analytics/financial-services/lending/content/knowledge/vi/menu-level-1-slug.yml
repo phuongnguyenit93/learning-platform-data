@@ -1,0 +1,109 @@
+menu:
+  - title: "Quyết định danh mục"
+    slug: loan-portfolio-decisions
+    index: 0
+  - title: "Hồ sơ và giải ngân"
+    slug: applications-and-disbursements
+    index: 1
+  - title: "Mốc quan sát"
+    slug: observation-dates
+    index: 2
+  - title: "Lịch trả nợ"
+    slug: repayment-schedules
+    index: 3
+  - title: "Lịch sử thanh toán"
+    slug: payment-history
+    index: 4
+  - title: "Chất lượng và đối soát"
+    slug: loan-data-reconciliation
+    index: 5
+  - title: "Cầu nối dư nợ"
+    slug: outstanding-balance-bridge
+    index: 6
+  - title: "Lứa giải ngân"
+    slug: disbursement-vintages
+    index: 7
+  - title: "So sánh cùng tuổi"
+    slug: age-aligned-vintage-comparisons
+    index: 8
+  - title: "Tất toán sớm"
+    slug: early-repayment
+    index: 9
+  - title: "Quá hạn và nhóm nợ"
+    slug: delinquency-and-loan-classification
+    index: 10
+  - title: "Chuyển trạng thái"
+    slug: loan-state-transitions
+    index: 11
+  - title: "Phục hồi và tái quá hạn"
+    slug: cures-and-redelinquency
+    index: 12
+  - title: "Cơ cấu khoản vay"
+    slug: loan-restructuring
+    index: 13
+  - title: "Chọn mẫu và kiểm duyệt"
+    slug: sample-selection-and-censoring
+    index: 14
+  - title: "Cơ cấu và phân khúc"
+    slug: portfolio-mix-and-segmentation
+    index: 15
+  - title: "Kênh và phê duyệt"
+    slug: channels-and-approvals
+    index: 16
+  - title: "Điều kiện khoản vay"
+    slug: loan-terms
+    index: 17
+  - title: "Chấm điểm và hậu kiểm"
+    slug: credit-score-monitoring
+    index: 18
+  - title: "Dự báo quá hạn"
+    slug: delinquency-forecasting
+    index: 19
+  - title: "Dự báo dư nợ"
+    slug: loan-balance-forecasting
+    index: 20
+  - title: "Đo tổn thất"
+    slug: credit-loss-measurement
+    index: 21
+  - title: "Cơ sở thu hồi"
+    slug: recovery-data-foundations
+    index: 22
+  - title: "Liên hệ và cam kết trả"
+    slug: borrower-contact-and-payment-promises
+    index: 23
+  - title: "Hiệu quả xử lý nợ"
+    slug: collections-performance
+    index: 24
+  - title: "Thu hồi sau xử lý"
+    slug: post-resolution-recoveries
+    index: 25
+  - title: "So sánh nhóm thu hồi"
+    slug: recovery-team-comparisons
+    index: 26
+  - title: "Can thiệp và tác động"
+    slug: intervention-impact-evaluation
+    index: 27
+  - title: "Kịch bản danh mục"
+    slug: loan-portfolio-scenarios
+    index: 28
+  - title: "Kinh tế khoản vay"
+    slug: loan-unit-economics
+    index: 29
+  - title: "Rủi ro tập trung"
+    slug: concentration-risk
+    index: 30
+  - title: "Điều hành dữ liệu"
+    slug: loan-portfolio-reporting
+    index: 31
+  - title: "Tình huống kiểm chứng"
+    slug: reconciliation-case-studies
+    index: 32
+  - title: "Dự án lứa giải ngân"
+    slug: vintage-comparison-project
+    index: 33
+  - title: "Dự án chuyển nhóm"
+    slug: state-transition-project
+    index: 34
+  - title: "Dự án thu hồi"
+    slug: recovery-evaluation-project
+    index: 35

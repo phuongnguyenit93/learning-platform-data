@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Theo dõi cơ hội quảng cáo từ yêu cầu đến phản hồi, hiển thị thực tế và lượt đủ điều kiện ghi nhận. Tách doanh thu trên nghìn yêu cầu khỏi doanh thu trên nghìn lượt hiển thị, kiểm tra thiếu phân phối và chênh lệch báo cáo hai phía. BUSINESS_DOMAIN_ADVERTISING phụ trách quy trình phân phối. MARKETING_ANALYTICS phân tích ngân sách bên mua."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "AD_PLATFORM_YIELD_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích hiệu suất khai thác vị trí quảng cáo và doanh thu của nền tảng theo nguồn cầu, cam kết phân phối và chất lượng hiển thị."
+  }
+}

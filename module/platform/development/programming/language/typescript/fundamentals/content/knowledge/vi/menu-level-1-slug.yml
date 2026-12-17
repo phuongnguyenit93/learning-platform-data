@@ -1,0 +1,82 @@
+menu:
+  - title: "Cơ chế kiểm tra"
+    slug: type-checking
+    index: 0
+  - title: "Thiết lập dự án"
+    slug: project-setup
+    index: 1
+  - title: "Khai báo và suy luận"
+    slug: declarations-and-inference
+    index: 2
+  - title: "Các kiểu giá trị"
+    slug: value-types
+    index: 3
+  - title: "Literal và enum"
+    slug: literals-and-enums
+    index: 4
+  - title: "Mảng và tuple"
+    slug: arrays-and-tuples
+    index: 5
+  - title: "Đối tượng"
+    slug: objects
+    index: 6
+  - title: "Alias và interface"
+    slug: aliases-and-interfaces
+    index: 7
+  - title: "Kiểu hợp và kiểu giao"
+    slug: unions-and-intersections
+    index: 8
+  - title: "Thu hẹp theo luồng"
+    slug: control-flow-narrowing
+    index: 9
+  - title: "Null và optional"
+    slug: null-and-optional-types
+    index: 10
+  - title: "Chữ ký hàm"
+    slug: function-signatures
+    index: 11
+  - title: "Callback và overload"
+    slug: callbacks-and-overloads
+    index: 12
+  - title: "Generic"
+    slug: generics
+    index: 13
+  - title: "Ràng buộc generic"
+    slug: generic-constraints
+    index: 14
+  - title: "Lớp và trạng thái"
+    slug: classes-and-state
+    index: 15
+  - title: "Hợp đồng lớp"
+    slug: class-contracts
+    index: 16
+  - title: "Decorator chuẩn"
+    slug: standard-decorators
+    index: 17
+  - title: "Tương thích kiểu"
+    slug: type-compatibility
+    index: 18
+  - title: "Tái sử dụng kiểu"
+    slug: type-reuse
+    index: 19
+  - title: "Kiểu cho Map và Set"
+    slug: maps-and-sets
+    index: 20
+  - title: "Module và thư viện"
+    slug: modules-and-libraries
+    index: 21
+  - title: "Bất đồng bộ và lỗi"
+    slug: async-and-errors
+    index: 22
+  - title: "Kiểu cho iterator và generator"
+    slug: iterators-and-generators
+    index: 23
+  - title: "Ranh giới dữ liệu"
+    slug: data-boundaries
+    index: 24
+  - title: "Chẩn đoán và xác minh"
+    slug: diagnostics-and-verification
+    index: 25
+  - title: "Thực hành tổng hợp"
+    slug: practice-projects
+    index: 26

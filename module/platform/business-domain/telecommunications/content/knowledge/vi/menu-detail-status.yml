@@ -1,0 +1,3769 @@
+menu:
+- slug: telecom-services-and-systems
+  title: Dịch vụ và hệ thống
+  childs:
+  - slug: telecom-services-and-systems-001
+    title: Chuỗi cung cấp dịch vụ từ chào bán đến thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-services-and-systems-002
+    title: Vai trò nhà mạng, nhà mạng ảo và đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-services-and-systems-003
+    title: Phân biệt dịch vụ di động, cố định và dịch vụ giá trị gia tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-services-and-systems-004
+    title: Ranh giới hệ thống hỗ trợ kinh doanh và khai thác mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-services-and-systems-005
+    title: Quan hệ sản phẩm thương mại, dịch vụ và tài nguyên mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-services-and-systems-006
+    title: Luồng trả trước và trả sau trong cùng kiến trúc tính cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-services-and-systems-007
+    title: Điểm phát sinh sự kiện kích hoạt, sử dụng và thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-services-and-systems-008
+    title: Điểm bàn giao giữa bán hàng, vận hành mạng và chăm sóc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-services-and-systems-009
+    title: Ảnh hưởng của lỗi mạng đến quyền lợi và cước dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscriber-entities-and-identifiers
+  title: Đối tượng nghiệp vụ
+  childs:
+  - slug: subscriber-entities-and-identifiers-001
+    title: Phân biệt khách hàng và người trực tiếp sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-entities-and-identifiers-002
+    title: Thuê bao và nhiều dịch vụ trên cùng một quan hệ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-entities-and-identifiers-003
+    title: Số điện thoại và định danh nội bộ của thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-entities-and-identifiers-004
+    title: ICCID, IMSI và MSISDN trong quan hệ SIM với thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-entities-and-identifiers-005
+    title: Thiết bị, IMEI và quyền sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-entities-and-identifiers-006
+    title: Tài khoản cước, người thanh toán và bên nhận hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-entities-and-identifiers-007
+    title: Quan hệ một khách hàng với nhiều thuê bao và tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-entities-and-identifiers-008
+    title: Lịch sử gán số, gán SIM và thay đổi chủ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-entities-and-identifiers-009
+    title: Liên kết đơn hàng, hợp đồng, sản phẩm đang dùng và cấu hình mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-entities-and-identifiers-010
+    title: Định danh xuyên hệ thống khi số điện thoại được tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscriber-lifecycle
+  title: Vòng đời thuê bao
+  childs:
+  - slug: subscriber-lifecycle-001
+    title: Trạng thái thương mại và trạng thái dịch vụ trên mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-002
+    title: Đăng ký mới, chờ kích hoạt và kích hoạt thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-003
+    title: Ngày bắt đầu hợp đồng, bắt đầu cước và lần sử dụng đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-004
+    title: Vòng đời riêng của số điện thoại, SIM và gói cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-005
+    title: Khóa chiều gọi đi, khóa hai chiều và ngừng từng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-006
+    title: Hạn sử dụng, thời gian chờ và thu hồi theo chính sách sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-007
+    title: Thuê bao hủy nhưng tài khoản cước còn nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-008
+    title: Hiệu lực trạng thái theo thời điểm và lịch sử thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-009
+    title: Xung đột giữa khóa nợ cước, đổi gói và hủy dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-010
+    title: Nghiệm thu chuyển trạng thái khi thông báo mạng đến sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customers-and-service-contracts
+  title: Khách hàng và hợp đồng
+  childs:
+  - slug: customers-and-service-contracts-001
+    title: Hồ sơ cá nhân, tổ chức và người đại diện đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-service-contracts-002
+    title: Điều kiện xác minh thuê bao theo thị trường và thời điểm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-service-contracts-003
+    title: Đồng ý điều khoản dịch vụ và lưu bằng chứng giao kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-service-contracts-004
+    title: Địa chỉ lắp đặt, liên hệ, sử dụng và nhận hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-service-contracts-005
+    title: Quyền đăng ký thay cho người sử dụng trong hợp đồng doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-service-contracts-006
+    title: Cam kết thời hạn, trợ giá thiết bị và phí chấm dứt sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-service-contracts-007
+    title: Chuyển chủ thuê bao và trách nhiệm với công nợ cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-service-contracts-008
+    title: Sửa sai thông tin khách hàng đang có thuê bao hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-service-contracts-009
+    title: Thay đổi hợp đồng khi bổ sung hoặc ngừng dịch vụ thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customers-and-service-contracts-010
+    title: Thông báo thay đổi giá và ghi nhận lựa chọn của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-catalog-and-tariffs
+  title: Danh mục và biểu giá
+  childs:
+  - slug: service-catalog-and-tariffs-001
+    title: Phân biệt gói bán, gói kỹ thuật và sản phẩm thuê bao đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-catalog-and-tariffs-002
+    title: Phí hòa mạng, phí định kỳ và cước theo sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-catalog-and-tariffs-003
+    title: Giá theo khu vực, nhóm khách hàng và kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-catalog-and-tariffs-004
+    title: Phiên bản biểu giá và khoảng hiệu lực bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-catalog-and-tariffs-005
+    title: Điều kiện tương thích giữa gói chính và gói bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-catalog-and-tariffs-006
+    title: Gói kết hợp thoại, tin nhắn, dữ liệu và thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-catalog-and-tariffs-007
+    title: Điều kiện hưởng ưu đãi và thời điểm kết thúc ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-catalog-and-tariffs-008
+    title: Phí đã gồm thuế và chưa gồm thuế trong cấu hình sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-catalog-and-tariffs-009
+    title: Ngừng bán gói cũ nhưng tiếp tục phục vụ thuê bao hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-catalog-and-tariffs-010
+    title: Nghiệm thu áp dụng biểu giá đúng phiên bản cho thuê bao cũ và mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: billing-accounts
+  title: Tài khoản cước
+  childs:
+  - slug: billing-accounts-001
+    title: Mở tài khoản cước độc lập với tạo thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-accounts-002
+    title: Gắn nhiều thuê bao vào một tài khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-accounts-003
+    title: Chu kỳ lập hóa đơn và ngày đến hạn của tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-accounts-004
+    title: Thông tin người trả tiền và đơn vị tiền tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-accounts-005
+    title: Tách số dư tiền, công nợ và tiền thanh toán chưa phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-accounts-006
+    title: Đặt cọc, hạn mức tín dụng và bảo lãnh theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-accounts-007
+    title: Chuyển thuê bao giữa hai tài khoản cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-accounts-008
+    title: Tách hóa đơn cá nhân và doanh nghiệp cho cùng thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-accounts-009
+    title: Đóng tài khoản khi còn giao dịch đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-accounts-010
+    title: Nghiệm thu chuyển tài khoản giữa kỳ có cước chưa lập hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: phone-number-inventory
+  title: Quản lý kho số
+  childs:
+  - slug: phone-number-inventory-001
+    title: Cấu trúc số điện thoại và chuẩn hóa dạng quốc tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: phone-number-inventory-002
+    title: Vòng đời số từ khả dụng đến cấp phát và thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: phone-number-inventory-003
+    title: Giữ số tạm thời và thời hạn xác nhận đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: phone-number-inventory-004
+    title: Phân bổ dải số cho kênh bán và đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: phone-number-inventory-005
+    title: Giải quyết hai đơn hàng cùng chọn một số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: phone-number-inventory-006
+    title: Số được giữ nhưng khách hàng không hoàn tất đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: phone-number-inventory-007
+    title: Thu hồi số sau hủy đơn hoặc kích hoạt thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: phone-number-inventory-008
+    title: Thời gian cách ly số trước khi tái cấp theo chính sách áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: phone-number-inventory-009
+    title: Tái sử dụng số mà vẫn tách được lịch sử cước của chủ cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: phone-number-inventory-010
+    title: Nghiệm thu đối soát số đã cấp giữa kho số và hồ sơ thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sim-and-esim
+  title: SIM và eSIM
+  childs:
+  - slug: sim-and-esim-001
+    title: Vòng đời SIM vật lý từ nhập kho đến ngừng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-and-esim-002
+    title: Liên kết ICCID, IMSI, số điện thoại và thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-and-esim-003
+    title: Phân phối SIM qua đại lý và kiểm soát SIM thất lạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-and-esim-004
+    title: Phân biệt eUICC, EID và hồ sơ eSIM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-and-esim-005
+    title: Đặt hồ sơ eSIM và cấp thông tin kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-and-esim-006
+    title: Tải, cài đặt, bật và xóa hồ sơ eSIM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-and-esim-007
+    title: Phân biệt cài hồ sơ eSIM với kích hoạt dịch vụ thương mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-and-esim-008
+    title: Đổi thiết bị và tải lại eSIM theo chính sách sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-and-esim-009
+    title: Thu hồi mã kích hoạt khi đơn hàng bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-and-esim-010
+    title: Nghiệm thu SIM đã kích hoạt trên mạng nhưng hồ sơ bán hàng chưa cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-registration
+  title: Đăng ký dịch vụ
+  childs:
+  - slug: service-registration-001
+    title: Điều kiện đăng ký thuê bao trả trước và trả sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-registration-002
+    title: Kiểm tra số, SIM, gói cước và tài khoản trước khi nhận đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-registration-003
+    title: Thu phí hòa mạng và đặt cọc trong đơn đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-registration-004
+    title: Đăng ký nhiều thuê bao trong cùng một đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-registration-005
+    title: Tách đơn sản phẩm thành yêu cầu dịch vụ và yêu cầu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-registration-006
+    title: Xác định ngày mong muốn và ngày thực tế cung cấp dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-registration-007
+    title: Xử lý đơn hàng thiếu hồ sơ hoặc chờ xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-registration-008
+    title: Hủy đăng ký sau khi đã giữ số hoặc gán SIM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-registration-009
+    title: Nhận lại yêu cầu đăng ký trùng từ nhiều kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-registration-010
+    title: Nghiệm thu đăng ký thành công một phần trong đơn nhiều thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: activation-and-provisioning
+  title: Kích hoạt và cấu hình
+  childs:
+  - slug: activation-and-provisioning-001
+    title: Chuỗi kích hoạt từ đơn hàng đến cấu hình trên mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-provisioning-002
+    title: Cấu hình quyền dùng thoại, tin nhắn và dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-provisioning-003
+    title: Đồng bộ dịch vụ với hệ thống tính cước và quản lý chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-provisioning-004
+    title: Chọn thời điểm cấp quyền lợi và bắt đầu thu phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-provisioning-005
+    title: Xác nhận thành công từ hệ thống mạng sau khi yêu cầu hết thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-provisioning-006
+    title: Thử lại kích hoạt mà không cấp trùng quyền lợi hoặc thu phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-provisioning-007
+    title: Khôi phục tài nguyên khi kích hoạt chỉ thành công một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-provisioning-008
+    title: Kích hoạt theo lịch và xử lý thay đổi lịch trước giờ hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-provisioning-009
+    title: Đối soát dịch vụ được bán với dịch vụ thực tế đang mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-provisioning-010
+    title: Nghiệm thu khách hàng dùng được dịch vụ trước khi hoàn tất cập nhật đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscription-changes
+  title: Thay đổi thuê bao
+  childs:
+  - slug: subscription-changes-001
+    title: Thay SIM mất, hỏng và giữ nguyên số điện thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-002
+    title: Chặn SIM cũ và chuyển quyền sử dụng sang SIM mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-003
+    title: Đổi SIM vật lý sang eSIM khi đang có phiên dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-004
+    title: Đổi số điện thoại và duy trì lịch sử tài khoản cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-005
+    title: Chuyển chủ thuê bao có đặt cọc và ưu đãi cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-006
+    title: Chuyển trả trước sang trả sau và xử lý số dư còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-007
+    title: Chuyển trả sau sang trả trước khi còn cước chưa chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-008
+    title: Đổi địa chỉ sử dụng và vùng áp dụng biểu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-009
+    title: Thay đổi thuê bao đang bị khóa do mất máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-010
+    title: Hoàn tác yêu cầu thay đổi khi mạng đã cập nhật một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscription-changes-011
+    title: Nghiệm thu CDR phát sinh trước và sau thời điểm thay SIM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mobile-number-portability
+  title: Chuyển mạng giữ số
+  childs:
+  - slug: mobile-number-portability-001
+    title: Vai trò mạng chuyển đi, mạng chuyển đến và điều phối chuyển mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-number-portability-002
+    title: Điều kiện chuyển mạng theo thị trường và thời điểm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-number-portability-003
+    title: Xác minh chủ thuê bao và quyền yêu cầu chuyển số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-number-portability-004
+    title: Chuỗi yêu cầu, xác nhận, lập lịch và hoàn tất chuyển mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-number-portability-005
+    title: Xử lý yêu cầu chuyển mạng bị từ chối hoặc khách hàng hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-number-portability-006
+    title: Khoảng gián đoạn dịch vụ tại thời điểm chuyển số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-number-portability-007
+    title: Gán SIM mới và cập nhật định tuyến cho số được chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-number-portability-008
+    title: Công nợ, số dư và gói cước tại nhà mạng chuyển đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-number-portability-009
+    title: CDR đến muộn sau thời điểm chuyển mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-number-portability-010
+    title: Nghiệm thu số giữ nguyên nhưng nhà mạng phục vụ và tài khoản cước thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rate-plans-and-allowances
+  title: Gói cước và quyền lợi
+  childs:
+  - slug: rate-plans-and-allowances-001
+    title: Phân biệt gói đang đăng ký, kỳ gói và lần cấp quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-002
+    title: Dung lượng, số phút, số tin nhắn và tiền ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-003
+    title: Quyền lợi dùng chung và quyền lợi theo loại dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-004
+    title: Ưu đãi nội mạng, ngoại mạng và danh sách số được hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-005
+    title: Ngày hiệu lực, hạn dùng và thời điểm hết quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-006
+    title: Thứ tự sử dụng giữa gói chính, gói bổ sung và ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-007
+    title: Cộng dồn, chuyển tiếp và giới hạn dung lượng còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-008
+    title: Mua thêm dung lượng khi gói chính sắp hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-009
+    title: Cho phép đăng ký nhiều lần cùng một gói theo chính sách sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-010
+    title: Nghiệm thu hết quyền lợi nhưng dịch vụ tiếp tục theo mức giá ngoài gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plans-and-allowances-011
+    title: Nghiệm thu quyền lợi hết hạn trong khi phiên sử dụng chưa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mid-cycle-plan-changes
+  title: Đổi gói giữa kỳ
+  childs:
+  - slug: mid-cycle-plan-changes-001
+    title: Đổi gói có hiệu lực ngay và đổi từ kỳ kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-002
+    title: Xác định mốc chia kỳ cước tại thời điểm đổi gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-003
+    title: Phân bổ phí định kỳ theo ngày và theo thời lượng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-004
+    title: Phân bổ quyền lợi khi nâng gói giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-005
+    title: Xử lý dung lượng còn lại khi hạ gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-006
+    title: Phiên sử dụng kéo dài qua thời điểm gói mới có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-007
+    title: Áp dụng gói đúng thời điểm sử dụng khi CDR đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-008
+    title: Đổi gói nhiều lần trong cùng một kỳ cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-009
+    title: Hủy yêu cầu đổi gói đã hẹn lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-010
+    title: Lỗi cấp gói mới sau khi gói cũ đã bị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mid-cycle-plan-changes-011
+    title: Nghiệm thu đổi gói lúc 12 giờ với phí và dung lượng phân bổ cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rate-plan-renewals
+  title: Gia hạn gói cước
+  childs:
+  - slug: rate-plan-renewals-001
+    title: Điều kiện gia hạn tự động và gia hạn theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-002
+    title: Thời điểm thu tiền và cấp quyền lợi cho kỳ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-003
+    title: Gia hạn thiếu tiền và khoảng chờ nạp bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-004
+    title: Hủy tự động gia hạn trước và sau giờ chốt xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-005
+    title: Gia hạn gói cũ đồng thời với yêu cầu đổi gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-006
+    title: Hai tiến trình gia hạn cùng xử lý một thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-007
+    title: Ghi nhận khóa giao dịch và mã lần gia hạn duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-008
+    title: Hoàn tiền khi thu phí thành công nhưng chưa cấp quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-009
+    title: Thử lại sau lỗi mà giữ nguyên một lần thu tiền và cấp gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-010
+    title: Gia hạn trong lúc thuê bao bị khóa hoặc chấm dứt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-plan-renewals-011
+    title: Nghiệm thu đồng thời gia hạn từ lịch tự động và ứng dụng khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: voice-and-messaging
+  title: Thoại và tin nhắn
+  childs:
+  - slug: voice-and-messaging-001
+    title: Phân biệt cuộc gọi thành công, không trả lời và bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-and-messaging-002
+    title: Thời lượng đàm thoại, thời lượng tính cước và bước làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-and-messaging-003
+    title: Cuộc gọi nội mạng, ngoại mạng và quốc tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-and-messaging-004
+    title: Cuộc gọi chuyển tiếp và xác định bên chịu cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-and-messaging-005
+    title: Cuộc gọi kéo dài qua khung giờ giá hoặc kỳ quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-and-messaging-006
+    title: Tính cước tin nhắn theo phân đoạn và bảng mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-and-messaging-007
+    title: Tin nhắn gửi lại, báo phát và nguy cơ ghi cước trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-and-messaging-008
+    title: Số dịch vụ đặc biệt và điều kiện miễn hoặc thu cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-and-messaging-009
+    title: Chặn dịch vụ tính phí ngoài gói theo lựa chọn thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: voice-and-messaging-010
+    title: Nghiệm thu cuộc gọi ngắt giữa chừng và tin nhắn nhiều phân đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mobile-data-and-network-policies
+  title: Dữ liệu và chính sách mạng
+  childs:
+  - slug: mobile-data-and-network-policies-001
+    title: Dung lượng truyền thực tế và dung lượng được tính cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-002
+    title: Đơn vị byte, kB, MB, GB và quy tắc quy đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-003
+    title: Phiên dữ liệu và các lần báo cáo dung lượng trong phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-004
+    title: Dịch vụ dữ liệu theo APN hoặc DNN của thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-005
+    title: Giảm tốc độ khi hết dung lượng theo cấu hình gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-006
+    title: Chặn dữ liệu khi hết hạn mức và mở lại sau khi mua gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-007
+    title: Quyền lợi theo ứng dụng và phạm vi lưu lượng được nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-008
+    title: Đổi mạng truy nhập trong khi phiên dữ liệu tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-009
+    title: Thuê bao có nhiều phiên dữ liệu cùng tiêu dùng một hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-010
+    title: Nghiệm thu vượt ngưỡng do báo cáo dung lượng chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-data-and-network-policies-011
+    title: Nghiệm thu mở lại dữ liệu sau nạp tiền nhưng chưa đồng bộ chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: international-roaming
+  title: Chuyển vùng quốc tế
+  childs:
+  - slug: international-roaming-001
+    title: Phân biệt chuyển vùng quốc tế với gọi quốc tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-002
+    title: Điều kiện mở chuyển vùng và giới hạn dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-003
+    title: Vùng giá, nhà mạng đối tác và phiên bản biểu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-004
+    title: Gói chuyển vùng theo ngày và múi giờ xác định ngày dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-005
+    title: Cước gọi đi, nhận cuộc gọi, tin nhắn và dữ liệu chuyển vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-006
+    title: Dữ liệu sử dụng từ đối tác và độ trễ tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-007
+    title: Quy đổi tiền tệ và thời điểm chọn tỷ giá theo thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-008
+    title: Ngưỡng cảnh báo và chặn chi tiêu khi dữ liệu đến chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-009
+    title: Sử dụng tại nhiều quốc gia trong cùng một ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-010
+    title: Đối soát cước đối tác với cước bán lẻ cho thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: international-roaming-011
+    title: Nghiệm thu CDR chuyển vùng về sau khi hóa đơn đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cdr-structure
+  title: Cấu trúc bản ghi sử dụng
+  childs:
+  - slug: cdr-structure-001
+    title: Phân biệt sự kiện sử dụng, CDR và dòng cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-structure-002
+    title: Khóa nhận diện bản ghi tại nguồn và khóa đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-structure-003
+    title: Định danh thuê bao, phiên, thiết bị và mạng phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-structure-004
+    title: Thời điểm bắt đầu, kết thúc và thời lượng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-structure-005
+    title: Lượng dữ liệu lên, xuống và đơn vị đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-structure-006
+    title: Loại dịch vụ, đích liên lạc và thuộc tính chọn biểu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-structure-007
+    title: Mã nguyên nhân đóng bản ghi và tình trạng kết thúc phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-structure-008
+    title: Bản ghi trung gian và bản ghi cuối của phiên dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-structure-009
+    title: Múi giờ nguồn và chuẩn hóa thời gian sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-structure-010
+    title: Liên kết một phiên mạng với nhiều bản ghi và khoản cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cdr-collection-and-normalization
+  title: Thu thập và chuẩn hóa CDR
+  childs:
+  - slug: cdr-collection-and-normalization-001
+    title: Điểm thu thập bản ghi từ các thành phần mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-002
+    title: Tiếp nhận theo tệp, lô và luồng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-003
+    title: Kiểm tra cấu trúc, số lượng và tổng lượng sử dụng của lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-004
+    title: Chuẩn hóa định danh thuê bao từ nhiều định dạng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-005
+    title: Bổ sung thông tin gói và tài khoản đúng thời điểm sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-006
+    title: Tách bản ghi thiếu trường bắt buộc vào hàng chờ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-007
+    title: Quản lý phiên bản định dạng CDR từ thiết bị mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-008
+    title: Đánh dấu bản ghi đã tính cước và chưa tính cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-009
+    title: Phát lại lô lỗi mà không nhân đôi lượng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-010
+    title: Theo dấu bản ghi gốc qua chuẩn hóa, tính cước và lập hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cdr-collection-and-normalization-011
+    title: Nghiệm thu mất một tệp CDR trong chuỗi số thứ tự tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: duplicate-and-late-cdrs
+  title: CDR trùng và đến muộn
+  childs:
+  - slug: duplicate-and-late-cdrs-001
+    title: Nhận diện bản ghi gửi lại và sử dụng lặp hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-002
+    title: Khóa loại trùng theo nguồn, phiên và thứ tự bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-003
+    title: Hai bản ghi cùng khóa nhưng khác dung lượng hoặc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-004
+    title: Phân biệt thời điểm sử dụng, tiếp nhận và xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-005
+    title: Bản ghi đến sai thứ tự trong cùng một phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-006
+    title: Ghép bản ghi trung gian mà không cộng trùng phần dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-007
+    title: Ngưỡng chờ dữ liệu muộn trước khi chốt kỳ cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-008
+    title: Tính cước CDR về sau khi thuê bao đổi gói hoặc đổi SIM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-009
+    title: Xử lý bản ghi sửa sai thay thế bản ghi đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-010
+    title: CDR đến sau khi số điện thoại đã được cấp cho khách hàng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-and-late-cdrs-011
+    title: Nghiệm thu phát lại ba lần một lô có bản ghi trùng và đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rating-and-charging-rules
+  title: Quy tắc tính cước
+  childs:
+  - slug: rating-and-charging-rules-001
+    title: Chọn biểu giá từ loại dịch vụ, đích dùng và thời điểm dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-002
+    title: Phân biệt đo đếm, tính giá và ghi nhận khoản phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-003
+    title: Tính cước theo đơn vị, theo khối và theo bậc sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-004
+    title: Phí tối thiểu, phí mở phiên và mức trần chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-005
+    title: Làm tròn thời lượng, dung lượng và số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-006
+    title: Chọn mức giá khi một sự kiện đi qua nhiều khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-007
+    title: Ưu tiên khuyến mại, quyền lợi gói và giá ngoài gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-008
+    title: Xác định giá cho sự kiện chưa tìm thấy thuê bao hoặc biểu giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-009
+    title: Tiền tệ, độ chính xác và sai số tích lũy theo dòng cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-010
+    title: Tính lại cước sau sửa biểu giá mà bảo toàn kết quả cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rating-and-charging-rules-011
+    title: Nghiệm thu các giá trị sát ngưỡng bước tính và bậc giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: balances-and-usage-limits
+  title: Số dư và hạn mức sử dụng
+  childs:
+  - slug: balances-and-usage-limits-001
+    title: Sổ số dư tiền và sổ quyền lợi theo từng đơn vị đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-002
+    title: Số dư khả dụng, số đang giữ và số đã tiêu dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-003
+    title: Cấp hạn mức sử dụng trước khi cho phép dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-004
+    title: Giữ, xác nhận tiêu dùng và giải phóng phần chưa dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-005
+    title: Chia hạn mức giữa nhiều phiên sử dụng đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-006
+    title: Thứ tự trừ dung lượng gói chính và gói bổ sung khi ngày hết hạn khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-007
+    title: Hạn mức hết hạn trong khi đang bị giữ cho một phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-008
+    title: Hoàn trả hạn mức khi phiên bị lỗi hoặc mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-009
+    title: Dung lượng âm, số dư âm và cách giải thích chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-010
+    title: Nghiệm thu tổng đã dùng, đang giữ và còn lại tại cùng một thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balances-and-usage-limits-011
+    title: Nghiệm thu hai phiên cùng yêu cầu phần dung lượng cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prepaid-charging
+  title: Tính cước trả trước
+  childs:
+  - slug: prepaid-charging-001
+    title: Điều kiện cho phép dịch vụ theo số dư và hạn dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-002
+    title: Trừ tiền ngay theo sự kiện và theo phiên sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-003
+    title: Chuyển từ trừ dung lượng gói sang trừ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-004
+    title: Gia hạn cấp hạn mức trong một phiên dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-005
+    title: Thu hồi phần tiền đã giữ khi phiên kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-006
+    title: Mất liên lạc với hệ thống tính cước khi thuê bao đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-007
+    title: Chính sách tiếp tục hoặc chặn dịch vụ khi tính cước gặp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-008
+    title: Sử dụng phát sinh sát thời điểm hết hạn tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-009
+    title: Cước chuyển vùng đến muộn khi tiền trong tài khoản đã hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-010
+    title: Ứng tiền và thu hồi khoản ứng theo sản phẩm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prepaid-charging-011
+    title: Nghiệm thu thuê bao còn tiền nhưng không còn quyền sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: top-ups-and-promotions
+  title: Nạp tiền và khuyến mại
+  childs:
+  - slug: top-ups-and-promotions-001
+    title: Nạp tiền bằng mã thẻ, ngân hàng, ví và kênh đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-002
+    title: Phân biệt xác nhận thanh toán với cộng tiền thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-003
+    title: Mã giao dịch nạp tiền và chống cộng tiền hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-004
+    title: Mệnh giá, phí giao dịch và số tiền thực được cộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-005
+    title: Khuyến mại theo lần nạp và điều kiện thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-006
+    title: Tách tiền nạp, tiền tặng và hạn dùng từng ngăn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-007
+    title: Nạp tiền đồng thời với trừ cước hoặc gia hạn gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-008
+    title: Giao dịch thành công ở ngân hàng nhưng chưa cộng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-009
+    title: Đảo giao dịch nạp tiền khi thuê bao đã dùng một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-010
+    title: Chuyển tiền giữa thuê bao theo điều kiện sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: top-ups-and-promotions-011
+    title: Nghiệm thu phản hồi thanh toán lặp và hoàn tiền sau đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: postpaid-charging
+  title: Tính cước trả sau
+  childs:
+  - slug: postpaid-charging-001
+    title: Cước phát sinh, cước tạm tính và cước đã lập hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-002
+    title: Phí định kỳ thu trước và thu sau theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-003
+    title: Hạn mức tín dụng theo thuê bao và tài khoản cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-004
+    title: Cộng dồn chi tiêu nhiều thuê bao trên cùng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-005
+    title: Đặt cọc và phần bảo đảm còn có thể sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-006
+    title: Cảnh báo chạm ngưỡng và thời điểm khóa dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-007
+    title: Chi tiêu vượt ngưỡng do CDR hoặc cảnh báo đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-008
+    title: Thay đổi hạn mức khi đang có sử dụng chưa ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-009
+    title: Giới hạn dịch vụ tính phí ngoài gói của thuê bao doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-010
+    title: Chốt cước khi chuyển từ trả sau sang trả trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postpaid-charging-011
+    title: Nghiệm thu mở lại dịch vụ sau thanh toán nhưng cước mới đã vượt hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: billing-cycles-and-cutoff
+  title: Kỳ cước và chốt cước
+  childs:
+  - slug: billing-cycles-and-cutoff-001
+    title: Kỳ hóa đơn, kỳ gói và kỳ cấp quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-002
+    title: Ngày khóa sổ dữ liệu và ngày phát hành hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-003
+    title: Quy tắc đầu kỳ, cuối kỳ và khoảng thời gian bao gồm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-004
+    title: Chia kỳ đầu tiên khi thuê bao kích hoạt giữa tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-005
+    title: Đổi chu kỳ tài khoản cước và xử lý kỳ ngắn hoặc dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-006
+    title: Tập hợp cước theo thời điểm sử dụng và chính sách dữ liệu muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-007
+    title: Đóng băng dữ liệu đầu vào của lần chạy chốt cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-008
+    title: Loại bản ghi lỗi khỏi kỳ chốt và quản lý khoản chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-009
+    title: Chạy lại một tài khoản lỗi mà không lặp hóa đơn đã thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-010
+    title: Đối soát tổng số thuê bao, dòng cước và tiền trước phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-cycles-and-cutoff-011
+    title: Nghiệm thu đổi gói đúng thời điểm ranh giới giữa hai kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: telecom-invoice-generation
+  title: Lập và phát hành hóa đơn
+  childs:
+  - slug: telecom-invoice-generation-001
+    title: Quan hệ hóa đơn, tài khoản cước, thuê bao và dòng cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-002
+    title: Tổng hợp phí định kỳ, phí một lần và cước sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-003
+    title: Hiển thị lượng dùng trong gói và phần bị tính thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-004
+    title: Áp dụng giảm giá theo dòng, thuê bao và toàn tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-005
+    title: Thuế phí theo thị trường, thời điểm và loại dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-006
+    title: Làm tròn dòng tiền và đối chiếu tổng hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-007
+    title: Hóa đơn gộp nhiều thuê bao và bảng kê theo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-008
+    title: Định dạng, ngôn ngữ và kênh nhận hóa đơn của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-009
+    title: Đánh số và phát hành theo quy định của bối cảnh triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-010
+    title: Lỗi gửi hóa đơn sau khi hóa đơn đã được phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-invoice-generation-011
+    title: Nghiệm thu tổng dòng chi tiết khớp số tiền khách hàng phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bill-payments-and-arrears
+  title: Thanh toán và công nợ
+  childs:
+  - slug: bill-payments-and-arrears-001
+    title: Ghi nhận thanh toán theo tài khoản và theo hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-002
+    title: Phân bổ khoản thanh toán cho nhiều kỳ nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-003
+    title: Thanh toán thiếu, thanh toán dư và tiền chưa phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-004
+    title: Thanh toán tự động và xử lý lần thu tiền thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-005
+    title: Thông báo thanh toán đến chậm hoặc bị gửi lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-006
+    title: Đảo giao dịch thanh toán đã dùng để mở khóa thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-007
+    title: Đối soát ngân hàng, cổng thanh toán và sổ công nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-008
+    title: Nhắc nợ, ngày đến hạn và thời gian chờ trước khi khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-009
+    title: Công nợ tranh chấp và phần tiền khách hàng vẫn phải thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-010
+    title: Chuyển công nợ khi tài khoản gộp được tách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-payments-and-arrears-011
+    title: Nghiệm thu hai kênh cùng thanh toán một hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: charge-adjustments-and-refunds
+  title: Điều chỉnh cước và hoàn tiền
+  childs:
+  - slug: charge-adjustments-and-refunds-001
+    title: Phân biệt tính lại cước, điều chỉnh hóa đơn và hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-002
+    title: Sửa sai biểu giá cho tập bản ghi chưa lập hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-003
+    title: Điều chỉnh cước sau khi hóa đơn đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-004
+    title: Ghi tăng hoặc giảm phải thu với liên kết hóa đơn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-005
+    title: Áp dụng cước đến muộn vào kỳ sau theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-006
+    title: Bảo toàn hóa đơn đã phát hành và dấu vết phiên bản điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-007
+    title: Đảo cước bị ghi trùng mà không hoàn hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-008
+    title: Hoàn quyền lợi, hoàn vào số dư và hoàn qua kênh thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-009
+    title: Điều chỉnh khoản đã có thanh toán một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-010
+    title: Thuế phí và chứng từ điều chỉnh theo bối cảnh áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: charge-adjustments-and-refunds-011
+    title: Nghiệm thu sửa CDR sau chốt với tiền gốc, tiền đúng và chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscriber-care-and-complaints
+  title: Khiếu nại và chăm sóc
+  childs:
+  - slug: subscriber-care-and-complaints-001
+    title: Tiếp nhận khiếu nại không dùng dịch vụ nhưng vẫn bị trừ tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-002
+    title: Tra cứu sự kiện dùng, biểu giá và quyền lợi tại thời điểm phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-003
+    title: Giải thích chênh lệch giữa ứng dụng và hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-004
+    title: Xác minh dữ liệu chuyển vùng khi khách hàng phản đối cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-005
+    title: Khiếu nại gia hạn ngoài ý muốn và bằng chứng đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-006
+    title: Giữ phần công nợ tranh chấp trong quá trình xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-007
+    title: Phối hợp kiểm tra giữa chăm sóc, mạng và bộ phận cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-008
+    title: Bồi hoàn do gián đoạn dịch vụ theo hợp đồng áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-009
+    title: Quyền phê duyệt điều chỉnh theo mức tiền và loại sai sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-010
+    title: Đóng khiếu nại sau khi khách hàng nhận được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-care-and-complaints-011
+    title: Nghiệm thu hồ sơ khiếu nại truy được đến bản ghi và giao dịch gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-suspension-and-restoration
+  title: Khóa và khôi phục dịch vụ
+  childs:
+  - slug: service-suspension-and-restoration-001
+    title: Khóa tự nguyện, khóa do mất SIM và khóa do nợ cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-suspension-and-restoration-002
+    title: Chặn riêng chiều đi, chiều đến, dữ liệu hoặc dịch vụ tính phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-suspension-and-restoration-003
+    title: Ưu tiên lý do khóa khi một thuê bao có nhiều lệnh chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-suspension-and-restoration-004
+    title: Ảnh hưởng của khóa đến phí định kỳ và hạn dùng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-suspension-and-restoration-005
+    title: Ngừng phiên đang hoạt động khi lệnh khóa có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-suspension-and-restoration-006
+    title: Mở khóa sau thanh toán và kiểm tra các lý do chặn còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-suspension-and-restoration-007
+    title: Khôi phục sau nạp tiền và gia hạn trong cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-suspension-and-restoration-008
+    title: Lệnh khóa đến mạng sau lệnh mở khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-suspension-and-restoration-009
+    title: Dịch vụ được phép duy trì khi bị chặn theo bối cảnh áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-suspension-and-restoration-010
+    title: Nghiệm thu thanh toán đủ nợ nhưng thuê bao vẫn bị khóa do mất SIM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-termination
+  title: Chấm dứt dịch vụ
+  childs:
+  - slug: service-termination-001
+    title: Yêu cầu chấm dứt thuê bao và xác nhận bên có quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-002
+    title: Ngày ngừng dịch vụ và ngày kết thúc nghĩa vụ cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-003
+    title: Chấm dứt một dịch vụ thành phần trong gói kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-004
+    title: Tính phí kỳ cuối, khoản cam kết và thiết bị còn trả góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-005
+    title: Xử lý quyền lợi chưa dùng và số dư trả trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-006
+    title: CDR đến muộn sau ngày thuê bao ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-007
+    title: Hoàn đặt cọc sau bù trừ khoản phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-008
+    title: Thu hồi SIM, số điện thoại và cấu hình dịch vụ mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-009
+    title: Giữ tài khoản cước mở để hoàn tất công nợ cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-010
+    title: Hủy yêu cầu chấm dứt trước thời điểm hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-termination-011
+    title: Nghiệm thu số được thu hồi nhưng hóa đơn cuối vẫn truy đúng chủ thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: group-and-enterprise-subscriptions
+  title: Thuê bao nhóm và doanh nghiệp
+  childs:
+  - slug: group-and-enterprise-subscriptions-001
+    title: Tổ chức, chi nhánh và tài khoản thanh toán tập trung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-and-enterprise-subscriptions-002
+    title: Phân công người quản trị và người dùng từng thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-and-enterprise-subscriptions-003
+    title: Gói dung lượng dùng chung và hạn mức riêng từng thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-and-enterprise-subscriptions-004
+    title: Thứ tự trừ quyền lợi cá nhân và quyền lợi nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-and-enterprise-subscriptions-005
+    title: Thêm hoặc rút thành viên khi nhóm đang trong kỳ gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-and-enterprise-subscriptions-006
+    title: Đổi chủ nhóm và người chịu trách nhiệm thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-and-enterprise-subscriptions-007
+    title: Chia tiền cước công việc và cá nhân theo quy tắc hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-and-enterprise-subscriptions-008
+    title: Đăng ký, đổi gói và khóa dịch vụ hàng loạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-and-enterprise-subscriptions-009
+    title: Thuê bao thiết bị kết nối và chu kỳ sử dụng đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-and-enterprise-subscriptions-010
+    title: Nghiệm thu hai thành viên cùng dùng phần dung lượng cuối của nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reconciliation-and-revenue-assurance
+  title: Đối soát và bảo đảm doanh thu
+  childs:
+  - slug: reconciliation-and-revenue-assurance-001
+    title: Đối soát số thuê bao giữa hệ thống bán hàng và mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-002
+    title: Đối soát tổng CDR từ nguồn đến kết quả chuẩn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-003
+    title: Đối soát lượng sử dụng trước và sau loại trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-004
+    title: Đối soát quyền lợi đã cấp với phí gói đã thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-005
+    title: Đối soát số tiền tính cước với số tiền đưa lên hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-006
+    title: Đối soát tiền nạp và tiền thanh toán theo kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-007
+    title: Phát hiện dịch vụ đang mở nhưng không có cấu hình cước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-008
+    title: Phát hiện cước bất thường do sai đơn vị hoặc múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-009
+    title: Phân loại chênh lệch theo độ trễ và sai sót thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-010
+    title: Khoanh vùng tác động khi biểu giá hoặc tác vụ gia hạn bị lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-and-revenue-assurance-011
+    title: Nghiệm thu cân bằng tiền và dung lượng qua toàn bộ vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: telecom-data-interoperability
+  title: Liên thông dữ liệu nghiệp vụ
+  childs:
+  - slug: telecom-data-interoperability-001
+    title: Nguồn dữ liệu chuẩn cho khách hàng, thuê bao, số và SIM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-data-interoperability-002
+    title: Liên kết danh mục sản phẩm với đơn hàng và sản phẩm đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-data-interoperability-003
+    title: Sự kiện kích hoạt, đổi gói, thu tiền và thay đổi số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-data-interoperability-004
+    title: Mã tương quan để truy một yêu cầu qua nhiều hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-data-interoperability-005
+    title: Xử lý cùng yêu cầu nhiều lần mà chỉ tạo một giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-data-interoperability-006
+    title: Thứ tự sự kiện khi đổi gói, sử dụng và khóa dịch vụ giao nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-data-interoperability-007
+    title: Độ trễ đồng bộ số dư và lời giải thích trên kênh khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-data-interoperability-008
+    title: Bù trừ khi một bước đã thành công và bước tiếp theo thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-data-interoperability-009
+    title: Chuyển đổi hệ thống cước với số dư và CDR đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: telecom-data-interoperability-010
+    title: Nghiệm thu thông điệp thành công đến sau khi kênh bán đã báo thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sensitive-data-and-telecom-fraud
+  title: Dữ liệu nhạy cảm và gian lận
+  childs:
+  - slug: sensitive-data-and-telecom-fraud-001
+    title: Phân quyền xem CDR, số liên lạc và thông tin vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensitive-data-and-telecom-fraud-002
+    title: Che dữ liệu thuê bao trong tra cứu và môi trường nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensitive-data-and-telecom-fraud-003
+    title: Lưu lịch sử đổi SIM, đổi chủ và người phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensitive-data-and-telecom-fraud-004
+    title: Xác minh yêu cầu thay SIM có nguy cơ chiếm đoạt thuê bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensitive-data-and-telecom-fraud-005
+    title: Dấu hiệu sử dụng tăng đột biến và vượt giới hạn bình thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensitive-data-and-telecom-fraud-006
+    title: Phân biệt chặn gian lận với khóa do nợ hoặc thiếu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensitive-data-and-telecom-fraud-007
+    title: Chia sẻ dữ liệu cước cho đại lý và đối tác theo phạm vi hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensitive-data-and-telecom-fraud-008
+    title: Thời hạn lưu CDR và hồ sơ hợp đồng theo bối cảnh pháp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensitive-data-and-telecom-fraud-009
+    title: Lưu bằng chứng điều tra trong khi xử lý yêu cầu xóa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensitive-data-and-telecom-fraud-010
+    title: Nghiệm thu nhân viên chỉ tra cứu thuê bao trong phạm vi được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subscriber-lifecycle-case-study
+  title: Thực hành vòng đời thuê bao
+  childs:
+  - slug: subscriber-lifecycle-case-study-001
+    title: Dữ liệu nhà mạng giả định Sao Việt với khách hàng KH001, KH002 và tài khoản TK001, TK002
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-002
+    title: Lập TB001 trả trước, TB002 trả sau và gán SIM ICC001, ICC002
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-003
+    title: Cấp số từ kho giả lập và nghiệm thu hai đơn cùng giữ một số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-004
+    title: Nạp 120.000 đồng cho TB001 và kiểm tra số dư chỉ tăng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-005
+    title: Kích hoạt gói D30 giá 90.000 đồng với 10 GB trong 30 ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-006
+    title: Đăng ký gói P30 cho TB002 với 30 GB mỗi tháng và giá 180.000 đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-007
+    title: Nhập CDR001 dùng 2 GB và đối chiếu dung lượng còn lại theo quy ước 1 GB bằng 1.000 MB
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-008
+    title: Cho hai phiên giữ tổng 1 GB rồi hoàn lại 200 MB chưa dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-009
+    title: Đổi TB002 sang gói P60 giá 300.000 đồng với 60 GB lúc 12 giờ ngày 16/04
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-010
+    title: Tính phí và quyền lợi theo giây cho kỳ cước từ 01/04 đến 01/05
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-011
+    title: Nạp thêm 90.000 đồng rồi kiểm tra hai lệnh gia hạn D30 chỉ trừ tiền một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-012
+    title: Phát lại CDR001 ba lần và xác minh hệ thống chỉ trừ 2 GB một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-013
+    title: Chốt hóa đơn HD001 cho kỳ tháng 04 với dữ liệu nhận đến ngày 01/05
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-014
+    title: Xử lý cước sau chốt khi CDR002 của ngày 30/04 đến vào ngày 02/05
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-015
+    title: Sửa dòng cước từ 25.000 xuống 15.000 đồng và lập điều chỉnh giảm 10.000 đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-016
+    title: Thanh toán HD001 qua hai kênh và đối soát khoản tiền dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subscriber-lifecycle-case-study-017
+    title: Chấm dứt TB002, thu hồi số và đối soát cước cuối cùng sau khi hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

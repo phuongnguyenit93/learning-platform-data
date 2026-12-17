@@ -1,0 +1,100 @@
+menu:
+  - title: "Mô hình Linux nhúng"
+    slug: linux-architecture
+    index: 0
+  - title: "Bo mạch và bàn thử"
+    slug: boards-and-testbench
+    index: 1
+  - title: "Máy phát triển"
+    slug: development-host
+    index: 2
+  - title: "Console và mốc chuẩn"
+    slug: serial-console-baseline
+    index: 3
+  - title: "Chuỗi khởi động"
+    slug: boot-sequence
+    index: 4
+  - title: "BSP và kernel"
+    slug: bsp-kernel
+    index: 5
+  - title: "Đọc device tree"
+    slug: reading-device-trees
+    index: 6
+  - title: "Tài nguyên phần cứng"
+    slug: hardware-resources
+    index: 7
+  - title: "Kiểm chứng device tree"
+    slug: device-tree-validation
+    index: 8
+  - title: "Toolchain và sysroot"
+    slug: toolchains-sysroots
+    index: 9
+  - title: "Ảnh với Buildroot"
+    slug: buildroot-images
+    index: 10
+  - title: "Ảnh với Yocto"
+    slug: yocto-images
+    index: 11
+  - title: "Chọn hệ dựng ảnh"
+    slug: image-build-system-selection
+    index: 12
+  - title: "Bộ ảnh và phân vùng"
+    slug: images-partitions
+    index: 13
+  - title: "Bring-up trên thiết bị"
+    slug: device-bring-up
+    index: 14
+  - title: "Giao diện thiết bị"
+    slug: device-interfaces
+    index: 15
+  - title: "GPIO và UART"
+    slug: gpio-uart
+    index: 16
+  - title: "I2C, SPI và IIO"
+    slug: i2c-spi-iio
+    index: 17
+  - title: "Module kernel"
+    slug: kernel-modules
+    index: 18
+  - title: "Platform driver"
+    slug: platform-drivers
+    index: 19
+  - title: "Thanh ghi và regmap"
+    slug: registers-regmap
+    index: 20
+  - title: "Ngắt và đồng bộ"
+    slug: interrupts-synchronization
+    index: 21
+  - title: "Chẩn đoán driver"
+    slug: driver-diagnostics
+    index: 22
+  - title: "Xây dựng ứng dụng"
+    slug: application-builds
+    index: 23
+  - title: "IPC và sự kiện"
+    slug: ipc-event-handling
+    index: 24
+  - title: "Quản lý dịch vụ"
+    slug: service-management
+    index: 25
+  - title: "Lưu trữ và nhật ký"
+    slug: storage-logging
+    index: 26
+  - title: "Gỡ lỗi và tài nguyên"
+    slug: debugging-resource-analysis
+    index: 27
+  - title: "Độ trễ thời gian thực"
+    slug: real-time-latency
+    index: 28
+  - title: "Gateway: nền tảng"
+    slug: gateway-platform
+    index: 29
+  - title: "Gateway: luồng dữ liệu"
+    slug: gateway-data-pipeline
+    index: 30
+  - title: "Nghiệm thu gateway"
+    slug: gateway-acceptance-tests
+    index: 31
+  - title: "Chẩn đoán và phục hồi"
+    slug: diagnostics-recovery
+    index: 32

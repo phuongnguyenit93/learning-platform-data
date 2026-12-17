@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Dựng lịch sử người lao động, hợp đồng và vị trí theo khoảng hiệu lực. Đối chiếu số người, số vị trí và nhân lực toàn thời gian tương đương khi kiêm nhiệm, đổi ca hoặc tái tổ chức. Phân tích nghỉ việc và cơ cấu đãi ngộ theo nhóm, bảo vệ nhóm nhỏ và tránh xếp hạng cá nhân. Quy trình tuyển dụng và tính lương thuộc BUSINESS_DOMAIN_HUMAN_RESOURCES."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "PEOPLE_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đo biến động nhân sự, năng lực lao động quy đổi, hiệu quả tuyển dụng và dịch chuyển nội bộ để lập kế hoạch nhân lực."
+  }
+}

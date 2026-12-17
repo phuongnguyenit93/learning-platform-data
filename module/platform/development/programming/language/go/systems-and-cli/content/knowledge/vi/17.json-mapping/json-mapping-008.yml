@@ -1,0 +1,3 @@
+menuLevel1: Ánh xạ JSON
+menuLevel2: Đối chiếu omitempty của encoding/json và encoding/json/v2 với số 0 và struct rỗng
+status: ""

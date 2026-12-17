@@ -1,0 +1,3133 @@
+menu:
+- slug: sample-workspace-setup
+  title: Workspace mẫu đầu tiên
+  childs:
+  - slug: sample-workspace-setup-001
+    title: Xác định hợp đồng thư viện parser và CLI chỉ xử lý dữ liệu giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-setup-002
+    title: Phân biệt package trong Cargo.toml với các crate được biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-setup-003
+    title: Tạo library crate từ src/lib.rs để chia sẻ logic cho nhiều nơi gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-setup-004
+    title: Giữ src/main.rs làm điểm ghép tham số CLI với API thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-setup-005
+    title: Thêm công cụ phụ trong src/bin mà không sao chép logic parser
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-setup-006
+    title: Đối chiếu tên package với tên crate khi nhập thư viện vào mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-setup-007
+    title: Đặt ví dụ dùng API trong examples để người đọc chạy được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-setup-008
+    title: Nhận diện test target và bench target trong cấu trúc package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-setup-009
+    title: Theo dõi đầu ra của cargo check, cargo build và cargo run
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: module-tree
+  title: Cây module
+  childs:
+  - slug: module-tree-001
+    title: Vẽ cây module từ crate root trước khi sắp xếp tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-tree-002
+    title: Khai báo module bằng mod và phân biệt khai báo với nhập tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-tree-003
+    title: Chọn module viết trực tiếp hoặc đặt trong tệp riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-tree-004
+    title: Tổ chức module con và module cùng cấp theo trách nhiệm xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-tree-005
+    title: Đối chiếu quy ước tệp tên module với thư mục chứa mod.rs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-tree-006
+    title: Tách một tệp parser lớn mà giữ nguyên cây tên công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-tree-007
+    title: Sửa lỗi không tìm thấy tệp module từ vị trí khai báo thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-tree-008
+    title: Giải quyết xung đột khi cùng tồn tại hai vị trí định nghĩa module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-tree-009
+    title: Phân biệt thư mục chứa mã với module thực sự thuộc crate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: paths-and-imports
+  title: Đường dẫn và nhập tên
+  childs:
+  - slug: paths-and-imports-001
+    title: Dùng crate để tham chiếu từ gốc của crate hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-imports-002
+    title: Chọn self hoặc super khi tham chiếu module đang xét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-imports-003
+    title: Nhận diện đường dẫn crate ngoài và phần tên có trong prelude
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-imports-004
+    title: Rút gọn tên bằng use mà không thay đổi quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-imports-005
+    title: Nhóm import theo nguồn để đọc được phụ thuộc của một mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-imports-006
+    title: Đổi tên bằng as khi hai nguồn có cùng định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-imports-007
+    title: Dự đoán xung đột tên do glob import rồi thay bằng import tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-imports-008
+    title: Giải thích vì sao đường dẫn dùng được trong thư viện lại lỗi từ integration test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-boundaries
+  title: Ranh giới API
+  childs:
+  - slug: api-boundaries-001
+    title: Kiểm tra quy tắc private qua truy cập từ module con và module bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundaries-002
+    title: Theo dõi toàn bộ đường dẫn hiển thị khi một mục được khai báo pub
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundaries-003
+    title: Chọn pub(crate), pub(super) hoặc pub(in) theo đối tượng được phép dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundaries-004
+    title: Giữ bất biến cấu trúc qua quyền truy cập từng trường dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundaries-005
+    title: Đối chiếu quyền truy cập enum variant với struct field
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundaries-006
+    title: Tạo public facade bằng pub use từ module triển khai riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundaries-007
+    title: Ẩn kiểu nội bộ để tránh khóa người dùng vào cấu trúc triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundaries-008
+    title: Đổi bố cục module mà kiểm tra API công khai vẫn dùng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundaries-009
+    title: Chọn kiểm thử helper riêng hoặc hành vi công khai theo rủi ro hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: toolchains-and-msrv
+  title: Toolchain và MSRV
+  childs:
+  - slug: toolchains-and-msrv-001
+    title: Phân biệt Rust edition, phiên bản rustc và MSRV của package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-and-msrv-002
+    title: Ghim toolchain cùng component cần dùng bằng rust-toolchain.toml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-and-msrv-003
+    title: Khai báo rust-version theo cam kết thực sự kiểm tra được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-and-msrv-004
+    title: Chuyển package mẫu sang Edition 2024 và đọc cảnh báo migration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-and-msrv-005
+    title: Nhận diện resolver 3 được suy ra từ Edition 2024 ở package gốc workspace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-and-msrv-006
+    title: Chỉ định resolver 3 ở virtual workspace thay vì trông chờ edition của thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-and-msrv-007
+    title: Phân biệt resolver cấp workspace với edition riêng của từng package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-and-msrv-008
+    title: Dùng cargo +<toolchain> để kiểm tra mã với compiler đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-and-msrv-009
+    title: Tìm nguyên nhân stable chạy được nhưng MSRV thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchains-and-msrv-010
+    title: Đánh giá tác động tăng MSRV đối với người dùng crate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependencies-and-lockfiles
+  title: Phụ thuộc và lockfile
+  childs:
+  - slug: dependencies-and-lockfiles-001
+    title: Đọc nguồn crate, metadata và phạm vi API trước khi thêm dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-002
+    title: Dùng cargo add và cargo remove rồi kiểm tra phần thay đổi của manifest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-003
+    title: Chọn dependency thường, dev-dependency hoặc build-dependency theo nơi thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-004
+    title: Dự đoán phiên bản được phép bởi caret, tilde và ràng buộc chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-005
+    title: Phân biệt yêu cầu phiên bản trong Cargo.toml với kết quả khóa trong Cargo.lock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-006
+    title: Quyết định lưu lockfile theo ứng dụng và cách crate thư viện được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-007
+    title: Tạo path dependency giữa thư viện parser với CLI trong môi trường phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-008
+    title: Ghim git dependency theo revision để tránh thay đổi nguồn ngoài dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-009
+    title: Đọc cargo tree để tìm nhiều phiên bản của cùng một crate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-010
+    title: Giải thích lỗi hai kiểu cùng tên nhưng đến từ hai phiên bản dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-011
+    title: Cập nhật một dependency bằng cargo update -p mà kiểm tra phạm vi ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-012
+    title: Dùng --precise để thử một phiên bản đã biết và rà soát thay đổi lockfile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependencies-and-lockfiles-013
+    title: Đối chiếu --locked, --offline và --frozen theo điều kiện build cần kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feature-design
+  title: Thiết kế feature
+  childs:
+  - slug: feature-design-001
+    title: Định nghĩa feature theo khả năng công khai của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-002
+    title: Chọn default feature dựa trên trải nghiệm mặc định và chi phí phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-003
+    title: Kiểm tra cấu hình tối thiểu bằng --no-default-features
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-004
+    title: Tạo optional dependency mà không ép mọi người dùng phải biên dịch nó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-005
+    title: Dùng cú pháp dep để đặt tên feature độc lập với tên dependency tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-006
+    title: Chuyển tiếp feature tới dependency theo hợp đồng khả năng cần bật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-007
+    title: Dùng dấu ? khi chuyển tiếp feature mà không tự bật optional dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-008
+    title: Thiết kế feature cộng gộp thay vì dùng như công tắc tắt hành vi của nơi khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-009
+    title: Phân biệt cfg attribute với cfg! khi mã tham chiếu kiểu chưa tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-010
+    title: Tách target-specific dependency khỏi lựa chọn feature của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-011
+    title: Lập bảng cấu hình feature được hỗ trợ và các trường hợp cần từ chối rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-design-012
+    title: Làm hỏng một nhánh cfg rồi dùng ma trận build để tìm phần chưa được kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feature-unification-and-resolvers
+  title: Hợp nhất và resolver
+  childs:
+  - slug: feature-unification-and-resolvers-001
+    title: Dự đoán tập feature khi CLI và ví dụ cùng kéo một crate thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-unification-and-resolvers-002
+    title: Giải thích vì sao default-features = false ở một cạnh không tắt feature từ cạnh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-unification-and-resolvers-003
+    title: Đọc cargo tree -e features để lần theo nguồn bật một khả năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-unification-and-resolvers-004
+    title: Dùng cargo tree -i để truy ngược package gây thêm dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-unification-and-resolvers-005
+    title: Phân biệt cách resolver xử lý dependency thường với build-dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-unification-and-resolvers-006
+    title: Kiểm tra tác động của dev-dependency trong lượt build hoặc test đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-unification-and-resolvers-007
+    title: Phân tích fallback theo rust-version của resolver 3 trên đồ thị mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-unification-and-resolvers-008
+    title: Nhận diện metadata thiếu hoặc không chính xác làm suy yếu lựa chọn theo MSRV
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-unification-and-resolvers-009
+    title: Chứng minh chọn dependency theo MSRV không thay thế việc chạy compiler tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-unification-and-resolvers-010
+    title: Tách bài kiểm tra từng package khỏi bài kiểm tra hợp nhất cả workspace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workspace-management
+  title: Quản lý workspace
+  childs:
+  - slug: workspace-management-001
+    title: Chọn root package hoặc virtual workspace theo cấu trúc sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-management-002
+    title: Khai báo members và exclude để giữ đúng ranh giới kho mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-management-003
+    title: Đặt default-members theo vòng lặp làm việc thường ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-management-004
+    title: Theo dõi lockfile chung và target directory dùng chung giữa các thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-management-005
+    title: Kế thừa workspace.dependencies bằng khai báo rõ tại package sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-management-006
+    title: Chia sẻ metadata package mà vẫn giữ tên và phiên bản đúng ý định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-management-007
+    title: Kế thừa workspace lints và kiểm tra thành viên chưa tham gia chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-management-008
+    title: Đặt profile tại gốc workspace và nhận diện cấu hình profile ở thành viên bị bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-management-009
+    title: Thiết kế phụ thuộc giữa thư viện, CLI và phần dùng thử để tránh vòng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspace-management-010
+    title: Chọn cargo metadata khi công cụ cần đọc cấu trúc dự án có định dạng máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cargo-command-selection
+  title: Chọn lệnh Cargo
+  childs:
+  - slug: cargo-command-selection-001
+    title: Chọn package bằng -p và xác định gốc chạy với --manifest-path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-command-selection-002
+    title: Chạy toàn workspace bằng --workspace rồi loại package có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-command-selection-003
+    title: Chọn --lib hoặc --bin để cô lập lỗi của một crate target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-command-selection-004
+    title: Chạy example cụ thể và truyền đối số cho chương trình sau dấu --
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-command-selection-005
+    title: Phân biệt --test <name> với bộ lọc tên hàm kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-command-selection-006
+    title: Kiểm tra --all-targets khác với kiểm tra doctest như thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-command-selection-007
+    title: Đặt --features cho phạm vi package cần thử trong workspace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-command-selection-008
+    title: So sánh cargo check với cargo build khi lỗi chỉ xuất hiện ở bước liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-command-selection-009
+    title: Đọc -v hoặc -vv để truy lệnh compiler và đầu ra build script
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-command-selection-010
+    title: Chẩn đoán lệnh thành công vì đã chọn nhầm package hoặc không có test khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unit-testing
+  title: Kiểm thử đơn vị
+  childs:
+  - slug: unit-testing-001
+    title: 'Đặt #[test] trong mô-đun #[cfg(test)] và truy cập mã cần kiểm chứng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-002
+    title: Chọn assert!, assert_eq! hoặc assert_ne! theo phát biểu cần xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-003
+    title: Viết thông báo assertion chỉ ra dữ liệu đầu vào gây sai khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-004
+    title: Trả Result từ test để đưa lỗi thiết lập về báo cáo kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-005
+    title: 'Giới hạn #[should_panic] vào đúng đường lỗi dự kiến'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-006
+    title: Tránh test panic đạt giả khi lỗi xảy ra ở bước chuẩn bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-007
+    title: Dùng bảng dữ liệu cho ca đúng, đầu vào thiếu và biên kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-008
+    title: Chọn mức quan sát để test không khóa chặt vào chi tiết triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-009
+    title: Tạo test đỏ cho lỗi quy đổi mẫu rồi sửa và chứng minh hết hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-testing
+  title: Kiểm thử tích hợp
+  childs:
+  - slug: integration-testing-001
+    title: Tổ chức tests để mỗi test target biên dịch như crate sử dụng API bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-002
+    title: Thiết kế phép thử xuyên thư viện parser với thư viện định dạng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-003
+    title: Dùng tests/common để chia sẻ helper mà không tạo nhầm test target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-004
+    title: Tách fixture dùng chung khỏi trạng thái thay đổi trong từng test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-005
+    title: Tạo thư mục tạm riêng và kiểm tra dọn dẹp khi test thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-006
+    title: Dựng fixture theo vòng đời tài nguyên thay vì phụ thuộc thứ tự chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-007
+    title: Kiểm thử lỗi đọc tệp bằng dữ liệu mẫu thiếu hoặc không đúng định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-008
+    title: Xác minh kết quả từ public facade khi module nội bộ được sắp xếp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-009
+    title: Giảm một lỗi nhiều crate thành test tích hợp nhỏ có thể lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cli-and-snapshot-testing
+  title: CLI và snapshot
+  childs:
+  - slug: cli-and-snapshot-testing-001
+    title: Tìm binary do Cargo build qua CARGO_BIN_EXE_<name> trong integration test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-and-snapshot-testing-002
+    title: Phân biệt kiểm thử tham số CLI với kiểm thử thuật toán thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-and-snapshot-testing-003
+    title: Kiểm tra exit status, stdout và stderr theo hợp đồng dòng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-and-snapshot-testing-004
+    title: Truyền stdin với dữ liệu giả và xác minh xử lý kết thúc luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-and-snapshot-testing-005
+    title: Giới hạn thời gian tiến trình con và thu hồi khi chương trình không thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-and-snapshot-testing-006
+    title: Chọn snapshot cho đầu ra nhiều dòng có cấu trúc ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-and-snapshot-testing-007
+    title: Chuẩn hóa đường dẫn, newline và thời gian biến động trước khi so snapshot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-and-snapshot-testing-008
+    title: Rà soát thay đổi snapshot để phân biệt cải tiến hợp đồng với lỗi hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-and-snapshot-testing-009
+    title: Thử đường dẫn có khoảng trắng và dữ liệu UTF-8 trên các nền tảng cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-and-snapshot-testing-010
+    title: Làm sai thông báo lỗi có chủ ý rồi kiểm tra bộ test phát hiện đúng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rustdoc-and-doctests
+  title: Rustdoc và doctest
+  childs:
+  - slug: rustdoc-and-doctests-001
+    title: Viết tài liệu cấp crate từ mục tiêu và đường đi sử dụng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-002
+    title: Mô tả hợp đồng, lỗi và điều kiện panic tại đúng mục công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-003
+    title: Tạo intra-doc link tới kiểu hoặc hàm mà giữ đường dẫn không mơ hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-004
+    title: Chạy cargo doc --no-deps để rà soát public facade
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-005
+    title: Viết ví dụ rustdoc nhỏ có assertion kiểm tra kết quả thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-006
+    title: Ẩn bước chuẩn bị doctest mà vẫn giữ ví dụ có thể biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-007
+    title: Chọn no_run khi ví dụ cần được biên dịch nhưng không phù hợp chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-008
+    title: Nhận diện compile_fail chỉ yêu cầu biên dịch thất bại nên có thể đạt do lỗi khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-009
+    title: Chọn trybuild với tệp .stderr khi cần đối chiếu chẩn đoán biên dịch dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-010
+    title: Phân biệt ignore với một ví dụ đang được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-011
+    title: Chạy cargo test --doc cho feature tối thiểu và feature được tài liệu minh họa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-012
+    title: Sửa link hỏng hoặc ví dụ lỗi thời từ chẩn đoán của rustdoc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rustdoc-and-doctests-013
+    title: Cấu hình docs.rs theo feature và target được crate hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: controlled-test-execution
+  title: Chạy test có kiểm soát
+  childs:
+  - slug: controlled-test-execution-001
+    title: Lọc tên test và dùng --exact sau dấu -- khi cần đúng một ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-002
+    title: 'Chạy test bị #[ignore] mà vẫn ghi rõ lý do chúng nằm ngoài lượt mặc định'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-003
+    title: Đọc output được capture và chọn --nocapture khi cần điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-004
+    title: Điều chỉnh --test-threads để chẩn đoán tranh chấp trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-005
+    title: Phân biệt chạy tuần tự hàm test với thứ tự giữa các test binary
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-006
+    title: Truyền biến môi trường cho tiến trình con mà không sửa môi trường test runner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-007
+    title: Chọn thư mục làm việc của tiến trình thử thay vì đổi working directory toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-008
+    title: Quản lý cổng, tệp và tên tài nguyên tạm khi các test chạy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-009
+    title: Chọn test profile với thông tin debug và mức tối ưu phù hợp mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-010
+    title: Theo dõi Future mẫu để xác định executor và dịch vụ runtime cần cho test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-011
+    title: Thiết lập runtime cho async test mà không lồng runtime ngoài ý định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-test-execution-012
+    title: Kết thúc công việc nền và giới hạn chờ trong test bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flaky-test-investigation
+  title: Điều tra flaky test
+  childs:
+  - slug: flaky-test-investigation-001
+    title: Phân biệt thất bại do timing, thứ tự chạy và dữ liệu ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-test-investigation-002
+    title: Tái hiện test theo seed và lịch sự kiện đã ghi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-test-investigation-003
+    title: Thay sleep cố định bằng tín hiệu đồng bộ có timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-test-investigation-004
+    title: Dùng fake clock để kiểm tra deadline mà không đợi thời gian thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-test-investigation-005
+    title: Tìm rò rỉ tài nguyên khi test chỉ lỗi sau nhiều lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-test-investigation-006
+    title: Đối chiếu khác biệt môi trường giữa máy cá nhân với CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-test-investigation-007
+    title: Thu đầu ra và trạng thái tác vụ trước khi timeout che mất nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-test-investigation-008
+    title: Sửa nguyên nhân rồi kiểm tra lại dưới tải và chế độ chạy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flaky-test-investigation-009
+    title: Đặt giới hạn quarantine và tránh dùng retry để che kết quả thiếu ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-based-testing
+  title: Kiểm thử thuộc tính
+  childs:
+  - slug: property-based-testing-001
+    title: Chuyển yêu cầu parser đồ chơi thành bất biến kiểm tra được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-based-testing-002
+    title: Thiết kế round-trip property với miền dữ liệu mà phép biến đổi thực sự đảo được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-based-testing-003
+    title: Dùng proptest strategy sinh bản ghi giả hợp lệ theo cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-based-testing-004
+    title: Sinh dữ liệu không hợp lệ có chủ đích mà không loại bỏ phần lớn trường hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-based-testing-005
+    title: Theo dõi shrinking để hiểu vì sao phản ví dụ tối thiểu làm lộ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-based-testing-006
+    title: Phân biệt bất biến sai với implementation sai từ phản ví dụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-based-testing-007
+    title: Giữ regression seed và thêm test cụ thể cho trường hợp đã sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-based-testing-008
+    title: So sánh parser với một bộ tham chiếu đơn giản trên cùng miền đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-based-testing-009
+    title: Chọn property test bổ sung cho ví dụ cụ thể thay vì lặp lại thuật toán cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parser-fuzzing
+  title: Fuzzing bộ phân tích cú pháp
+  childs:
+  - slug: parser-fuzzing-001
+    title: Xác định phạm vi fuzz chỉ gồm parser mẫu chạy cục bộ với dữ liệu giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-fuzzing-002
+    title: Thiết lập cargo-fuzz cùng toolchain và nền tảng công cụ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-fuzzing-003
+    title: Viết fuzz target có điểm vào nhỏ với ngân sách độ dài dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-fuzzing-004
+    title: Chọn corpus hạt giống đại diện cho các nhánh định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-fuzzing-005
+    title: Đặt giới hạn thời gian và tài nguyên cho một phiên thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-fuzzing-006
+    title: Rút gọn đầu vào gây panic hoặc vi phạm bất biến trong chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-fuzzing-007
+    title: Phân loại artifact thành test hồi quy có kết quả mong đợi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parser-fuzzing-008
+    title: Quản lý corpus đã tối giản và kiểm tra ca lỗi không quay lại sau khi sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: evidence-based-debugging
+  title: Gỡ lỗi bằng bằng chứng
+  childs:
+  - slug: evidence-based-debugging-001
+    title: Dùng dbg! để kiểm tra giả thuyết mà giữ rõ tác dụng phụ của biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-debugging-002
+    title: Tổ chức dữ liệu Debug theo ngữ cảnh để đọc được chuỗi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-debugging-003
+    title: Bật RUST_BACKTRACE và đối chiếu vị trí panic với đường gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-debugging-004
+    title: Giữ debug information khi lỗi chỉ xuất hiện trong bản tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-debugging-005
+    title: Kết nối rust-gdb hoặc rust-lldb với binary khớp symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-debugging-006
+    title: Đặt breakpoint và đọc enum hoặc collection theo khả năng pretty-printer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-debugging-007
+    title: Tách báo cáo rustc thành nguyên nhân gốc với các lỗi phát sinh theo sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-debugging-008
+    title: Dùng rustc --explain để kiểm tra cách hiểu một mã lỗi cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-debugging-009
+    title: Thu nhỏ ví dụ tái hiện mà giữ nguyên feature và cấu hình gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-based-debugging-010
+    title: So sánh bản Debug với Release để tìm giả định bị tối ưu làm lộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: formatting-and-lints
+  title: Định dạng và lint
+  childs:
+  - slug: formatting-and-lints-001
+    title: Dùng cargo fmt để thống nhất định dạng trong toàn workspace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatting-and-lints-002
+    title: Chạy cargo fmt --check khi chỉ cần xác minh mà không sửa tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatting-and-lints-003
+    title: Chọn phạm vi cargo clippy theo package, target và feature cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatting-and-lints-004
+    title: Đọc lint group trước khi quyết định áp dụng chính sách toàn dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatting-and-lints-005
+    title: Đặt allow, warn, deny hoặc forbid ở phạm vi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatting-and-lints-006
+    title: 'Dùng #[expect] kèm lý do và kiểm tra khi ngoại lệ không còn cần thiết'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatting-and-lints-007
+    title: Cân nhắc cảnh báo mới của toolchain trước khi bật deny warnings cho CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatting-and-lints-008
+    title: Rà soát cargo fix và gợi ý machine-applicable như một thay đổi cần kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatting-and-lints-009
+    title: Đồng bộ workspace lints với chính sách của từng thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatting-and-lints-010
+    title: Làm phát sinh lint có chủ ý rồi kiểm tra gate báo lỗi đúng vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: miri-and-unsafe-code
+  title: Miri và mã unsafe
+  childs:
+  - slug: miri-and-unsafe-code-001
+    title: Đọc hợp đồng unsafe của hàm mẫu để chọn đầu vào hợp lệ cho ca Miri
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: miri-and-unsafe-code-002
+    title: Lập danh sách khối unsafe và hợp đồng mà mỗi bên gọi phải bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: miri-and-unsafe-code-003
+    title: Kiểm tra lifetime, căn chỉnh và quyền truy cập trong ví dụ FFI nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: miri-and-unsafe-code-004
+    title: Chạy test phù hợp bằng Miri trên toolchain được công cụ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: miri-and-unsafe-code-005
+    title: Đọc chẩn đoán Miri để sửa truy cập không hợp lệ trong chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: miri-and-unsafe-code-006
+    title: Phân biệt test không được Miri hỗ trợ với lỗi chương trình thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: miri-and-unsafe-code-007
+    title: Nhận diện giới hạn của Miri đối với mã native và các đường chạy chưa được thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: miri-and-unsafe-code-008
+    title: Giữ test hồi quy cùng lập luận bất biến sau khi sửa đoạn unsafe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quality-and-performance-measurement
+  title: Đo chất lượng và hiệu năng
+  childs:
+  - slug: quality-and-performance-measurement-001
+    title: Thu coverage với cargo-llvm-cov trên phạm vi crate đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-performance-measurement-002
+    title: Đọc dòng chưa được chạy rồi truy về hành vi hoặc yêu cầu còn thiếu test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-performance-measurement-003
+    title: Đối chiếu coverage giữa cấu hình feature mà không cộng số liệu sai phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-performance-measurement-004
+    title: Phân biệt tỷ lệ coverage cao với khả năng phát hiện lỗi của assertion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-performance-measurement-005
+    title: Thiết kế benchmark với dữ liệu giả đại diện và phần thiết lập nằm ngoài phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-performance-measurement-006
+    title: So sánh phân bố kết quả qua nhiều lần chạy thay vì chỉ chọn lần nhanh nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-performance-measurement-007
+    title: Tìm chi phí clone hoặc cấp phát từ bằng chứng trước khi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-and-performance-measurement-008
+    title: Kiểm tra tính đúng và độ ổn định benchmark sau mỗi thay đổi hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: build-scripts
+  title: Build script
+  childs:
+  - slug: build-scripts-001
+    title: Xác định khi nào build.rs cần thiết thay vì cấu hình thuần Cargo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-002
+    title: Phân biệt chương trình build script chạy trên host với mã được tạo cho target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-003
+    title: Gửi chỉ thị build script theo cú pháp phù hợp MSRV đang cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-004
+    title: Khai báo cfg sinh từ build script và xử lý cảnh báo unexpected_cfgs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-005
+    title: Đặt tệp sinh trong OUT_DIR mà không sửa cây nguồn đã checkout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-006
+    title: Khai báo rerun-if-changed cho đúng tập đầu vào cần theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-007
+    title: Theo dõi biến môi trường bằng rerun-if-env-changed khi kết quả phụ thuộc cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-008
+    title: Giữ code generation tái lập bằng thứ tự và nội dung đầu ra xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-009
+    title: Tách dữ liệu tạo lúc build khỏi giá trị chỉ biết khi ứng dụng chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-010
+    title: Làm mất một khai báo đầu vào rồi chẩn đoán mã sinh bị cũ trong incremental build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-scripts-011
+    title: Kiểm tra build sạch để xác nhận kết quả không dựa vào tệp sót lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: native-libraries
+  title: Thư viện native
+  childs:
+  - slug: native-libraries-001
+    title: Biên dịch thư viện C mẫu bằng cc với target và compiler tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-libraries-002
+    title: Tìm thư viện hệ thống bằng pkg-config mà không nhầm môi trường host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-libraries-003
+    title: Phân biệt build-dependency sinh mã với dependency cần lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-libraries-004
+    title: Đọc lỗi linker thiếu symbol hoặc liên kết sai kiến trúc từ ví dụ native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-libraries-005
+    title: Chọn liên kết static hoặc dynamic theo khả năng phân phối chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-libraries-006
+    title: Kiểm tra thư viện runtime đi kèm trước khi chuyển binary sang máy sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-libraries-007
+    title: Quản lý điều kiện feature khi phần native không có trên một nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-platform-builds
+  title: Build đa nền tảng
+  childs:
+  - slug: cross-platform-builds-001
+    title: Chọn target triple theo hệ điều hành, kiến trúc và môi trường ABI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-builds-002
+    title: Dùng rustup target add mà phân biệt standard library với linker còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-builds-003
+    title: Chuẩn bị cross-linker cùng sysroot cho dependency native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-builds-004
+    title: Đối chiếu GNU, musl và MSVC theo yêu cầu thư viện với runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-builds-005
+    title: Đặt cấu hình linker hoặc runner trong .cargo/config.toml đúng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-builds-006
+    title: Áp dụng rustflags theo target mà không làm sai host build script
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-builds-007
+    title: Tách platform adapter bằng cfg và giữ API chung kiểm chứng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-builds-008
+    title: Chọn cross khi môi trường container đáp ứng cấu hình target cần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-builds-009
+    title: Phân biệt biên dịch thành công với kiểm thử chạy thực sự trên target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-builds-010
+    title: Smoke test CLI trên nền tảng đích với tệp mẫu và kiểm tra phụ thuộc runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compatibility-and-semver
+  title: Tương thích và SemVer
+  childs:
+  - slug: compatibility-and-semver-001
+    title: Xác định public API từ mục hiển thị với các kiểu xuất hiện trong chữ ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-semver-002
+    title: Đánh giá thay đổi chữ ký hoặc hành vi lỗi theo hợp đồng người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-semver-003
+    title: Phát hiện thay đổi trait implementation làm code phía người dùng không còn biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-semver-004
+    title: Đánh giá tương thích khi thêm feature hoặc đổi default feature
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-semver-005
+    title: Tách cam kết MSRV khỏi số phiên bản crate và ghi rõ chính sách hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-semver-006
+    title: So sánh API trước sau bằng công cụ rồi kiểm tra các khác biệt hành vi công cụ không thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-semver-007
+    title: Chạy consumer fixture để phát hiện thay đổi phá vỡ cách dùng đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-semver-008
+    title: Chọn patch, minor hoặc major từ tác động thực tế thay vì quy mô diff
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-semver-009
+    title: Viết hướng dẫn chuyển đổi cho thay đổi có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: package-preparation
+  title: Chuẩn bị package
+  childs:
+  - slug: package-preparation-001
+    title: Hoàn thiện README với cách dùng thư viện và chạy CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-preparation-002
+    title: Khai báo license, repository và metadata package đúng với nội dung phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-preparation-003
+    title: Kiểm tra cargo package --list để thấy những tệp người dùng thực sự nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-preparation-004
+    title: Chọn include hoặc exclude mà giữ đủ mã sinh cần thiết cho package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-preparation-005
+    title: Phát hiện fixture nội bộ hoặc dữ liệu cấu hình không nên đi vào bản đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-preparation-006
+    title: Khai báo version cho dependency dùng path để crate có thể được phân giải từ registry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-preparation-007
+    title: Giải nén package rồi xác minh build không dựa vào tệp ngoài gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-preparation-008
+    title: Kiểm tra ví dụ với doctest từ nội dung package đã chuẩn bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-preparation-009
+    title: Sửa bản package thiếu tệp mẫu rồi đối chiếu lại danh sách và kết quả verify
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: release-rehearsal
+  title: Thử quy trình phát hành
+  childs:
+  - slug: release-rehearsal-001
+    title: Chạy cargo publish --dry-run và đọc phạm vi kiểm tra chưa tương đương phát hành thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-rehearsal-002
+    title: Xác định thứ tự publish theo đồ thị phụ thuộc workspace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-rehearsal-003
+    title: Xử lý dry-run thất bại khi dependency nội bộ chưa có phiên bản trong registry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-rehearsal-004
+    title: Kiểm tra metadata, lockfile và test trước khi gắn version tag
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-rehearsal-005
+    title: Giới hạn quyền tài khoản phát hành với cách quản lý credential
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-rehearsal-006
+    title: Phân biệt cập nhật crate owner với quyền truy cập repository
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-rehearsal-007
+    title: Hiểu yanking ảnh hưởng tới lần phân giải mới và những lockfile đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-rehearsal-008
+    title: Chuẩn bị bản patch để sửa lỗi thay vì kỳ vọng sửa được nội dung phiên bản đã publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-rehearsal-009
+    title: Diễn tập quyết định phát hành bằng gói thử và báo cáo xác minh cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ci-for-supported-configurations
+  title: CI theo cam kết
+  childs:
+  - slug: ci-for-supported-configurations-001
+    title: Tách bước format, lint, test và tài liệu theo mục tiêu chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-002
+    title: Chọn ma trận stable với MSRV theo toolchain thực sự hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-003
+    title: Phân bố hệ điều hành với target và feature mà dự án cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-004
+    title: Kiểm tra cấu hình mặc định, tối thiểu và các tổ hợp feature có ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-005
+    title: Chạy từng package độc lập để lộ feature chỉ vô tình có từ workspace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-006
+    title: Giữ build kiểm chứng lockfile bằng --locked
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-007
+    title: Đặt lượt cập nhật dependency riêng để phát hiện khả năng nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-008
+    title: Thiết kế cache key theo toolchain, target, cấu hình và lockfile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-009
+    title: Phân biệt cache khôi phục được với artifact phát hành phải truy xuất chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-010
+    title: Chẩn đoán CI chạy được nhờ cache nhưng lỗi khi build sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-011
+    title: Giới hạn thời gian job và giữ đủ log khi test song song bị treo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-for-supported-configurations-012
+    title: Thiết lập gate đúng phạm vi và ghi rõ phần chưa chạy trên target thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: release-verification
+  title: Kiểm tra bản phát hành
+  childs:
+  - slug: release-verification-001
+    title: Ghim release profile theo mục tiêu hiệu năng với thông tin debug cần giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-verification-002
+    title: Xác định yếu tố môi trường còn làm binary khác nhau giữa hai lần build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-verification-003
+    title: Ghép version tag, commit và release note với đúng bộ artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-verification-004
+    title: Đặt tên artifact theo target để tránh phát nhầm binary
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-verification-005
+    title: Tạo checksum rồi kiểm tra tệp tải lại khớp bộ đầu ra đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-verification-006
+    title: Phân biệt checksum phát hiện thay đổi với xác thực nguồn gốc artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-verification-007
+    title: Chạy binary đóng gói trên môi trường sạch với dữ liệu giả chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-verification-008
+    title: Kiểm tra mã thoát, dependency runtime và phần tài liệu đi kèm trước bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sample-service-packaging
+  title: Đóng gói dịch vụ mẫu
+  childs:
+  - slug: sample-service-packaging-001
+    title: Dùng multi-stage container build để tách công cụ build khỏi runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-service-packaging-002
+    title: Chọn base image theo ABI với thư viện runtime của binary
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-service-packaging-003
+    title: Cung cấp CA certificate khi chương trình mẫu cần xác minh endpoint thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-service-packaging-004
+    title: Chạy dưới tài khoản không đặc quyền với thư mục ghi được đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-service-packaging-005
+    title: Nạp cấu hình cùng secret thử nghiệm mà không đưa vào ảnh hoặc log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-service-packaging-006
+    title: Phân biệt readiness với liveness từ trạng thái công việc thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-service-packaging-007
+    title: Xử lý termination signal và hoàn tất dữ liệu trong grace period
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-service-packaging-008
+    title: Diễn tập rolling upgrade với rollback trong môi trường mẫu có thể khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-observability
+  title: Quan sát ứng dụng
+  childs:
+  - slug: application-observability-001
+    title: Ghi structured event bằng tracing với trường dữ liệu nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-002
+    title: Dùng span để theo dõi một đơn vị công việc qua nhiều lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-003
+    title: Cấu hình tracing-subscriber với bộ lọc từ môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-004
+    title: Giữ vòng đời span đúng khi future được poll ở nhiều lần khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-005
+    title: Giảm dữ liệu nhạy cảm với độ nhiễu trong chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-006
+    title: Chọn counter, gauge hoặc latency histogram theo câu hỏi vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-007
+    title: Truyền context qua OpenTelemetry trong luồng giả lập nhiều thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-008
+    title: Đặt SLO cùng cảnh báo từ lỗi và độ trễ người dùng quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-observability-009
+    title: Viết runbook để lần từ tín hiệu bất thường tới test tái hiện nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: navigating-existing-projects
+  title: Đọc dự án có sẵn
+  childs:
+  - slug: navigating-existing-projects-001
+    title: Lần entry point với đồ thị crate để xác định đường xử lý cần thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigating-existing-projects-002
+    title: Dùng rust-analyzer tìm definition, implementation và nơi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigating-existing-projects-003
+    title: Đọc chữ ký nhiều generic hoặc lifetime theo hợp đồng dữ liệu đi qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigating-existing-projects-004
+    title: Tái hiện bug bằng test nhỏ trước khi sửa đường xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigating-existing-projects-005
+    title: Cô lập lỗi build chỉ xuất hiện với một feature hoặc target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigating-existing-projects-006
+    title: Refactor từng bước theo phản hồi compiler rồi xác nhận hành vi bằng test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigating-existing-projects-007
+    title: Rà public API diff để phát hiện thay đổi ngoài phạm vi dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigating-existing-projects-008
+    title: Ghi lại đường điều tra để người tiếp nhận tái lập được kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: code-review
+  title: Rà soát thay đổi
+  childs:
+  - slug: code-review-001
+    title: Theo dõi chuyển ownership với chi phí clone trong đường xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-review-002
+    title: Rà error propagation với panic path theo hợp đồng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-review-003
+    title: Kiểm tra phạm vi giữ lock khi có await hoặc hủy công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-review-004
+    title: Đối chiếu cleanup khi future bị drop trước khi hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-review-005
+    title: Rà invariant unsafe với hợp đồng FFI mà test chưa thể chứng minh hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-review-006
+    title: Kiểm tra tương tác feature cùng tác động thay đổi MSRV
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-review-007
+    title: Yêu cầu benchmark tái lập được cho lời khẳng định tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-review-008
+    title: Giải thích đánh đổi thiết kế với lựa chọn chưa áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collaboration-and-maintenance
+  title: Cộng tác và duy trì
+  childs:
+  - slug: collaboration-and-maintenance-001
+    title: Đọc RFC với tracking issue để phân biệt thiết kế, trạng thái và khả năng toolchain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-maintenance-002
+    title: Chuẩn bị ví dụ compiler tối thiểu kèm lệnh, phiên bản và kết quả mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-maintenance-003
+    title: Đóng góp test hoặc tài liệu theo ranh giới thay đổi của crate upstream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-maintenance-004
+    title: Chuẩn bị đề xuất sửa crate với ca hồi quy và phạm vi tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-maintenance-005
+    title: Duy trì crate công khai bằng chính sách hỗ trợ với nhịp xử lý issue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-maintenance-006
+    title: Chọn hướng systems, backend hoặc embedded từ loại bằng chứng kỹ thuật cần xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-maintenance-007
+    title: Trình bày dự án mẫu qua quyết định API, test và kết quả phát hành thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sample-workspace-handoff
+  title: Bàn giao workspace mẫu
+  childs:
+  - slug: sample-workspace-handoff-001
+    title: Tái dựng workspace thư viện, CLI và example từ hướng dẫn trong môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-handoff-002
+    title: Gài bộ lỗi gồm import sai, feature thiếu và fixture dùng chung để kiểm tra khả năng chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-handoff-003
+    title: Sửa từng lỗi bằng thay đổi nhỏ rồi xác minh cả package liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-handoff-004
+    title: Đối chiếu unit test, integration test, doctest và consumer fixture với hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-handoff-005
+    title: Tổng hợp ma trận MSRV, target với feature cùng phần bằng chứng còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-workspace-handoff-006
+    title: Bàn giao package dry-run, artifact đã kiểm tra và hướng dẫn tái hiện kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

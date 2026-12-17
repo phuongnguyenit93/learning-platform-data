@@ -1,0 +1,7 @@
+# Lập trình Bất đồng bộ và Song song trong C#
+
+Lập trình đồng thời (concurrency) trong C# giúp ứng dụng tận dụng hiệu quả tài nguyên I/O và CPU mà không làm treo luồng xử lý chính hay cạn kiệt ThreadPool. Thay vì quản lý luồng hệ điều hành thủ công, hệ sinh thái .NET hiện đại chuẩn hóa việc điều phối công việc qua `Task`, từ khóa `async`/`await` và thư viện Task Parallel Library (TPL). Tư duy nền tảng của module nhấn mạnh sự phân tách rõ ràng giữa bất đồng bộ (tối ưu chờ đợi I/O) và song song (tận dụng đa nhân CPU), đồng thời giữ chuỗi gọi bất đồng bộ xuyên suốt để tránh chặn luồng cục bộ.
+
+Phạm vi học phần bao quát từ cơ chế nền tảng của `Task`, `ValueTask` và `ConfigureAwait` đến kỹ thuật kết hợp nhiều tác vụ bằng `Task.WhenAll`, `Task.WhenAny` hay xử lý song song có kiểm soát. Người học tiếp tục làm việc với luồng dữ liệu bất đồng bộ `IAsyncEnumerable<T>`, mô hình producer-consumer qua `System.Threading.Channels`, truyền tín hiệu hủy hợp tác bằng `CancellationToken`, đồng bộ trạng thái dùng chung an toàn với `lock`, `Interlocked` hoặc `SemaphoreSlim`, và cuối cùng là kỹ năng nhận diện, chẩn đoán bế tắc (deadlock) trong ứng dụng thực tế.
+
+Module phù hợp với lập trình viên C#/.NET đã nắm vững cú pháp ngôn ngữ cơ bản và muốn xây dựng dịch vụ backend, API hiệu năng cao hoặc ứng dụng giao diện phản hồi mượt mà. Sau khi hoàn thành, bạn có thể thiết kế các luồng xử lý đồng thời tin cậy, kiểm soát được áp lực ngược và thời gian hủy tác vụ, cũng như chủ động phòng tránh các lỗi tranh chấp dữ liệu và treo hệ thống.

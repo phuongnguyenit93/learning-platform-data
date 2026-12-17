@@ -1,0 +1,3 @@
+menuLevel1: Phụ thuộc effect
+menuLevel2: Dùng useEffectEvent để tách logic không phản ứng nhưng vẫn đọc props và state mới nhất
+status: ""

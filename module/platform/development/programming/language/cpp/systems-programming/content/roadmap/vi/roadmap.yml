@@ -1,0 +1,56 @@
+roadmap:
+  - id: nen-tang-c-plus-plus-he-thong
+    title: "Nền tảng C++ cho lập trình hệ thống"
+    purpose: "Nắm vững quản lý tài nguyên, bộ nhớ và giao tiếp giữa C++ với API hệ điều hành."
+    objectives:
+      - "Áp dụng RAII và con trỏ thông minh để bọc an toàn handle và tài nguyên hệ điều hành."
+      - "Hiểu mô hình bộ nhớ, ánh xạ địa chỉ và quy ước ABI khi gọi API C của hệ thống."
+      - "Xử lý mã lỗi hệ thống (errno, GetLastError, std::error_code) nhất quán và an toàn."
+
+  - id: tep-va-vao-ra-cap-he-dieu-hanh
+    title: "Tệp và vào/ra cấp hệ điều hành"
+    purpose: "Thao tác trực tiếp với tệp, thư mục và luồng vào/ra thông qua bộ mô tả và handle."
+    objectives:
+      - "Phân biệt I/O đệm chuẩn C++ với lời gọi hệ thống như POSIX file descriptor hoặc Win32 HANDLE."
+      - "Thực hiện đọc ghi nhị phân, khóa tệp, ánh xạ bộ nhớ (mmap) và quản lý quyền truy cập."
+      - "Kiểm soát đồng bộ dữ liệu xuống đĩa và xử lý I/O không chặn cơ bản."
+
+  - id: tien-trinh-luong-va-ipc
+    title: "Tiến trình, luồng và giao tiếp IPC"
+    purpose: "Điều phối thực thi đồng thời và trao đổi dữ liệu giữa các tiến trình trên máy cục bộ."
+    objectives:
+      - "Tạo, chờ kết thúc và quản lý vòng đời tiến trình con cùng tín hiệu hệ thống."
+      - "Sử dụng pipe, FIFO, bộ nhớ chia sẻ (shared memory) và hàng đợi thông điệp để giao tiếp IPC."
+      - "Đồng bộ truy cập tài nguyên dùng chung giữa các tiến trình hoặc luồng bằng mutex và semaphore."
+
+  - id: lap-trinh-mang-va-socket
+    title: "Lập trình mạng và socket"
+    purpose: "Xây dựng dịch vụ và ứng dụng truyền thông tin cậy qua giao thức mạng cấp thấp."
+    objectives:
+      - "Khởi tạo socket TCP, UDP và Unix domain socket qua API chuẩn hệ điều hành."
+      - "Xử lý thứ tự byte mạng, phân mảnh gói tin và giao thức tuần tự hóa dữ liệu."
+      - "Mở rộng khả năng phục vụ nhiều kết nối bằng I/O multiplexing (epoll, kqueue, IOCP)."
+
+  - id: bien-dich-lien-ket-va-build
+    title: "Tổ chức biên dịch và liên kết"
+    purpose: "Cấu trúc dự án C++ đa tệp, quản lý phụ thuộc và tạo nhị phân cho nền tảng đích."
+    objectives:
+      - "Phân biệt giai đoạn tiền xử lý, biên dịch đơn vị dịch và liên kết thư viện tĩnh/động."
+      - "Tổ chức mã nguồn và cờ biên dịch đa nền tảng bằng CMake hoặc hệ thống build tương ứng."
+      - "Kiểm soát ký hiệu xuất (symbol visibility), ABI và cấu hình biên dịch chéo cho nền tảng đích."
+
+  - id: kiem-thu-va-go-loi-he-thong
+    title: "Kiểm thử và gỡ lỗi phần mềm hệ thống"
+    purpose: "Phát hiện sớm lỗi bộ nhớ, tranh chấp đồng thời và sự cố tương tác hệ điều hành."
+    objectives:
+      - "Viết kiểm thử đơn vị và kiểm thử tích hợp tách biệt phần phụ thuộc vào hệ điều hành."
+      - "Dùng trình gỡ lỗi (GDB, LLDB, WinDbg) để kiểm tra ngăn xếp, thanh ghi và core dump."
+      - "Phát hiện rò rỉ bộ nhớ, truy cập ngoài biên và data race bằng Sanitizer hoặc Valgrind."
+
+  - id: toi-uu-hieu-nang-nen-tang-dich
+    title: "Tối ưu hiệu năng trên nền tảng đích"
+    purpose: "Đo đạc điểm nghẽn và tối ưu mức sử dụng CPU, bộ nhớ và lời gọi hệ thống."
+    objectives:
+      - "Đo lường hiệu năng bằng công cụ profiling (perf, VTune, Instruments) trước khi tối ưu."
+      - "Giảm chi phí chuyển ngữ cảnh, cấp phát động và tăng tính cục bộ bộ nhớ đệm CPU."
+      - "Tối ưu thông lượng I/O và độ trễ phù hợp với kiến trúc phần cứng và hệ điều hành đích."

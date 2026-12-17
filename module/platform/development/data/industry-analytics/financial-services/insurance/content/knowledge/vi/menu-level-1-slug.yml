@@ -1,0 +1,100 @@
+menu:
+  - title: "Quyết định danh mục"
+    slug: portfolio-decisions
+    index: 0
+  - title: "Báo giá và xét nhận"
+    slug: quotes-and-underwriting
+    index: 1
+  - title: "Hợp đồng và đối tượng"
+    slug: policies-and-insured-units
+    index: 2
+  - title: "Phiên bản hiệu lực"
+    slug: coverage-versioning
+    index: 3
+  - title: "Mức phơi nhiễm"
+    slug: exposure-measurement
+    index: 4
+  - title: "Phạm vi chồng lấn"
+    slug: overlapping-coverage
+    index: 5
+  - title: "Phí phân bổ"
+    slug: earned-premium-allocation
+    index: 6
+  - title: "Đối soát dữ liệu"
+    slug: insurance-data-reconciliation
+    index: 7
+  - title: "Hủy và khôi phục"
+    slug: cancellations-and-reinstatements
+    index: 8
+  - title: "Tái tục và duy trì"
+    slug: renewals-and-retention
+    index: 9
+  - title: "Thời gian bồi thường"
+    slug: claim-event-timing
+    index: 10
+  - title: "Định danh tổn thất"
+    slug: loss-event-identity
+    index: 11
+  - title: "Chi trả và điều chỉnh"
+    slug: payments-and-adjustments
+    index: 12
+  - title: "Tồn hồ sơ và mở lại"
+    slug: open-claims-and-reopenings
+    index: 13
+  - title: "Độ trễ báo cáo"
+    slug: reporting-delays
+    index: 14
+  - title: "Bảng phát triển"
+    slug: claims-development-tables
+    index: 15
+  - title: "Lứa và cửa sổ theo dõi"
+    slug: cohorts-and-observation-windows
+    index: 16
+  - title: "Tần suất bồi thường"
+    slug: claim-frequency
+    index: 17
+  - title: "Mức tổn thất mỗi vụ"
+    slug: claim-severity
+    index: 18
+  - title: "Phân rã chi phí"
+    slug: claims-cost-decomposition
+    index: 19
+  - title: "Chuẩn hóa cơ cấu"
+    slug: portfolio-mix-standardization
+    index: 20
+  - title: "Tổn thất lớn"
+    slug: large-losses
+    index: 21
+  - title: "Tập trung và sự kiện"
+    slug: concentration-and-loss-events
+    index: 22
+  - title: "Chi phí và thu hồi"
+    slug: claims-expenses-and-recoveries
+    index: 23
+  - title: "Hiệu quả danh mục"
+    slug: portfolio-performance
+    index: 24
+  - title: "Thay đổi và lựa chọn"
+    slug: changes-and-selection-effects
+    index: 25
+  - title: "Kiểm chứng phân tích"
+    slug: analysis-validation
+    index: 26
+  - title: "Kịch bản danh mục"
+    slug: portfolio-scenarios
+    index: 27
+  - title: "Điều hành dữ liệu"
+    slug: insurance-portfolio-reporting
+    index: 28
+  - title: "Tình huống đối chiếu"
+    slug: claims-reconciliation-cases
+    index: 29
+  - title: "Dự án lựa chọn"
+    slug: policy-selection-project
+    index: 30
+  - title: "Dự án lứa bồi thường"
+    slug: claims-cohort-project
+    index: 31
+  - title: "Dự án đối soát"
+    slug: claims-reconciliation-project
+    index: 32

@@ -1,0 +1,19 @@
+references:
+- title: Microsoft Learn — C# language versioning
+  url: https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-versioning
+  description: Phiên bản mặc định theo framework đích và quy tắc chọn LangVersion.
+- title: Microsoft Learn — The history of C#
+  url: https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-version-history
+  description: Các mốc phát triển cú pháp và hệ kiểu của C#.
+- title: Microsoft Learn — C# 13
+  url: https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-13
+  description: Thay đổi liên quan đến params, kiểu ref và khóa.
+- title: Microsoft Learn — C# 14
+  url: https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-14
+  description: Extension members, field và thay đổi về chuyển đổi kiểu.
+- title: Microsoft Learn — C# 15
+  url: https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-15
+  description: Union, phân cấp đóng và phạm vi tính năng xem trước.
+- title: Microsoft Learn — Configure C# language version
+  url: https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/configure-language-version
+  description: Kiểm tra phiên bản ngôn ngữ thực tế và thiết lập LangVersion theo từng dự án hoặc cả solution.

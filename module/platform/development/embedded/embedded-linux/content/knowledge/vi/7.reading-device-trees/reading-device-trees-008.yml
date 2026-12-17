@@ -1,0 +1,3 @@
+menuLevel1: Đọc device tree
+menuLevel2: Đọc chosen, aliases và memory để hiểu dữ liệu nền tảng khi boot
+status: ""

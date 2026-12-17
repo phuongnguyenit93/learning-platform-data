@@ -1,0 +1,54 @@
+roadmap:
+  - id: lap-ke-hoach-va-chon-giai-phap
+    title: "Lập kế hoạch và lựa chọn giải pháp"
+    purpose: "Xác định phạm vi triển khai, phương pháp luận, đội ngũ dự án và giải pháp ERP phù hợp."
+    objectives:
+      - "Đánh giá mức độ đáp ứng của các giải pháp ERP theo bài toán nghiệp vụ và ngân sách."
+      - "Xây dựng lộ trình triển khai, phân công vai trò và cơ chế quản trị dự án."
+      - "Chốt mục tiêu dự án, tiêu chí thành công và phạm vi ưu tiên theo từng giai đoạn."
+      - "Đối chứng cùng đơn mua trên Odoo và ERPNext, ghi rõ phiên bản và bằng chứng thực nghiệm."
+
+  - id: khao-sat-va-phan-tich-chenh-lech
+    title: "Khảo sát quy trình và phân tích chênh lệch"
+    purpose: "Đối chiếu quy trình doanh nghiệp với chuẩn hệ thống để quyết định cấu hình hoặc mở rộng."
+    objectives:
+      - "Lập bản đồ quy trình hiện trạng (As-Is) và quy trình mục tiêu (To-Be) giữa các phòng ban."
+      - "Thực hiện phân tích Fit-to-Standard và Fit-Gap để xác định phần đáp ứng chuẩn hay cần tùy chỉnh."
+      - "Phê duyệt tài liệu thiết kế giải pháp và kiểm soát phát sinh phạm vi ngoài kế hoạch."
+      - "Chọn quy trình dùng chung và kiểm chứng ngoại lệ địa phương cho từng đợt triển khai."
+
+  - id: thiet-ke-tich-hop-va-phan-quyen
+    title: "Cấu hình, tích hợp và phân quyền"
+    purpose: "Thiết lập tham số hệ thống, kết nối phần mềm liên quan và kiểm soát quyền truy cập."
+    objectives:
+      - "Cấu hình tham số nền tảng như sơ đồ tài khoản, thuế, tiền tệ và đơn vị tổ chức."
+      - "Thiết kế luồng tích hợp dữ liệu với hệ thống kế toán, bán hàng, kho vận hoặc đối tác ngoài."
+      - "Xây dựng ma trận phân quyền theo vai trò (RBAC) và nguyên tắc tách biệt nhiệm vụ."
+      - "Phân biệt thông báo đã nhận tệp EDI với việc đối tác chấp nhận từng dòng đơn hàng."
+
+  - id: di-chuyen-va-doi-soat-du-lieu
+    title: "Di chuyển và đối soát dữ liệu"
+    purpose: "Làm sạch, chuyển đổi và kiểm chứng tính toàn vẹn dữ liệu từ hệ thống cũ sang ERP mới."
+    objectives:
+      - "Phân tách dữ liệu cấu hình, dữ liệu chủ (master data) và số dư, giao dịch mở đầu kỳ."
+      - "Thực hiện trích xuất, chuẩn hóa, làm sạch và nạp thử nghiệm theo quy mô dữ liệu thực tế."
+      - "Đối soát số lượng bản ghi và cân đối số dư kế toán, công nợ, tồn kho với bộ phận nghiệp vụ."
+      - "Thử gửi bù thay đổi nhân sự khi thiếu mã trung tâm chi phí và kiểm tra lại kỳ lương."
+
+  - id: kiem-thu-lien-phong-ban-va-nghiem-thu
+    title: "Kiểm thử liên phòng ban và nghiệm thu"
+    purpose: "Xác minh toàn bộ luồng nghiệp vụ đầu-cuối hoạt động chính xác trước khi chuyển đổi chính thức."
+    objectives:
+      - "Tổ chức kiểm thử tích hợp hệ thống (SIT) cho các quy trình phối hợp xuyên phòng ban."
+      - "Triển khai kiểm thử chấp nhận người dùng (UAT) với kịch bản thực tế và biên bản nghiệm thu."
+      - "Đào tạo người dùng cuối và hoàn thiện tài liệu hướng dẫn thao tác theo từng vai trò."
+      - "Mô phỏng một lô chi bị trả một dòng và đối chiếu sao kê sau khi gửi bù."
+
+  - id: chuyen-doi-va-ho-tro-van-hanh
+    title: "Chuyển đổi hệ thống và hỗ trợ vận hành"
+    purpose: "Thực hiện chuyển đổi an toàn sang hệ thống chính thức và ổn định vận hành sau go-live."
+    objectives:
+      - "Lập kế hoạch cutover từng bước, diễn tập chuyển đổi (mock cutover) và phương án dự phòng."
+      - "Đánh giá tiêu chí Go/No-Go, chốt số dư cắt sổ và đưa hệ thống vào vận hành sản xuất."
+      - "Tổ chức hỗ trợ tăng cường (hypercare), xử lý sự cố và bàn giao cho đội vận hành dài hạn."
+      - "Tái hiện giao dịch dở dang, kiểm tra sau khôi phục và xử lý nguyên nhân lỗi tái diễn."

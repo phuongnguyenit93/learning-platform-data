@@ -1,0 +1,3 @@
+menuLevel1: Workqueue và timer
+menuLevel2: Kiểm tra API Zephyr được phép gọi từ ISR và yêu cầu không chờ trong ngắt
+status: ""

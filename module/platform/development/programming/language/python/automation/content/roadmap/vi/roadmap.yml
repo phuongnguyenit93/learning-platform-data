@@ -1,0 +1,57 @@
+roadmap:
+  - id: chon-quy-trinh
+    title: "Chọn quy trình"
+    purpose: "Biến công việc lặp lại thành quy trình có đầu vào và tiêu chí hoàn thành rõ ràng."
+    objectives:
+      - "Tách bước thu thập, kiểm tra, xử lý và bàn giao."
+      - "Chọn dữ liệu mẫu và xác định phạm vi thao tác được phép."
+      - "Đặt tiêu chí đo thời gian, độ chính xác và khả năng phục hồi."
+  - id: cong-cu-dong-lenh
+    title: "Công cụ dòng lệnh"
+    purpose: "Xây dựng công cụ Python dùng được khi tương tác và khi chạy tự động."
+    objectives:
+      - "Thiết kế tham số, cấu hình và mã thoát."
+      - "Dùng argparse, Typer hoặc Click phù hợp với quy mô công cụ."
+      - "Dùng chung một lõi xử lý cho chế độ chạy lô và giao diện Rich hoặc Textual."
+  - id: xu-ly-tep-an-toan
+    title: "Xử lý tệp an toàn"
+    purpose: "Thực hiện tác vụ theo lô với kế hoạch thay đổi có thể kiểm tra và khôi phục."
+    objectives:
+      - "Duyệt, phân loại, đổi tên và di chuyển tệp trong phạm vi đã chọn."
+      - "Tạo dry run và manifest trước khi ghi."
+      - "Lưu checkpoint, cô lập tệp lỗi và hoàn tác khi còn đủ điều kiện."
+  - id: chuan-hoa-du-lieu
+    title: "Chuẩn hóa dữ liệu"
+    purpose: "Chuyển dữ liệu CSV, JSON và XML thành đầu vào nhất quán cho quy trình."
+    objectives:
+      - "Kiểm tra cấu trúc, kiểu dữ liệu và trường bắt buộc."
+      - "Chuẩn hóa ngày tháng, số tiền và khóa đối soát."
+      - "Phát hiện dữ liệu thiếu, sai và trùng trước khi tổng hợp."
+  - id: bao-cao-van-phong
+    title: "Báo cáo văn phòng"
+    purpose: "Tạo báo cáo Excel và Word từ dữ liệu đã kiểm tra, đồng thời xử lý tài liệu PDF."
+    objectives:
+      - "Đọc và cập nhật Excel bằng openpyxl, tạo báo cáo bằng XlsxWriter."
+      - "Tạo báo cáo Word bằng python-docx từ mẫu thống nhất."
+      - "Trích xuất PDF có văn bản và dùng OCR có kiểm chứng cho PDF quét."
+  - id: tich-hop-dich-vu
+    title: "Tích hợp dịch vụ"
+    purpose: "Nhận dữ liệu và gửi thông báo qua những kênh được cấp quyền."
+    objectives:
+      - "Gọi API với timeout, phân trang và chính sách thử lại phù hợp."
+      - "Tải báo cáo được phép bằng Playwright khi cần thao tác trình duyệt."
+      - "Thử email thông báo trong môi trường kiểm soát trước khi sử dụng."
+  - id: lich-chay-va-phuc-hoi
+    title: "Lịch chạy và phục hồi"
+    purpose: "Giữ quy trình chạy có kiểm soát, có nhật ký và tiếp tục được sau lỗi."
+    objectives:
+      - "Chọn APScheduler hoặc lịch hệ điều hành theo vòng đời tiến trình và múi giờ."
+      - "Chống chạy chồng lấn và xử lý từng tệp độc lập."
+      - "Chạy tiếp từ checkpoint và xử lý lại mà không tạo kết quả trùng."
+  - id: kiem-thu-va-ban-giao
+    title: "Kiểm thử và bàn giao"
+    purpose: "Hoàn thiện công cụ có thể cài đặt, kiểm tra và chuyển giao cho người khác."
+    objectives:
+      - "Kiểm thử đầu vào lỗi, chạy lại, gián đoạn và hoàn tác."
+      - "Khai báo điểm vào, tạo wheel rồi cài CLI bằng uv tool hoặc pipx để thử lệnh chạy theo lịch."
+      - "Đối soát doanh thu nhiều chi nhánh và xuất bộ báo cáo có thể truy vết."

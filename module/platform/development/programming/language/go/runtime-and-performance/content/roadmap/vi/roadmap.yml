@@ -1,0 +1,59 @@
+roadmap:
+  - id: muc-tieu-va-phep-do
+    title: "Mục tiêu và phép đo"
+    purpose: "Xác định vấn đề hiệu năng và thiết lập dữ liệu so sánh đáng tin cậy."
+    objectives:
+      - "Chọn độ trễ, thông lượng, CPU và bộ nhớ theo yêu cầu của chương trình."
+      - "Xây dựng tải đại diện và benchmark có kết quả lặp lại được."
+      - "Ghi nhận phiên bản Go, cấu hình xây dựng và hạn mức tài nguyên của môi trường."
+  - id: bo-lap-lich
+    title: "Bộ lập lịch"
+    purpose: "Liên hệ trạng thái goroutine với cách runtime sử dụng CPU."
+    objectives:
+      - "Giải thích vai trò G, M và P trong triển khai bộ lập lịch Go."
+      - "Nhận diện chạy, chờ lập lịch, chặn và đánh thức goroutine."
+      - "Đối chiếu GOMAXPROCS với CPU và hạn mức container theo phiên bản Go."
+  - id: cap-phat-va-vong-doi
+    title: "Cấp phát và vòng đời"
+    purpose: "Hiểu nguyên nhân phát sinh chi phí bộ nhớ từ mã Go."
+    objectives:
+      - "Phân biệt stack, heap và quyết định escape của trình biên dịch."
+      - "Liên hệ số lần cấp phát, lượng byte cấp phát và dữ liệu còn được giữ lại."
+      - "Dùng chẩn đoán trình biên dịch để kiểm chứng escape và inlining."
+  - id: thu-gom-rac
+    title: "Thu gom rác"
+    purpose: "Đánh giá quan hệ giữa cấp phát, bộ nhớ còn sống và chi phí GC."
+    objectives:
+      - "Nhận diện chu kỳ GC, công việc đồng thời và các khoảng dừng ứng dụng."
+      - "Giải thích đánh đổi CPU với bộ nhớ khi thay đổi GOGC."
+      - "Sử dụng GOMEMLIMIT như giới hạn mềm và tính đến bộ nhớ ngoài runtime."
+  - id: phan-tich-pprof
+    title: "Phân tích pprof"
+    purpose: "Tìm điểm tiêu tốn tài nguyên bằng profile phù hợp với câu hỏi chẩn đoán."
+    objectives:
+      - "Thu thập CPU, heap và allocation profile trên tải đại diện."
+      - "Đọc cây gọi và phân biệt chi phí trực tiếp với chi phí tích lũy."
+      - "Chọn góc nhìn bộ nhớ đang giữ hoặc tổng cấp phát trong pprof."
+      - "Dùng block và mutex profile để tìm nơi chờ hoặc tranh chấp."
+  - id: trace-va-do-tre
+    title: "Trace và độ trễ"
+    purpose: "Phân tích diễn biến thực thi theo thời gian để giải thích độ trễ."
+    objectives:
+      - "Thu execution trace và phân tích bằng go tool trace."
+      - "Phân biệt thời gian chạy, chờ lập lịch, đồng bộ và I/O trên trace."
+      - "Gắn task hoặc region để liên hệ sự kiện runtime với công việc ứng dụng."
+  - id: quan-sat-he-thong
+    title: "Quan sát hệ thống"
+    purpose: "Đặt dữ liệu runtime trong bối cảnh tài nguyên và tải của hệ thống."
+    objectives:
+      - "Đọc runtime/metrics theo tên, đơn vị và loại giá trị được hỗ trợ."
+      - "Đối chiếu heap, GC và goroutine với CPU, RSS cùng giới hạn môi trường."
+      - "Chọn tần suất thu thập và đánh giá ảnh hưởng của công cụ quan sát."
+  - id: kiem-chung-toi-uu
+    title: "Kiểm chứng tối ưu"
+    purpose: "Chấp nhận thay đổi khi có bằng chứng cải thiện và vẫn giữ tính đúng đắn."
+    objectives:
+      - "Chọn thay đổi thuật toán, cấp phát hoặc mức đồng thời từ kết quả chẩn đoán."
+      - "So sánh nhiều lần đo trước và sau bằng benchstat trong điều kiện tương đương."
+      - "Thử PGO với CPU profile đại diện và đo lại kết quả."
+      - "Kiểm tra tính đúng đắn, độ trễ và ngân sách tài nguyên để phát hiện hồi quy."

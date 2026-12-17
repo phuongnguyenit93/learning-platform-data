@@ -1,0 +1,4 @@
+menuLevel1: Pipeline khung hình
+menuLevel2: Cập nhật thuộc tính RenderObject bằng markNeedsLayout, markNeedsPaint hoặc markNeedsSemanticsUpdate theo phần
+  thực sự thay đổi
+status: ""

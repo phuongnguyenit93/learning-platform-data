@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ nhân sự và tiền lương. Dùng lịch sử hợp đồng, ca làm việc, bảng công và phiếu lương để xác định hiệu lực của từng thay đổi. Kiểm chứng ca qua đêm, nghỉ phép trùng ca, điều chỉnh công sau khóa kỳ và truy lĩnh khi thay đổi lương hồi tố. Phân tách quyền xem, sửa và phê duyệt dữ liệu nhân sự. Tránh lặp quy trình cấu hình ERP."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_HUMAN_RESOURCES"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích vòng đời nhân sự từ tuyển dụng, tiếp nhận, hợp đồng và điều chuyển đến chấm công, nghỉ phép, tính lương, đánh giá hiệu suất và giải quyết chế độ khi nghỉ việc."
+  }
+}

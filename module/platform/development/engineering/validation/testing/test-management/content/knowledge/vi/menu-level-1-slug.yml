@@ -1,0 +1,106 @@
+menu:
+- title: Tổng quan kiểm thử
+  slug: test-management-overview
+  index: 0
+- title: Mô hình vận hành
+  slug: operating-model
+  index: 1
+- title: Lựa chọn công cụ
+  slug: tool-selection
+  index: 2
+- title: Không gian dự án
+  slug: project-workspaces
+  index: 3
+- title: Thực thể kiểm thử
+  slug: test-entities
+  index: 4
+- title: Kho ca kiểm thử
+  slug: test-case-repository
+  index: 5
+- title: Chuẩn hóa ca kiểm thử
+  slug: test-case-standards
+  index: 6
+- title: Phiên bản và thay đổi
+  slug: versioning-and-changes
+  index: 7
+- title: Tái sử dụng ca
+  slug: test-case-reuse
+  index: 8
+- title: Truy vết yêu cầu
+  slug: requirements-traceability
+  index: 9
+- title: Quản lý quyền
+  slug: access-control
+  index: 10
+- title: Luồng công việc
+  slug: workflows
+  index: 11
+- title: Kế hoạch kiểm thử
+  slug: test-planning
+  index: 12
+- title: Chu kỳ và đợt chạy
+  slug: cycles-and-runs
+  index: 13
+- title: Điều phối liên nhóm
+  slug: cross-team-coordination
+  index: 14
+- title: Môi trường và dữ liệu
+  slug: environments-and-data
+  index: 15
+- title: Thực thi kiểm thử
+  slug: test-execution
+  index: 16
+- title: Quản lý bằng chứng
+  slug: evidence-management
+  index: 17
+- title: Quản lý lỗi
+  slug: defect-management
+  index: 18
+- title: Kiểm thử lại và hồi quy
+  slug: retesting-and-regression
+  index: 19
+- title: Kiểm thử tự động
+  slug: test-automation
+  index: 20
+- title: Tích hợp CI/CD
+  slug: ci-cd-integration
+  index: 21
+- title: Thực hành Xray
+  slug: xray-labs
+  index: 22
+- title: Thực hành Zephyr
+  slug: zephyr-labs
+  index: 23
+- title: Nhập xuất và di trú
+  slug: import-export-and-migration
+  index: 24
+- title: Độ bao phủ
+  slug: coverage
+  index: 25
+- title: Chỉ số và báo cáo
+  slug: metrics-and-reporting
+  index: 26
+- title: Đánh giá phát hành
+  slug: release-readiness
+  index: 27
+- title: Nghiệm thu và xác nhận
+  slug: acceptance-and-signoff
+  index: 28
+- title: Chất lượng kho
+  slug: repository-quality
+  index: 29
+- title: Kiểm toán và lưu giữ
+  slug: audits-and-retention
+  index: 30
+- title: Quản trị công cụ
+  slug: tool-administration
+  index: 31
+- title: Xử lý sự cố
+  slug: troubleshooting
+  index: 32
+- title: Tình huống theo ngành
+  slug: industry-scenarios
+  index: 33
+- title: Thực hành tổng hợp
+  slug: integrated-labs
+  index: 34

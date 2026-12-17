@@ -1,0 +1,58 @@
+roadmap:
+  - id: nen-tang-bao-hiem
+    title: "Nền tảng bảo hiểm"
+    purpose: "Hiểu các chủ thể, sản phẩm và cam kết trong hoạt động bảo hiểm."
+    objectives:
+      - "Phân biệt bên mua, người được bảo hiểm và người thụ hưởng."
+      - "Phân biệt bồi thường chi phí thực tế với chi trả quyền lợi theo số tiền thỏa thuận."
+      - "Nhận diện vòng đời từ tư vấn đến tái tục và giải quyết quyền lợi."
+  - id: san-pham-va-quyen-loi
+    title: "Sản phẩm và quyền lợi"
+    purpose: "Đọc cấu trúc sản phẩm để xác định quy tắc bảo vệ theo từng trường hợp."
+    objectives:
+      - "Phân tích phạm vi, loại trừ, thời gian chờ và điều kiện tham gia."
+      - "Xác định hạn mức, giới hạn phụ, mức khấu trừ và đồng chi trả theo sản phẩm."
+      - "Quản lý phiên bản quy tắc và ngày hiệu lực của từng quyền lợi."
+  - id: tu-van-va-tham-dinh
+    title: "Tư vấn và thẩm định"
+    purpose: "Phân tích hành trình lựa chọn sản phẩm và quyết định chấp nhận rủi ro."
+    objectives:
+      - "Đối chiếu nhu cầu bảo vệ với phương án tư vấn và minh họa quyền lợi."
+      - "Xác định hồ sơ khai báo, chứng từ bổ sung và quyết định thẩm định."
+      - "Xử lý chấp nhận có điều kiện, tăng phí, loại trừ riêng hoặc từ chối."
+  - id: phat-hanh-va-thu-phi
+    title: "Phát hành và thu phí"
+    purpose: "Làm rõ điều kiện hình thành hợp đồng và tác động của các giao dịch phí."
+    objectives:
+      - "Kiểm tra điều kiện phát hành, giao nhận và xác nhận hợp đồng."
+      - "Đối soát thu phí, phân bổ phí, hoàn phí và giao dịch bị đảo."
+      - "Phân biệt ngày thu tiền với ngày bắt đầu hoặc khôi phục bảo hiểm."
+  - id: quan-ly-hop-dong
+    title: "Quản lý hợp đồng"
+    purpose: "Theo dõi thay đổi hợp đồng mà vẫn giữ được lịch sử cam kết bảo hiểm."
+    objectives:
+      - "Phân tích thay đổi người thụ hưởng, mức bảo vệ và quyền lợi bổ trợ."
+      - "Xử lý mất hiệu lực, khôi phục, chấm dứt và tái tục theo điều khoản áp dụng."
+      - "Lưu lịch sử hiệu lực để dựng lại hợp đồng tại ngày xảy ra sự kiện."
+  - id: tiep-nhan-va-xac-minh
+    title: "Hồ sơ yêu cầu"
+    purpose: "Tiếp nhận và kiểm chứng hồ sơ giải quyết quyền lợi qua nhiều kênh."
+    objectives:
+      - "Gắn sự kiện, người yêu cầu, hợp đồng và chứng từ vào đúng hồ sơ."
+      - "Kiểm tra chứng từ bổ sung, phiên bản tài liệu và trạng thái đầy đủ hợp lệ."
+      - "Phát hiện yêu cầu trùng và phân biệt với hồ sơ bổ sung hoặc quyền lợi độc lập."
+  - id: tinh-toan-va-chi-tra
+    title: "Thẩm định và chi trả"
+    purpose: "Giải thích quyết định chi trả bằng điều khoản và dữ kiện có thể kiểm chứng."
+    objectives:
+      - "Dùng phiên bản hợp đồng hiệu lực tại ngày xảy ra sự kiện để xét phạm vi bảo hiểm."
+      - "Tính số tiền chi trả theo mức khấu trừ, giới hạn và số tiền còn được chi trả."
+      - "Kiểm soát nhiều hồ sơ cùng sử dụng một hạn mức và hoàn lại hạn mức khi cần."
+      - "Đối soát người nhận, giao dịch thanh toán và quyết định từ chối hoặc chi trả một phần."
+  - id: thuc-hanh-va-nghiem-thu
+    title: "Thực hành và nghiệm thu"
+    purpose: "Kết nối toàn bộ vòng đời bảo hiểm thành yêu cầu nghiệp vụ có thể nghiệm thu."
+    objectives:
+      - "Thiết kế tình huống hợp đồng thay đổi trước và sau ngày xảy ra sự kiện."
+      - "Nghiệm thu hồ sơ bổ sung, yêu cầu trùng và hồ sơ đồng thời dùng chung hạn mức."
+      - "Đối chiếu kết quả xử lý, lịch sử quyết định và số liệu vận hành bảo hiểm."

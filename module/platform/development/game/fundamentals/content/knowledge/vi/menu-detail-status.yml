@@ -1,0 +1,3968 @@
+menu:
+- slug: game-development-overview
+  title: Tổng quan phát triển game
+  childs:
+  - slug: game-development-overview-001
+    title: Khái niệm trò chơi, tương tác và trải nghiệm người chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-development-overview-002
+    title: Phân loại thể loại, góc nhìn và hình thức chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-development-overview-003
+    title: Thành phần luật chơi, trạng thái, hành động và phản hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-development-overview-004
+    title: Vai trò của lập trình, thiết kế, mỹ thuật và âm thanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-development-overview-005
+    title: Phân biệt nguyên mẫu, bản thử nghiệm và sản phẩm hoàn chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-development-overview-006
+    title: Đặc điểm của phát triển game 2D và 3D
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-development-overview-007
+    title: Lựa chọn nền tảng, đối tượng người chơi và phạm vi dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-development-overview-008
+    title: Phân tích một trò chơi từ góc nhìn kỹ thuật và thiết kế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-workflow
+  title: Quy trình làm game
+  childs:
+  - slug: production-workflow-001
+    title: Xác định ý tưởng, mục tiêu trải nghiệm và giả thuyết cần kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-workflow-002
+    title: Xây dựng tài liệu thiết kế ngắn gọn và danh sách tính năng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-workflow-003
+    title: Chọn cơ chế cốt lõi và xác định sản phẩm khả dụng tối thiểu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-workflow-004
+    title: Lập kế hoạch nguyên mẫu, bản chơi thử và bản đại diện chất lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-workflow-005
+    title: Ước lượng nguồn lực và quản lý rủi ro kỹ thuật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-workflow-006
+    title: Tổ chức vòng lặp xây dựng, chơi thử, đo lường và cải tiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-workflow-007
+    title: Quản lý công việc, phiên bản và phối hợp giữa các vai trò
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-workflow-008
+    title: Kiểm soát mở rộng phạm vi và tiêu chí hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-rules
+  title: Thiết kế luật chơi
+  childs:
+  - slug: game-rules-001
+    title: Xác định mục tiêu, điều kiện thắng, thua và kết thúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-002
+    title: Thiết kế tập hành động và giới hạn của người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-003
+    title: Biểu diễn trạng thái trò chơi và quy tắc chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-004
+    title: Thiết kế tài nguyên, chi phí, phần thưởng và hình phạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-005
+    title: Kết hợp kỹ năng, chiến thuật, may rủi và thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-006
+    title: Thiết kế lựa chọn có ý nghĩa và đánh đổi giữa các phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-007
+    title: Phân biệt luật công khai, luật ẩn và cách truyền đạt luật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-008
+    title: Xử lý tình huống biên, hòa và hành động không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-009
+    title: Kiểm tra tính nhất quán, công bằng và khả năng khai thác luật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-010
+    title: Chuyển luật chơi thành mô hình có thể lập trình và kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: core-gameplay-experience
+  title: Trải nghiệm cốt lõi
+  childs:
+  - slug: core-gameplay-experience-001
+    title: Thiết kế vòng lặp hành động, phản hồi và phần thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-gameplay-experience-002
+    title: Phân biệt cơ chế, hành vi phát sinh và trải nghiệm tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-gameplay-experience-003
+    title: Thiết kế cảm giác điều khiển và độ đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-gameplay-experience-004
+    title: Xây dựng nhịp độ, căng thẳng, khoảng nghỉ và cao trào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-gameplay-experience-005
+    title: Cân bằng thử thách với năng lực người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-gameplay-experience-006
+    title: Thiết kế phản hồi hình ảnh, âm thanh và rung theo hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-gameplay-experience-007
+    title: Truyền đạt nguyên nhân thành công, thất bại và hậu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-gameplay-experience-008
+    title: Xây dựng hướng dẫn tương tác và quá trình học luật chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: core-gameplay-experience-009
+    title: Đánh giá niềm vui và mức rõ ràng qua nguyên mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-programming
+  title: Lập trình game
+  childs:
+  - slug: game-programming-001
+    title: Lựa chọn ngôn ngữ, API và mô hình lập trình phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-002
+    title: Biểu diễn đối tượng, trạng thái và hành vi trong mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-003
+    title: Tổ chức hàm, module và ranh giới trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-004
+    title: Quản lý bộ sưu tập thực thể và vòng đời đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-005
+    title: Sử dụng sự kiện, thông điệp và callback trong tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-006
+    title: Thiết kế mã dựa trên dữ liệu và tham số cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-007
+    title: Quản lý tài nguyên, tham chiếu và lỗi đối tượng đã hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-008
+    title: Phân biệt logic đồng bộ, tác vụ bất đồng bộ và coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-009
+    title: Viết mã có thể kiểm tra, tái sử dụng và điều chỉnh khi chơi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-math
+  title: Toán học cho game
+  childs:
+  - slug: game-math-001
+    title: Hệ tọa độ, đơn vị đo và chuyển đổi giữa các không gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-math-002
+    title: Vector vị trí, hướng, vận tốc và gia tốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-math-003
+    title: Độ dài, chuẩn hóa, khoảng cách và phép chiếu vector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-math-004
+    title: Tích vô hướng, góc nhìn và tích có hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-math-005
+    title: Lượng giác cho chuyển động, ngắm bắn và quay đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-math-006
+    title: Ma trận biến đổi và kết hợp tịnh tiến, quay, co giãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-math-007
+    title: Góc Euler, quaternion và lựa chọn biểu diễn hướng quay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-math-008
+    title: Nội suy tuyến tính, đường cong và làm mượt giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-math-009
+    title: Xác suất, phân phối ngẫu nhiên và hạt giống tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-math-010
+    title: Sai số số thực và so sánh giá trị trong mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: development-tools
+  title: Công cụ phát triển
+  childs:
+  - slug: development-tools-001
+    title: Lựa chọn game engine theo mục tiêu và giới hạn dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-002
+    title: Thiết lập trình soạn thảo, SDK và công cụ gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-003
+    title: Tổ chức dự án, thư mục mã và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-004
+    title: Quản lý phiên bản mã nguồn và tệp nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-005
+    title: Làm việc với scene, prefab hoặc mẫu đối tượng tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-006
+    title: Quản lý package, plugin và phiên bản engine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-007
+    title: Thiết lập dự án mẫu để kiểm tra chuỗi công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-008
+    title: Phối hợp thay đổi scene, tài nguyên và cấu hình giữa thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-009
+    title: Đặt cùng yêu cầu nguyên mẫu di chuyển, nhặt vật phẩm và tính điểm để đánh giá Unity, Unreal Engine và Godot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-010
+    title: Đối chiếu đối tượng, thành phần và sự kiện qua GameObject của Unity, Actor của Unreal Engine và Node của Godot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-011
+    title: So sánh C# trong Unity, C++ với Blueprint trong Unreal Engine và GDScript hoặc C# trong Godot theo năng lực nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-012
+    title: So sánh vòng lặp sửa hành vi, chạy thử và tạo bản phân phối của ba engine trên cùng nguyên mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: development-tools-013
+    title: Đo frame time, bộ nhớ và kích thước bản thử trên cùng thiết bị rồi chọn engine theo ngân sách cùng chi phí bảo
+      trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-architecture
+  title: Kiến trúc game
+  childs:
+  - slug: game-architecture-001
+    title: Thiết kế các hệ thống đầu vào, mô phỏng, hiển thị và âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-architecture-002
+    title: Phân biệt đối tượng theo kế thừa và theo thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-architecture-003
+    title: Khái quát mô hình thực thể, thành phần và hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-architecture-004
+    title: Thiết kế máy trạng thái cho màn hình, phiên chơi và nhân vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-architecture-005
+    title: Phân tách luật chơi khỏi giao diện và hiệu ứng trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-architecture-006
+    title: Truyền sự kiện giữa các hệ thống với phụ thuộc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-architecture-007
+    title: Quản lý dịch vụ dùng chung và phạm vi vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-architecture-008
+    title: Thiết kế tải, khởi tạo, tạm dừng và dọn dẹp scene
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-architecture-009
+    title: Lựa chọn mức độ kiến trúc phù hợp với nguyên mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-loop
+  title: Vòng lặp cập nhật
+  childs:
+  - slug: game-loop-001
+    title: Luồng đọc đầu vào, cập nhật mô phỏng và dựng khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-loop-002
+    title: Phân biệt tốc độ khung hình và tần suất mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-loop-003
+    title: Cập nhật với bước thời gian biến đổi và bước thời gian cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-loop-004
+    title: Sử dụng delta time và tránh phụ thuộc tốc độ khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-loop-005
+    title: Điều phối cập nhật vật lý, hoạt ảnh và logic trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-loop-006
+    title: Tích lũy thời gian và nội suy trạng thái hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-loop-007
+    title: Xử lý khung hình chậm và giới hạn số bước bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-loop-008
+    title: Thiết kế timer, cooldown và sự kiện theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-loop-009
+    title: Tạm dừng, thay đổi tốc độ thời gian và bước mô phỏng thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-loop-010
+    title: Kiểm tra hành vi khi cửa sổ mất tiêu điểm hoặc ứng dụng chạy nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: input-handling
+  title: Điều khiển đầu vào
+  childs:
+  - slug: input-handling-001
+    title: Đọc bàn phím, chuột, tay cầm và cảm ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-handling-002
+    title: Phân biệt nhấn, giữ, thả và trục đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-handling-003
+    title: Ánh xạ hành động độc lập với thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-handling-004
+    title: Chuẩn hóa hướng di chuyển và xử lý vùng chết tay cầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-handling-005
+    title: Thiết kế đổi phím và cấu hình độ nhạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-handling-006
+    title: Ưu tiên đầu vào giữa giao diện, nhân vật và chế độ chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-handling-007
+    title: Xử lý bộ đệm đầu vào và khoảng dung sai thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-handling-008
+    title: Hỗ trợ nhiều thiết bị và nhiều người chơi cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-handling-009
+    title: Xử lý kết nối, ngắt kết nối và thay đổi thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-handling-010
+    title: Đánh giá độ trễ đầu vào và khả năng tiếp cận điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coordinate-spaces-and-transforms
+  title: Không gian và biến đổi
+  childs:
+  - slug: coordinate-spaces-and-transforms-001
+    title: Quản lý vị trí, hướng quay và tỷ lệ đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-spaces-and-transforms-002
+    title: Hệ tọa độ thế giới, cục bộ, camera và màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-spaces-and-transforms-003
+    title: Quan hệ cha con và ảnh hưởng của biến đổi phân cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-spaces-and-transforms-004
+    title: Chuyển điểm, hướng và vector giữa các hệ tọa độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-spaces-and-transforms-005
+    title: Di chuyển theo trục thế giới, trục cục bộ và hướng camera
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-spaces-and-transforms-006
+    title: Chuyển đổi tọa độ chuột hoặc chạm thành vị trí trong thế giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-spaces-and-transforms-007
+    title: Thiết kế điểm neo, điểm xoay và vùng giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-spaces-and-transforms-008
+    title: Lựa chọn đơn vị, quy ước trục và kích thước thế giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: movement-and-collisions
+  title: Chuyển động và va chạm
+  childs:
+  - slug: movement-and-collisions-001
+    title: Chuyển động động học và chuyển động dựa trên vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: movement-and-collisions-002
+    title: Thiết kế bộ điều khiển đi, chạy, nhảy và trượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: movement-and-collisions-003
+    title: Các dạng vùng va chạm và lựa chọn hình dạng đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: movement-and-collisions-004
+    title: Phát hiện giao nhau giữa điểm, hộp, đường tròn và hình cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: movement-and-collisions-005
+    title: Phân biệt va chạm vật lý, trigger và truy vấn không gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: movement-and-collisions-006
+    title: Sử dụng raycast và quét hình khối để kiểm tra tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: movement-and-collisions-007
+    title: Phân lớp va chạm và lọc đối tượng cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: movement-and-collisions-008
+    title: Xử lý xuyên vật thể, mắc kẹt và tiếp xúc trên bề mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: movement-and-collisions-009
+    title: Thiết kế phản ứng va chạm nhất quán với luật chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: physics-simulation
+  title: Mô phỏng vật lý
+  childs:
+  - slug: physics-simulation-001
+    title: Khối lượng, trọng lực, lực, xung lực và ma sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: physics-simulation-002
+    title: Vận tốc góc, mô men và chuyển động quay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: physics-simulation-003
+    title: Phân biệt vật thể tĩnh, động và động học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: physics-simulation-004
+    title: Thiết lập collider, vật liệu vật lý và ràng buộc chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: physics-simulation-005
+    title: Thiết kế khớp nối, dây, lò xo và vật thể liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: physics-simulation-006
+    title: Điều khiển nhân vật trên dốc, bậc thang và nền chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: physics-simulation-007
+    title: Xử lý vật thể tốc độ cao và va chạm liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: physics-simulation-008
+    title: Cân bằng tính chân thực với cảm giác chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: physics-simulation-009
+    title: Kiểm tra độ ổn định, tính xác định và chi phí mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-graphics-2d
+  title: Đồ họa 2D
+  childs:
+  - slug: game-graphics-2d-001
+    title: Hiển thị sprite, lớp vẽ và thứ tự chồng hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-2d-002
+    title: Quản lý độ phân giải, tỷ lệ điểm ảnh và kích thước sprite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-2d-003
+    title: Xây dựng bản đồ ô và hệ thống ghép cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-2d-004
+    title: Đóng gói sprite atlas và giảm số lần thay đổi tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-2d-005
+    title: Thiết kế vật liệu, màu sắc và chế độ hòa trộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-2d-006
+    title: Ánh sáng, bóng đổ và hiệu ứng trong không gian 2D
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-2d-007
+    title: Tạo hiệu ứng hạt, vệt chuyển động và phản hồi trúng đòn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-2d-008
+    title: Parallax, cuộn cảnh và nền nhiều lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-2d-009
+    title: Thiết kế đồ họa điểm ảnh với tỷ lệ hiển thị phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-2d-010
+    title: Tối ưu vùng nhìn thấy và số đối tượng hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-graphics-3d
+  title: Đồ họa 3D
+  childs:
+  - slug: game-graphics-3d-001
+    title: Luồng dựng hình từ hình học đến khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-002
+    title: Mô hình lưới, đỉnh, tam giác và pháp tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-003
+    title: Tọa độ UV, texture và lấy mẫu bề mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-004
+    title: Vật liệu, shader và các thuộc tính hiển thị cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-005
+    title: Ánh sáng trực tiếp, môi trường và bóng đổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-006
+    title: Phối cảnh, trực giao và các thông số camera
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-007
+    title: Khái quát dựng hình dựa trên vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-008
+    title: Trong suốt, độ sâu và thứ tự dựng hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-009
+    title: Hiệu ứng hậu kỳ và kiểm soát phong cách hình ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-010
+    title: Mức chi tiết, loại bỏ ngoài vùng nhìn và ngân sách đa giác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-011
+    title: Theo dấu một khung hình từ lúc gửi lệnh vẽ đến khi hiển thị bằng công cụ chụp khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-graphics-3d-012
+    title: Tắt lần lượt bóng đổ, vật liệu trong suốt và hậu kỳ để đo chi phí GPU của từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-cameras
+  title: Camera trò chơi
+  childs:
+  - slug: game-cameras-001
+    title: Thiết kế camera cố định, bám theo và do người chơi điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-cameras-002
+    title: Camera cho góc nhìn từ trên xuống và đi cảnh ngang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-cameras-003
+    title: Camera góc nhìn thứ nhất và góc nhìn thứ ba
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-cameras-004
+    title: Làm mượt chuyển động, vùng chết và giới hạn khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-cameras-005
+    title: Xử lý vật cản, clipping và che khuất nhân vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-cameras-006
+    title: Điều khiển zoom, góc nhìn và thay đổi trọng tâm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-cameras-007
+    title: Rung camera, chuyển cảnh và hiệu ứng theo sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-cameras-008
+    title: Đánh giá khả năng quan sát, mất phương hướng và say chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: animation
+  title: Hoạt ảnh
+  childs:
+  - slug: animation-001
+    title: Hoạt ảnh theo khung hình, thuộc tính và bộ xương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-002
+    title: Thiết lập clip, tốc độ phát và chế độ lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-003
+    title: Thiết kế máy trạng thái hoạt ảnh và điều kiện chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-004
+    title: Trộn hoạt ảnh theo hướng, tốc độ và trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-005
+    title: Đồng bộ hoạt ảnh với di chuyển và sự kiện gameplay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-006
+    title: Phân biệt chuyển động từ mã và chuyển động gốc của hoạt ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-007
+    title: Tạo chuyển động phụ bằng tween và đường cong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-008
+    title: Hiệu ứng chuẩn bị, tác động và hồi phục trong hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-009
+    title: Kiểm tra lỗi chuyển trạng thái và tối ưu cập nhật hoạt ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: audio
+  title: Âm thanh
+  childs:
+  - slug: audio-001
+    title: Phân loại nhạc nền, hiệu ứng, môi trường và lời thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-002
+    title: Nạp, phát, dừng và lặp tài nguyên âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-003
+    title: Điều chỉnh âm lượng, cao độ và biến thể phát ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-004
+    title: Thiết kế âm thanh không gian 2D và 3D
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-005
+    title: Phối trộn nhóm âm thanh và ưu tiên kênh phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-006
+    title: Đồng bộ âm thanh với hoạt ảnh, va chạm và trạng thái chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-007
+    title: Chuyển nhạc, crossfade và âm nhạc theo diễn biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-008
+    title: Quản lý độ trễ, nén và bộ nhớ âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-009
+    title: Thiết kế cài đặt âm thanh, phụ đề và phản hồi thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: characters-and-interactions
+  title: Nhân vật và tương tác
+  childs:
+  - slug: characters-and-interactions-001
+    title: Thiết kế trạng thái đứng, di chuyển, nhảy và tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-interactions-002
+    title: Phát hiện đối tượng có thể tương tác và hiển thị gợi ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-interactions-003
+    title: Hệ thống sức khỏe, sát thương, hồi phục và trạng thái bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-interactions-004
+    title: Cơ chế tấn công, hitbox, hurtbox và thời gian hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-interactions-005
+    title: Vật phẩm, nhặt đồ, trang bị và túi đồ cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-interactions-006
+    title: Thiết kế kỹ năng, thời gian hồi và chi phí sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-interactions-007
+    title: Xử lý chết, hồi sinh và đặt lại trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-interactions-008
+    title: Thiết kế tương tác với cửa, công tắc, bẫy và vật thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-interactions-009
+    title: Truyền đạt trạng thái nhân vật bằng hình ảnh và âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-interactions-010
+    title: Tách thông số nhân vật khỏi mã xử lý hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-ai
+  title: AI trong game
+  childs:
+  - slug: game-ai-001
+    title: Thiết kế hành vi đối thủ và nhân vật không do người chơi điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ai-002
+    title: Máy trạng thái hữu hạn cho tuần tra, truy đuổi và chiến đấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ai-003
+    title: Khái quát cây hành vi và quyết định theo mức tiện ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ai-004
+    title: Phát hiện tầm nhìn, khoảng cách và tín hiệu âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ai-005
+    title: Tìm đường trên lưới và nguyên lý thuật toán A*
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ai-006
+    title: Sử dụng lưới điều hướng và tránh vật cản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ai-007
+    title: Điều khiển chuyển động đuổi theo, né tránh và giữ khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ai-008
+    title: Thiết kế hành vi dễ đọc và mức thử thách công bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ai-009
+    title: Gỡ lỗi quyết định và giới hạn chi phí cập nhật AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-ui
+  title: Giao diện trò chơi
+  childs:
+  - slug: game-ui-001
+    title: Thiết kế màn hình chính, chọn chế độ và màn hình kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ui-002
+    title: Hiển thị HUD theo thông tin cần cho quyết định của người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ui-003
+    title: Bố cục thích ứng, điểm neo và vùng an toàn màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ui-004
+    title: Điều hướng bằng chuột, bàn phím, tay cầm và cảm ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ui-005
+    title: Đồng bộ giao diện với trạng thái gameplay bằng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ui-006
+    title: Thiết kế menu tạm dừng, tùy chọn và xác nhận thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ui-007
+    title: Hiển thị thanh tiến trình, thông báo và phản hồi tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ui-008
+    title: Tổ chức văn bản, phông chữ và bản địa hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-ui-009
+    title: Kiểm tra khả năng đọc và độ rõ trong tình huống chơi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility
+  title: Khả năng tiếp cận
+  childs:
+  - slug: accessibility-001
+    title: Thiết kế đổi phím và phương án điều khiển thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-002
+    title: Tùy chọn giữ hoặc bật tắt thao tác lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-003
+    title: Điều chỉnh cỡ chữ, tương phản và mật độ thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-004
+    title: Truyền thông tin bằng nhiều tín hiệu ngoài màu sắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-005
+    title: Phụ đề, chú thích âm thanh và hiển thị người nói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-006
+    title: Tùy chọn rung, rung camera và hiệu ứng nhấp nháy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-007
+    title: Điều chỉnh độ khó, tốc độ và hỗ trợ thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-008
+    title: Kiểm tra khả năng tiếp cận với nhóm người chơi đa dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: level-design
+  title: Thiết kế màn chơi
+  childs:
+  - slug: level-design-001
+    title: Xác định mục tiêu, nhịp độ và kỹ năng cần sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-002
+    title: Dựng màn bằng hình khối đơn giản trước khi hoàn thiện hình ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-003
+    title: Thiết kế đường đi chính, nhánh phụ và điểm định hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-004
+    title: Bố trí chướng ngại, kẻ địch, vật phẩm và phần thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-005
+    title: Dạy cơ chế mới bằng tình huống và tăng dần yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-006
+    title: Quản lý điểm bắt đầu, checkpoint và khoảng cách thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-007
+    title: Thiết kế tầm nhìn, khoảng trống và khả năng đọc không gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-008
+    title: Xây dựng màn thủ công và khái quát sinh nội dung thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-009
+    title: Kiểm tra khả năng hoàn thành và ngăn người chơi mắc kẹt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-010
+    title: Cải tiến bố cục dựa trên quan sát chơi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: procedural-level-generation
+  title: Sinh màn theo quy tắc
+  childs:
+  - slug: procedural-level-generation-001
+    title: Biểu diễn phòng, cửa và ô bị chặn trên lưới bằng dữ liệu độc lập với engine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-level-generation-002
+    title: Tạo đường chính nối điểm xuất phát, checkpoint và lối ra trước khi thêm nhánh phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-level-generation-003
+    title: Tách chuỗi số ngẫu nhiên của bố cục và trang trí để thay cây cỏ mà vẫn giữ đường đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-level-generation-004
+    title: Đặt chìa khóa ở vùng có thể tới trước khi mở cửa tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-level-generation-005
+    title: Duyệt các trạng thái vị trí và chìa khóa để tìm màn không thể hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-level-generation-006
+    title: Giới hạn số lần sinh lại và dùng bố cục dự phòng khi không tìm được màn hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-level-generation-007
+    title: Chạy một tập seed cố định, lưu phiên bản bộ sinh và đưa màn lỗi vào bộ kiểm thử hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: progression-and-save-data
+  title: Tiến trình và lưu dữ liệu
+  childs:
+  - slug: progression-and-save-data-001
+    title: Thiết kế điểm số, nhiệm vụ và điều kiện mở khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-save-data-002
+    title: Quản lý tiến trình theo màn, nhân vật và hồ sơ người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-save-data-003
+    title: Phân biệt dữ liệu tạm thời, cấu hình và dữ liệu lưu bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-save-data-004
+    title: Thiết kế định dạng lưu và phiên bản lược đồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-save-data-005
+    title: Lưu tự động, lưu thủ công và checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-save-data-006
+    title: Khôi phục trạng thái nhân vật, thế giới và vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-save-data-007
+    title: Xử lý tệp hỏng, gián đoạn ghi và sao lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-save-data-008
+    title: Di chuyển dữ liệu lưu khi thay đổi phiên bản trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-save-data-009
+    title: Kiểm tra trạng thái sau tải và tính nhất quán của tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gameplay-balancing
+  title: Cân bằng lối chơi
+  childs:
+  - slug: gameplay-balancing-001
+    title: Xác định mục tiêu cân bằng theo thể loại và chế độ chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-balancing-002
+    title: Thiết lập đường cong độ khó và tốc độ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-balancing-003
+    title: Cân bằng sức mạnh, chi phí, tốc độ và thời gian hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-balancing-004
+    title: Thiết kế kinh tế tài nguyên và vòng lưu chuyển vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-balancing-005
+    title: Phân tích chiến thuật vượt trội và lựa chọn ít được dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-balancing-006
+    title: Cân bằng yếu tố ngẫu nhiên với quyền kiểm soát của người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-balancing-007
+    title: Đánh giá công bằng giữa nhân vật, vị trí và thiết bị điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-balancing-008
+    title: Sử dụng bảng thông số, mô phỏng và dữ liệu chơi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-balancing-009
+    title: Thay đổi từng giả thuyết và kiểm tra tác động liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-balancing-010
+    title: Phân biệt cân bằng số liệu với cảm nhận về công bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: single-player-experience
+  title: Trải nghiệm chơi đơn
+  childs:
+  - slug: single-player-experience-001
+    title: Thiết kế mục tiêu ngắn hạn và hành trình dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-player-experience-002
+    title: Tổ chức hướng dẫn, nhịp học và độ khó ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-player-experience-003
+    title: Kết hợp khám phá, chiến đấu, giải đố và kể chuyện khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-player-experience-004
+    title: Thiết kế thất bại có thể hiểu và cơ hội thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-player-experience-005
+    title: Kiểm soát nhịp độ bằng màn chơi, tài nguyên và AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-player-experience-006
+    title: Thiết kế lựa chọn, hậu quả và khả năng chơi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-player-experience-007
+    title: Hỗ trợ tạm dừng, tiếp tục và chơi khi không có mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-player-experience-008
+    title: Đánh giá trải nghiệm từ lần chơi đầu đến khi hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-multiplayer
+  title: Nhiều người cục bộ
+  childs:
+  - slug: local-multiplayer-001
+    title: Thiết kế chế độ hợp tác và đối kháng trên cùng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-multiplayer-002
+    title: Gán thiết bị điều khiển và định danh từng người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-multiplayer-003
+    title: Quản lý tham gia, rời phiên và ngắt kết nối tay cầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-multiplayer-004
+    title: Thiết kế camera dùng chung và màn hình chia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-multiplayer-005
+    title: Truyền đạt nhân vật, trạng thái và mục tiêu theo người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-multiplayer-006
+    title: Xử lý tương tác, va chạm và tài nguyên dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-multiplayer-007
+    title: Cân bằng độ khó và tài nguyên theo số người tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-multiplayer-008
+    title: Kiểm thử giao diện và hiệu năng khi có nhiều góc nhìn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: networking-fundamentals
+  title: Nền tảng game mạng
+  childs:
+  - slug: networking-fundamentals-001
+    title: Phân biệt chơi mạng theo lượt và chơi mạng thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-fundamentals-002
+    title: Mô hình client-server, ngang hàng và máy chủ làm trọng tài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-fundamentals-003
+    title: Khái niệm kết nối, gói tin, độ trễ, jitter và mất gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-fundamentals-004
+    title: Lựa chọn truyền dữ liệu tin cậy hoặc không tin cậy theo tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-fundamentals-005
+    title: Phân biệt tick mô phỏng, nhịp gửi mạng và tốc độ dựng hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-fundamentals-006
+    title: Thiết kế thông điệp, định danh thực thể và tuần tự hóa trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-fundamentals-007
+    title: Phân quyền sở hữu đối tượng và nguồn quyết định trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-fundamentals-008
+    title: Mô phỏng điều kiện mạng kém trong môi trường phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-fundamentals-009
+    title: Tính ngân sách băng thông và giới hạn số người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-fundamentals-010
+    title: Lựa chọn thư viện mạng phù hợp nguyên mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multiplayer-synchronization
+  title: Đồng bộ nhiều người
+  childs:
+  - slug: multiplayer-synchronization-001
+    title: Đồng bộ đầu vào, sự kiện và ảnh chụp trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-synchronization-002
+    title: Nội suy trạng thái đối tượng từ dữ liệu mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-synchronization-003
+    title: Ngoại suy và giới hạn sai lệch khi thiếu cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-synchronization-004
+    title: Dự đoán phía máy khách và hiệu chỉnh theo máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-synchronization-005
+    title: Bù trễ cho tương tác cần phản hồi nhanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-synchronization-006
+    title: Khái quát lockstep, rollback và yêu cầu tính xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-synchronization-007
+    title: Xử lý sinh, hủy và đồng bộ vòng đời thực thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-synchronization-008
+    title: Lọc thông tin theo vùng quan tâm và mức liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-synchronization-009
+    title: Xử lý thông điệp đến muộn, trùng lặp và sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-synchronization-010
+    title: Kiểm tra luật chơi tại phía có thẩm quyền để hạn chế gian lận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: online-sessions
+  title: Phiên chơi mạng
+  childs:
+  - slug: online-sessions-001
+    title: Tạo, tìm và tham gia phòng chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-002
+    title: Thiết kế sảnh chờ, trạng thái sẵn sàng và bắt đầu trận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-003
+    title: Phân biệt máy chủ chuyên dụng và máy chủ do người chơi lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-004
+    title: Quản lý tham gia giữa trận, rời trận và mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-005
+    title: Thiết kế kết nối lại và khôi phục trạng thái phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-006
+    title: Xác thực người chơi và kiểm tra dữ liệu đầu vào mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-007
+    title: Quản lý kết thúc trận, kết quả và dọn dẹp phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-008
+    title: Đánh giá chuyển máy chủ lưu trữ và giới hạn của nguyên mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-009
+    title: Gắn mã trận với kết quả cuối phiên và kiểm tra điểm chỉ được cộng một lần khi kết nối lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-010
+    title: Thiết kế hàng chờ ghép trận theo khu vực và nhóm bạn rồi xử lý trường hợp một người hủy tìm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-011
+    title: Duy trì danh tính người chơi khi chuyển từ máy tính sang điện thoại và phát hiện hai bản lưu xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-012
+    title: Thử chơi chéo giữa máy tính và điện thoại rồi từ chối phiên có giao thức không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-013
+    title: Theo dõi số phòng hoạt động, thời gian chờ ghép trận và tỷ lệ nối lại thành công khi tăng tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-sessions-014
+    title: Kiểm tra quyền nhận Q01 của cùng tài khoản khi phản hồi đến sau lần đăng nhập trên thiết bị khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-assets
+  title: Tài nguyên trò chơi
+  childs:
+  - slug: game-assets-001
+    title: Quy ước đặt tên và tổ chức hình ảnh, âm thanh, mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-assets-002
+    title: Quy trình nhập tài nguyên và thiết lập tham số chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-assets-003
+    title: Quản lý kích thước, định dạng, nén và chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-assets-004
+    title: Liên kết tài nguyên với prefab, scene và dữ liệu thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-assets-005
+    title: Tải đồng bộ, tải bất đồng bộ và tải theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-assets-006
+    title: Giải phóng tài nguyên và phát hiện tham chiếu giữ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-assets-007
+    title: Đóng gói tài nguyên theo màn và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-assets-008
+    title: Quản lý giấy phép, nguồn gốc và quyền sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-assets-009
+    title: Kiểm tra tài nguyên thiếu, trùng lặp và không còn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asset-handoff
+  title: Bàn giao tài nguyên
+  childs:
+  - slug: asset-handoff-001
+    title: Chốt đơn vị đo, hướng trục và vị trí pivot bằng một cánh cửa mẫu giữa họa sĩ và lập trình viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-handoff-002
+    title: Xuất mô hình kèm vật liệu rồi đối chiếu kích thước, pháp tuyến và màu sắc trong cảnh chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-handoff-003
+    title: Đặt điểm neo và vùng cắt cho bộ sprite để chân nhân vật đứng yên khi đổi khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-handoff-004
+    title: Kiểm tra điểm tiếp xúc giữa hoạt ảnh mở cửa, tay nắm và vùng va chạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-handoff-005
+    title: Thay tài nguyên tạm bằng bản hoàn thiện mà vẫn giữ tham chiếu trong các màn đã dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-handoff-006
+    title: Ghi lỗi nhập lại tài nguyên kèm tệp nguồn, thiết lập xuất và ảnh so sánh trước khi duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debugging-and-diagnostics
+  title: Gỡ lỗi và chẩn đoán
+  childs:
+  - slug: debugging-and-diagnostics-001
+    title: Sử dụng log, breakpoint và theo dõi biến theo khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-diagnostics-002
+    title: Hiển thị collider, vector, đường đi và trạng thái bằng hình vẽ gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-diagnostics-003
+    title: Tạo bảng điều khiển để chỉnh tham số trong khi chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-diagnostics-004
+    title: Tái lập lỗi bằng seed, đầu vào ghi lại và trạng thái ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-diagnostics-005
+    title: Kiểm tra thứ tự cập nhật và lỗi phụ thuộc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-diagnostics-006
+    title: Phân tích lỗi vật lý, hoạt ảnh, giao diện và tải tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-diagnostics-007
+    title: Quan sát lưu lượng và trạng thái đồng bộ game mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-diagnostics-008
+    title: Sử dụng profiler CPU, GPU và bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-diagnostics-009
+    title: Ghi nhận lỗi với bước tái lập, bằng chứng và mức ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playtesting-and-feedback
+  title: Chơi thử và phản hồi
+  childs:
+  - slug: playtesting-and-feedback-001
+    title: Xác định câu hỏi và giả thuyết cho từng buổi chơi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtesting-and-feedback-002
+    title: Lựa chọn người chơi theo kinh nghiệm và đối tượng mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtesting-and-feedback-003
+    title: Quan sát hành vi mà không chỉ dẫn vượt mức cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtesting-and-feedback-004
+    title: Thu thập phản hồi về điều khiển, luật chơi và độ khó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtesting-and-feedback-005
+    title: Đo tỷ lệ hoàn thành, thời gian, số lần thất bại và điểm bỏ cuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtesting-and-feedback-006
+    title: Phân biệt vấn đề giao diện, lỗi kỹ thuật và vấn đề thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtesting-and-feedback-007
+    title: Đối chiếu phản hồi chủ quan với hành vi quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtesting-and-feedback-008
+    title: Ưu tiên cải tiến theo mức tác động và chi phí thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtesting-and-feedback-009
+    title: Kiểm chứng thay đổi bằng các vòng chơi thử tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtesting-and-feedback-010
+    title: Thu thập dữ liệu có sự đồng ý và giảm thông tin cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-testing
+  title: Kiểm thử game
+  childs:
+  - slug: game-testing-001
+    title: Kiểm thử đơn vị cho luật chơi và phép tính độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-testing-002
+    title: Kiểm thử tích hợp giữa đầu vào, vật lý và trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-testing-003
+    title: Thiết kế kịch bản thắng, thua, tạm dừng và khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-testing-004
+    title: Kiểm tra điểm biên, hành động liên tiếp và trạng thái bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-testing-005
+    title: Kiểm thử lưu, tải và nâng cấp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-testing-006
+    title: Kiểm thử nhiều người với độ trễ, mất gói và ngắt kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-testing-007
+    title: Kiểm tra giao diện trên độ phân giải và thiết bị khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-testing-008
+    title: Kiểm thử chạy lâu, rò rỉ bộ nhớ và cạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-testing-009
+    title: Xây dựng kiểm thử hồi quy cho lỗi ảnh hưởng trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-optimization
+  title: Tối ưu hiệu năng
+  childs:
+  - slug: performance-optimization-001
+    title: Thiết lập mục tiêu khung hình và ngân sách thời gian mỗi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-002
+    title: Phân biệt giới hạn CPU, GPU, bộ nhớ và truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-003
+    title: Đo trên thiết bị mục tiêu và xác định điểm nghẽn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-004
+    title: Giảm cấp phát trong vòng lặp và sử dụng object pool phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-005
+    title: Tối ưu số lần vẽ, batching và thay đổi trạng thái đồ họa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-006
+    title: Giảm tải AI, vật lý và cập nhật đối tượng ngoài vùng cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-007
+    title: Tối ưu texture, mô hình, âm thanh và bộ nhớ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-008
+    title: Phân tải công việc theo khung hình và tránh khựng khi tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-009
+    title: Điều chỉnh mức chất lượng theo năng lực thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-010
+    title: Kiểm tra chất lượng trải nghiệm sau mỗi thay đổi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-platform-development
+  title: Phát triển đa nền tảng
+  childs:
+  - slug: cross-platform-development-001
+    title: Đặc điểm desktop, di động, web và máy chơi game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-002
+    title: Thiết kế lớp trừu tượng cho đầu vào, tệp và dịch vụ nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-003
+    title: Thích ứng độ phân giải, tỷ lệ màn hình và vùng an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-004
+    title: Quản lý hiệu năng, pin và nhiệt trên thiết bị di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-005
+    title: Xử lý tạm ngưng, tiếp tục và vòng đời ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-006
+    title: Hiểu giới hạn bộ nhớ, trình duyệt và API đồ họa theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-007
+    title: Thiết kế cấu hình chất lượng và tài nguyên theo thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-008
+    title: Kiểm tra khác biệt hệ tệp, định dạng và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-009
+    title: Thử nghiệm điều khiển và mạng trên phần cứng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-010
+    title: Phân biệt chạy game trên thiết bị với nhận hình ảnh từ máy chủ qua dịch vụ chơi game đám mây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-011
+    title: Đo độ trễ từ thao tác tới hình ảnh khi thay đổi băng thông và độ phân giải của luồng phát từ xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-development-012
+    title: Lập ma trận hỗ trợ thiết bị và tiêu chí đạt chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: packaging-and-release
+  title: Đóng gói và phát hành
+  childs:
+  - slug: packaging-and-release-001
+    title: Tạo cấu hình build cho phát triển, kiểm thử và phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-release-002
+    title: Quản lý phiên bản, thông tin sản phẩm và biểu tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-release-003
+    title: Tự động hóa build và lưu dấu vết cấu hình tạo bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-release-004
+    title: Kiểm tra tài nguyên đóng gói và giảm kích thước tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-release-005
+    title: Ký ứng dụng và chuẩn bị yêu cầu phân phối của nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-release-006
+    title: Kiểm tra quyền sử dụng tài nguyên và thông báo cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-release-007
+    title: Chuẩn bị hướng dẫn điều khiển, cài đặt và thông tin hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-release-008
+    title: Phân phối bản thử nghiệm và thu thập báo cáo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-release-009
+    title: Thiết kế cập nhật, tương thích dữ liệu lưu và phương án khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-launch-support
+  title: Hỗ trợ sau phát hành
+  childs:
+  - slug: post-launch-support-001
+    title: Gắn mã bản dựng và phiên bản dữ liệu lưu vào báo cáo lỗi từ người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-launch-support-002
+    title: Tái hiện lỗi mất tiến trình trên bản phát hành bằng bản lưu đã loại thông tin cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-launch-support-003
+    title: Phân loại lỗi cần bản vá khẩn cấp và lỗi có thể chờ đợt cập nhật kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-launch-support-004
+    title: Thử nâng cấp từ bản đang phát hành, khởi động lại giữa chừng và kiểm tra đường phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-launch-support-005
+    title: Đối chiếu tỷ lệ lỗi theo bản dựng và thiết bị trước khi mở rộng phạm vi cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-launch-support-006
+    title: Lập ghi chú bản vá, hướng dẫn khôi phục và kế hoạch kết thúc hỗ trợ bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: webgpu-rendering
+  title: Đồ họa với WebGPU
+  childs:
+  - slug: webgpu-rendering-001
+    title: Đối chiếu vai trò của thiết bị, bộ đệm và lệnh vẽ trong WebGPU, Vulkan và Direct3D 12
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webgpu-rendering-002
+    title: Kiểm tra hỗ trợ WebGPU, xin thiết bị và cấu hình bề mặt vẽ cho cửa sổ trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webgpu-rendering-003
+    title: Đưa tọa độ và màu từng đỉnh vào vertex buffer rồi kiểm tra bước nhảy giữa các đỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webgpu-rendering-004
+    title: Viết vertex shader và fragment shader bằng WGSL để vẽ tam giác đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webgpu-rendering-005
+    title: Ghép các mặt của khối hộp bằng index buffer và truyền ma trận camera qua bind group
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webgpu-rendering-006
+    title: Lấy mẫu texture trên khối hộp và dùng bộ đệm độ sâu để che đúng mặt sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webgpu-rendering-007
+    title: Ghi lệnh vẽ vào render pass và tạo lại ảnh lưu độ sâu khi đổi kích thước cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webgpu-rendering-008
+    title: So sánh chi phí vẽ từng khối hộp riêng lẻ với vẽ cả nhóm bằng instancing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: drawing-and-animation-2d
+  title: Vẽ và làm hoạt ảnh 2D
+  childs:
+  - slug: drawing-and-animation-2d-001
+    title: Phác ba dáng nhân vật và thử nhận diện bằng bóng đen ở kích thước thật trong game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drawing-and-animation-2d-002
+    title: Chọn bảng màu cho nhân vật nổi bật trên cả nền sáng và nền tối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drawing-and-animation-2d-003
+    title: Vẽ biểu tượng vật phẩm bằng đường vector rồi kiểm tra độ rõ khi thu nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drawing-and-animation-2d-004
+    title: Dựng tư thế chính của chu kỳ chạy bằng pixel art trên cùng một lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drawing-and-animation-2d-005
+    title: Thêm khung trung gian và chỉnh thời gian tiếp đất để tránh cảm giác trượt chân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drawing-and-animation-2d-006
+    title: Xuất sprite sheet kèm thứ tự và thời lượng từng khung rồi so với bản vẽ gốc trong game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: drawing-and-animation-2d-007
+    title: Ghép thử các ô nền liền mạch và sửa đường nối khi camera di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: blender-modeling
+  title: Dựng mô hình với Blender
+  childs:
+  - slug: blender-modeling-001
+    title: Dựng khối thô cho một robot giao hàng theo chiều cao và khoảng trống của cửa ra vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blender-modeling-002
+    title: Chỉnh lưới quanh khớp tay và kiểm tra hướng pháp tuyến trước khi làm vật liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blender-modeling-003
+    title: Đặt đường cắt UV, trải lưới và dùng ô caro kiểm tra vùng bị kéo giãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blender-modeling-004
+    title: Chuyển chi tiết bề mặt từ lưới dày sang bản đồ pháp tuyến của lưới nhẹ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blender-modeling-005
+    title: Gán vật liệu kim loại và cao su rồi so sánh dưới cùng một nguồn sáng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blender-modeling-006
+    title: Tạo bộ xương, gán trọng số và sửa phần lưới bị bóp khi gập tay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blender-modeling-007
+    title: Đặt keyframe cho động tác giao hàng rồi xuất glTF để kiểm tra chuyển động trong cảnh thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: building-a-small-game-engine
+  title: Tự xây game engine nhỏ
+  childs:
+  - slug: building-a-small-game-engine-001
+    title: Tách cửa sổ, đồng hồ và bộ đọc đầu vào khỏi mã mô phỏng của trò chơi nhặt sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-a-small-game-engine-002
+    title: Định nghĩa vòng đời khởi tạo, cập nhật và hủy cảnh cho bản chạy không có giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-a-small-game-engine-003
+    title: Gắn lệnh người chơi vào từng bước mô phỏng để chạy lại cùng một ván bằng đồng hồ giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-a-small-game-engine-004
+    title: Tạo và thu hồi đối tượng bằng mã có số thế hệ để phát hiện tham chiếu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-a-small-game-engine-005
+    title: Dùng chung ảnh giữa hai cảnh và kiểm tra thời điểm giải phóng khi đổi màn liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-a-small-game-engine-006
+    title: Gửi danh sách lệnh vẽ cho bộ dựng hình và thay bằng bộ ghi lệnh trong kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-a-small-game-engine-007
+    title: Đối chiếu trạng thái từng bước khi phát lại cùng đầu vào ở tốc độ hiển thị 30 và 120 FPS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: evaluating-machine-learning
+  title: Đánh giá học máy trong game
+  childs:
+  - slug: evaluating-machine-learning-001
+    title: Chọn bài toán tìm đường tới đích và lập mốc so sánh bằng bot chạy theo luật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluating-machine-learning-002
+    title: Xác định dữ liệu bot quan sát được, tập hành động và điều kiện kết thúc mỗi lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluating-machine-learning-003
+    title: Tách bản đồ huấn luyện, hiệu chỉnh và kiểm tra theo hạt giống sinh màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluating-machine-learning-004
+    title: Chọn dữ liệu hành vi cần thiết để mô hình hóa người chơi và thử phương án chỉ dùng dữ liệu mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluating-machine-learning-005
+    title: Phát hiện bot đi vòng để tích điểm khi phần thưởng không phản ánh mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluating-machine-learning-006
+    title: So tỷ lệ về đích, số bước và mức dao động qua nhiều lần chạy trên bản đồ chưa gặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluating-machine-learning-007
+    title: Đo thời gian suy luận cho một bot và cả nhóm trên thiết bị đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluating-machine-learning-008
+    title: Chọn phương án dự phòng khi mô hình không tải được hoặc vượt ngân sách khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-projects
+  title: Dự án thực hành
+  childs:
+  - slug: game-projects-001
+    title: Xây dựng trò chơi 2D tối giản với luật thắng thua đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-projects-002
+    title: Tạo nguyên mẫu đi cảnh có nhảy, va chạm và checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-projects-003
+    title: Xây dựng trò chơi từ trên xuống với chiến đấu và AI cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-projects-004
+    title: Thiết kế màn giải đố bằng công tắc, vật thể và trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-projects-005
+    title: Tạo nguyên mẫu 3D có camera, vật lý, hoạt ảnh và âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-projects-006
+    title: Xây dựng chế độ hợp tác hoặc đối kháng cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-projects-007
+    title: Phát triển nguyên mẫu chơi mạng có đồng bộ và kiểm tra luật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-projects-008
+    title: Tổ chức chơi thử và điều chỉnh thông số cân bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-projects-009
+    title: Tối ưu và đóng gói nguyên mẫu cho hai nền tảng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-projects-010
+    title: Trình bày quyết định thiết kế, kết quả kiểm thử và giới hạn dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-programming-portfolio
+  title: Hồ sơ lập trình game
+  childs:
+  - slug: game-programming-portfolio-001
+    title: Chọn một bản chơi ngắn thể hiện kỹ năng gameplay, đồ họa hoặc công cụ muốn ứng tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-portfolio-002
+    title: Chuẩn bị gói chạy thử kèm sơ đồ điều khiển và cấu hình thiết bị đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-portfolio-003
+    title: Ghi hình tình huống lỗi, cách tái hiện và hành vi sau khi sửa trong cùng một màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-portfolio-004
+    title: Trình bày chi phí mỗi khung hình trước và sau tối ưu trên cùng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-portfolio-005
+    title: Phân tách phần tự làm, đóng góp đồng đội và tài nguyên được phép công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-programming-portfolio-006
+    title: Viết bài phân tích một quyết định kỹ thuật và trả lời câu hỏi về phương án từng loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

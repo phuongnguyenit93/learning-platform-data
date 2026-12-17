@@ -1,0 +1,3 @@
+menuLevel1: Cổng quản trị hoàn chỉnh
+menuLevel2: Chọn User mặc định hay custom user và khai báo model cùng AUTH_USER_MODEL nếu tùy biến trước migration đầu
+status: ""

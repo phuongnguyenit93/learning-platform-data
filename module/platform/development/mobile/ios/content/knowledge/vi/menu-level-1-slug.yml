@@ -1,0 +1,157 @@
+menu:
+  - title: "Sổ tay iOS"
+    slug: offline-notebook-project
+    index: 0
+  - title: "Xcode và thiết bị"
+    slug: xcode-and-devices
+    index: 1
+  - title: "Target và bản dựng"
+    slug: targets-and-build-configurations
+    index: 2
+  - title: "Gói phụ thuộc"
+    slug: package-dependencies
+    index: 3
+  - title: "Swift thực dụng"
+    slug: practical-swift
+    index: 4
+  - title: "Kiểu và hợp đồng"
+    slug: types-and-contracts
+    index: 5
+  - title: "ARC và Objective-C"
+    slug: arc-and-objective-c
+    index: 6
+  - title: "App và scene"
+    slug: app-and-scene-lifecycle
+    index: 7
+  - title: "Sandbox và quyền"
+    slug: sandbox-and-permissions
+    index: 8
+  - title: "Giao diện SwiftUI"
+    slug: swiftui-interfaces
+    index: 9
+  - title: "Trạng thái và Observation"
+    slug: state-and-observation
+    index: 10
+  - title: "Điều hướng và liên kết"
+    slug: navigation-and-deep-links
+    index: 11
+  - title: "Bố cục và iPad"
+    slug: adaptive-layout-and-ipad
+    index: 12
+  - title: "Nhập liệu và bản nháp"
+    slug: text-input-and-drafts
+    index: 13
+  - title: "Trợ năng và ngôn ngữ"
+    slug: accessibility-and-localization
+    index: 14
+  - title: "Animation và vẽ"
+    slug: animation-and-drawing
+    index: 15
+  - title: "Kiến trúc ứng dụng"
+    slug: app-architecture
+    index: 16
+  - title: "Swift concurrency"
+    slug: swift-concurrency
+    index: 17
+  - title: "Actor và GCD"
+    slug: actors-and-gcd
+    index: 18
+  - title: "URLSession"
+    slug: urlsession-networking
+    index: 19
+  - title: "API và đăng nhập"
+    slug: api-and-authentication
+    index: 20
+  - title: "SwiftData"
+    slug: swiftdata-persistence
+    index: 21
+  - title: "Tệp và tùy chọn"
+    slug: files-and-preferences
+    index: 22
+  - title: "Keychain và phiên"
+    slug: keychain-and-sessions
+    index: 23
+  - title: "Nâng cấp dữ liệu"
+    slug: data-migrations
+    index: 24
+  - title: "Core Data mở rộng"
+    slug: core-data-integration
+    index: 25
+  - title: "Đồng bộ ngoại tuyến"
+    slug: offline-synchronization
+    index: 26
+  - title: "Lệnh R1 gửi lại"
+    slug: r1-command-retries
+    index: 27
+  - title: "Xung đột phiên bản"
+    slug: version-conflicts
+    index: 28
+  - title: "Chuyển tài khoản"
+    slug: account-switching
+    index: 29
+  - title: "Tìm kiếm bất đồng bộ"
+    slug: asynchronous-search
+    index: 30
+  - title: "Tác vụ nền"
+    slug: background-tasks
+    index: 31
+  - title: "UIKit cơ bản"
+    slug: uikit-fundamentals
+    index: 32
+  - title: "Danh sách UIKit"
+    slug: uikit-lists
+    index: 33
+  - title: "SwiftUI và UIKit"
+    slug: swiftui-uikit-interoperability
+    index: 34
+  - title: "Thiết bị và nội dung"
+    slug: media-and-device-integration
+    index: 35
+  - title: "Vị trí và bản đồ mở rộng"
+    slug: location-and-maps
+    index: 36
+  - title: "Thông báo và Shortcuts"
+    slug: notifications-and-shortcuts
+    index: 37
+  - title: "Dịch vụ Apple mở rộng"
+    slug: apple-framework-integrations
+    index: 38
+  - title: "StoreKit mở rộng"
+    slug: storekit-purchases
+    index: 39
+  - title: "Chia sẻ và riêng tư"
+    slug: sharing-and-privacy
+    index: 40
+  - title: "Debug và nhật ký"
+    slug: debugging-and-logging
+    index: 41
+  - title: "Swift Testing"
+    slug: swift-testing
+    index: 42
+  - title: "XCTest và XCUITest"
+    slug: xctest-and-ui-testing
+    index: 43
+  - title: "Kiểm chứng sổ tay"
+    slug: notebook-validation
+    index: 44
+  - title: "Instruments"
+    slug: instruments-profiling
+    index: 45
+  - title: "Ký và provisioning"
+    slug: signing-and-provisioning
+    index: 46
+  - title: "CI cho iOS"
+    slug: continuous-integration
+    index: 47
+  - title: "Archive và TestFlight"
+    slug: archives-and-testflight
+    index: 48
+  - title: "App Store"
+    slug: app-store-release
+    index: 49
+  - title: "Sự cố sau phát hành"
+    slug: post-release-diagnostics
+    index: 50
+  - title: "Đồ án phát hành thử"
+    slug: beta-release-capstone
+    index: 51

@@ -1,0 +1,2434 @@
+menu:
+- slug: operations-decisions
+  title: Quyết định khai thác
+  childs:
+  - slug: operations-decisions-001
+    title: Chuyển mục tiêu độ tin cậy lịch bay thành câu hỏi về chuyến, vòng quay và hành trình hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-decisions-002
+    title: Phân biệt thực hiện chuyến, đến đúng điểm dự kiến và đến đúng giờ theo lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-decisions-003
+    title: Chọn đơn vị đánh giá theo chặng bay, ngày khai thác, tàu bay và lượt hành khách nối chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-decisions-004
+    title: Liên kết cải thiện đúng giờ với khả năng hoàn thành hành trình thay vì chỉ một chặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-decisions-005
+    title: Đặt chỉ số bảo vệ khi phương án giảm trễ có thể làm tăng hủy hoặc chuyển ảnh hưởng sang chuyến khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-decisions-006
+    title: Tách quyết định thiết kế lịch với quyết định xử lý gián đoạn trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-decisions-007
+    title: Lập giả định về lịch gốc, nguồn lực khả dụng và thời điểm thông tin được biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-decisions-008
+    title: Giới hạn phân tích ở khai thác lịch bay và ảnh hưởng hành khách thay vì giá vé hoặc bán chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flights-and-operating-dates
+  title: Chuyến và ngày khai thác
+  childs:
+  - slug: flights-and-operating-dates-001
+    title: Tạo định danh chặng theo hãng khai thác, số hiệu, ngày khai thác và điểm đi đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flights-and-operating-dates-002
+    title: Phân biệt ngày khai thác theo lịch với ngày chuyến thực sự cất cánh sau trễ qua đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flights-and-operating-dates-003
+    title: Nối số hiệu tiếp thị liên danh với một chuyến do hãng thực sự khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flights-and-operating-dates-004
+    title: Xử lý số hiệu lặp trên nhiều chặng và chuyến bổ sung cùng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flights-and-operating-dates-005
+    title: Giữ liên kết chuyến bị thay số hoặc thay chặng sau điều chỉnh khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flights-and-operating-dates-006
+    title: Phân biệt chuyến hành khách theo lịch, chuyến bổ sung và chuyến điều chuyển tàu bay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flights-and-operating-dates-007
+    title: Theo dõi chuyến quay lại sân bay khởi hành và chuyến tiếp tục sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flights-and-operating-dates-008
+    title: Xác định các đoạn bay thực tế thuộc cùng một chuyến dự kiến khi có chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flights-and-operating-dates-009
+    title: Kiểm tra trùng chuyến khi tổng hợp dữ liệu nhiều hãng và nguồn cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: schedule-versions
+  title: Phiên bản lịch bay
+  childs:
+  - slug: schedule-versions-001
+    title: Giữ lịch sử giờ đi, giờ đến, đường bay và loại tàu theo từng lần công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-versions-002
+    title: Chọn lịch gốc và thời điểm chốt lịch phù hợp với cam kết cần đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-versions-003
+    title: Phân biệt thay đổi kế hoạch trước ngày khai thác với điều chỉnh trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-versions-004
+    title: Theo dõi chuyến được thêm, bỏ hoặc dời ngày giữa các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-versions-005
+    title: Đối chiếu kết quả đúng giờ theo lịch ban đầu với lịch đã điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-versions-006
+    title: Giữ các chuyến bị rút khỏi lịch trong phạm vi đánh giá đã được chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-versions-007
+    title: Xử lý thay đổi điểm đến hoặc sân bay thay thế mà không làm mất nghĩa vụ ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-versions-008
+    title: Lập cầu nối số chuyến theo lịch giữa các phiên bản để giải thích thay đổi mẫu số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-versions-009
+    title: Ngăn dùng phiên bản lịch được sửa sau kết quả như chuẩn đánh giá tại thời điểm quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-versions-010
+    title: Duy trì tập chuyến ổn định để so sánh độ tin cậy qua các kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timestamps-and-operational-milestones
+  title: Đồng hồ và mốc khai thác
+  childs:
+  - slug: timestamps-and-operational-milestones-001
+    title: Chuẩn hóa giờ địa phương và UTC cho điểm đi, điểm đến và các sân bay chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timestamps-and-operational-milestones-002
+    title: Xử lý chuyến qua nửa đêm và qua vùng có ngày lịch khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timestamps-and-operational-milestones-003
+    title: Giữ quy tắc múi giờ có hiệu lực tại thời điểm lịch sử thay vì dùng độ lệch hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timestamps-and-operational-milestones-004
+    title: Phân biệt rời vị trí đỗ, cất cánh, hạ cánh và vào vị trí đỗ trong dữ liệu sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timestamps-and-operational-milestones-005
+    title: Chọn mốc đến phù hợp khi đánh giá đúng giờ và khả năng hành khách bắt chuyến tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timestamps-and-operational-milestones-006
+    title: Tính thời gian quay đầu qua ngày bằng mốc thời gian đã chuẩn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timestamps-and-operational-milestones-007
+    title: Xử lý mốc ước tính được cập nhật nhiều lần và mốc thực tế được sửa sau chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timestamps-and-operational-milestones-008
+    title: Kiểm tra thứ tự sự kiện và thời lượng âm do trộn giờ địa phương với UTC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timestamps-and-operational-milestones-009
+    title: Phân biệt thời điểm sự kiện xảy ra với thời điểm trung tâm khai thác nhận được tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timestamps-and-operational-milestones-010
+    title: Đối chiếu các đoạn thời gian mặt đất và trên không với tổng thời gian chặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flight-data-reconciliation
+  title: Đối chiếu dữ liệu chuyến
+  childs:
+  - slug: flight-data-reconciliation-001
+    title: Nối lịch bay, thông điệp khai thác, đăng ký tàu bay và trạng thái hành trình hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-data-reconciliation-002
+    title: Chọn nguồn ưu tiên cho từng mốc khi sân bay và hãng ghi nhận khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-data-reconciliation-003
+    title: Phân biệt thiếu mốc thực tế với chuyến chưa hoàn tất hoặc đã hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-data-reconciliation-004
+    title: Theo dõi bản tin trùng, đến muộn và thay thế thông tin trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-data-reconciliation-005
+    title: Đối chiếu đăng ký tàu thực tế với kế hoạch và các lần đổi tàu trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-data-reconciliation-006
+    title: Kiểm tra số hành khách theo chặng với danh sách nối chuyến mà không lặp người liên danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-data-reconciliation-007
+    title: Đánh giá mức thiếu mã nguyên nhân trễ theo sân bay, đối tác và khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-data-reconciliation-008
+    title: Phát hiện thời lượng bất thường do sai mốc hoặc nhầm chuyến ngày liền kề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-data-reconciliation-009
+    title: Bảo lưu số liệu ngày khai thác đã chốt khi mốc thời gian hoặc lý do được sửa hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-data-reconciliation-010
+    title: Lập bộ tình huống đối chiếu cho đổi tàu, hủy muộn, chuyển hướng và trễ qua ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: completion-and-punctuality
+  title: Hoàn thành và đúng giờ
+  childs:
+  - slug: completion-and-punctuality-001
+    title: Tính riêng tỷ lệ hoàn thành lịch và tỷ lệ đúng giờ trong số chuyến đủ điều kiện đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-and-punctuality-002
+    title: Đo tỷ lệ vừa được thực hiện vừa đúng giờ trên toàn bộ lịch đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-and-punctuality-003
+    title: Phân biệt chuyến đã cất cánh với chuyến hoàn thành đến đúng điểm dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-and-punctuality-004
+    title: Tách chuyến hủy, chuyển hướng, quay đầu và thiếu kết quả trong bảng mẫu số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-and-punctuality-005
+    title: Đối chiếu đúng giờ rời vị trí đỗ với đúng giờ vào vị trí đỗ tại điểm đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-and-punctuality-006
+    title: Đặt ngưỡng trễ và quy tắc làm tròn nhất quán trước khi so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-and-punctuality-007
+    title: Giữ chuyến đến sớm trong phân bố thời gian thay vì chỉ lấy phần trễ dương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-and-punctuality-008
+    title: Bài đối chiếu một trăm chuyến theo lịch với chuyến hủy và chuyến thực hiện đúng giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-and-punctuality-009
+    title: Kiểm tra kết luận khi nhóm có nhiều chuyến hủy đạt tỷ lệ đúng giờ cao trên phần còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-and-punctuality-010
+    title: Công bố cùng số chuyến lịch, số thực hiện và số có đủ mốc thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delay-distributions
+  title: Phân bố trễ
+  childs:
+  - slug: delay-distributions-001
+    title: Đo phút trễ có dấu và phút trễ dương để trả lời các câu hỏi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-distributions-002
+    title: So sánh trung vị, các phân vị cao và phần chuyến trễ kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-distributions-003
+    title: Phân rã tổng phút trễ thành số chuyến bị trễ và mức trễ trên mỗi chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-distributions-004
+    title: Tách biến động trong cùng đường bay và khung giờ khỏi thay đổi cơ cấu lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-distributions-005
+    title: Phân tích trễ theo chuyến đầu ngày và các vị trí tiếp theo trong vòng quay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-distributions-006
+    title: Đối chiếu trễ ở sân bay đầu đi với trễ ghi nhận tại điểm đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-distributions-007
+    title: Giữ chuyến hủy trong chỉ số độ tin cậy riêng thay vì gán một số phút trễ tùy ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-distributions-008
+    title: Phân tích độ nhạy khi các chuyến trễ rất dài chi phối giá trị bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-distributions-009
+    title: Trình bày phân bố theo ngày khai thác để tránh một số ngày gián đoạn làm mờ điều kiện thường ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: taxi-and-flight-times
+  title: Thời gian lăn và bay
+  childs:
+  - slug: taxi-and-flight-times-001
+    title: Tách thời gian lăn ra, thời gian trên không và thời gian lăn vào từ các mốc thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taxi-and-flight-times-002
+    title: Đối chiếu thời gian chặng theo lịch với phân bố thời gian thực tế trên cùng đường bay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taxi-and-flight-times-003
+    title: Phân tích biến động theo sân bay, khung giờ, loại tàu và điều kiện khai thác được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taxi-and-flight-times-004
+    title: Tách phần khôi phục trễ trên chặng khỏi phần trễ tiếp tục tăng sau rời vị trí đỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taxi-and-flight-times-005
+    title: Kiểm tra tác động của chờ cất cánh và chờ vị trí đỗ đến đúng giờ điểm đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taxi-and-flight-times-006
+    title: Phân biệt chặng bay dài hơn thực tế với thay đổi cách ghi mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taxi-and-flight-times-007
+    title: Đánh giá mức dư thời gian chặng theo phân vị thay vì chỉ theo bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taxi-and-flight-times-008
+    title: Kiểm tra khả năng dùng thông tin thời tiết và hạn chế khai thác chỉ tại thời điểm đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taxi-and-flight-times-009
+    title: Đối chiếu kết luận khi loại chuyến chuyển hướng hoặc quay lại điểm khởi hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: aircraft-rotations
+  title: Vòng quay tàu bay
+  childs:
+  - slug: aircraft-rotations-001
+    title: Ghép chuyến đến với chuyến đi theo đăng ký tàu bay thực tế sau các lần đổi tàu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-rotations-002
+    title: Phân biệt chuỗi quay vòng theo kế hoạch với chuỗi tàu thực sự thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-rotations-003
+    title: Xử lý chuyến điều chuyển, qua đêm và khoảng dừng bảo dưỡng trong chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-rotations-004
+    title: Kiểm tra tàu bị gán đồng thời cho hai chuyến không thể nối về thời gian và địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-rotations-005
+    title: Dựng khoảng có mặt tại sân bay từ vào vị trí đỗ đến rời vị trí đỗ tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-rotations-006
+    title: Giữ chuyến bị hủy như thay đổi kế hoạch mà không tạo một chuyến đến thực tế giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-rotations-007
+    title: Xác định chuyến trước liên quan khi tàu được đổi sát giờ khởi hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-rotations-008
+    title: Theo dõi trễ tích lũy và phần phục hồi qua từng chặng trong ngày khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-rotations-009
+    title: Đối chiếu chuỗi kết thúc ngày với nơi tàu cần có mặt cho ngày khai thác kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-rotations-010
+    title: Lập bảng kiểm tra các cạnh nối để phép đo trễ dây chuyền có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: turnaround-times
+  title: Thời gian quay đầu
+  childs:
+  - slug: turnaround-times-001
+    title: Đo quay đầu thực tế giữa chuyến đến và chuyến đi của cùng tàu bay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turnaround-times-002
+    title: Chọn thời gian quay đầu tối thiểu theo loại tàu, sân bay và điều kiện được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turnaround-times-003
+    title: Phân biệt thời gian tối thiểu, thời gian theo kế hoạch và thời gian thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turnaround-times-004
+    title: Tách phần chờ tàu đến với phần thời gian xử lý mặt đất sau khi tàu đã sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turnaround-times-005
+    title: Đối chiếu quay đầu ngắn với mức chuẩn bị trước và trạng thái hoàn thành các mốc mặt đất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turnaround-times-006
+    title: Phân tích biến động khi chuyến đến khác loại khai thác hoặc cần yêu cầu chuẩn bị khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turnaround-times-007
+    title: Giữ trường hợp đổi tàu khỏi phép tính quay đầu dựa trên chuyến đến theo kế hoạch cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turnaround-times-008
+    title: Xử lý thời gian quay đầu qua đêm để không coi toàn bộ khoảng đỗ là thời gian đệm khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: turnaround-times-009
+    title: Kiểm tra đúng giờ chuyến đi cùng độ tin cậy của quy trình quay đầu và các điều kiện bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delay-propagation
+  title: Trễ dây chuyền
+  childs:
+  - slug: delay-propagation-001
+    title: Tách phần trễ từ chuyến trước có thể truyền sang chuyến đi theo thời gian quay đầu tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-002
+    title: Đo phần trễ đã có được hấp thụ nhờ thời gian đệm theo kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-003
+    title: Phân biệt trễ còn lại theo phép phân rã với nguyên nhân trễ mới đã được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-004
+    title: Đối chiếu phân rã thời gian với mã trễ phản ứng và nhật ký điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-005
+    title: Ngăn cộng lặp cùng một phút trễ khi nhiều nguyên nhân hoặc nguồn lực cùng ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-006
+    title: Theo dõi truyền trễ qua nhiều chặng và số chuyến chịu ảnh hưởng từ một sự kiện đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-007
+    title: Phân biệt truyền qua tàu bay với truyền qua tổ bay hoặc hành khách nối chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-008
+    title: Xử lý đổi tàu cắt chuỗi trễ cũ nhưng có thể tạo ảnh hưởng ở chuỗi khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-009
+    title: So sánh phần trễ khởi phát và phần khuếch đại theo vị trí trong ngày khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-010
+    title: Kiểm tra độ nhạy với thời gian quay đầu chuẩn và độ đầy đủ của chuỗi tàu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delay-propagation-011
+    title: Trình bày phân rã như bằng chứng thời gian cùng giới hạn suy luận nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: aircraft-swaps-and-reserves
+  title: Đổi tàu và nguồn dự phòng
+  childs:
+  - slug: aircraft-swaps-and-reserves-001
+    title: Dựng lịch sử gán tàu để xác định thời điểm quyết định và thời điểm đổi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-swaps-and-reserves-002
+    title: So sánh chuỗi dự kiến và chuỗi sau đổi trên toàn bộ tàu có liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-swaps-and-reserves-003
+    title: Tách số chuyến được cứu khỏi trễ với số chuyến bị chuyển ảnh hưởng sang vòng quay khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-swaps-and-reserves-004
+    title: Kiểm tra tính phù hợp của tàu thay thế theo các ràng buộc khai thác được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-swaps-and-reserves-005
+    title: Theo dõi thay đổi khả năng tiếp nhận hành khách khi loại tàu thay thế có cấu hình khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-swaps-and-reserves-006
+    title: Đánh giá sử dụng tàu dự phòng cùng khoảng thiếu khả năng phục hồi còn lại trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-swaps-and-reserves-007
+    title: Đưa chuyến điều chuyển và nhu cầu đưa tàu về vị trí vào kết quả phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-swaps-and-reserves-008
+    title: Tách thay đổi tốt hơn do đổi tàu với khác biệt sẵn có của các tình huống được ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aircraft-swaps-and-reserves-009
+    title: Kiểm tra ảnh hưởng kéo sang lịch ngày tiếp theo trước khi kết luận phục hồi thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: schedule-buffers
+  title: Thời gian đệm lịch
+  childs:
+  - slug: schedule-buffers-001
+    title: Phân biệt thời gian đệm trên chặng, tại quay đầu và tại điểm nối hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffers-002
+    title: Đo mức đệm kế hoạch so với phân bố thời gian cần thiết trong cùng điều kiện khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffers-003
+    title: Đánh giá tăng đệm giúp hấp thụ biến động nhưng làm dài hành trình và giảm thời gian tàu có thể sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffers-004
+    title: So sánh phân bổ cùng tổng thời gian đệm vào các vị trí khác nhau trong vòng quay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffers-005
+    title: Kiểm tra chuyến đầu ngày và cuối ngày có ảnh hưởng khác nhau đến trễ tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffers-006
+    title: Tách cải thiện đúng giờ do nới lịch với giảm thời gian khai thác thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffers-007
+    title: Đưa độ tin cậy hành khách nối chuyến vào lựa chọn đệm thay vì chỉ giảm số chuyến trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffers-008
+    title: Đánh giá ràng buộc sân bay, tàu và tổ bay trước khi xem một phương án là khả thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffers-009
+    title: Kiểm tra độ nhạy khi phân bố thời gian thực tế thay đổi sau điều chỉnh lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffers-010
+    title: Đặt tiêu chí chọn phương án bằng tác động trên cả mạng và ngày khai thác tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hub-connection-banks
+  title: Làn sóng nối chuyến
+  childs:
+  - slug: hub-connection-banks-001
+    title: Dựng nhóm chuyến đến và đi có khả năng tạo nối chuyến tại một sân bay trung chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-connection-banks-002
+    title: Đo độ tập trung nhu cầu quay đầu, vị trí đỗ và phục vụ trong cùng khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-connection-banks-003
+    title: Phân biệt tăng số cơ hội nối với tăng khả năng nối thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-connection-banks-004
+    title: Đánh giá khoảng cách giữa làn sóng đến và đi theo phân bố đến thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-connection-banks-005
+    title: Theo dõi trễ một làn sóng ảnh hưởng lên chuyến đi và các vòng quay tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-connection-banks-006
+    title: So sánh dồn chuyến với giãn chuyến trên cùng tổng lịch và ràng buộc nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-connection-banks-007
+    title: Tách ảnh hưởng mật độ lịch khỏi đặc điểm đường bay và cơ cấu hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-connection-banks-008
+    title: Kiểm tra vị trí cần đệm khi một nhóm chuyến có nhiều hành khách nối quan trọng về mặt khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hub-connection-banks-009
+    title: Đối chiếu kết quả theo số chuyến và lượt hành khách bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: passenger-itineraries
+  title: Hành trình hành khách
+  childs:
+  - slug: passenger-itineraries-001
+    title: Nối các chặng dự kiến thành hành trình cùng lượt hành khách cần theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-itineraries-002
+    title: Phân biệt số hành khách duy nhất với lượt lên chặng và lượt thực hiện nối chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-itineraries-003
+    title: Giữ lịch trình ban đầu, lịch được đổi và hành trình thực tế sau gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-itineraries-004
+    title: Nối hành khách trên chuyến liên danh với chặng do hãng thực sự khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-itineraries-005
+    title: Xử lý nhiều điểm nối trong cùng một hành trình mà không nhân đôi tổng người bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-itineraries-006
+    title: Phân biệt hành khách không xuất hiện với không thể lên chuyến do trễ chặng trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-itineraries-007
+    title: Theo dõi nhóm hành khách được chuyển sang chuyến khác trước khi sự cố xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-itineraries-008
+    title: Giữ mức bao phủ của dữ liệu chuyến đối tác để không coi thiếu chặng là hành trình kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-itineraries-009
+    title: Tách định danh cá nhân khỏi dữ liệu tổng hợp dùng cho đánh giá lịch bay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-itineraries-010
+    title: Đối chiếu số hành khách theo chặng với tổng lượt nối của hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: connection-feasibility
+  title: Khả năng bắt nối chuyến
+  childs:
+  - slug: connection-feasibility-001
+    title: Gắn thời gian nối chuyến tối thiểu đúng sân bay, nhà ga và loại hành trình theo dữ liệu được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-002
+    title: Đối chiếu khoảng nối theo lịch với khoảng thực tế sau khi chuyến đến vào vị trí đỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-003
+    title: Phân biệt đạt thời gian nối tối thiểu trên dữ liệu với bằng chứng hành khách thực sự lên chuyến sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-004
+    title: Tính đến mốc ngừng nhận khách khi dữ liệu có thông tin cửa ra tàu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-005
+    title: Xử lý đổi nhà ga, đổi cổng và các điều kiện nối khác nhau giữa các nhóm hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-006
+    title: Tách nối không đủ thời gian ngay từ lịch với nối bị mất khả năng do trễ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-007
+    title: Đếm lượt khách có nguy cơ lỡ nối, khách xác nhận lỡ nối và phần chưa đủ thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-008
+    title: Theo dõi chuyến nối bị hủy hoặc chuyển hướng ngay cả khi chặng đầu đến đúng giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-009
+    title: Đánh giá chờ khách nối trên chuyến đi cùng ảnh hưởng đến vòng quay và người đang ở trên chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-010
+    title: Kiểm tra độ nhạy với quy tắc thời gian nối và mức thiếu dữ liệu lên tàu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-feasibility-011
+    title: Đối chiếu tổng lượt nối thất bại với số hành khách bị ảnh hưởng ít nhất một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: passenger-disruption-impact
+  title: Ảnh hưởng tới hành khách
+  childs:
+  - slug: passenger-disruption-impact-001
+    title: Đo phút đến muộn tại điểm cuối hành trình so với lịch ban đầu đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-disruption-impact-002
+    title: Phân biệt trễ chặng với tổng chậm hoàn thành hành trình sau khi phải đổi nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-disruption-impact-003
+    title: Đối chiếu bình quân trễ theo chuyến với bình quân có trọng số hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-disruption-impact-004
+    title: Đo số khách phải nghỉ qua đêm, đổi sân bay hoặc tiếp tục ở ngày khai thác sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-disruption-impact-005
+    title: Theo dõi thời gian chờ phương án thay thế và phần hành trình vẫn chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-disruption-impact-006
+    title: Tách hành trình được thay đổi theo nhu cầu khách với thay đổi do gián đoạn khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-disruption-impact-007
+    title: Đánh giá hủy chuyến có ít người nhưng tạo ảnh hưởng lớn lên phần nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-disruption-impact-008
+    title: Giữ hành khách chưa có kết quả cuối cùng trong báo cáo thay vì chỉ tính người đã đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-disruption-impact-009
+    title: So sánh phương án phục hồi bằng người bị ảnh hưởng, lượt nối thất bại và thời gian đến đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: passenger-disruption-impact-010
+    title: Báo cáo đồng thời chỉ số theo chuyến và theo hành khách để tránh che khuất đánh đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operational-constraints
+  title: Ràng buộc khai thác
+  childs:
+  - slug: operational-constraints-001
+    title: Gắn giới hạn sân bay và khung giờ khai thác được cung cấp với từng chặng dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-constraints-002
+    title: Nối khả năng sẵn sàng tàu bay sau bảo dưỡng với chuỗi chuyến có thể thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-constraints-003
+    title: Dùng trạng thái tổ bay và các điều kiện đủ tiêu chuẩn từ hệ thống chuyên trách làm ràng buộc đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-constraints-004
+    title: Theo dõi vị trí đỗ, loại tàu và nguồn phục vụ mặt đất có thể dùng đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-constraints-005
+    title: Phân biệt thiếu một nguồn lực với nhiều nguồn lực cùng giới hạn thời điểm khởi hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-constraints-006
+    title: Đối chiếu nhu cầu nguồn lực theo làn sóng lịch thay vì chỉ theo tổng trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-constraints-007
+    title: Giữ thời điểm thông tin hạn chế trở nên khả dụng trong phân tích quyết định lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-constraints-008
+    title: Kiểm tra phương án phục hồi không tạo thiếu nguồn lực ở sân bay hoặc khung giờ tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-constraints-009
+    title: Ghi rõ các ràng buộc ngoài phạm vi mô hình thay vì mặc định phương án tính được là triển khai được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cancellations-and-diversions
+  title: Hủy và chuyển hướng
+  childs:
+  - slug: cancellations-and-diversions-001
+    title: Giữ chuyến hủy trong lịch gốc khi đánh giá độ tin cậy của mạng chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-diversions-002
+    title: Phân biệt hủy trước ngày khai thác, hủy trong ngày và hủy sau khi khách đã chờ lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-diversions-003
+    title: Theo dõi chuyến chuyển hướng có tiếp tục đến điểm dự kiến hay kết thúc ở sân bay khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-diversions-004
+    title: Nối đoạn bay bổ sung về chuyến gốc để tránh tăng giả số chuyến đã hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-diversions-005
+    title: Xử lý quay lại sân bay khởi hành và khởi hành lại của cùng một chuyến dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-diversions-006
+    title: Đối chiếu trạng thái chuyến với khả năng hành khách tiếp tục hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-diversions-007
+    title: Đánh giá hủy một chặng giúp phục hồi vòng quay nhưng chuyển tổn thất sang hành khách thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-diversions-008
+    title: Tách tác động trong ngày khỏi ảnh hưởng đưa tàu và tổ bay về vị trí cuối ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-diversions-009
+    title: Lập cầu nối đầy đủ giữa chuyến lịch, chuyến thực hiện, điểm đến đạt được và hành khách còn mắc kẹt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flight-network-recovery
+  title: Phục hồi mạng chuyến
+  childs:
+  - slug: flight-network-recovery-001
+    title: Xác định trạng thái mạng tại thời điểm quyết định thay vì dùng kết quả cuối ngày đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-network-recovery-002
+    title: So sánh trì hoãn, đổi tàu, dùng nguồn dự phòng và hủy có chọn lọc trên cùng trạng thái đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-network-recovery-003
+    title: Đánh giá phương án bằng chuỗi tàu và hành trình hành khách cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-network-recovery-004
+    title: Đưa khả năng chuyển khách và thời điểm đến cuối vào kết quả khai thác được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-network-recovery-005
+    title: Theo dõi ảnh hưởng lan sang các sân bay và chuyến chưa trực tiếp gặp sự cố ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-network-recovery-006
+    title: Tính chi phí phục hồi từ các đầu vào đã được duyệt thay vì chỉ tối thiểu hóa phút trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-network-recovery-007
+    title: Giữ các điều kiện bắt buộc của nguồn lực khi xem xét phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-network-recovery-008
+    title: Đo thời gian trở lại lịch ổn định và vị trí tàu phù hợp cho ngày tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-network-recovery-009
+    title: Phân biệt kết quả quan sát của phương án đã chọn với kết quả giả định của phương án không thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flight-network-recovery-010
+    title: Đặt tiêu chí phục hồi theo hoàn thành lịch, hành khách và nguồn lực dự phòng còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: schedule-buffer-simulation
+  title: Mô phỏng thời gian đệm
+  childs:
+  - slug: schedule-buffer-simulation-001
+    title: Dựng chuỗi chuyến theo tàu cùng các liên kết nối hành khách cần giữ trong mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-simulation-002
+    title: Lấy phân bố thời gian chặng và quay đầu theo nhóm điều kiện có thể so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-simulation-003
+    title: Giữ phụ thuộc giữa các chặng cùng ngày khi thời tiết hoặc nghẽn sân bay ảnh hưởng đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-simulation-004
+    title: Mô phỏng trễ truyền qua chuỗi với phần đệm hấp thụ được tính riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-simulation-005
+    title: Áp dụng cùng tình huống ngẫu nhiên khi so hai phương án đệm để tăng khả năng đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-simulation-006
+    title: Đánh giá số chuyến trễ cùng lượt khách lỡ nối và thời gian đến điểm cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-simulation-007
+    title: Kiểm tra tính khả thi về giờ sân bay, vòng quay và nguồn lực trước khi xếp hạng phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-simulation-008
+    title: Đối chiếu mô hình với ngày lịch sử chưa dùng để chọn tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-simulation-009
+    title: Đánh giá độ nhạy với tương quan trễ, thời gian quay đầu tối thiểu và dữ liệu nối chuyến thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-simulation-010
+    title: Ghi rõ kết quả mô phỏng phụ thuộc giả định phản ứng khai thác sau khi lịch thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: intraday-prediction
+  title: Dự báo trong ngày
+  childs:
+  - slug: intraday-prediction-001
+    title: Dự báo giờ đến và giờ khởi hành tiếp theo từ thông tin có sẵn tại từng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-prediction-002
+    title: Kết hợp trạng thái tàu đến, quay đầu và hạn chế sân bay để nhận diện nguy cơ lan trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-prediction-003
+    title: Ước lượng xác suất lỡ nối của hành khách trước khi kết quả lên chuyến được biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-prediction-004
+    title: Ngăn rò rỉ từ mốc thực tế cuối cùng và mã nguyên nhân được bổ sung sau chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-prediction-005
+    title: Đánh giá sai số theo khoảng báo trước và điều kiện ngày khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-prediction-006
+    title: Kiểm tra khả năng hiệu chỉnh xác suất ở các nhóm sân bay và loại nối khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-prediction-007
+    title: So sánh với dự báo cập nhật đang dùng thay vì chỉ với lịch ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-prediction-008
+    title: Chọn ngưỡng cảnh báo theo thời gian còn lại để can thiệp và mức ảnh hưởng hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intraday-prediction-009
+    title: Theo dõi chất lượng dự báo khi lịch, đội tàu hoặc chế độ khai thác thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: comparison-and-validation
+  title: So sánh và kiểm chứng
+  childs:
+  - slug: comparison-and-validation-001
+    title: So sánh độ tin cậy trong cùng đường bay, khung giờ và mùa khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-and-validation-002
+    title: Tách cải thiện trong nhóm khỏi thay đổi cơ cấu mạng và số chuyến bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-and-validation-003
+    title: Kiểm tra ảnh hưởng của thời tiết, hạn chế sân bay và gián đoạn diện rộng lên so sánh trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-and-validation-004
+    title: Đánh giá độ bất định có xét các chuyến cùng ngày và cùng vòng quay không độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-and-validation-005
+    title: Đối chiếu kết quả trên toàn lịch với tập chuyến ổn định qua các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-and-validation-006
+    title: Kiểm tra kết luận khi đổi ngưỡng đúng giờ, mốc chốt lịch và quy tắc chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-and-validation-007
+    title: Phân biệt phát hiện mô tả với bằng chứng tác động của một thay đổi lịch hoặc quy tắc phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-and-validation-008
+    title: Đánh giá mức cải thiện có ý nghĩa đối với hành khách thay vì chỉ khác biệt tỷ lệ rất nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparison-and-validation-009
+    title: Lập bảng độ bền kết luận theo giả định thời gian đệm và mức đầy đủ của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-monitoring-and-audit
+  title: Điều hành và đối chiếu
+  childs:
+  - slug: operations-monitoring-and-audit-001
+    title: Thiết kế bảng điều hành nối lịch gốc, trạng thái thực tế, vòng quay và hành trình bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-monitoring-and-audit-002
+    title: Hiển thị tỷ lệ hoàn thành, đúng giờ trên chuyến thực hiện và đúng giờ trên toàn lịch cùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-monitoring-and-audit-003
+    title: Theo dõi tổng phút trễ bên cạnh lượt khách lỡ nối và chậm đến điểm cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-monitoring-and-audit-004
+    title: Tách số liệu còn đang cập nhật khỏi kết quả ngày khai thác đã đủ thời gian chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-monitoring-and-audit-005
+    title: Cho phép xem lại cạnh nối tàu bay và nhóm hành khách tạo nên cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-monitoring-and-audit-006
+    title: Giữ phiên bản lịch, chuẩn thời gian quay đầu và quy tắc nối chuyến của từng báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-monitoring-and-audit-007
+    title: Cảnh báo dữ liệu thiếu hoặc mâu thuẫn trước khi gán nguyên nhân hiệu suất thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-monitoring-and-audit-008
+    title: Bảo vệ định danh và hành trình cá nhân khi chia sẻ dữ liệu phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-monitoring-and-audit-009
+    title: Theo dõi đề xuất cải tiến đến kết quả mạng chuyến và hành khách sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rotation-delay-project
+  title: Dự án trễ vòng quay
+  childs:
+  - slug: rotation-delay-project-001
+    title: Đề bài tách trễ đã có từ chặng trước với phần phát sinh tại quay đầu khi có đổi tàu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rotation-delay-project-002
+    title: Thiết kế dữ liệu chuyến theo ngày khai thác, lịch phiên bản và đăng ký tàu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rotation-delay-project-003
+    title: Chuẩn hóa mốc giờ qua nửa đêm và kiểm tra cạnh nối của từng tàu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rotation-delay-project-004
+    title: Lập phân rã trễ truyền đến, đệm hấp thụ và phần chênh còn lại theo quy tắc đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rotation-delay-project-005
+    title: Đối chiếu phân rã với mã nguyên nhân và các đoạn nhật ký có bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rotation-delay-project-006
+    title: Kiểm tra đổi tàu cắt chuỗi cũ và ảnh hưởng được chuyển sang vòng quay khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rotation-delay-project-007
+    title: Đánh giá độ nhạy theo chuẩn quay đầu và phần chuỗi thực tế còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rotation-delay-project-008
+    title: Nộp cầu nối trễ có thể tái lập cùng giới hạn suy luận nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: schedule-reliability-project
+  title: Dự án mẫu số lịch bay
+  childs:
+  - slug: schedule-reliability-project-001
+    title: Đề bài giải thích hai giai đoạn có tỷ lệ đúng giờ tương đương nhưng mức hoàn thành lịch khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-reliability-project-002
+    title: Giữ tập chuyến từ phiên bản lịch gốc và nối đầy đủ trạng thái khai thác cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-reliability-project-003
+    title: Đối chiếu hai lần chốt dữ liệu kết quả để truy chuyến cập nhật muộn hoặc đổi trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-reliability-project-004
+    title: Lập cầu nối số chuyến thực hiện và đúng giờ giữa hai lần chốt để giải thích thay đổi tỷ lệ trên cùng mẫu lịch gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-reliability-project-005
+    title: So sánh theo lịch gốc và lịch điều chỉnh để phát hiện cải thiện do đổi chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-reliability-project-006
+    title: Chuẩn hóa cơ cấu đường bay, khung giờ và ngày có gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-reliability-project-007
+    title: Đối chiếu kết quả theo chuyến với tổng hành khách bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-reliability-project-008
+    title: Nộp báo cáo độ tin cậy có bảng cân bằng chuyến và quy tắc xử lý tình huống biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: schedule-buffer-project
+  title: Dự án phương án đệm
+  childs:
+  - slug: schedule-buffer-project-001
+    title: Đề bài so hai phương án thời gian đệm theo số chuyến trễ và lượt khách lỡ nối trên dữ liệu mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-project-002
+    title: Dựng vòng quay, lịch nối hành khách và các điều kiện thời gian tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-project-003
+    title: Tạo tình huống biến động thời gian chặng và quay đầu với phụ thuộc cùng ngày được giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-project-004
+    title: Chạy hai phương án trên cùng tập tình huống và kiểm tra ràng buộc nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-project-005
+    title: Đối chiếu trễ hấp thụ trên chuỗi cùng thay đổi thời gian chờ nối theo lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-project-006
+    title: Đo chuyến trễ, hành khách lỡ nối, chậm đến điểm cuối và thời gian tàu cần thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-project-007
+    title: Kiểm tra thứ hạng phương án khi đổi phân bố trễ và mức thiếu dữ liệu hành khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schedule-buffer-project-008
+    title: Nộp quyết định đệm có khoảng kết quả, giả định và điều kiện cần thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: disruption-recovery-project
+  title: Dự án phục hồi gián đoạn
+  childs:
+  - slug: disruption-recovery-project-001
+    title: Đề bài so phương án phục hồi sau một sự cố làm lệch nhiều vòng quay và hành trình nối chuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-project-002
+    title: Đóng băng trạng thái mạng và thông tin đã biết tại thời điểm cần quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-project-003
+    title: Dựng phương án chờ, đổi tàu và hủy cùng các ràng buộc khai thác được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-project-004
+    title: Theo dõi nguồn lực và ảnh hưởng lan qua các sân bay đến ngày tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-project-005
+    title: Đối chiếu hành khách được tiếp tục hành trình, phải qua đêm và chưa có phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-project-006
+    title: So sánh hoàn thành lịch, thời gian phục hồi và chi phí theo cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-project-007
+    title: Kiểm tra giả định về khả năng chuyển khách và nguồn lực dự phòng còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-project-008
+    title: Nộp phương án có bảng kiểm tra tính khả thi và giới hạn của so sánh giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

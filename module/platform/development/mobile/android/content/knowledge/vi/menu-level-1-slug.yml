@@ -1,0 +1,148 @@
+menu:
+  - title: "Nền tảng Android"
+    slug: android-fundamentals
+    index: 0
+  - title: "Dự án đầu tiên"
+    slug: first-android-app
+    index: 1
+  - title: "Kotlin thực hành"
+    slug: practical-kotlin
+    index: 2
+  - title: "Cấu hình bản dựng"
+    slug: build-configuration
+    index: 3
+  - title: "Manifest và tài nguyên"
+    slug: manifest-and-resources
+    index: 4
+  - title: "Vòng đời và phục hồi"
+    slug: lifecycle-and-restoration
+    index: 5
+  - title: "Coroutine"
+    slug: coroutines
+    index: 6
+  - title: "Flow"
+    slug: kotlin-flow
+    index: 7
+  - title: "Nền tảng Compose"
+    slug: compose-fundamentals
+    index: 8
+  - title: "Trạng thái Compose"
+    slug: compose-state
+    index: 9
+  - title: "Material và biểu mẫu"
+    slug: material-design-and-forms
+    index: 10
+  - title: "Bố cục thích ứng"
+    slug: adaptive-layouts
+    index: 11
+  - title: "Chuyển động giao diện"
+    slug: ui-motion
+    index: 12
+  - title: "Khả năng tiếp cận"
+    slug: accessibility
+    index: 13
+  - title: "Bản địa hóa"
+    slug: localization
+    index: 14
+  - title: "Kiến trúc ứng dụng"
+    slug: app-architecture
+    index: 15
+  - title: "ViewModel và UI state"
+    slug: viewmodel-and-ui-state
+    index: 16
+  - title: "Điều hướng"
+    slug: navigation
+    index: 17
+  - title: "Activity và task stack"
+    slug: activity-back-stack
+    index: 18
+  - title: "Views và XML"
+    slug: views-and-xml
+    index: 19
+  - title: "Fragment và chuyển đổi"
+    slug: fragment-migration
+    index: 20
+  - title: "Hợp đồng API"
+    slug: api-contracts
+    index: 21
+  - title: "Kết nối mạng"
+    slug: networking
+    index: 22
+  - title: "Room"
+    slug: room-database
+    index: 23
+  - title: "Nâng cấp dữ liệu"
+    slug: data-migrations
+    index: 24
+  - title: "DataStore và tệp"
+    slug: datastore-and-files
+    index: 25
+  - title: "Phân trang dữ liệu"
+    slug: paging
+    index: 26
+  - title: "Sổ tay ngoại tuyến"
+    slug: offline-notebook
+    index: 27
+  - title: "Hàng đợi đồng bộ"
+    slug: sync-queue
+    index: 28
+  - title: "WorkManager"
+    slug: workmanager
+    index: 29
+  - title: "Phiên và tài khoản"
+    slug: accounts-and-sessions
+    index: 30
+  - title: "Bảo vệ dữ liệu"
+    slug: data-protection
+    index: 31
+  - title: "Chia sẻ an toàn"
+    slug: secure-sharing
+    index: 32
+  - title: "Service và receiver"
+    slug: services-and-broadcast-receivers
+    index: 33
+  - title: "Thông báo và widget"
+    slug: notifications-and-widgets
+    index: 34
+  - title: "Quyền và tích hợp thiết bị"
+    slug: permissions-and-device-apis
+    index: 35
+  - title: "Tích hợp mở rộng"
+    slug: advanced-device-integration
+    index: 36
+  - title: "Giao dịch mở rộng"
+    slug: play-billing
+    index: 37
+  - title: "Chiến lược kiểm thử"
+    slug: testing-strategy
+    index: 38
+  - title: "Kiểm thử dữ liệu"
+    slug: data-testing
+    index: 39
+  - title: "Kiểm thử giao diện"
+    slug: ui-testing
+    index: 40
+  - title: "Chẩn đoán lỗi"
+    slug: troubleshooting
+    index: 41
+  - title: "Đo hiệu năng"
+    slug: performance-measurement
+    index: 42
+  - title: "Tối ưu và tương thích"
+    slug: optimization-and-compatibility
+    index: 43
+  - title: "Tích hợp liên tục"
+    slug: continuous-integration
+    index: 44
+  - title: "Ký và đóng gói"
+    slug: signing-and-packaging
+    index: 45
+  - title: "Phát hành Google Play"
+    slug: google-play-release
+    index: 46
+  - title: "Theo dõi sau phát hành"
+    slug: post-release-monitoring
+    index: 47
+  - title: "Hoàn thiện sổ tay"
+    slug: notebook-capstone
+    index: 48

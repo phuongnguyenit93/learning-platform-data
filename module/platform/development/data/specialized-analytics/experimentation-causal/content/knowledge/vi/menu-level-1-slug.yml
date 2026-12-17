@@ -1,0 +1,115 @@
+menu:
+  - title: "Tác động cần ước lượng"
+    slug: causal-estimands
+    index: 0
+  - title: "Thời điểm và dấu vết"
+    slug: timing-and-audit-trails
+    index: 1
+  - title: "Chọn thiết kế khả thi"
+    slug: feasible-design-selection
+    index: 2
+  - title: "Phân bổ theo cụm"
+    slug: cluster-randomization
+    index: 3
+  - title: "Lực kiểm định theo thiết kế"
+    slug: design-specific-power
+    index: 4
+  - title: "Lan truyền trong mạng"
+    slug: network-interference
+    index: 5
+  - title: "Thử nghiệm trên sàn hai phía"
+    slug: two-sided-market-experiments
+    index: 6
+  - title: "Luân phiên theo khung giờ"
+    slug: time-block-switchbacks
+    index: 7
+  - title: "Tác động còn kéo dài"
+    slug: carryover-effects
+    index: 8
+  - title: "Can thiệp chồng lấn"
+    slug: overlapping-interventions
+    index: 9
+  - title: "Kiểm tra phân bổ thực"
+    slug: assignment-validation
+    index: 10
+  - title: "Tiếp xúc và không tuân thủ"
+    slug: exposure-and-noncompliance
+    index: 11
+  - title: "Chỉ tiêu và độ chính xác"
+    slug: metrics-and-precision
+    index: 12
+  - title: "Suy luận theo thiết kế"
+    slug: design-based-inference
+    index: 13
+  - title: "Dừng sớm và nhiều kết quả"
+    slug: early-stopping-and-multiple-outcomes
+    index: 14
+  - title: "Mô phỏng thử nghiệm đích"
+    slug: target-trial-emulation
+    index: 15
+  - title: "Nhiễu và vùng chồng lấn"
+    slug: confounding-and-overlap
+    index: 16
+  - title: "Ước lượng có điều chỉnh"
+    slug: covariate-adjusted-estimation
+    index: 17
+  - title: "Triển khai lệch thời điểm"
+    slug: staggered-adoption
+    index: 18
+  - title: "Tác động theo thời gian"
+    slug: dynamic-treatment-effects
+    index: 19
+  - title: "Xu hướng trước và giả định"
+    slug: pretrends-and-identification
+    index: 20
+  - title: "Can thiệp thay đổi theo kỳ"
+    slug: time-varying-treatments
+    index: 21
+  - title: "Chọn tập vùng đối chứng"
+    slug: donor-pool-selection
+    index: 22
+  - title: "Khớp đối chứng tổng hợp"
+    slug: synthetic-control-fitting
+    index: 23
+  - title: "Bất định của đối chứng"
+    slug: synthetic-control-uncertainty
+    index: 24
+  - title: "Giả dược và độ nhạy"
+    slug: placebos-and-sensitivity
+    index: 25
+  - title: "Ngưỡng áp dụng chính sách"
+    slug: regression-discontinuity
+    index: 26
+  - title: "Biến công cụ ngoài thử nghiệm"
+    slug: observational-instrumental-variables
+    index: 27
+  - title: "Mất quan sát và kiểm duyệt"
+    slug: attrition-and-censoring
+    index: 28
+  - title: "Khác biệt tác động"
+    slug: treatment-effect-heterogeneity
+    index: 29
+  - title: "Suy rộng sau nghiên cứu"
+    slug: causal-transportability
+    index: 30
+  - title: "Từ tác động tới quyết định"
+    slug: effects-to-decisions
+    index: 31
+  - title: "Kiểm chứng phương pháp"
+    slug: method-validation
+    index: 32
+  - title: "Hồ sơ bằng chứng"
+    slug: evidence-dossiers
+    index: 33
+  - title: "Dự án cụm có lan truyền"
+    slug: cluster-spillover-project
+    index: 34
+  - title: "Dự án luân phiên hai phía"
+    slug: two-sided-switchback-project
+    index: 35
+  - title: "Dự án triển khai theo đợt"
+    slug: staggered-adoption-project
+    index: 36
+  - title: "Dự án đối chứng tổng hợp"
+    slug: synthetic-control-project
+    index: 37

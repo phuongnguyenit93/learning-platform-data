@@ -1,0 +1,2602 @@
+menu:
+- slug: dotnet-foundations
+  title: Nền tảng .NET
+  childs:
+  - slug: dotnet-foundations-001
+    title: Phân biệt SDK, runtime, thư viện nền tảng và ứng dụng .NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dotnet-foundations-002
+    title: Quan hệ giữa .NET, .NET Framework và .NET Standard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dotnet-foundations-003
+    title: Mô hình thực thi từ mã nguồn qua IL đến mã máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dotnet-foundations-004
+    title: Vai trò của CLR, JIT, GC và thư viện lớp cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dotnet-foundations-005
+    title: Phân biệt assembly, package, project và solution
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dotnet-foundations-006
+    title: Vòng đời phát triển từ tạo project đến phân phối ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dotnet-foundations-007
+    title: Lựa chọn loại project cho thư viện, công cụ CLI và kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dotnet-foundations-008
+    title: Đọc tài liệu API theo phiên bản và nền tảng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sdk-and-tools
+  title: SDK và công cụ
+  childs:
+  - slug: sdk-and-tools-001
+    title: Cài đặt và kiểm kê các SDK, runtime trên máy phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-and-tools-002
+    title: Sử dụng dotnet CLI để tạo, khôi phục, build, chạy và kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-and-tools-003
+    title: Chọn SDK bằng global.json và quy tắc rollForward
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-and-tools-004
+    title: Quản lý SDK song song và môi trường có nhiều kiến trúc CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-and-tools-005
+    title: Phân biệt phiên bản SDK, runtime, ngôn ngữ và framework đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-and-tools-006
+    title: Sử dụng template có sẵn và quản lý template bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-and-tools-007
+    title: Quản lý công cụ dotnet cục bộ bằng tool manifest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-and-tools-008
+    title: So sánh công cụ dotnet toàn cục, cục bộ và ứng dụng CLI tự xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-and-tools-009
+    title: Đồng bộ SDK giữa IDE, terminal, máy đồng đội và CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdk-and-tools-010
+    title: Chẩn đoán PATH, DOTNET_ROOT và lỗi không tìm thấy SDK hoặc runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: solutions-and-projects
+  title: Solution và project
+  childs:
+  - slug: solutions-and-projects-001
+    title: Thiết kế cấu trúc repository cho source, test, công cụ và tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solutions-and-projects-002
+    title: Tạo solution và tổ chức project theo trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solutions-and-projects-003
+    title: Đọc cấu trúc project kiểu SDK và các quy ước ngầm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solutions-and-projects-004
+    title: Thêm, xóa và quản lý project trong solution
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solutions-and-projects-005
+    title: Thiết lập project reference và kiểm soát hướng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solutions-and-projects-006
+    title: Phân biệt project reference, package reference và assembly reference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solutions-and-projects-007
+    title: Dùng solution filter để làm việc với tập con project
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solutions-and-projects-008
+    title: Quản lý tệp dùng chung, linked file và tài nguyên trong project
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solutions-and-projects-009
+    title: Quản lý thư mục bin, obj và tệp phát sinh trong kiểm soát phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: solutions-and-projects-010
+    title: Tách thư viện lõi khỏi ứng dụng CLI và hạ tầng bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: target-frameworks
+  title: Framework đích
+  childs:
+  - slug: target-frameworks-001
+    title: Đọc Target Framework Moniker và lựa chọn TargetFramework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-frameworks-002
+    title: Phân biệt framework đích với runtime identifier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-frameworks-003
+    title: Thiết lập TargetFrameworks cho thư viện đa đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-frameworks-004
+    title: Đánh giá tương thích API giữa các framework đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-frameworks-005
+    title: Lựa chọn .NET Standard khi cần hỗ trợ hệ sinh thái cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-frameworks-006
+    title: Dùng framework đích đặc thù hệ điều hành khi cần API nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-frameworks-007
+    title: Điều kiện hóa mã nguồn, dependency và thuộc tính theo framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-frameworks-008
+    title: Quản lý hằng biên dịch và kiểm tra API khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: target-frameworks-009
+    title: Thiết kế ma trận build và kiểm thử cho từng framework đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: msbuild-configuration
+  title: Cấu hình MSBuild
+  childs:
+  - slug: msbuild-configuration-001
+    title: Hiểu quá trình đánh giá project và thực thi build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-configuration-002
+    title: Khai báo PropertyGroup, ItemGroup và metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-configuration-003
+    title: Sử dụng Include, Update, Remove và wildcard cho item
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-configuration-004
+    title: Viết Condition theo cấu hình, framework và hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-configuration-005
+    title: Quản lý Debug, Release và cấu hình build riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-configuration-006
+    title: Chia sẻ thuộc tính bằng Directory.Build.props
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-configuration-007
+    title: Chia sẻ target bằng Directory.Build.targets
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-configuration-008
+    title: Theo dõi thứ tự import, phạm vi và quyền ghi đè thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-configuration-009
+    title: Phân biệt thuộc tính MSBuild, biến môi trường và tham số dòng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-configuration-010
+    title: Quản lý nullable, implicit usings, analyzer và mức cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: msbuild-workflow
+  title: Quy trình MSBuild
+  childs:
+  - slug: msbuild-workflow-001
+    title: Tổ chức quan hệ giữa restore, build, test, pack và publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-workflow-002
+    title: Đọc phụ thuộc giữa target, task và điểm mở rộng build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-workflow-003
+    title: Mở rộng build bằng BeforeTargets và AfterTargets
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-workflow-004
+    title: Khai báo Inputs và Outputs cho build tăng dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-workflow-005
+    title: Phân biệt build tăng dần, clean build và rebuild
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-workflow-006
+    title: Quản lý build song song và trạng thái dùng chung giữa project
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-workflow-007
+    title: Tích hợp sinh mã và công cụ ngoài vào quy trình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-workflow-008
+    title: Kiểm tra project sau đánh giá và phân tích MSBuild binary log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-workflow-009
+    title: Cấu hình build xác định, đường dẫn ổn định và thông tin nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: msbuild-workflow-010
+    title: Chẩn đoán build thành công trên máy cá nhân nhưng thất bại trên CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nuget-management
+  title: Quản lý NuGet
+  childs:
+  - slug: nuget-management-001
+    title: Thêm, cập nhật và loại bỏ PackageReference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuget-management-002
+    title: Phân biệt dependency trực tiếp và dependency bắc cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuget-management-003
+    title: Hiểu quy tắc chọn phiên bản và giải quyết xung đột dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuget-management-004
+    title: Sử dụng phiên bản cố định, khoảng phiên bản và phiên bản prerelease
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuget-management-005
+    title: Quản lý phiên bản tập trung bằng Directory.Packages.props
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuget-management-006
+    title: Kiểm soát dependency bằng IncludeAssets, ExcludeAssets và PrivateAssets
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuget-management-007
+    title: Khôi phục dependency và đọc vai trò của project.assets.json
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuget-management-008
+    title: Dùng packages.lock.json và chế độ restore khóa phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuget-management-009
+    title: Kiểm tra gói lỗi thời, gói không còn dùng và cây dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nuget-management-010
+    title: Xử lý cảnh báo hạ phiên bản và dependency không tương thích framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: package-sources
+  title: Nguồn gói
+  childs:
+  - slug: package-sources-001
+    title: Cấu hình nguồn gói qua NuGet.Config và hiểu thứ tự kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-sources-002
+    title: Kết hợp nguồn công khai, nguồn nội bộ và nguồn cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-sources-003
+    title: Giới hạn nguồn cho từng nhóm package bằng package source mapping
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-sources-004
+    title: Xác thực nguồn gói riêng tư bằng credential provider hoặc bí mật CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-sources-005
+    title: Quản lý cache NuGet và khôi phục trong môi trường hạn chế mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-sources-006
+    title: Kiểm tra lỗ hổng và chính sách sử dụng dependency bên thứ ba
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-sources-007
+    title: Xác minh nguồn gốc, chữ ký và tính toàn vẹn của package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: package-sources-008
+    title: Chẩn đoán lỗi proxy, chứng chỉ, quyền truy cập và package bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: library-packaging
+  title: Đóng gói thư viện
+  childs:
+  - slug: library-packaging-001
+    title: Thiết lập PackageId, phiên bản, tác giả và mô tả package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-packaging-002
+    title: Bổ sung giấy phép, README, biểu tượng và thông tin repository
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-packaging-003
+    title: Sinh package bằng dotnet pack và kiểm tra nội dung nupkg
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-packaging-004
+    title: Tổ chức assembly và dependency cho package đa framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-packaging-005
+    title: Phân phối tệp nội dung, analyzer và thành phần build trong package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-packaging-006
+    title: Tạo symbol package và cấu hình Source Link để gỡ lỗi thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-packaging-007
+    title: Kiểm thử package từ nguồn cục bộ bằng project tiêu thụ độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-packaging-008
+    title: Xuất bản package lên nguồn gói và bảo vệ thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-packaging-009
+    title: Quản lý prerelease, phát hành ổn định và chính sách ngừng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: library-design
+  title: Thiết kế thư viện
+  childs:
+  - slug: library-design-001
+    title: Xác định ranh giới thư viện và thiết kế API công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-002
+    title: Quản lý namespace, mức truy cập và bề mặt API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-003
+    title: Thiết kế hợp đồng nullable và kiểm tra đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-004
+    title: Quy ước exception, kết quả lỗi và hành vi quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-005
+    title: Thiết kế API bất đồng bộ và truyền CancellationToken
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-006
+    title: Xác định quyền sở hữu và vòng đời tài nguyên trong API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-007
+    title: Quản lý thread safety và trạng thái dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-008
+    title: Tách abstraction khỏi triển khai để hỗ trợ kiểm thử và thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-009
+    title: Viết XML documentation và ví dụ sử dụng thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-010
+    title: Đánh giá tương thích mã nguồn, nhị phân và hành vi khi thay đổi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: command-line-applications
+  title: Ứng dụng dòng lệnh
+  childs:
+  - slug: command-line-applications-001
+    title: Tổ chức điểm vào ứng dụng và xử lý tham số args
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-002
+    title: Thiết kế command, subcommand, option và argument
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-003
+    title: Kiểm tra đầu vào và trình bày thông báo trợ giúp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-004
+    title: Phân tách stdout, stderr và mã thoát theo hợp đồng CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-005
+    title: Hỗ trợ stdin, pipeline và xử lý đầu vào theo luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-006
+    title: Thiết kế đầu ra văn bản và đầu ra có cấu trúc cho tự động hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-007
+    title: Xử lý ký tự đặc biệt, dấu ngoặc và khác biệt shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-008
+    title: Hỗ trợ chế độ tương tác, không tương tác và phát hiện chuyển hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-009
+    title: Quản lý màu sắc, tiến độ và encoding của terminal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-010
+    title: Xử lý Ctrl+C, lỗi không bắt được và kết thúc ứng dụng có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-011
+    title: Đóng gói ứng dụng thành dotnet tool và kiểm tra cài đặt, cập nhật, gỡ bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hosting-and-lifecycle
+  title: Host và vòng đời
+  childs:
+  - slug: hosting-and-lifecycle-001
+    title: Sử dụng Generic Host trong ứng dụng console và công cụ chạy nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosting-and-lifecycle-002
+    title: Tổ chức cấu hình, dependency injection và logging qua host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosting-and-lifecycle-003
+    title: Đăng ký dịch vụ theo vòng đời singleton, scoped và transient
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosting-and-lifecycle-004
+    title: Tạo scope và giải phóng dịch vụ có tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosting-and-lifecycle-005
+    title: Phát hiện phụ thuộc vòng và sai lệch vòng đời dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosting-and-lifecycle-006
+    title: Triển khai IHostedService và BackgroundService
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosting-and-lifecycle-007
+    title: Điều phối khởi động, dừng dịch vụ và thời hạn shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosting-and-lifecycle-008
+    title: Truyền tín hiệu hủy và xử lý lỗi của tác vụ chạy nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hosting-and-lifecycle-009
+    title: Kiểm thử vòng đời host trong ứng dụng ngắn hạn và tiến trình dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-and-secrets
+  title: Cấu hình và bí mật
+  childs:
+  - slug: configuration-and-secrets-001
+    title: Kết hợp cấu hình từ tệp JSON, biến môi trường và dòng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-secrets-002
+    title: Xác định thứ tự ưu tiên và cơ chế ghi đè cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-secrets-003
+    title: Liên kết cấu hình vào kiểu dữ liệu bằng options pattern
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-secrets-004
+    title: Kiểm tra tính hợp lệ của cấu hình khi khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-secrets-005
+    title: Phân biệt cấu hình tải lại được và cấu hình cố định theo vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-secrets-006
+    title: Tách cấu hình phát triển, kiểm thử và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-secrets-007
+    title: Sử dụng user secrets trong phát triển và nguồn bí mật khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-secrets-008
+    title: Bảo vệ thông tin nhạy cảm khỏi log, repository và gói phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-secrets-009
+    title: Kiểm thử khi thiếu cấu hình, sai định dạng hoặc không đủ quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logging-and-observability
+  title: Ghi log và quan sát
+  childs:
+  - slug: logging-and-observability-001
+    title: Thiết kế mức log, category và cấu trúc thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-002
+    title: Ghi log có cấu trúc và bảo toàn tham số ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-003
+    title: Dùng scope và mã tương quan để theo dõi một lần thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-004
+    title: Cấu hình provider, bộ lọc và đích xuất log theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-005
+    title: Tách log vận hành khỏi dữ liệu đầu ra của CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-006
+    title: Đo thời gian, thông lượng và lỗi bằng metric
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-007
+    title: Theo dõi luồng xử lý bằng Activity và trace phân tán khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-008
+    title: Ẩn dữ liệu nhạy cảm và giới hạn khối lượng log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-009
+    title: Kiểm tra chi phí ghi log và khả năng quan sát trong bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: io-and-resources
+  title: I/O và tài nguyên
+  childs:
+  - slug: io-and-resources-001
+    title: Xác định thư mục làm việc, thư mục ứng dụng và đường dẫn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-resources-002
+    title: Xử lý đường dẫn tuyệt đối, tương đối và tên tệp an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-resources-003
+    title: Đọc ghi tệp bằng stream và kiểm soát buffering
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-resources-004
+    title: Đóng gói tài nguyên nhúng và sao chép tệp nội dung khi build, publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-resources-005
+    title: Quản lý tệp tạm, khóa tệp và thao tác ghi có khả năng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-resources-006
+    title: Dùng IDisposable, IAsyncDisposable, using và await using
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-resources-007
+    title: Quản lý kết nối HTTP, timeout và tài nguyên mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-resources-008
+    title: Khởi chạy tiến trình con và đọc stdout, stderr không gây deadlock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-resources-009
+    title: Giải phóng handle, stream và tiến trình khi thành công, lỗi hoặc bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-and-resources-010
+    title: Kiểm thử khi hết dung lượng, mất kết nối và thiếu quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asynchronous-programming
+  title: Bất đồng bộ
+  childs:
+  - slug: asynchronous-programming-001
+    title: Phân biệt tác vụ I/O, tác vụ CPU và thực thi song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-programming-002
+    title: Tổ chức async và await xuyên suốt chuỗi gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-programming-003
+    title: Truyền CancellationToken và thiết kế điểm hủy an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-programming-004
+    title: Phối hợp tác vụ bằng WhenAll, WhenAny và xử lý exception
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-programming-005
+    title: Giới hạn mức song song để bảo vệ bộ nhớ và dịch vụ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-programming-006
+    title: Dùng Channel hoặc hàng đợi có giới hạn cho pipeline xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-programming-007
+    title: Bảo vệ trạng thái chia sẻ bằng cơ chế đồng bộ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-programming-008
+    title: Tránh chặn tác vụ bất đồng bộ, deadlock và cạn ThreadPool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-programming-009
+    title: Xử lý timeout, retry và tác vụ chưa kết thúc khi shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-programming-010
+    title: Kiểm thử race condition, hủy giữa chừng và lỗi đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: culture-and-data
+  title: Văn hóa và dữ liệu
+  childs:
+  - slug: culture-and-data-001
+    title: Phân biệt CurrentCulture, CurrentUICulture và InvariantCulture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: culture-and-data-002
+    title: Định dạng, phân tích số và ngày tháng trong dữ liệu trao đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: culture-and-data-003
+    title: Xử lý múi giờ, thời điểm và thay đổi giờ mùa hè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: culture-and-data-004
+    title: Quản lý Unicode, encoding, BOM và ký tự xuống dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: culture-and-data-005
+    title: Lựa chọn quy tắc so sánh, sắp xếp và chuẩn hóa chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: culture-and-data-006
+    title: Bản địa hóa thông điệp bằng resource và satellite assembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: culture-and-data-007
+    title: Tuần tự hóa JSON và quản lý hợp đồng dữ liệu của thư viện, CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: culture-and-data-008
+    title: Kiểm thử dữ liệu qua nhiều culture, múi giờ và hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: runtime-and-memory
+  title: Runtime và bộ nhớ
+  childs:
+  - slug: runtime-and-memory-001
+    title: Hiểu quá trình nạp assembly và phân giải dependency lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-memory-002
+    title: Phân biệt mã managed, mã native, JIT và biên dịch trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-memory-003
+    title: Hiểu vòng đời đối tượng, thế hệ GC và vùng đối tượng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-memory-004
+    title: Phân biệt thu gom bộ nhớ với giải phóng tài nguyên bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-memory-005
+    title: Nhận diện cấp phát không cần thiết, boxing và giữ tham chiếu ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-memory-006
+    title: Đánh giá tác động của pooling, cache và bộ đệm dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-memory-007
+    title: Hiểu ThreadPool, luồng nền và điều kiện kết thúc tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-memory-008
+    title: Cấu hình runtime qua runtimeconfig.json, MSBuild và biến môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-and-memory-009
+    title: Đánh giá lựa chọn GC và giới hạn tài nguyên theo môi trường chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: behavior-testing
+  title: Kiểm thử hành vi
+  childs:
+  - slug: behavior-testing-001
+    title: Thiết kế project kiểm thử và lựa chọn test framework phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-testing-002
+    title: Kiểm thử hợp đồng công khai của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-testing-003
+    title: Kiểm thử đầu vào hợp lệ, biên và dữ liệu không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-testing-004
+    title: Kiểm thử exception, mã lỗi và khả năng khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-testing-005
+    title: Kiểm thử API bất đồng bộ, timeout và hủy tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-testing-006
+    title: Kiểm soát đồng hồ, ngẫu nhiên và phụ thuộc bên ngoài trong kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-testing-007
+    title: Kiểm thử giải phóng tài nguyên và quyền sở hữu đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-testing-008
+    title: Kiểm thử CLI qua stdout, stderr, mã thoát và dữ liệu stdin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-testing-009
+    title: Đo độ bao phủ và tập trung vào nhánh hành vi có rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: behavior-testing-010
+    title: Chạy kiểm thử bằng dotnet test và xuất kết quả cho CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-testing
+  title: Kiểm thử tích hợp
+  childs:
+  - slug: integration-testing-001
+    title: Kiểm thử quan hệ giữa thư viện, host và ứng dụng CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-002
+    title: Chạy ứng dụng như tiến trình độc lập trong bộ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-003
+    title: Cô lập thư mục, biến môi trường và nguồn cấu hình cho từng ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-004
+    title: Kiểm thử tài nguyên nhúng, tệp nội dung và dữ liệu bản địa hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-005
+    title: Kiểm thử package NuGet trong project tiêu thụ sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-006
+    title: Kiểm thử kết quả publish thay vì chỉ chạy từ thư mục build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-007
+    title: Thiết lập ma trận SDK, framework, hệ điều hành và kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-008
+    title: Kiểm thử nâng cấp, cài lại và tương thích với dữ liệu đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-009
+    title: Giảm kiểm thử chập chờn và bảo đảm dọn dẹp sau lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-limits
+  title: Hiệu năng và giới hạn
+  childs:
+  - slug: performance-and-limits-001
+    title: Xác định mục tiêu thời gian khởi động, độ trễ và thông lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-limits-002
+    title: Thiết lập baseline và điều kiện đo có thể lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-limits-003
+    title: Benchmark thao tác thư viện và tránh sai lệch do warmup, JIT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-limits-004
+    title: Đo bộ nhớ cấp phát, bộ nhớ giữ lại và áp lực GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-limits-005
+    title: Đo CPU, số luồng, handle và tài nguyên hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-limits-006
+    title: Kiểm thử tải với dữ liệu lớn, streaming và pipeline có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-limits-007
+    title: Kiểm thử tiến trình dài hạn để phát hiện rò rỉ và tăng trưởng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-limits-008
+    title: Đánh giá kích thước gói, thời gian khởi động và chi phí phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-limits-009
+    title: Kiểm chứng tối ưu hóa trên cấu hình Release và môi trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: troubleshooting
+  title: Chẩn đoán sự cố
+  childs:
+  - slug: troubleshooting-001
+    title: Phân loại lỗi restore, compile, test, publish và runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-002
+    title: Thu thập phiên bản SDK, runtime, hệ điều hành và kiến trúc để tái hiện lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-003
+    title: Đọc stack trace, inner exception và thông tin symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-004
+    title: Phân tích lỗi thiếu assembly, sai phiên bản và dependency native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-005
+    title: Theo dõi chỉ số runtime bằng dotnet-counters
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-006
+    title: Thu thập và phân tích trace bằng dotnet-trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-007
+    title: Thu thập dump và phân tích trạng thái tiến trình bằng dotnet-dump
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-008
+    title: Điều tra deadlock, cạn ThreadPool và tiến trình không chịu kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-009
+    title: Điều tra tăng bộ nhớ, áp lực GC và cạn handle
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-010
+    title: Bảo vệ dữ liệu nhạy cảm khi chia sẻ log, trace và dump
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-publishing
+  title: Phát hành ứng dụng
+  childs:
+  - slug: application-publishing-001
+    title: Phân biệt đầu ra build và đầu ra publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-publishing-002
+    title: Lựa chọn triển khai framework-dependent hoặc self-contained
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-publishing-003
+    title: Chọn RuntimeIdentifier và kiến trúc cho bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-publishing-004
+    title: Cấu hình apphost và cách khởi chạy ứng dụng đã phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-publishing-005
+    title: Đóng gói single-file và kiểm tra hành vi truy cập tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-publishing-006
+    title: Đánh giá ReadyToRun theo kích thước và thời gian khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-publishing-007
+    title: Quản lý tệp nội dung, cấu hình và symbol trong gói phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-publishing-008
+    title: Hiểu runtime roll-forward và điều kiện lựa chọn runtime khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-publishing-009
+    title: Tổ chức artifact theo phiên bản, hệ điều hành và kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-publishing-010
+    title: Kiểm tra cài đặt, chạy thử, nâng cấp và quay về phiên bản trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trimming-and-aot
+  title: Trimming và AOT
+  childs:
+  - slug: trimming-and-aot-001
+    title: Hiểu mục tiêu và giới hạn của trimming trong ứng dụng .NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trimming-and-aot-002
+    title: Nhận diện reflection, nạp động và mã khó phân tích tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trimming-and-aot-003
+    title: Đọc và xử lý cảnh báo trimming trong ứng dụng và dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trimming-and-aot-004
+    title: Khai báo thông tin bảo toàn thành phần cho các đường gọi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trimming-and-aot-005
+    title: Lựa chọn source generation cho các trường hợp cần hỗ trợ phân tích tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trimming-and-aot-006
+    title: Đánh giá Native AOT theo nền tảng, dependency và mô hình thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trimming-and-aot-007
+    title: Chuẩn bị công cụ native và cấu hình publish cho Native AOT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trimming-and-aot-008
+    title: Kiểm thử hành vi, kích thước, khởi động và chẩn đoán trên artifact cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: environment-compatibility
+  title: Tương thích môi trường
+  childs:
+  - slug: environment-compatibility-001
+    title: Lập ma trận Windows, Linux, macOS và kiến trúc CPU cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-compatibility-002
+    title: Phân biệt yêu cầu khi build chéo và khả năng chạy trên môi trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-compatibility-003
+    title: Xử lý phân biệt hoa thường, dấu phân cách và giới hạn đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-compatibility-004
+    title: Quản lý quyền tệp, executable bit và tài khoản chạy ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-compatibility-005
+    title: Kiểm tra thư viện native, libc và các dependency hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-compatibility-006
+    title: Xử lý khác biệt signal, terminal và quản lý tiến trình giữa hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-compatibility-007
+    title: Kiểm tra globalization, chứng chỉ gốc và kho tin cậy trên máy đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-compatibility-008
+    title: Vận hành trong môi trường offline, chỉ đọc hoặc không có quyền quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-compatibility-009
+    title: Xác nhận runtime và hệ điều hành còn nằm trong phạm vi hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-compatibility-010
+    title: Tạo smoke test trên máy sạch tương ứng với từng artifact phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: containers-and-ci-cd
+  title: Container và CI/CD
+  childs:
+  - slug: containers-and-ci-cd-001
+    title: Thiết kế pipeline restore, build, test, pack và publish
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-ci-cd-002
+    title: Cố định SDK, nguồn gói và dependency để tái tạo bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-ci-cd-003
+    title: Thiết kế cache CI theo dependency và cấu hình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-ci-cd-004
+    title: Tách môi trường SDK khi build khỏi runtime khi đóng gói container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-ci-cd-005
+    title: Build container nhiều giai đoạn và lựa chọn base image phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-ci-cd-006
+    title: Chạy container bằng người dùng không đặc quyền và quản lý quyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-ci-cd-007
+    title: Xử lý signal, shutdown và giới hạn CPU, bộ nhớ trong container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-ci-cd-008
+    title: Xuất bản artifact, thông tin phiên bản và kết quả kiểm tra từ pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containers-and-ci-cd-009
+    title: Kiểm thử container cuối cùng và tự động hóa phát hành theo ma trận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interop-and-extensibility
+  title: Liên tác và mở rộng
+  childs:
+  - slug: interop-and-extensibility-001
+    title: Gọi thư viện native bằng P/Invoke và khai báo kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interop-and-extensibility-002
+    title: Quản lý marshaling, encoding và quyền sở hữu bộ nhớ native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interop-and-extensibility-003
+    title: Sử dụng SafeHandle để quản lý tài nguyên hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interop-and-extensibility-004
+    title: Phân phối dependency native theo hệ điều hành và kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interop-and-extensibility-005
+    title: Thiết kế hợp đồng plugin và khám phá thành phần mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interop-and-extensibility-006
+    title: Nạp plugin bằng AssemblyLoadContext và cô lập dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interop-and-extensibility-007
+    title: Xử lý gỡ nạp plugin và tham chiếu ngăn cản giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interop-and-extensibility-008
+    title: Kiểm tra giới hạn tương thích giữa plugin, trimming và Native AOT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-security
+  title: Bảo mật ứng dụng
+  childs:
+  - slug: application-security-001
+    title: Xác định ranh giới tin cậy của tham số CLI, tệp và dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-002
+    title: Ngăn chặn path traversal và ghi đè tệp ngoài phạm vi cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-003
+    title: Khởi chạy tiến trình con với tham số an toàn và quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-004
+    title: Giới hạn kích thước dữ liệu, thời gian xử lý và mức sử dụng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-005
+    title: Bảo vệ thông tin xác thực, kết nối mạng và dữ liệu lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-006
+    title: Đánh giá rủi ro khi nạp plugin và thực thi mã từ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-007
+    title: Theo dõi cập nhật bảo mật của runtime, SDK và dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-008
+    title: Kiểm tra tính toàn vẹn của artifact và danh mục thành phần phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: versioning-and-upgrades
+  title: Phiên bản và nâng cấp
+  childs:
+  - slug: versioning-and-upgrades-001
+    title: Phân biệt phiên bản package, assembly, tệp và thông tin build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-upgrades-002
+    title: Áp dụng phiên bản ngữ nghĩa cho thư viện và công cụ CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-upgrades-003
+    title: Ghi nhận thay đổi hành vi, API và định dạng dữ liệu giữa các bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-upgrades-004
+    title: Kiểm tra tương thích API và dependency trước khi tăng phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-upgrades-005
+    title: Lập kế hoạch nâng SDK, framework đích và runtime triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-upgrades-006
+    title: Xử lý API lỗi thời, analyzer và thay đổi gây mất tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-upgrades-007
+    title: Đánh giá lại trimming, AOT và dependency native sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-upgrades-008
+    title: Tổ chức hỗ trợ nhiều nhánh phiên bản và thời hạn bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-upgrades-009
+    title: Xác minh khả năng nâng cấp và khôi phục bằng artifact đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practice-project
+  title: Dự án thực hành
+  childs:
+  - slug: practice-project-001
+    title: Xây dựng solution gồm thư viện lõi, ứng dụng CLI và project kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-project-002
+    title: Cố định SDK và chia sẻ cấu hình MSBuild cho toàn solution
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-project-003
+    title: Quản lý NuGet tập trung và khôi phục dependency có thể tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-project-004
+    title: Thiết kế CLI xử lý tệp theo luồng với mã thoát và đầu ra có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-project-005
+    title: Bổ sung cấu hình, logging, cancellation và shutdown có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-project-006
+    title: Kiểm thử hành vi, lỗi đầu vào và giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-project-007
+    title: Đóng gói thư viện NuGet và công cụ dotnet để dùng trong project độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-project-008
+    title: Publish theo nhiều môi trường và kiểm tra trên máy hoặc container sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-project-009
+    title: Đo hiệu năng, thu thập chẩn đoán và xử lý một tình huống lỗi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-project-010
+    title: Hoàn thiện pipeline phát hành, ma trận hỗ trợ và hướng dẫn vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

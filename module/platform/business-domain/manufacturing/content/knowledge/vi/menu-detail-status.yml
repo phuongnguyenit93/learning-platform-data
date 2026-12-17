@@ -1,0 +1,3589 @@
+menu:
+- slug: production-flow
+  title: Dòng chảy sản xuất
+  childs:
+  - slug: production-flow-001
+    title: Phạm vi nghiệp vụ từ nhu cầu sản xuất đến bàn giao thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-flow-002
+    title: Đối tượng theo dõi trong sản xuất rời rạc, theo mẻ và liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-flow-003
+    title: Sản xuất để tồn kho, theo đơn hàng và lắp ráp theo đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-flow-004
+    title: Quan hệ giữa đơn hàng, kế hoạch, lệnh sản xuất và lô thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-flow-005
+    title: Trách nhiệm quyết định của kế hoạch, quản đốc, kỹ thuật và chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-flow-006
+    title: Điểm bàn giao giữa kho nguyên liệu, phân xưởng và kho thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-flow-007
+    title: Luồng sản xuất chính, nhánh phụ và vòng quay lại công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-flow-008
+    title: Phân biệt trạng thái vật lý của hàng với trạng thái ghi nhận trên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-flow-009
+    title: Ranh giới dữ liệu giữa điều hành sản xuất, kho và kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-flow-010
+    title: Tình huống một đơn hàng được đáp ứng từ nhiều lệnh và nhiều lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: products-and-materials
+  title: Sản phẩm và vật tư
+  childs:
+  - slug: products-and-materials-001
+    title: Mã sản phẩm, bán thành phẩm và vật tư trong cùng cấu trúc sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: products-and-materials-002
+    title: Biến thể sản phẩm và thuộc tính ảnh hưởng đến khả năng lắp lẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: products-and-materials-003
+    title: Đơn vị quản lý, đơn vị cấp phát và đơn vị tiêu hao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: products-and-materials-004
+    title: Quy đổi khối lượng, thể tích và số lượng theo điều kiện đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: products-and-materials-005
+    title: Quy cách đóng gói nguyên liệu và lượng tối thiểu có thể cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: products-and-materials-006
+    title: Đặc tính kỹ thuật bắt buộc trước khi cho phép sử dụng vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: products-and-materials-007
+    title: Lô nguyên liệu, số sê-ri và phạm vi nhận diện từng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: products-and-materials-008
+    title: Hạn dùng, thời gian sau mở bao và thời gian chờ trước sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: products-and-materials-009
+    title: Phân biệt vật tư cấu thành, vật tư phụ và vật tư tiêu hao dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: products-and-materials-010
+    title: Tình huống cùng mã vật tư nhưng khác cấp chất lượng hoặc nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bill-of-materials
+  title: Cấu trúc định mức
+  childs:
+  - slug: bill-of-materials-001
+    title: Đọc định mức nguyên vật liệu theo một đơn vị sản phẩm chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-of-materials-002
+    title: Định mức nhiều cấp và nhu cầu bán thành phẩm tự sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-of-materials-003
+    title: Định mức ảo và cách làm phẳng nhu cầu cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-of-materials-004
+    title: Vật tư theo công đoạn và thời điểm phát sinh nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-of-materials-005
+    title: Định mức cố định theo lệnh và định mức biến đổi theo sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-of-materials-006
+    title: Hao hụt định mức, tỷ lệ thu hồi và cách tính lượng đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-of-materials-007
+    title: Định mức theo kích thước, chiều dài cắt và quy cách phôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-of-materials-008
+    title: Bao bì trực tiếp, nhãn và bộ phụ kiện trong định mức sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-of-materials-009
+    title: Đồng sản phẩm và phụ phẩm trong cấu trúc đầu ra sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bill-of-materials-010
+    title: Tình huống sai hệ số định mức gây thiếu vật tư ở cấp dưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: engineering-revisions
+  title: Phiên bản kỹ thuật
+  childs:
+  - slug: engineering-revisions-001
+    title: Phạm vi hiệu lực định mức theo thời gian, nhà máy và sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: engineering-revisions-002
+    title: Phân biệt bản dự thảo, bản được duyệt và bản được phép sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: engineering-revisions-003
+    title: Chọn đồng thời phiên bản định mức và quy trình công nghệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: engineering-revisions-004
+    title: Đóng băng bộ dữ liệu kỹ thuật khi phát hành lệnh sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: engineering-revisions-005
+    title: Thay đổi kỹ thuật khi lệnh chưa chạy và khi đã tiêu hao vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: engineering-revisions-006
+    title: Quản lý sản phẩm đang chế biến khi chuyển sang phiên bản mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: engineering-revisions-007
+    title: Chấp thuận sai lệch kỹ thuật cho một lệnh hoặc một số lượng giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: engineering-revisions-008
+    title: Tác động của thay đổi bản vẽ đến khuôn, dụng cụ và điểm kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: engineering-revisions-009
+    title: Truy lại phiên bản đã dùng từ hồ sơ lô thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: engineering-revisions-010
+    title: Nghiệm thu lệnh chạy qua ngày hiệu lực của định mức mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: manufacturing-routings
+  title: Quy trình công nghệ
+  childs:
+  - slug: manufacturing-routings-001
+    title: Chuỗi công đoạn và điều kiện hoàn thành từng bước sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-routings-002
+    title: Phân biệt công đoạn công nghệ với thao tác ghi nhận trên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-routings-003
+    title: Quy trình tuần tự, song song và điểm hợp nhất bán thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-routings-004
+    title: Thời gian chuẩn bị, thời gian chạy và thời gian chờ công nghệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-routings-005
+    title: Cỡ lô chuyển tiếp và điều kiện chồng lấn giữa công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-routings-006
+    title: Nguồn lực bắt buộc và nguồn lực có thể thay thế tại công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-routings-007
+    title: Vật tư đầu vào và đầu ra trung gian của từng công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-routings-008
+    title: Quy trình thay thế theo thiết bị, sản lượng hoặc đặc tính sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-routings-009
+    title: Điểm giữ chất lượng và điều kiện được chuyển công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-routings-010
+    title: Tình huống bỏ qua công đoạn hoặc thực hiện khác trình tự đã duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shop-floor-resources
+  title: Nguồn lực phân xưởng
+  childs:
+  - slug: shop-floor-resources-001
+    title: Cấu trúc nhà máy, phân xưởng, dây chuyền và vị trí làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-resources-002
+    title: Lịch ca, ngày nghỉ và thời gian khả dụng của máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-resources-003
+    title: Năng suất danh nghĩa và năng suất thực tế theo mã sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-resources-004
+    title: Nhóm kỹ năng công nhân và điều kiện được phân công thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-resources-005
+    title: Khuôn, đồ gá và dụng cụ dùng chung giữa nhiều lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-resources-006
+    title: Giới hạn số lòng khuôn, số vị trí và cỡ mẻ của thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-resources-007
+    title: Thời gian thay khuôn và vệ sinh khi đổi sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-resources-008
+    title: Trạng thái thiết bị đủ điều kiện sử dụng, bảo trì và chờ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-resources-009
+    title: Yêu cầu hiệu chuẩn thiết bị đo trước khi thực hiện kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-resources-010
+    title: Tình huống đủ máy nhưng thiếu người hoặc dụng cụ để khởi công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-planning
+  title: Kế hoạch sản xuất
+  childs:
+  - slug: production-planning-001
+    title: Đầu vào kế hoạch từ đơn hàng, dự báo và nhu cầu nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-002
+    title: Phân rã nhu cầu thành sản lượng theo tuần, ngày và ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-003
+    title: Xác định mức ưu tiên theo hạn giao và cam kết khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-004
+    title: Quy mô lô sản xuất theo nhu cầu, chi phí đổi mã và hạn dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-005
+    title: Đối chiếu tồn thành phẩm khả dụng trước khi tạo nhu cầu sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-006
+    title: Phối hợp sản xuất bán thành phẩm với lệnh thành phẩm cấp trên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-007
+    title: Vùng kế hoạch được phép thay đổi và vùng đã cam kết thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-008
+    title: Tách nhu cầu thông thường với đơn gấp và đơn bù hàng lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-009
+    title: Đánh giá phương án tự sản xuất, thuê gia công hoặc chia tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-010
+    title: Tình huống đơn hàng bị giảm sau khi đã phát hành kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: material-requirements
+  title: Nhu cầu vật tư
+  childs:
+  - slug: material-requirements-001
+    title: Tính nhu cầu tổng từ định mức và sản lượng cần đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-002
+    title: Tính nhu cầu ròng từ tồn khả dụng và nguồn cung đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-003
+    title: Loại trừ tồn đang cách ly, hết hạn và chưa được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-004
+    title: Xác định ngày cần vật tư theo công đoạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-005
+    title: Làm tròn lượng mua và lượng cấp theo quy cách đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-006
+    title: Dự phòng hao hụt mà không tính trùng ở nhiều cấp định mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-007
+    title: Liên kết thiếu hụt nguyên liệu với các lệnh bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-008
+    title: Giữ chỗ vật tư và xử lý tranh chấp giữa nhiều lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-009
+    title: Đánh giá tác động khi nhà cung cấp giao trễ hoặc giao thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-requirements-010
+    title: Nghiệm thu tính nhu cầu khi thay đổi sản lượng giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capacity-and-bottlenecks
+  title: Năng lực và điểm nghẽn
+  childs:
+  - slug: capacity-and-bottlenecks-001
+    title: Tính tải công đoạn từ thời gian chuẩn và sản lượng kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-bottlenecks-002
+    title: Phân biệt công suất vô hạn với kế hoạch theo công suất hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-bottlenecks-003
+    title: Đối chiếu tải máy với lịch ca và các khoảng dừng đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-bottlenecks-004
+    title: Xác định điểm nghẽn theo họ sản phẩm và tổ hợp nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-bottlenecks-005
+    title: Năng lực đồng thời của máy, người vận hành và khuôn dụng cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-bottlenecks-006
+    title: Ảnh hưởng của cỡ lô và thời gian đổi mã đến sản lượng khả thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-bottlenecks-007
+    title: Đánh giá tăng ca, chuyển máy và thuê ngoài khi quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-bottlenecks-008
+    title: Tính năng lực khả dụng khi hiệu suất và tỷ lệ đạt thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-bottlenecks-009
+    title: Phân tích hàng chờ trước điểm nghẽn và nguy cơ dở dang tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capacity-and-bottlenecks-010
+    title: Tình huống kế hoạch đủ tổng giờ nhưng không đáp ứng hạn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shop-floor-scheduling
+  title: Lịch phân xưởng
+  childs:
+  - slug: shop-floor-scheduling-001
+    title: Lập thứ tự chạy lệnh theo hạn giao và ràng buộc công nghệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-scheduling-002
+    title: Xếp nhóm sản phẩm để giảm thời gian đổi khuôn và vệ sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-scheduling-003
+    title: Lập lịch tiến và lịch lùi theo thời điểm cần hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-scheduling-004
+    title: Đồng bộ lịch công đoạn song song trước điểm lắp ráp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-scheduling-005
+    title: Chèn lệnh gấp và xác định các cam kết bị dịch chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-scheduling-006
+    title: Giữ lịch cho bảo trì, thử khuôn và chạy xác nhận chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-scheduling-007
+    title: Cập nhật lịch từ sản lượng thực tế thay vì chỉ từ giờ đã chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-scheduling-008
+    title: Tách lô và chuyển một phần lệnh sang nguồn lực khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-scheduling-009
+    title: Quản lý phiên bản lịch và thông báo thay đổi đến ca sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-scheduling-010
+    title: Nghiệm thu lịch khi hai lệnh tranh cùng một bộ khuôn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-order-lifecycle
+  title: Vòng đời lệnh
+  childs:
+  - slug: production-order-lifecycle-001
+    title: Dữ liệu bắt buộc trên lệnh sản xuất trước khi phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-order-lifecycle-002
+    title: Liên kết lệnh với nhu cầu nguồn và bộ phiên bản kỹ thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-order-lifecycle-003
+    title: Trạng thái lệnh và điều kiện chuyển trạng thái tại nhà máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-order-lifecycle-004
+    title: Phân biệt phát hành, bắt đầu chạy và ghi nhận sản lượng đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-order-lifecycle-005
+    title: Lệnh cha, lệnh con và quan hệ cung ứng bán thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-order-lifecycle-006
+    title: Tách lệnh khi thay đổi lô, nguồn lực hoặc thời điểm giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-order-lifecycle-007
+    title: Tăng giảm số lượng lệnh sau khi đã cấp phát vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-order-lifecycle-008
+    title: Tạm dừng, tiếp tục và hủy phần chưa thực hiện của lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-order-lifecycle-009
+    title: Hoàn thành sớm hoặc vượt sản lượng được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-order-lifecycle-010
+    title: Nghiệm thu chặn đóng lệnh khi còn hàng chờ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-readiness
+  title: Điều kiện khởi công
+  childs:
+  - slug: production-readiness-001
+    title: Xác nhận bộ hồ sơ kỹ thuật có hiệu lực tại vị trí làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-readiness-002
+    title: Kiểm tra đủ vật tư đã được chất lượng cho phép sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-readiness-003
+    title: Xác nhận máy, khuôn và dụng cụ đúng với lệnh được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-readiness-004
+    title: Kiểm tra người vận hành đủ kỹ năng cho công đoạn đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-readiness-005
+    title: Xác nhận dọn chuyền và loại bỏ vật tư của lệnh trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-readiness-006
+    title: Kiểm tra mẫu đầu tiên trước khi cho phép chạy hàng loạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-readiness-007
+    title: Điều kiện mở lệnh khi chỉ có một phần vật tư sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-readiness-008
+    title: Thẩm quyền cho phép chạy có điều kiện và giới hạn số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-readiness-009
+    title: Bằng chứng khởi công khi kết nối hệ thống tạm thời gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-readiness-010
+    title: Tình huống đã phát hành lệnh nhưng chưa đủ điều kiện bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: material-issuance
+  title: Cấp phát vật tư
+  childs:
+  - slug: material-issuance-001
+    title: Yêu cầu cấp vật tư theo lệnh, công đoạn và thời điểm sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-issuance-002
+    title: Cấp theo bộ sản phẩm và cấp bổ sung tại vị trí sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-issuance-003
+    title: Phân bổ lô theo hạn dùng và yêu cầu truy xuất của sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-issuance-004
+    title: Xác nhận số lượng giữa người xuất kho và người nhận tại chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-issuance-005
+    title: Phân biệt xuất kho, chuyển vị trí và ghi nhận tiêu hao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-issuance-006
+    title: Cấp một phần khi không đủ lượng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-issuance-007
+    title: Cấp vượt định mức và điều kiện phê duyệt bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-issuance-008
+    title: Vật tư dùng chung nhiều lệnh và cách ghi nhận phần sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-issuance-009
+    title: Kiểm soát vật tư mở bao, cân lẻ và nhãn nhận diện tại chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-issuance-010
+    title: Nghiệm thu phát hiện cấp nhầm mã, nhầm lô hoặc nhầm đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: material-consumption-and-returns
+  title: Tiêu hao và hoàn trả
+  childs:
+  - slug: material-consumption-and-returns-001
+    title: Ghi nhận tiêu hao thực tế tại thời điểm đưa vật tư vào công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-consumption-and-returns-002
+    title: Ghi nhận tiêu hao theo sản lượng và điều kiện áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-consumption-and-returns-003
+    title: Đối chiếu lượng đã cấp với lượng đã dùng và lượng còn tại chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-consumption-and-returns-004
+    title: Vật tư bị hỏng trước sử dụng và trách nhiệm ghi nhận tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-consumption-and-returns-005
+    title: Phân bổ tiêu hao khi nhiều lệnh cùng chạy trên một thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-consumption-and-returns-006
+    title: Hoàn trả vật tư nguyên bao và vật tư đã mở bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-consumption-and-returns-007
+    title: Kiểm tra chất lượng và hạn dùng trước khi nhập lại vật tư thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-consumption-and-returns-008
+    title: Điều chỉnh tiêu hao ghi sai bằng giao dịch có liên kết nguyên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-consumption-and-returns-009
+    title: Xử lý vật tư còn ở phân xưởng khi lệnh bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-consumption-and-returns-010
+    title: Nghiệm thu tiêu hao đến muộn sau khi đã nhập thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: material-substitution
+  title: Vật tư thay thế
+  childs:
+  - slug: material-substitution-001
+    title: Danh mục vật tư có thể thay và điều kiện tương đương kỹ thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-substitution-002
+    title: Phân biệt thay vật tư lâu dài với chấp thuận cho một lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-substitution-003
+    title: Quyền phê duyệt thay thế của kỹ thuật và chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-substitution-004
+    title: Quy đổi lượng dùng khi vật tư thay có đặc tính hoặc nồng độ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-substitution-005
+    title: Đánh giá tác động của thay thế đến thông số công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-substitution-006
+    title: Thay một phần số lượng và nhận diện ranh giới sản phẩm bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-substitution-007
+    title: Ngăn dùng đồng thời vật tư cũ và mới khi chưa được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-substitution-008
+    title: Hoàn trả vật tư gốc đã cấp sau quyết định thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-substitution-009
+    title: Lưu dấu lô vật tư thay trong hồ sơ thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: material-substitution-010
+    title: Nghiệm thu vật tư được phép thay nhưng vượt phạm vi phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operation-logs
+  title: Nhật ký công đoạn
+  childs:
+  - slug: operation-logs-001
+    title: Thông tin tối thiểu của một lần thực hiện công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operation-logs-002
+    title: Gắn sự kiện sản xuất với lệnh, ca, máy và người thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operation-logs-003
+    title: Phân biệt thời điểm xảy ra sự kiện với thời điểm nhập liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operation-logs-004
+    title: Ghi nhận bắt đầu, kết thúc và gián đoạn một phiên làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operation-logs-005
+    title: Ghi số lượng đạt, không đạt và chờ đánh giá tại công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operation-logs-006
+    title: Thu thập thông số công nghệ cùng đơn vị đo và giới hạn cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operation-logs-007
+    title: Nhật ký khi một lệnh đi qua nhiều máy hoặc nhiều ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operation-logs-008
+    title: Xác nhận người bàn giao và người nhận phần việc còn dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operation-logs-009
+    title: Sửa nhật ký sau khi đã xác nhận kết quả công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operation-logs-010
+    title: Nghiệm thu ghi nhận lặp và ghi nhận thiếu một phiên sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: work-in-progress-and-transfers
+  title: Dở dang và chuyển bước
+  childs:
+  - slug: work-in-progress-and-transfers-001
+    title: Nhận diện bán thành phẩm tại từng vị trí trong phân xưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-and-transfers-002
+    title: Điều kiện chuyển toàn bộ hoặc một phần sang công đoạn tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-and-transfers-003
+    title: Phiếu chuyển công đoạn và xác nhận số lượng hai bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-and-transfers-004
+    title: Theo dõi thùng chứa, khay và vị trí chứa bán thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-and-transfers-005
+    title: Tách lô, gộp lô và giữ liên kết nguồn gốc sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-and-transfers-006
+    title: Dở dang đang chờ máy, chờ kiểm tra và chờ quyết định xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-and-transfers-007
+    title: Giới hạn thời gian chờ giữa hai công đoạn có yêu cầu công nghệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-and-transfers-008
+    title: Kiểm kê dở dang khi đổi ca hoặc dừng sản xuất dài ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-and-transfers-009
+    title: Xử lý thiếu, thừa và mất nhận diện khi nhận bán thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-and-transfers-010
+    title: Nghiệm thu chuyển trùng cùng một khay sang hai công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: batch-production
+  title: Sản xuất theo mẻ
+  childs:
+  - slug: batch-production-001
+    title: Công thức mẻ và cách xác định lượng đầu vào theo cỡ mẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-production-002
+    title: Phân biệt công thức chuẩn với công thức thực thi của một mẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-production-003
+    title: Điều kiện chọn bồn, thiết bị và sức chứa hữu dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-production-004
+    title: Cân chia nguyên liệu và xác nhận đúng lô trước khi nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-production-005
+    title: Trình tự nạp liệu và các điểm giữ bắt buộc trong mẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-production-006
+    title: Điều chỉnh nước, dung môi hoặc thành phần theo kết quả đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-production-007
+    title: Khối lượng thực thu và cân bằng vật chất của mẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-production-008
+    title: Liên kết mẻ phối trộn với các lô chiết rót và đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-production-009
+    title: Phần dư bồn, mẻ nối tiếp và điều kiện tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-production-010
+    title: Nghiệm thu mẻ bị tạm dừng trước bước cần giữ nhiệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: assembly-and-serial-tracking
+  title: Lắp ráp và số sê-ri
+  childs:
+  - slug: assembly-and-serial-tracking-001
+    title: Cấu hình lắp ráp được phép theo phiên bản sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assembly-and-serial-tracking-002
+    title: Kiểm tra đúng mã chi tiết tại từng vị trí lắp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assembly-and-serial-tracking-003
+    title: Cấp và quản lý số sê-ri của cụm lắp ráp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assembly-and-serial-tracking-004
+    title: Liên kết số sê-ri thành phẩm với linh kiện có nhận diện riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assembly-and-serial-tracking-005
+    title: Tháo linh kiện và lắp thay trong quá trình sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assembly-and-serial-tracking-006
+    title: Kiểm soát bộ chi tiết không đầy đủ khi chuyển sang lắp ráp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assembly-and-serial-tracking-007
+    title: Kiểm tra tương thích phần cứng và phiên bản phần mềm nhúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assembly-and-serial-tracking-008
+    title: Đổi nhãn, đổi số sê-ri và bảo toàn lịch sử nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assembly-and-serial-tracking-009
+    title: Theo dõi kết quả thử chức năng theo từng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assembly-and-serial-tracking-010
+    title: Nghiệm thu phát hiện cùng linh kiện bị ghi vào hai thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: machine-shifts-and-line-stoppages
+  title: Ca máy và dừng chuyền
+  childs:
+  - slug: machine-shifts-and-line-stoppages-001
+    title: Lịch phân công ca và thời gian sản xuất được cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machine-shifts-and-line-stoppages-002
+    title: Phân loại dừng có kế hoạch và dừng phát sinh tại máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machine-shifts-and-line-stoppages-003
+    title: Nguyên nhân dừng, thời điểm dừng và người xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machine-shifts-and-line-stoppages-004
+    title: Phân biệt máy dừng với máy chờ vật tư hoặc chờ người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machine-shifts-and-line-stoppages-005
+    title: Ghi nhận máy chạy chậm và các lần dừng ngắn liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machine-shifts-and-line-stoppages-006
+    title: Liên kết sự cố thiết bị với lệnh và sản lượng bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machine-shifts-and-line-stoppages-007
+    title: Điều kiện khởi động lại sau sửa chữa hoặc mất điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machine-shifts-and-line-stoppages-008
+    title: Xử lý bán thành phẩm đang nằm trong máy khi sự cố xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machine-shifts-and-line-stoppages-009
+    title: Bàn giao tồn việc, vật tư và vấn đề chất lượng giữa hai ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machine-shifts-and-line-stoppages-010
+    title: Nghiệm thu khoảng dừng chồng lấn và sự kiện qua nửa đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quality-inspection
+  title: Kiểm tra chất lượng
+  childs:
+  - slug: quality-inspection-001
+    title: Điểm kiểm tra đầu vào, trong công đoạn và trước nhập kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-inspection-002
+    title: Đặc tính cần kiểm, phương pháp đo và tiêu chí chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-inspection-003
+    title: Chọn đơn vị lấy mẫu và gắn mẫu với lô sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-inspection-004
+    title: Kế hoạch lấy mẫu theo rủi ro và thỏa thuận chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-inspection-005
+    title: Phân biệt kiểm tra toàn bộ với quyết định chấp nhận theo mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-inspection-006
+    title: Thông tin thiết bị đo, người kiểm và điều kiện thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-inspection-007
+    title: Kết quả định lượng, định tính và bằng chứng kiểm tra kèm theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-inspection-008
+    title: Kiểm tra lại khi mẫu hỏng hoặc kết quả chưa đủ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-inspection-009
+    title: Thẩm quyền giải phóng lô và điều kiện bàn giao kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quality-inspection-010
+    title: Nghiệm thu lô đủ sản lượng nhưng còn chỉ tiêu chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-control
+  title: Kiểm soát quá trình
+  childs:
+  - slug: process-control-001
+    title: Giới hạn kỹ thuật của sản phẩm và giới hạn kiểm soát quá trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-control-002
+    title: Nhóm mẫu hợp lý theo máy, thời gian và điều kiện chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-control-003
+    title: Theo dõi xu hướng thông số trước khi tạo sản phẩm không phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-control-004
+    title: Chọn dữ liệu biến lượng hoặc dữ liệu đếm để theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-control-005
+    title: Phân biệt biến động thông thường với dấu hiệu nguyên nhân đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-control-006
+    title: Liên kết thay đổi thông số với mốc đổi vật tư hoặc đổi máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-control-007
+    title: Quy tắc phản ứng khi thông số vượt giới hạn cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-control-008
+    title: Khoanh vùng sản phẩm từ lần kiểm đạt cuối đến lúc phát hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-control-009
+    title: Điều kiện đánh giá năng lực quá trình từ dữ liệu ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-control-010
+    title: Nghiệm thu cảnh báo bất thường và việc xác nhận xử lý tại chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nonconforming-products
+  title: Hàng không phù hợp
+  childs:
+  - slug: nonconforming-products-001
+    title: Phân biệt lỗi sản phẩm với sai lệch thao tác hoặc hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonconforming-products-002
+    title: Nhận diện và cách ly hàng nghi ngờ tại vị trí phát hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonconforming-products-003
+    title: Phân loại mức độ lỗi và mức ảnh hưởng đến việc sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonconforming-products-004
+    title: Quyết định phân loại lại, làm lại, sửa chữa hoặc loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonconforming-products-005
+    title: Chấp thuận sử dụng có điều kiện và phạm vi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonconforming-products-006
+    title: Ngăn hàng bị cách ly tiếp tục vào công đoạn sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonconforming-products-007
+    title: Liên kết biên bản không phù hợp với lệnh, công đoạn và lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonconforming-products-008
+    title: Đánh giá lô liên quan khi cùng máy hoặc cùng nguồn vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonconforming-products-009
+    title: Theo dõi quyết định tạm thời đến quyết định xử lý cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonconforming-products-010
+    title: Nghiệm thu thay đổi quyết định sau khi một phần lô đã được chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rework-and-repair
+  title: Làm lại và sửa chữa
+  childs:
+  - slug: rework-and-repair-001
+    title: Phân biệt làm lại đúng yêu cầu gốc với sửa chữa có chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-repair-002
+    title: Lập yêu cầu làm lại và xác định số lượng được xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-repair-003
+    title: Quy trình làm lại riêng và điểm quay về luồng sản xuất chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-repair-004
+    title: Cấp vật tư bổ sung cho làm lại mà không làm mất tiêu hao gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-repair-005
+    title: Theo dõi thời gian, nhân công và máy dùng cho làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-repair-006
+    title: Nhận diện linh kiện tháo bỏ và vật tư thu hồi từ sửa chữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-repair-007
+    title: Kiểm tra sau làm lại và điều kiện xác nhận đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-repair-008
+    title: Giới hạn số lần làm lại và quyết định khi tiếp tục không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-repair-009
+    title: Tránh tính trùng sản lượng khi sản phẩm quay qua cùng công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-repair-010
+    title: Nghiệm thu lệnh làm lại chỉ thành công một phần số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-loss-and-scrap
+  title: Hao hụt và phế liệu
+  childs:
+  - slug: production-loss-and-scrap-001
+    title: Phân biệt hao hụt công nghệ, phế phẩm và phế liệu có thể thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-loss-and-scrap-002
+    title: Ghi nhận hao hụt tại công đoạn phát sinh thay vì dồn cuối lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-loss-and-scrap-003
+    title: Hao hụt theo khối lượng và hao hụt theo số lượng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-loss-and-scrap-004
+    title: Phân tích chênh lệch giữa hao hụt thực tế và định mức được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-loss-and-scrap-005
+    title: Đầu cắt, bavia và phế liệu theo quy cách vật tư sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-loss-and-scrap-006
+    title: Thu hồi nguyên liệu để tái dùng trong giới hạn kỹ thuật cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-loss-and-scrap-007
+    title: Nhận diện nguồn lô của vật tư tái sử dụng và tỷ lệ pha trộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-loss-and-scrap-008
+    title: Thu gom, cân xác nhận và bàn giao phế liệu cho kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-loss-and-scrap-009
+    title: Phê duyệt tiêu hủy và bằng chứng lượng hàng đã loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-loss-and-scrap-010
+    title: Nghiệm thu cân bằng khi có sản phẩm đạt, phế phẩm và vật tư thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: subcontracted-production
+  title: Gia công ngoài
+  childs:
+  - slug: subcontracted-production-001
+    title: Chọn công đoạn thuê ngoài và ranh giới trách nhiệm hai bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subcontracted-production-002
+    title: Hồ sơ kỹ thuật và phiên bản bàn giao cho đơn vị gia công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subcontracted-production-003
+    title: Xuất vật tư hoặc bán thành phẩm đi gia công theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subcontracted-production-004
+    title: Đối chiếu vật tư thuộc nhà máy với vật tư do bên gia công cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subcontracted-production-005
+    title: Theo dõi lượng đang ở bên gia công và lịch dự kiến nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subcontracted-production-006
+    title: Nhận từng phần và kiểm tra chất lượng hàng gia công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subcontracted-production-007
+    title: Đối soát hao hụt, phế phẩm và vật tư thừa bên gia công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subcontracted-production-008
+    title: Xử lý hàng gia công trả về không đúng mã hoặc sai phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subcontracted-production-009
+    title: Truy xuất công đoạn thuê ngoài trong hồ sơ thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: subcontracted-production-010
+    title: Nghiệm thu mất mát và chênh lệch số lượng sau nhiều đợt giao nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: packing-and-finished-goods-receipt
+  title: Đóng gói và nhập kho
+  childs:
+  - slug: packing-and-finished-goods-receipt-001
+    title: Điều kiện chuyển sản phẩm đạt sang đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-finished-goods-receipt-002
+    title: Quy cách hộp, thùng và đơn vị chứa hàng của thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-finished-goods-receipt-003
+    title: Nội dung nhãn theo mã hàng, lô và phiên bản được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-finished-goods-receipt-004
+    title: Kiểm soát nhãn thừa và nhãn sai sau khi đổi mã sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-finished-goods-receipt-005
+    title: Liên kết sản phẩm với thùng và đơn vị chứa hàng cấp trên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-finished-goods-receipt-006
+    title: Xác nhận lượng hoàn thành trước khi đề nghị nhập kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-finished-goods-receipt-007
+    title: Nhập thành phẩm từng phần và trạng thái chất lượng đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-finished-goods-receipt-008
+    title: Đối chiếu đếm thực tế giữa phân xưởng và kho thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-finished-goods-receipt-009
+    title: Điều chỉnh nhập sai lô, sai số lượng hoặc sai quy cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packing-and-finished-goods-receipt-010
+    title: Nghiệm thu hàng đã đóng gói nhưng chưa được chất lượng giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lot-traceability
+  title: Truy xuất nguồn gốc
+  childs:
+  - slug: lot-traceability-001
+    title: Mức truy xuất theo lô, số sê-ri và đơn vị chứa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-traceability-002
+    title: Sự kiện tối thiểu để nối nguyên liệu với sản phẩm đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-traceability-003
+    title: Truy ngược từ lô thành phẩm đến từng lô vật tư đã sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-traceability-004
+    title: Truy xuôi từ lô nguyên liệu đến các lệnh và lô thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-traceability-005
+    title: Liên kết nguồn gốc khi trộn, tách và gộp các lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-traceability-006
+    title: Truy xuất sau làm lại, tháo lắp và thay linh kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-traceability-007
+    title: Phân biệt nguồn gốc dự kiến theo định mức với nguồn gốc thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-traceability-008
+    title: Liên kết mã lô nội bộ với mã lô nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-traceability-009
+    title: Giữ lịch sử truy xuất khi đổi nhãn hoặc chia lại bao chứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-traceability-010
+    title: Nghiệm thu truy xuất khi một phần nhật ký công đoạn bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: containment-and-recalls
+  title: Khoanh vùng và thu hồi
+  childs:
+  - slug: containment-and-recalls-001
+    title: Nguồn phát hiện lỗi dẫn đến yêu cầu khoanh vùng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containment-and-recalls-002
+    title: Xác định cửa sổ ảnh hưởng theo lô vật tư, máy và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containment-and-recalls-003
+    title: Phong tỏa tồn nguyên liệu, dở dang và thành phẩm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containment-and-recalls-004
+    title: Phân biệt số lượng đã sản xuất, đang tồn và đã xuất khỏi nhà máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containment-and-recalls-005
+    title: Bàn giao danh sách lô ảnh hưởng cho kho và bộ phận giao hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containment-and-recalls-006
+    title: Quyết định thu hồi toàn bộ hay một phần theo bằng chứng truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containment-and-recalls-007
+    title: Tiếp nhận hàng thu hồi và giữ liên kết với lần xuất ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containment-and-recalls-008
+    title: Đối soát lượng dự kiến thu hồi với lượng thực nhận và chưa tìm thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containment-and-recalls-009
+    title: Điều kiện giải tỏa những lô được xác nhận không bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containment-and-recalls-010
+    title: Nghiệm thu diễn tập thu hồi với vật tư đã dùng trong nhiều lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-output-reconciliation
+  title: Đối soát sản lượng
+  childs:
+  - slug: production-output-reconciliation-001
+    title: Phương trình cân đối đầu vào và đầu ra của một công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-output-reconciliation-002
+    title: Đối soát số lượng giữa công đoạn trước và công đoạn sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-output-reconciliation-003
+    title: Phân biệt sản lượng qua máy với số sản phẩm duy nhất hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-output-reconciliation-004
+    title: Đối chiếu số lượng đạt, chờ kiểm, làm lại và phế phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-output-reconciliation-005
+    title: Đối chiếu dở dang đầu kỳ, phát sinh và dở dang cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-output-reconciliation-006
+    title: Quy đổi số lượng khi sản phẩm đổi đơn vị qua công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-output-reconciliation-007
+    title: Xử lý sai số cân, làm tròn và dung sai đối soát được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-output-reconciliation-008
+    title: Đối soát cùng một lệnh qua nhiều ca và nhiều ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-output-reconciliation-009
+    title: Điều tra chênh lệch giữa nhật ký sản xuất với phiếu nhập kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-output-reconciliation-010
+    title: Nghiệm thu cân bằng lệnh có chuyển một phần và làm lại nhiều vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: costing-and-order-closure
+  title: Chi phí và đóng lệnh
+  childs:
+  - slug: costing-and-order-closure-001
+    title: Dữ liệu tiêu hao, thời gian và sản lượng bàn giao cho kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costing-and-order-closure-002
+    title: Phân biệt chi phí dự kiến theo định mức với chi phí thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costing-and-order-closure-003
+    title: Gắn vật tư trực tiếp và thời gian công đoạn với đúng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costing-and-order-closure-004
+    title: Phân bổ vật tư dùng chung khi không đo được riêng từng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costing-and-order-closure-005
+    title: Bàn giao chi phí gia công và dịch vụ phục vụ công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costing-and-order-closure-006
+    title: Đối chiếu chi phí làm lại và phế phẩm theo nguyên nhân phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costing-and-order-closure-007
+    title: Xác nhận dở dang tại thời điểm khóa kỳ của nhà máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costing-and-order-closure-008
+    title: Điều kiện đóng lệnh sau khi xử lý vật tư thừa và hàng chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costing-and-order-closure-009
+    title: Giao dịch đến muộn và điều chỉnh sau khi đã đóng lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: costing-and-order-closure-010
+    title: Nghiệm thu đóng lệnh qua kỳ với phần thành phẩm đã nhập trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mes-data-exchange
+  title: Trao đổi với MES
+  childs:
+  - slug: mes-data-exchange-001
+    title: Phân chia dữ liệu chủ và sự kiện giữa kế hoạch doanh nghiệp với MES
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mes-data-exchange-002
+    title: Bộ thông tin lệnh sản xuất bàn giao xuống phân xưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mes-data-exchange-003
+    title: Đồng bộ phiên bản định mức và quy trình trước khi cho chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mes-data-exchange-004
+    title: Trạng thái tiếp nhận, từ chối và thực hiện lệnh tại MES
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mes-data-exchange-005
+    title: Bàn giao sự kiện tiêu hao, sản lượng và kết quả công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mes-data-exchange-006
+    title: Liên kết mã máy, mã vật tư và mã lô giữa các hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mes-data-exchange-007
+    title: Chống ghi trùng khi một sự kiện được gửi lại nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mes-data-exchange-008
+    title: Xử lý sự kiện đến sai thứ tự hoặc chậm so với thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mes-data-exchange-009
+    title: Tiếp tục ghi nhận khi mất kết nối và đối soát sau khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mes-data-exchange-010
+    title: Nghiệm thu lệnh đã hoàn thành ở MES nhưng chưa được kho tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: manufacturing-data-quality
+  title: Chất lượng dữ liệu
+  childs:
+  - slug: manufacturing-data-quality-001
+    title: Trường dữ liệu bắt buộc để một bản ghi sản xuất có thể đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-data-quality-002
+    title: Kiểm tra nhất quán đơn vị tính giữa định mức và nhật ký thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-data-quality-003
+    title: Phát hiện số lượng âm, thời gian đảo ngược và công đoạn không tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-data-quality-004
+    title: Phát hiện mã lô hợp lệ nhưng không được cấp cho lệnh đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-data-quality-005
+    title: Đối chiếu số máy đếm tự động với số lượng người vận hành xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-data-quality-006
+    title: Quy tắc xác định nguồn dữ liệu ưu tiên khi có mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-data-quality-007
+    title: Sửa dữ liệu vận hành mà vẫn giữ dấu vết trước và sau chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-data-quality-008
+    title: Đối soát dữ liệu chuyển tiếp khi đưa hệ thống vào vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-data-quality-009
+    title: Bổ sung nguồn gốc cho dở dang tồn tại trước ngày vận hành hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manufacturing-data-quality-010
+    title: Nghiệm thu dữ liệu đầy đủ nhưng không khớp vật tư thực tế tại chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shop-floor-access-and-evidence
+  title: Quyền và bằng chứng
+  childs:
+  - slug: shop-floor-access-and-evidence-001
+    title: Quyền phát hành lệnh và quyền xác nhận bắt đầu sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-access-and-evidence-002
+    title: Phân tách người đề nghị với người duyệt thay vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-access-and-evidence-003
+    title: Quyền cách ly và giải phóng lô theo trách nhiệm chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-access-and-evidence-004
+    title: Thẩm quyền cho phép vượt sản lượng hoặc vượt tiêu hao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-access-and-evidence-005
+    title: Xác nhận điện tử gắn với người thao tác và thời điểm thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-access-and-evidence-006
+    title: Bằng chứng bàn giao ca, bàn giao vật tư và bàn giao thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-access-and-evidence-007
+    title: Kiểm soát sửa thông số công nghệ sau khi đã hoàn thành công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-access-and-evidence-008
+    title: Ủy quyền quyết định khi người có trách nhiệm vắng mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-access-and-evidence-009
+    title: Quyền ghi nhận khẩn cấp và xác nhận bổ sung sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-access-and-evidence-010
+    title: Nghiệm thu một người thao tác nhiều vai trò trên cùng quyết định nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shop-floor-metrics
+  title: Chỉ số phân xưởng
+  childs:
+  - slug: shop-floor-metrics-001
+    title: Định nghĩa sản lượng kế hoạch, sản lượng thực hiện và sản lượng đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-metrics-002
+    title: Tỷ lệ đạt lần đầu và ảnh hưởng của sản phẩm làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-metrics-003
+    title: Tỷ lệ phế phẩm theo công đoạn, nguyên nhân và lô vật tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-metrics-004
+    title: Hiệu suất thiết bị tổng thể và điều kiện tính từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-metrics-005
+    title: Thời gian chu kỳ, thời gian chờ và thời gian hoàn thành lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-metrics-006
+    title: Mức tuân thủ lịch theo số lượng và theo thời điểm giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-metrics-007
+    title: Mức dở dang và tuổi hàng chờ tại các công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-metrics-008
+    title: Chênh lệch tiêu hao vật tư theo phiên bản định mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-metrics-009
+    title: Phân tích năng suất giữa các ca với cùng điều kiện so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-metrics-010
+    title: Nghiệm thu chỉ số khi dữ liệu dừng máy hoặc sản lượng bị ghi thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-schedule-exceptions
+  title: Điều độ ngoại lệ
+  childs:
+  - slug: production-schedule-exceptions-001
+    title: Chọn phương án khi thiếu vật tư ngay trước giờ chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schedule-exceptions-002
+    title: Chuyển lệnh sang máy khác sau sự cố tại điểm nghẽn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schedule-exceptions-003
+    title: Tạm dừng lệnh khi phát hiện vật tư đang dùng bị cách ly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schedule-exceptions-004
+    title: Ưu tiên lại lịch khi đơn hàng gấp đi vào dây chuyền đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schedule-exceptions-005
+    title: Xử lý hủy đơn hàng khi đã có dở dang và vật tư cấp trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schedule-exceptions-006
+    title: Khôi phục sản xuất sau mất điện với hàng nằm giữa công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schedule-exceptions-007
+    title: Đánh giá tiếp tục chạy khi hệ thống ghi nhận tạm thời gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schedule-exceptions-008
+    title: Tăng sản lượng bù phế phẩm mà không vượt cam kết kỹ thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schedule-exceptions-009
+    title: Phối hợp kho và chất lượng khi thành phẩm phải giao gấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-schedule-exceptions-010
+    title: Nghiệm thu phục hồi vận hành sau sự cố ảnh hưởng nhiều lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shop-floor-acceptance-testing
+  title: Nghiệm thu phân xưởng
+  childs:
+  - slug: shop-floor-acceptance-testing-001
+    title: Bộ dữ liệu nghiệm thu liên kết định mức, lệnh, công đoạn và lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-acceptance-testing-002
+    title: Nghiệm thu chọn đúng phiên bản kỹ thuật tại thời điểm phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-acceptance-testing-003
+    title: Nghiệm thu chặn khởi công khi thiếu vật tư hoặc chưa duyệt mẫu đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-acceptance-testing-004
+    title: Nghiệm thu cấp một lô vật tư cho nhiều lệnh đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-acceptance-testing-005
+    title: Nghiệm thu chuyển bán thành phẩm từng phần và giữ số lượng còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-acceptance-testing-006
+    title: Nghiệm thu cách ly một phần lô sau kiểm tra trong công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-acceptance-testing-007
+    title: Nghiệm thu làm lại rồi loại bỏ phần tiếp tục không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-acceptance-testing-008
+    title: Nghiệm thu nhập kho từng phần với kết quả chất lượng đến sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-acceptance-testing-009
+    title: Nghiệm thu thông điệp trùng và giao dịch điều chỉnh sau mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-acceptance-testing-010
+    title: Nghiệm thu đóng lệnh chỉ khi cân đối sản lượng và dữ liệu bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-lot-case-study
+  title: Thực hành xuyên suốt
+  childs:
+  - slug: production-lot-case-study-001
+    title: Hồ sơ nhà máy giả định lắp 1.000 bộ van V-100 theo lệnh LS-0614
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-002
+    title: Định mức B3 gồm thân van, lõi, gioăng G-A và nhãn cho mỗi bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-003
+    title: Quy trình lắp ráp, kiểm kín và đóng gói trên hai ca sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-004
+    title: Đối chiếu B3 của lệnh ngày 14/6 với B4 có hiệu lực ngày 15/6
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-005
+    title: Lập tải ca cho 1.000 bộ van với máy kiểm kín là điểm nghẽn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-006
+    title: Cấp 600 gioăng lô GA01 và 440 gioăng lô GA02 cho lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-007
+    title: Ghi nhật ký lắp 1.000 bộ và hai giờ dừng máy kiểm kín
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-008
+    title: Đối soát 960 bộ đạt, 20 bộ chờ làm lại và 20 bộ phế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-009
+    title: Làm lại 20 bộ bằng 20 gioăng GA02 và loại riêng gioăng tháo bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-010
+    title: Xác nhận 18 bộ làm lại đạt và hai bộ tiếp tục phải loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-011
+    title: Nhập 978 bộ thành phẩm, ghi 22 bộ phế và trả 20 gioăng GA02
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-012
+    title: Cân đối 1.020 gioăng đã dùng với thành phẩm và các phần loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-013
+    title: Nhánh ngoại lệ thay 100 gioăng G-A bằng G-B sau phê duyệt kỹ thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-014
+    title: Truy lô GA02 đến thành phẩm, hàng phế và vật tư đã hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-015
+    title: Diễn tập phong tỏa lô GA02 khi 300 bộ thành phẩm đã xuất kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-lot-case-study-016
+    title: Chốt hồ sơ nghiệm thu và bàn giao kho, kế toán, MES để đóng LS-0614
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

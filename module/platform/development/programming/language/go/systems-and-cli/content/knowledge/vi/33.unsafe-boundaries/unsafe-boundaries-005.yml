@@ -1,0 +1,3 @@
+menuLevel1: Ranh giới unsafe
+menuLevel2: Dùng unsafe.Add trong phạm vi đối tượng còn hợp lệ
+status: ""

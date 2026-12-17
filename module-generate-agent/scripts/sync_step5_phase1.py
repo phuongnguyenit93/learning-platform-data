@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Synchronize STEP 5 NEW Phase 1 queues using raw Markdown presence.
+"""Synchronize STEP 5 NEW Phase 1 queues using delivered content.
 
 For each active module and each assessment type independently:
-  - Nonempty content/temp/step5/raw/<type>.md -> completed.yml
-  - Missing/empty/whitespace-only raw file        -> pending.yml
+  - Nonempty content/temp/step5/raw/<type>.md      -> completed.yml
+  - Nonempty exported content/<type>/vi/<type>.yml -> completed.yml
+  - Neither source has content                     -> pending.yml
 
 This intentionally does NOT validate Worker status or academic QA. The
-completed list only means raw Phase 1 content exists, not that Prime QA passed.
+completed list only means Phase 1 content exists in staging or was already
+exported after subsequent phases, not that Prime QA passed.
 The script updates only six Prime-owned queue files; it never edits modules.
 
 Run without arguments to preview; pass --apply to write the queues.
@@ -142,6 +144,24 @@ def has_raw_content(repo: Path, location: str, kind: str) -> bool:
         raise SyncError(f"Cannot read raw file: {raw}") from exc
 
 
+def has_delivered_content(repo: Path, location: str, kind: str) -> bool:
+    """Count Phase 1 staging or a later official export as completed."""
+    if has_raw_content(repo, location, kind):
+        return True
+    official = repo / location / "content" / kind / "vi" / f"{kind}.yml"
+    if official.is_symlink():
+        raise SyncError(f"Symlinked official output: {official}")
+    if not official.exists():
+        return False
+    if not official.is_file():
+        raise SyncError(f"Official output is not a file: {official}")
+    try:
+        with official.open("r", encoding="utf-8-sig") as reader:
+            return any(line.strip() for line in reader)
+    except (UnicodeError, OSError) as exc:
+        raise SyncError(f"Cannot read official output: {official}") from exc
+
+
 def atomic_write(path: Path, data: bytes) -> None:
     """Replace one queue atomically; never leave a truncated YAML file."""
     tmp_name: str | None = None
@@ -177,7 +197,7 @@ def sync(repo: Path, apply: bool) -> None:
         if unknown:
             raise SyncError(f"{kind}: queue contains unknown modules: {sorted(unknown)[:3]}")
 
-        found = {location for location in all_modules if has_raw_content(repo, location, kind)}
+        found = {location for location in all_modules if has_delivered_content(repo, location, kind)}
         # Keep the existing completed order; append newly detected modules in
         # deterministic inventory order. This avoids gratuitous rewrites.
         completed_order = [loc for loc in completed if loc in found]

@@ -1,0 +1,2938 @@
+menu:
+- slug: loan-portfolio-decisions
+  title: Quyết định danh mục
+  childs:
+  - slug: loan-portfolio-decisions-001
+    title: Chuyển câu hỏi về tăng trưởng cho vay thành quyết định giải ngân, giám sát và xử lý nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-decisions-002
+    title: Phân biệt chất lượng hồ sơ đầu vào với kết quả thực hiện nghĩa vụ sau giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-decisions-003
+    title: Chọn đơn vị phân tích theo người vay, hợp đồng, khoản giải ngân và kỳ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-decisions-004
+    title: Đánh giá danh mục bằng cả số khoản, dư nợ và dòng tiền thu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-decisions-005
+    title: Tách thay đổi chất lượng tín dụng khỏi thay đổi tuổi và cơ cấu danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-decisions-006
+    title: Phân biệt chỉ số đang quá hạn, từng quá hạn và phát sinh quá hạn lần đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-decisions-007
+    title: Đặt cửa sổ quan sát và tiêu chí kiểm chứng trước khi so sánh các lứa cho vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-decisions-008
+    title: Thiết kế chuỗi đối soát từ hồ sơ ban đầu đến dư nợ, trạng thái và kết quả thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: applications-and-disbursements
+  title: Hồ sơ và giải ngân
+  childs:
+  - slug: applications-and-disbursements-001
+    title: Ghép hồ sơ đăng ký với quyết định phê duyệt, hợp đồng và khoản vay thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-disbursements-002
+    title: Theo dõi hồ sơ nộp lại hoặc sửa điều kiện mà không đếm thành khách hàng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-disbursements-003
+    title: Phân biệt được phê duyệt, chấp nhận đề nghị vay và thực sự nhận giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-disbursements-004
+    title: Xử lý một hồ sơ tạo nhiều khoản vay và nhiều hồ sơ được hợp nhất thành một hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-disbursements-005
+    title: Theo dõi giải ngân nhiều đợt dưới cùng hạn mức đã phê duyệt của khoản vay có kỳ hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-disbursements-006
+    title: Tách hủy giải ngân và hoàn trả ngay sau giải ngân khỏi tất toán thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-disbursements-007
+    title: Lưu điều kiện được đề nghị, được ký và thực tế áp dụng tại thời điểm giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-disbursements-008
+    title: Xác định phần chậm giải ngân do người vay, hồ sơ hoặc năng lực xử lý nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applications-and-disbursements-009
+    title: Đối chiếu số hồ sơ chuyển đổi với số hợp đồng và tổng tiền thực giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observation-dates
+  title: Mốc quan sát
+  childs:
+  - slug: observation-dates-001
+    title: Chọn ngày chốt tháng và phạm vi khoản vay thuộc danh mục tại thời điểm quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-dates-002
+    title: Phân biệt ngày hiệu lực giao dịch với ngày hệ thống nhận và ghi nhận dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-dates-003
+    title: Dựng ảnh chụp tháng chỉ từ thông tin đã biết tại ngày chốt phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-dates-004
+    title: Quy định tháng tuổi bằng không hoặc bằng một cho tháng giải ngân và dùng nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-dates-005
+    title: Xử lý khoản giải ngân sát cuối tháng khi so sánh tháng tuổi đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-dates-006
+    title: Theo dõi trạng thái trong tháng khi ảnh chụp cuối tháng bỏ sót quá hạn rồi phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-dates-007
+    title: Quản lý phiên bản số liệu khi thanh toán hoặc trạng thái được sửa hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-dates-008
+    title: Phân biệt ngày rời danh mục với ngày nguồn ngừng gửi dữ liệu khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observation-dates-009
+    title: Giữ dấu thời điểm quan sát trong mọi phép ghép hồ sơ, dư nợ và lịch sử thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repayment-schedules
+  title: Lịch trả nợ
+  childs:
+  - slug: repayment-schedules-001
+    title: Lưu lịch nghĩa vụ theo kỳ cùng ngày hiệu lực của từng phiên bản lịch trả nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-002
+    title: Tách tiền gốc, lãi và phí đến hạn theo cấu phần đã được nguồn nghiệp vụ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-003
+    title: Khôi phục lịch thực sự có hiệu lực khi khoản vay được gia hạn hoặc đổi ngày trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-004
+    title: Xử lý kỳ ân hạn và khoản trả cuối kỳ lớn trong phân tích nghĩa vụ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-005
+    title: Theo dõi lịch riêng của từng đợt giải ngân mà không nhân đôi nghĩa vụ hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-006
+    title: Đối chiếu ngày đến hạn theo hợp đồng với ngày được điều chỉnh bởi quy ước vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-007
+    title: Phân biệt thay đổi nghĩa vụ tương lai với sửa dữ liệu lịch sử đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-008
+    title: Tính phần nghĩa vụ còn thiếu theo kỳ từ lịch trả nợ và thanh toán được phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-schedules-009
+    title: Kiểm chứng tổng nghĩa vụ còn lại với số dư và cấu phần được nguồn nghiệp vụ cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payment-history
+  title: Lịch sử thanh toán
+  childs:
+  - slug: payment-history-001
+    title: Ghép giao dịch thu tiền với khoản vay và kỳ nghĩa vụ theo kết quả phân bổ từ nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-history-002
+    title: Phân biệt nhận tiền, phân bổ tiền và hoàn tất nghĩa vụ tại thời điểm quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-history-003
+    title: Xử lý thanh toán từng phần, trả trước và khoản tiền chưa xác định được khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-history-004
+    title: Theo dõi giao dịch đảo, hoàn tiền và sửa phân bổ mà không ghi nhận trùng khoản thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-history-005
+    title: Tái hiện số quá hạn trước và sau một giao dịch thanh toán có hiệu lực hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-history-006
+    title: Xử lý một giao dịch thanh toán cho nhiều khoản vay hoặc nhiều kỳ trả nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-history-007
+    title: Đối chiếu tổng tiền thu với phần gốc, lãi, phí và tiền chưa phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-history-008
+    title: Phát hiện giao dịch trùng giữa hệ thống quản lý khoản vay và kênh thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-history-009
+    title: Đánh giá độ trễ cập nhật thanh toán làm sai cảnh báo quá hạn cuối tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-data-reconciliation
+  title: Chất lượng và đối soát
+  childs:
+  - slug: loan-data-reconciliation-001
+    title: Kiểm tra liên kết hồ sơ, hợp đồng và lịch sử khoản vay trước khi tính chỉ số danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-data-reconciliation-002
+    title: Phát hiện tháng bị thiếu và khoản vay biến mất khỏi chuỗi quan sát không có lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-data-reconciliation-003
+    title: Đối chiếu số khoản đang hoạt động với tổng dư nợ theo nguồn nghiệp vụ được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-data-reconciliation-004
+    title: Kiểm tra dư nợ âm, lịch đến hạn bất hợp lý và trạng thái mâu thuẫn với thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-data-reconciliation-005
+    title: Nhận diện thay đổi hàng loạt do chuyển hệ thống thay vì biến động tín dụng thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-data-reconciliation-006
+    title: Theo dõi khoản chưa ánh xạ được vào sản phẩm, kênh hoặc lứa giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-data-reconciliation-007
+    title: Đối chiếu số liệu trước và sau đổi mã hợp đồng để tránh tạo khoản vay giả mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-data-reconciliation-008
+    title: Xác định phạm vi kết luận khi nguồn thiếu các khoản đã tất toán hoặc đã xử lý rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-data-reconciliation-009
+    title: Đặt ngưỡng phần dư và yêu cầu truy nguyên trước khi công bố xu hướng chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: outstanding-balance-bridge
+  title: Cầu nối dư nợ
+  childs:
+  - slug: outstanding-balance-bridge-001
+    title: Lập phương trình dư nợ đầu kỳ, giải ngân, thu gốc và các biến động còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outstanding-balance-bridge-002
+    title: Tách thanh toán theo lịch khỏi tất toán trước hạn trong luồng giảm dư nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outstanding-balance-bridge-003
+    title: Phân biệt giảm dư nợ do thu tiền với giảm do chuyển nhượng hoặc xử lý theo nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outstanding-balance-bridge-004
+    title: Đối chiếu chuyển vào và chuyển ra khi thay đổi phạm vi danh mục quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outstanding-balance-bridge-005
+    title: Theo dõi khoản được cơ cấu hoặc đổi mã mà không coi là giải ngân mới ngoài thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outstanding-balance-bridge-006
+    title: Tách tác động tỷ giá khỏi tăng trưởng dư nợ của khoản vay bằng ngoại tệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outstanding-balance-bridge-007
+    title: Đối soát đồng thời số khoản và dư nợ khi một hợp đồng bị tách hoặc hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outstanding-balance-bridge-008
+    title: Dựng bảng sự kiện biến động bằng SQL để truy nguyên phần chênh lệch giữa hai tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outstanding-balance-bridge-009
+    title: Kiểm chứng tổng danh mục và từng lứa giải ngân cùng bảo toàn được cầu nối dư nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: disbursement-vintages
+  title: Lứa giải ngân
+  childs:
+  - slug: disbursement-vintages-001
+    title: Xác định lứa theo ngày giải ngân đầu tiên, ngày hợp đồng hoặc từng đợt giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disbursement-vintages-002
+    title: Đánh giá hệ quả của từng mốc gốc đối với khoản vay giải ngân nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disbursement-vintages-003
+    title: Dựng tam giác tháng giải ngân và tháng tuổi khoản vay từ dữ liệu theo tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disbursement-vintages-004
+    title: Đánh dấu kỳ chưa quan sát được thay vì thay bằng số không trong tam giác lứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disbursement-vintages-005
+    title: Giữ danh sách lứa gốc khi khoản vay đã tất toán không còn trong nguồn danh mục mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disbursement-vintages-006
+    title: Đo chỉ số theo số khoản gốc, số khoản còn mở và dư nợ với mẫu số được ghi rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disbursement-vintages-007
+    title: Theo dõi tỷ lệ còn mở, đã tất toán, đã chuyển nhượng và đã xử lý của từng lứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disbursement-vintages-008
+    title: Phân biệt chỉ số tại một tháng tuổi với chỉ số tích lũy từ khi giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disbursement-vintages-009
+    title: Xử lý lứa nhỏ và khoản vay lớn chi phối kết quả theo trọng số dư nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disbursement-vintages-010
+    title: Đối chiếu tổng các lứa với danh mục toàn hệ thống tại mỗi tháng lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: age-aligned-vintage-comparisons
+  title: So sánh cùng tuổi
+  childs:
+  - slug: age-aligned-vintage-comparisons-001
+    title: So sánh các lứa tại cùng tháng tuổi và cùng thời gian có thể theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: age-aligned-vintage-comparisons-002
+    title: Phân biệt tỷ lệ đang quá hạn trên khoản còn mở với tỷ lệ trên toàn bộ lứa gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: age-aligned-vintage-comparisons-003
+    title: Đối chiếu tỷ lệ từng quá hạn theo cửa sổ sáu tháng hoặc mười hai tháng thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: age-aligned-vintage-comparisons-004
+    title: Chuẩn hóa cơ cấu sản phẩm, kênh và điều kiện khoản vay trước khi xếp hạng lứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: age-aligned-vintage-comparisons-005
+    title: Tách ảnh hưởng tháng tuổi khỏi môi trường kinh tế tại tháng lịch quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: age-aligned-vintage-comparisons-006
+    title: Kiểm tra khác biệt do lứa mới chưa đi qua kỳ trả lớn hoặc giai đoạn hết ân hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: age-aligned-vintage-comparisons-007
+    title: Ước lượng khoảng bất định khi số khoản vi phạm còn ít ở tháng tuổi sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: age-aligned-vintage-comparisons-008
+    title: Đánh giá độ nhạy của kết luận với tỷ trọng tất toán sớm và khoản đã rời mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: age-aligned-vintage-comparisons-009
+    title: Trình bày giới hạn khi tuổi khoản vay, lứa giải ngân và thời gian lịch khó tách biệt hoàn toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: early-repayment
+  title: Tất toán sớm
+  childs:
+  - slug: early-repayment-001
+    title: Xác định tất toán trước hạn so với lịch có hiệu lực thay vì chỉ nhìn ngày đóng hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-repayment-002
+    title: Phân biệt trả trước một phần với chấm dứt toàn bộ nghĩa vụ của khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-repayment-003
+    title: Tách tất toán bằng tiền của người vay với đóng khoản cũ để tái cấp khoản vay mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-repayment-004
+    title: Theo dõi xác suất tất toán theo tháng tuổi, lãi suất và kỳ hạn còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-repayment-005
+    title: Phân tích đặc điểm khoản tất toán sớm so với khoản tiếp tục ở lại danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-repayment-006
+    title: Giữ khoản đã tất toán trong chỉ số tích lũy của lứa gốc đúng với câu hỏi phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-repayment-007
+    title: Đánh giá tất toán như một sự kiện cạnh tranh với phát sinh quá hạn hoặc vỡ nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-repayment-008
+    title: Ước lượng tác động tất toán sớm lên dư nợ, dòng thu và thu nhập còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: early-repayment-009
+    title: Kiểm tra xu hướng chất lượng bị xấu đi giả tạo khi khoản tốt rời danh mục nhanh hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delinquency-and-loan-classification
+  title: Quá hạn và nhóm nợ
+  childs:
+  - slug: delinquency-and-loan-classification-001
+    title: Xác định số ngày quá hạn từ nghĩa vụ còn thiếu theo lịch và quy ước được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-loan-classification-002
+    title: Phân biệt nhãn nhóm nợ nghiệp vụ với nhóm ngày quá hạn dùng riêng cho phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-loan-classification-003
+    title: Lưu phiên bản ngưỡng, dung sai và quy tắc trạng thái thay vì áp một định nghĩa cho mọi kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-loan-classification-004
+    title: Xử lý thanh toán thiếu nhỏ và nghĩa vụ một phần khi xác định kỳ quá hạn lâu nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-loan-classification-005
+    title: Phân biệt quá hạn hiện tại với số ngày quá hạn lớn nhất từng đạt trong cửa sổ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-loan-classification-006
+    title: Theo dõi nhiều khoản của một người vay mà không tự động áp cùng trạng thái cho mọi khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-loan-classification-007
+    title: Đối chiếu trạng thái do nguồn cung cấp với kết quả tái tính để khoanh vùng ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-loan-classification-008
+    title: Xử lý khoản đã đến cuối kỳ hạn nhưng chưa thanh toán hết trong chuỗi tháng tuổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-and-loan-classification-009
+    title: Đánh giá tác động của thay đổi định nghĩa quá hạn lên so sánh lứa và xu hướng danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-state-transitions
+  title: Chuyển trạng thái
+  childs:
+  - slug: loan-state-transitions-001
+    title: Ghép trạng thái đầu tháng và cuối tháng của cùng khoản vay theo lịch sử hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-state-transitions-002
+    title: Lập ma trận chuyển nhóm theo số khoản và đối chiếu tổng từng hàng với tập đầu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-state-transitions-003
+    title: Lập ma trận theo dư nợ đầu kỳ để giữ cơ sở trọng số nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-state-transitions-004
+    title: Tách thay đổi nhóm khỏi giảm dư nợ do thanh toán trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-state-transitions-005
+    title: Đưa tất toán, chuyển nhượng và các trạng thái rời danh mục vào các đích chuyển riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-state-transitions-006
+    title: Giữ giải ngân mới ngoài mẫu chuyển của khoản đầu kỳ và đối soát bằng luồng bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-state-transitions-007
+    title: Phân tích chuyển xấu, giữ nguyên và cải thiện theo tháng tuổi và sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-state-transitions-008
+    title: So sánh chuyển trạng thái một tháng với chuyển tích lũy qua nhiều tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-state-transitions-009
+    title: Kiểm tra biến động trong tháng bị che khuất bởi hai ảnh chụp cùng trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-state-transitions-010
+    title: Truy nguyên ô ma trận bất thường về khoản vay, lịch trả nợ và giao dịch thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cures-and-redelinquency
+  title: Phục hồi và tái quá hạn
+  childs:
+  - slug: cures-and-redelinquency-001
+    title: Định nghĩa trở lại trạng thái bình thường và phân biệt với giảm một nhóm quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cures-and-redelinquency-002
+    title: Theo dõi phục hồi bền vững qua số kỳ thanh toán liên tiếp được quy định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cures-and-redelinquency-003
+    title: Đo tái quá hạn từ thời điểm phục hồi với cửa sổ theo dõi thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cures-and-redelinquency-004
+    title: Tách phục hồi bằng thanh toán thực tế khỏi phục hồi do cơ cấu hoặc sửa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cures-and-redelinquency-005
+    title: Xử lý khoản mới phục hồi chưa đủ thời gian để được xác nhận bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cures-and-redelinquency-006
+    title: Theo dõi nhiều chu kỳ quá hạn và phục hồi của cùng khoản vay mà không đếm trùng người vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cures-and-redelinquency-007
+    title: Đánh giá phục hồi theo số khoản và phần dư nợ thực sự quay lại trạng thái bình thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cures-and-redelinquency-008
+    title: Kiểm tra khác biệt chất lượng phục hồi theo phương án hỗ trợ và mức khó ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cures-and-redelinquency-009
+    title: Ngăn dùng thông tin phục hồi tương lai làm đặc trưng dự báo tại tháng hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-restructuring
+  title: Cơ cấu khoản vay
+  childs:
+  - slug: loan-restructuring-001
+    title: Liên kết khoản vay trước và sau cơ cấu theo mã kế thừa và ngày có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-restructuring-002
+    title: Giữ lịch sử quá hạn trước cơ cấu khi hợp đồng mới được tạo trên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-restructuring-003
+    title: Phân biệt đổi kỳ trả, kéo dài kỳ hạn và thay đổi nghĩa vụ theo phương án được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-restructuring-004
+    title: Đối chiếu dư nợ chuyển tiếp để không coi cơ cấu là vừa thu hồi vừa giải ngân mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-restructuring-005
+    title: Đánh giá giảm áp lực thanh toán ban đầu với rủi ro tái quá hạn sau giai đoạn hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-restructuring-006
+    title: So sánh kết quả cơ cấu tại cùng số tháng kể từ ngày phương án bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-restructuring-007
+    title: Xử lý khoản được cơ cấu nhiều lần và khoảng thời gian chồng lấn giữa các phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-restructuring-008
+    title: Phân biệt hiệu quả hỗ trợ với thiên lệch do chọn khoản có khả năng phục hồi cao hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-restructuring-009
+    title: Kiểm tra tác động của cơ cấu lên dòng tiền dự kiến và chỉ số chất lượng của lứa gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sample-selection-and-censoring
+  title: Chọn mẫu và kiểm duyệt
+  childs:
+  - slug: sample-selection-and-censoring-001
+    title: Phát hiện thiên lệch khi chỉ phân tích các khoản còn hoạt động tại ngày lấy dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-selection-and-censoring-002
+    title: Xử lý thời gian theo dõi khác nhau giữa lứa mới và lứa cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-selection-and-censoring-003
+    title: Phân biệt chưa quan sát thấy quá hạn với đã theo dõi đủ mà không phát sinh quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-selection-and-censoring-004
+    title: Dựng tập có nguy cơ phát sinh sự kiện tại từng tháng tuổi của khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-selection-and-censoring-005
+    title: Ước lượng thời gian đến quá hạn khi có tất toán và các lý do rời danh mục cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-selection-and-censoring-006
+    title: Đánh giá giả định mất theo dõi không liên quan đến chất lượng tín dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-selection-and-censoring-007
+    title: Kiểm tra sai lệch do chỉ giữ hồ sơ đủ dữ liệu hoặc khoản có đầy đủ lịch sử thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-selection-and-censoring-008
+    title: Phân tích độ nhạy khi không thể xác định kết quả của khoản đã chuyển khỏi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-selection-and-censoring-009
+    title: Chọn mẫu so sánh giữ được khả năng đối chiếu với tổng danh mục ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: portfolio-mix-and-segmentation
+  title: Cơ cấu và phân khúc
+  childs:
+  - slug: portfolio-mix-and-segmentation-001
+    title: Phân rã biến động tỷ lệ quá hạn do thay đổi cơ cấu và do chất lượng trong từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-mix-and-segmentation-002
+    title: Chuẩn hóa theo sản phẩm, kênh, địa bàn và tháng tuổi khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-mix-and-segmentation-003
+    title: So sánh tỷ lệ theo số khoản với tỷ lệ theo dư nợ để nhận diện ảnh hưởng quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-mix-and-segmentation-004
+    title: Giải thích tỷ lệ quá hạn toàn danh mục giảm khi tăng tỷ trọng khoản vay ít tháng tuổi dù từng nhóm tuổi đều tăng
+      quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-mix-and-segmentation-005
+    title: Đánh giá ảnh hưởng của kỳ hạn, mức vay và tài sản bảo đảm lên thành phần danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-mix-and-segmentation-006
+    title: Xử lý phân khúc ít quan sát để tránh kết luận mạnh từ vài khoản vi phạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-mix-and-segmentation-007
+    title: Theo dõi phân khúc theo thông tin gốc và thông tin hiện tại cho các câu hỏi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-mix-and-segmentation-008
+    title: Giải thích phần chênh lệch còn lại sau chuẩn hóa mà không coi đó tự động là quan hệ nhân quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: channels-and-approvals
+  title: Kênh và phê duyệt
+  childs:
+  - slug: channels-and-approvals-001
+    title: Phân tích chuyển đổi từ hồ sơ đến giải ngân theo kênh và phiên bản chính sách phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-and-approvals-002
+    title: So sánh chất lượng sau giải ngân tại cùng tháng tuổi của các kênh thu hút khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-and-approvals-003
+    title: Tách thay đổi tỷ lệ phê duyệt do cơ cấu hồ sơ khỏi thay đổi mức chấp nhận rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-and-approvals-004
+    title: Kiểm tra đánh đổi giữa tỷ lệ chuyển đổi, quy mô giải ngân và kết quả trả nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-and-approvals-005
+    title: Theo dõi hồ sơ được ngoại lệ điều kiện hoặc chuyển sang xét duyệt thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-and-approvals-006
+    title: Đánh giá kênh tăng trưởng nhanh khi kết quả dài hạn của các lứa mới chưa quan sát đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-and-approvals-007
+    title: Nêu giới hạn suy luận về hồ sơ bị từ chối khi không có kết quả trả nợ sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: channels-and-approvals-008
+    title: Kiểm tra hiệu quả của thay đổi chính sách trên các nhóm hồ sơ có đặc điểm tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-terms
+  title: Điều kiện khoản vay
+  childs:
+  - slug: loan-terms-001
+    title: Đánh giá mức vay và kỳ hạn theo thông tin người vay đã có tại thời điểm phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-terms-002
+    title: Phân tích áp lực trả định kỳ trong tương quan với nguồn thu nhập được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-terms-003
+    title: Theo dõi khoản trả cuối kỳ lớn và thời điểm kết thúc ân hạn như các mốc rủi ro riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-terms-004
+    title: So sánh kết quả theo mức lãi suất mà không bỏ qua khác biệt rủi ro đã ảnh hưởng định giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-terms-005
+    title: Đánh giá tỷ lệ khoản vay trên giá trị tài sản bảo đảm theo phiên bản định giá được lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-terms-006
+    title: Kiểm tra tương tác giữa kỳ hạn dài, mức vay lớn và tỷ trọng trả trước của người vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-terms-007
+    title: Phân biệt điều kiện ký ban đầu với điều kiện được thay đổi sau khi khoản vay gặp khó khăn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-terms-008
+    title: Kiểm chứng độ nhạy của kết luận khi thu nhập hoặc giá trị bảo đảm không còn mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credit-score-monitoring
+  title: Chấm điểm và hậu kiểm
+  childs:
+  - slug: credit-score-monitoring-001
+    title: Liên kết điểm số và phiên bản mô hình tại thời điểm phê duyệt với kết quả theo tháng tuổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-score-monitoring-002
+    title: Kiểm tra độ phân biệt rủi ro và độ hiệu chỉnh xác suất trên cùng cửa sổ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-score-monitoring-003
+    title: So sánh nhóm điểm bằng cả số khoản vi phạm và dư nợ chịu rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-score-monitoring-004
+    title: Theo dõi thay đổi phân bố hồ sơ trước và sau khi chính sách hoặc kênh bán thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-score-monitoring-005
+    title: Đánh giá các khoản được phê duyệt ngoại lệ so với khoản cùng mức điểm và điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-score-monitoring-006
+    title: Ngăn rò rỉ từ hành vi trả nợ tương lai hoặc dữ liệu được sửa sau ngày ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-score-monitoring-007
+    title: Kiểm chứng theo lứa thời gian thay vì chia ngẫu nhiên các tháng của cùng khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-score-monitoring-008
+    title: Đặt ngưỡng rà soát khi chất lượng điểm số suy giảm hoặc phân khúc mới thiếu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delinquency-forecasting
+  title: Dự báo quá hạn
+  childs:
+  - slug: delinquency-forecasting-001
+    title: Xác định sự kiện đích và thời hạn dự báo cho khoản vay đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-forecasting-002
+    title: Ước lượng khả năng phát sinh quá hạn theo tháng tuổi và lịch nghĩa vụ còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-forecasting-003
+    title: Kết hợp lịch sử thanh toán thiếu, thay đổi nhóm và lần cơ cấu đã biết tại ngày dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-forecasting-004
+    title: Đánh giá mô hình chuyển trạng thái khi lịch sử trước đó vẫn ảnh hưởng rủi ro tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-forecasting-005
+    title: Xử lý tất toán sớm như sự kiện cạnh tranh khi dự báo quá hạn trong kỳ tới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-forecasting-006
+    title: Kiểm chứng cuốn chiếu qua các lứa giải ngân và giai đoạn kinh tế khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-forecasting-007
+    title: Đánh giá sai số theo số khoản và quy mô dư nợ để phục vụ quyết định giám sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-forecasting-008
+    title: Chọn ngưỡng cảnh báo theo năng lực xử lý và giá trị can thiệp dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delinquency-forecasting-009
+    title: Theo dõi kết quả sau cảnh báo để tách dự báo đúng khỏi rủi ro đã được can thiệp giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-balance-forecasting
+  title: Dự báo dư nợ
+  childs:
+  - slug: loan-balance-forecasting-001
+    title: Nối kế hoạch giải ngân mới với lịch hoàn trả của các khoản đang tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-balance-forecasting-002
+    title: Dự báo dư nợ theo tháng tuổi thay vì áp một tốc độ tăng trưởng cho toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-balance-forecasting-003
+    title: Đưa tất toán sớm, cơ cấu và chuyển khỏi danh mục vào các luồng riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-balance-forecasting-004
+    title: Ước lượng thu gốc thực tế khác với nghĩa vụ đến hạn khi có quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-balance-forecasting-005
+    title: Tổng hợp dự báo theo trạng thái và kiểm tra khớp tổng dư nợ kỳ tới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-balance-forecasting-006
+    title: Đánh giá ảnh hưởng thay đổi kỳ hạn và giải ngân nhiều đợt lên dư nợ bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-balance-forecasting-007
+    title: Phân biệt dự báo số dư danh mục với dự báo tiền thực thu từ người vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-balance-forecasting-008
+    title: Kiểm chứng cầu nối dư nợ qua các kỳ dự báo và các kịch bản thanh toán khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credit-loss-measurement
+  title: Đo tổn thất
+  childs:
+  - slug: credit-loss-measurement-001
+    title: Xác định sự kiện vỡ nợ phân tích theo định nghĩa và phiên bản được doanh nghiệp cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-loss-measurement-002
+    title: Đo dư nợ tại thời điểm sự kiện mà không dùng số dư sau các lần thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-loss-measurement-003
+    title: Theo dõi tiền thu sau sự kiện và chi phí liên quan trên cùng cơ sở nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-loss-measurement-004
+    title: Phân biệt tỷ lệ tổn thất đã quan sát với ước lượng của các vụ việc chưa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-loss-measurement-005
+    title: Đánh giá ảnh hưởng thời gian thu hồi và giả định chiết khấu được lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-loss-measurement-006
+    title: Kết hợp khả năng phát sinh sự kiện, dư nợ và mức tổn thất cho kịch bản quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-loss-measurement-007
+    title: Đối chiếu chỉ tiêu tổn thất phân tích với số liệu nguồn mà không thay thế quy tắc hạch toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-loss-measurement-008
+    title: Kiểm tra bất định khi số vụ tổn thất lớn còn ít hoặc kết quả thu hồi chưa chín
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recovery-data-foundations
+  title: Cơ sở thu hồi
+  childs:
+  - slug: recovery-data-foundations-001
+    title: Xác định ngày bắt đầu theo dõi thu hồi theo quá hạn, chuyển xử lý hoặc giao danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-data-foundations-002
+    title: Lưu dư nợ, mức quá hạn và thông tin liên hệ tại thời điểm giao xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-data-foundations-003
+    title: Theo dõi thay đổi đơn vị phụ trách và danh mục được bàn giao giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-data-foundations-004
+    title: Phân biệt tiền thu thực nhận, lời hứa trả và khoản chỉ được điều chỉnh trên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-data-foundations-005
+    title: Gắn tiền thu với vụ việc và giai đoạn xử lý mà không nhân đôi qua nhiều nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-data-foundations-006
+    title: Theo dõi chi phí trực tiếp, phí bên ngoài và khoản hoàn trả liên quan đến thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-data-foundations-007
+    title: Đối chiếu số tiền giao xử lý, tiền thu và nghĩa vụ còn lại theo thông tin nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-data-foundations-008
+    title: Giữ lịch sử các vụ đã kết thúc trong tập gốc để tránh sai lệch hiệu quả thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-data-foundations-009
+    title: Xử lý dữ liệu thu tiền đến muộn khi đã công bố kết quả của một tháng theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: borrower-contact-and-payment-promises
+  title: Liên hệ và cam kết trả
+  childs:
+  - slug: borrower-contact-and-payment-promises-001
+    title: Tách lượt thử liên hệ, liên hệ thành công và trao đổi đúng người có trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrower-contact-and-payment-promises-002
+    title: Đánh giá khả năng liên hệ theo thời điểm và chất lượng dữ liệu liên lạc được phép sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrower-contact-and-payment-promises-003
+    title: Liên kết cam kết trả với số tiền, ngày hẹn và giao dịch thực hiện sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrower-contact-and-payment-promises-004
+    title: Phân biệt cam kết mới, gia hạn cam kết và cam kết được ghi lặp nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrower-contact-and-payment-promises-005
+    title: Đo tỷ lệ thực hiện cam kết trên các lịch hẹn đã đến hạn quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrower-contact-and-payment-promises-006
+    title: Theo dõi thanh toán một phần và tái trễ hạn sau khi thực hiện lời hứa ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrower-contact-and-payment-promises-007
+    title: Đánh giá hiệu suất liên hệ cùng kết quả tiền thu thay vì chỉ số lượt gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrower-contact-and-payment-promises-008
+    title: Kiểm tra việc chọn người vay dễ liên hệ làm sai so sánh giữa các nhóm xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: borrower-contact-and-payment-promises-009
+    title: Đưa giới hạn liên hệ và năng lực nhân sự được cung cấp vào đề xuất phân bổ công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collections-performance
+  title: Hiệu quả xử lý nợ
+  childs:
+  - slug: collections-performance-001
+    title: Dựng đường thu hồi tích lũy theo số tháng kể từ ngày giao xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-performance-002
+    title: Tính tiền thu ròng sau chi phí theo cùng thời gian theo dõi của các vụ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-performance-003
+    title: Phân biệt tỷ lệ thu trên dư nợ gốc giao xử lý với tỷ lệ thu trên nghĩa vụ còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-performance-004
+    title: Đánh giá tốc độ thu hồi bên cạnh tổng tỷ lệ thu cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-performance-005
+    title: Tách thu từ thanh toán tự nguyện, phương án thỏa thuận và nguồn xử lý bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-performance-006
+    title: Đo phục hồi bền vững và tái quá hạn sau khi nhóm xử lý đưa khoản vay về bình thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-performance-007
+    title: Kiểm tra số thu cao do nhận danh mục dễ hoặc do thời gian theo dõi dài hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-performance-008
+    title: Đối chiếu tiền thu theo nhân viên, nhóm và toàn danh mục để loại ghi nhận chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collections-performance-009
+    title: Đánh giá năng suất theo số vụ và độ khó thay vì chỉ tổng tiền thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-resolution-recoveries
+  title: Thu hồi sau xử lý
+  childs:
+  - slug: post-resolution-recoveries-001
+    title: Theo dõi tiền thu sau khi khoản vay được nguồn phân loại là đã xử lý rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-resolution-recoveries-002
+    title: Phân biệt giảm số dư trên báo cáo với tiền thực sự thu về từ người vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-resolution-recoveries-003
+    title: Đo thu ròng từ xử lý tài sản sau thời gian chờ và các chi phí được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-resolution-recoveries-004
+    title: Tách giá trị định giá tài sản với tiền bán thực nhận khi đánh giá kết quả thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-resolution-recoveries-005
+    title: Xử lý khoản thu chia nhiều lần sau khi vụ việc đã kết thúc quản lý thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-resolution-recoveries-006
+    title: Phân biệt tiền chuyển nhượng khoản nợ với tiền trả nợ của người vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-resolution-recoveries-007
+    title: So sánh phương án thu hồi theo lịch tiền ròng và các ràng buộc xử lý được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-resolution-recoveries-008
+    title: Kiểm tra việc dừng theo dõi sớm làm đánh giá thiếu chi phí hoặc tiền thu về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recovery-team-comparisons
+  title: So sánh nhóm thu hồi
+  childs:
+  - slug: recovery-team-comparisons-001
+    title: Xây tập so sánh theo chất lượng khoản vay tại thời điểm giao xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-team-comparisons-002
+    title: Chuẩn hóa tháng tuổi, mức quá hạn, dư nợ và lịch sử liên hệ trước bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-team-comparisons-003
+    title: Giữ cùng thời gian theo dõi khi so sánh nhóm nội bộ với đơn vị bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-team-comparisons-004
+    title: Đánh giá ảnh hưởng của việc chuyển khoản khó giữa các nhóm trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-team-comparisons-005
+    title: Tách kết quả của danh mục tồn đầu kỳ khỏi các vụ mới được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-team-comparisons-006
+    title: Xử lý vụ việc chưa kết thúc và nhóm có ít khoản dư nợ lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-team-comparisons-007
+    title: Ước lượng khoảng bất định của chênh lệch tiền thu ròng sau chuẩn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-team-comparisons-008
+    title: Kiểm tra độ nhạy khi thiếu chi phí hoặc thiếu đặc điểm dùng để giao danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-team-comparisons-009
+    title: Giải thích giới hạn nhân quả khi cách phân công xử lý không ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: intervention-impact-evaluation
+  title: Can thiệp và tác động
+  childs:
+  - slug: intervention-impact-evaluation-001
+    title: Đặt giả thuyết cho nhắc trả sớm, hỗ trợ thanh toán hoặc thay đổi phương án xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intervention-impact-evaluation-002
+    title: Chọn đơn vị thử nghiệm theo người vay khi một khách hàng có nhiều khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intervention-impact-evaluation-003
+    title: Tách khả năng tự thanh toán khỏi phần cải thiện do được can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intervention-impact-evaluation-004
+    title: Thiết kế nhóm đối chứng có cùng mức quá hạn và thời gian bắt đầu theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intervention-impact-evaluation-005
+    title: Đo tiền thu tăng thêm sau chi phí cùng tỷ lệ phục hồi bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intervention-impact-evaluation-006
+    title: Kiểm tra việc thu tiền sớm hơn có làm thay đổi tổng tiền thu cuối cửa sổ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intervention-impact-evaluation-007
+    title: Đánh giá tác động sang khoản vay khác của cùng khách hàng khi thay đổi ưu tiên thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intervention-impact-evaluation-008
+    title: Ngăn sử dụng kết quả thử nghiệm chưa đủ thời gian theo dõi để kết luận hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intervention-impact-evaluation-009
+    title: Đặt tiêu chí dừng hoặc mở rộng phương án theo kết quả và các giới hạn vận hành được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-portfolio-scenarios
+  title: Kịch bản danh mục
+  childs:
+  - slug: loan-portfolio-scenarios-001
+    title: Xây kịch bản thay đổi thu nhập, lãi suất và điều kiện kinh tế theo các nhóm khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-scenarios-002
+    title: Liên kết giả định với giải ngân mới, chuyển nhóm, tất toán và thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-scenarios-003
+    title: Đánh giá rủi ro đồng thời của nhiều khoản vay cùng ngành hoặc địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-scenarios-004
+    title: Mô phỏng tác động hết ân hạn và kỳ trả lớn tập trung trong cùng giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-scenarios-005
+    title: Ước lượng dư nợ chịu rủi ro và dòng thu khi chuyển xấu tăng nhưng thu hồi chậm hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-scenarios-006
+    title: Kiểm tra tính nhất quán giữa xác suất chuyển trạng thái và các trạng thái rời danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-scenarios-007
+    title: Phân tích độ nhạy với giả định tất toán sớm và thời gian phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-scenarios-008
+    title: Trình bày phạm vi bất định thay vì coi kịch bản bất lợi là dự báo chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-unit-economics
+  title: Kinh tế khoản vay
+  childs:
+  - slug: loan-unit-economics-001
+    title: Nối thu nhập được nguồn xác nhận với chi phí vốn, thu hút khách hàng và phục vụ khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-unit-economics-002
+    title: Phân biệt thu nhập danh nghĩa với kết quả sau tất toán sớm, quá hạn và chi phí xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-unit-economics-003
+    title: So sánh đóng góp của các lứa tại cùng tháng tuổi thay vì cộng thu nhập khác thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-unit-economics-004
+    title: Đánh giá kênh tăng trưởng sau khi tính chất lượng khoản vay và chi phí thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-unit-economics-005
+    title: Tách thay đổi biên đóng góp do điều kiện định giá với thay đổi cơ cấu rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-unit-economics-006
+    title: Kiểm tra khoản vay nhỏ có chi phí phục vụ lớn khi dùng chi phí bình quân toàn danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-unit-economics-007
+    title: Đánh giá đánh đổi giữa tăng tỷ lệ giải ngân và kết quả kinh tế đã đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-unit-economics-008
+    title: Kiểm chứng đề xuất điều kiện cho vay bằng độ nhạy thu nhập, tổn thất và tất toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concentration-risk
+  title: Rủi ro tập trung
+  childs:
+  - slug: concentration-risk-001
+    title: Đo mức tập trung theo người vay và nhóm liên quan từ liên kết đã được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concentration-risk-002
+    title: Theo dõi tập trung theo ngành, địa bàn, đối tác phân phối và kỳ giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concentration-risk-003
+    title: Phân biệt tỷ trọng dư nợ lớn với đóng góp lớn vào rủi ro chuyển xấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concentration-risk-004
+    title: Đánh giá danh mục tài sản bảo đảm cùng chịu ảnh hưởng một thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concentration-risk-005
+    title: Kiểm tra rủi ro của lứa tăng trưởng nhanh chưa đủ tuổi bộc lộ vấn đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concentration-risk-006
+    title: Phân tích tăng trưởng theo nhóm rủi ro và kỳ hạn để nhận diện tích tụ nghĩa vụ tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concentration-risk-007
+    title: Thiết kế cảnh báo theo mức tập trung và thời gian còn có thể điều chỉnh giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concentration-risk-008
+    title: Đánh giá độ bền của đề xuất giảm tập trung khi dữ liệu liên kết còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loan-portfolio-reporting
+  title: Điều hành dữ liệu
+  childs:
+  - slug: loan-portfolio-reporting-001
+    title: Thiết kế trang BI nối hồ sơ, giải ngân, tam giác lứa, chuyển nhóm và thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-reporting-002
+    title: Đồng bộ ngày quan sát, tháng tuổi và định nghĩa mẫu số giữa các trang báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-reporting-003
+    title: Cho phép truy từ chỉ số danh mục về khoản vay, phiên bản lịch và giao dịch liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-reporting-004
+    title: Hiển thị thời gian theo dõi còn thiếu và phần dữ liệu chưa đối soát ngay tại biểu đồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-reporting-005
+    title: Lưu phiên bản định nghĩa quá hạn và phương pháp tính để tái lập số đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-reporting-006
+    title: Phân quyền thông tin người vay và dữ liệu liên hệ theo nhu cầu công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-reporting-007
+    title: Thiết kế cảnh báo có người phụ trách và thời hạn xử lý cho từng nhóm dấu hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-reporting-008
+    title: Đối chiếu số toàn danh mục với các phân khúc khi khoản vay cơ cấu hoặc đổi mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loan-portfolio-reporting-009
+    title: Ghi nhận quyết định thay đổi chính sách và điều kiện kiểm chứng kết quả về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reconciliation-case-studies
+  title: Tình huống kiểm chứng
+  childs:
+  - slug: reconciliation-case-studies-001
+    title: Đề bài lứa 100 khoản có 20 khoản tất toán, 8 khoản đang quá hạn và 12 khoản từng quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-case-studies-002
+    title: Đề bài hai lứa có cùng tỷ lệ quá hạn nhưng khác tháng tuổi và tỷ trọng tất toán sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-case-studies-003
+    title: Đề bài khoản giải ngân nhiều đợt bị xếp vào nhiều lứa và làm tăng số hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-case-studies-004
+    title: Đề bài thanh toán nhập muộn làm thay đổi số quá hạn của tháng đã khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-case-studies-005
+    title: Đề bài khoản cơ cấu có mã mới khiến báo cáo ghi nhận đồng thời thu hồi và giải ngân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-case-studies-006
+    title: Đề bài ma trận chuyển nhóm thiếu khoản tất toán và không khớp tập đầu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-case-studies-007
+    title: Đề bài tỷ lệ phục hồi cao nhưng phần lớn khoản vay tái quá hạn trong các tháng tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-case-studies-008
+    title: Đề bài nhóm thu hồi có số thu lớn hơn nhờ nhận danh mục dễ và được theo dõi lâu hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-case-studies-009
+    title: Đề bài dư nợ giảm mạnh do chuyển nhượng nhưng tiền thu từ người vay không tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vintage-comparison-project
+  title: Dự án lứa giải ngân
+  childs:
+  - slug: vintage-comparison-project-001
+    title: Đặt đề bài so sánh hai lứa giải ngân tại cùng tháng tuổi sau chuẩn hóa kênh và tất toán sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vintage-comparison-project-002
+    title: Chuẩn bị dữ liệu hồ sơ, khoản vay, lịch trả nợ và thanh toán theo ngày quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vintage-comparison-project-003
+    title: Dựng tập lứa gốc có giữ khoản đã đóng và đánh dấu các kỳ chưa quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vintage-comparison-project-004
+    title: Đối chiếu tại tháng thứ sáu tỷ lệ đang quá hạn trên khoản còn mở, trên lứa gốc và tỷ lệ từng quá hạn sáu tháng
+      trên lứa gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vintage-comparison-project-005
+    title: So sánh hai lứa bằng tỷ trọng dư nợ thuộc khoản đang quá hạn tại cùng tháng tuổi và đối chiếu với kết quả theo
+      số khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vintage-comparison-project-006
+    title: Chuẩn hóa cơ cấu và phân tích vai trò của khoản tốt rời danh mục trước hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vintage-comparison-project-007
+    title: Kiểm chứng tổng lứa với danh mục nguồn và đánh giá bất định của chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vintage-comparison-project-008
+    title: Kiểm tra độ nhạy theo mốc tuổi, cửa sổ kết quả và giả định mất theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vintage-comparison-project-009
+    title: Bàn giao kết luận về chất lượng lứa kèm bằng chứng và giới hạn so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-transition-project
+  title: Dự án chuyển nhóm
+  childs:
+  - slug: state-transition-project-001
+    title: Đặt đề bài đối soát chuyển trạng thái và đánh giá phục hồi của danh mục cho vay theo tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-transition-project-002
+    title: Chuẩn bị ảnh chụp tháng có khoản cơ cấu, thanh toán hồi tố và các trạng thái rời danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-transition-project-003
+    title: Liên kết mã khoản vay qua các lần thay đổi mà vẫn giữ lịch sử gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-transition-project-004
+    title: Xây ma trận theo số khoản và dư nợ đầu kỳ có đối chiếu tổng từng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-transition-project-005
+    title: Theo dõi chuỗi phục hồi và tái quá hạn trên cùng cửa sổ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-transition-project-006
+    title: Tách chuyển nhóm thực sự khỏi thay đổi định nghĩa, lịch trả nợ và dữ liệu hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-transition-project-007
+    title: Kiểm chứng cầu nối dư nợ cùng tổng luồng vào ra của các trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-transition-project-008
+    title: Bàn giao cảnh báo chất lượng có khả năng truy nguyên về từng khoản vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recovery-evaluation-project
+  title: Dự án thu hồi
+  childs:
+  - slug: recovery-evaluation-project-001
+    title: Đặt đề bài so sánh tiền thu ròng của hai nhóm xử lý nợ trên cùng chất lượng đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-evaluation-project-002
+    title: Dựng tập vụ việc tại ngày giao xử lý cùng dư nợ và lịch sử thanh toán đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-evaluation-project-003
+    title: Liên kết tiền thu, chi phí và các lần chuyển giao mà không ghi nhận chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-evaluation-project-004
+    title: Xây đường thu hồi theo cùng số tháng kể từ ngày bắt đầu xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-evaluation-project-005
+    title: Chuẩn hóa mức quá hạn, quy mô dư nợ và khả năng liên hệ tại thời điểm giao việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-evaluation-project-006
+    title: Xử lý vụ việc chưa kết thúc và đánh giá phục hồi bền vững sau thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-evaluation-project-007
+    title: Ước lượng chênh lệch thu ròng cùng bất định và độ nhạy trước dữ liệu chi phí thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-evaluation-project-008
+    title: Thiết kế kiểm chứng cho đề xuất phân bổ lại danh mục hoặc thay đổi phương án liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-evaluation-project-009
+    title: Bàn giao khuyến nghị có bằng chứng hiệu quả, phạm vi áp dụng và giới hạn nhân quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

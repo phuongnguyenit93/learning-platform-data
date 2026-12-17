@@ -1,0 +1,3 @@
+menuLevel1: Toolchain
+menuLevel2: Quản lý toolchain mặc định, override theo thư mục và rust-toolchain.toml
+status: ""

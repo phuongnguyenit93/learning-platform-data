@@ -1,0 +1,50 @@
+roadmap:
+  - id: xu-ly-van-ban-va-bieu-thuc-chinh-quy
+    title: "Văn bản và biểu thức chính quy"
+    purpose: "Chuẩn hóa chuỗi, trích xuất mẫu và đối sánh văn bản bằng công cụ có sẵn của Python."
+    objectives:
+      - "Phân tích, làm sạch và định dạng chuỗi ký tự với Unicode an toàn."
+      - "Viết mẫu biểu thức chính quy qua mô-đun re để tìm kiếm, nhóm và thay thế văn bản."
+      - "Tránh các lỗi hiệu năng và biên dịch lặp bằng cách dùng đúng phương thức chuỗi hoặc re.compile."
+  - id: thoi-gian-va-mui-gio
+    title: "Thời gian và múi giờ"
+    purpose: "Biểu diễn ngày giờ, tính toán khoảng thời gian và chuyển đổi múi giờ chính xác."
+    objectives:
+      - "Phân biệt đối tượng thời gian có múi giờ (aware) và không có múi giờ (naive) trong datetime."
+      - "Phân tích và định dạng chuỗi thời gian theo chuẩn ISO 8601 và định dạng tùy chỉnh."
+      - "Chuyển đổi múi giờ chính xác bằng mô-đun zoneinfo và tính chênh lệch bằng timedelta."
+  - id: tep-tin-duong-dan-va-luong-du-lieu
+    title: "Tệp, đường dẫn và luồng dữ liệu"
+    purpose: "Thao tác hệ thống tệp đa nền tảng và xử lý luồng nhập xuất an toàn tài nguyên."
+    objectives:
+      - "Duyệt, tạo và ghép đường dẫn đa hệ điều hành bằng pathlib thay cho nối chuỗi thủ công."
+      - "Đọc, ghi luồng văn bản và nhị phân qua io cùng ngữ cảnh with để tự động giải phóng tài nguyên."
+      - "Xử lý tệp lớn theo từng đoạn hoặc từng dòng để tiết kiệm bộ nhớ."
+  - id: dinh-dang-trao-doi-du-lieu
+    title: "Định dạng trao đổi dữ liệu"
+    purpose: "Đọc, ghi và kiểm soát dữ liệu có cấu trúc phổ biến phục vụ trao đổi giữa các hệ thống."
+    objectives:
+      - "Tuần tự hóa và giải mã dữ liệu JSON bằng mô-đun json kèm xử lý kiểu dữ liệu tùy chỉnh."
+      - "Đọc, ghi tệp bảng bằng mô-đun csv với tiêu đề cột và xử lý ký tự phân cách đúng chuẩn."
+      - "Kiểm soát bảng mã UTF-8 và lỗi dữ liệu đầu vào khi đọc ghi tệp trao đổi."
+  - id: cong-cu-dong-lenh-va-cau-hinh
+    title: "Công cụ dòng lệnh và cấu hình"
+    purpose: "Biến kịch bản Python thành công cụ dòng lệnh rõ ràng, dễ tái sử dụng trong tự động hóa."
+    objectives:
+      - "Khai báo tham số vị trí, tùy chọn cờ và lệnh con bằng mô-đun argparse."
+      - "Đọc cấu hình từ biến môi trường, luồng chuẩn stdin/stdout và trả mã thoát chuẩn."
+      - "Cung cấp thông báo trợ giúp và kiểm tra đối số hợp lệ trước khi chạy tác vụ chính."
+  - id: ghi-nhat-ky-he-thong
+    title: "Ghi nhật ký hệ thống"
+    purpose: "Theo dõi trạng thái chạy và chẩn đoán sự cố bằng hệ thống nhật ký chuẩn thay cho lệnh in thô."
+    objectives:
+      - "Phân tầng mức độ nhật ký (DEBUG, INFO, WARNING, ERROR) bằng mô-đun logging."
+      - "Cấu hình bộ định dạng và đích ghi ra bảng điều khiển hoặc tệp nhật ký xoay vòng."
+      - "Ghi kèm ngữ cảnh lỗi và dấu vết ngoại lệ để truy vết nhanh khi chạy tự động."
+  - id: tien-trinh-con-va-giao-tiep-mang
+    title: "Tiến trình con và giao tiếp mạng"
+    purpose: "Điều phối chương trình ngoài và trao đổi dữ liệu qua mạng trong các tác vụ tự động hóa."
+    objectives:
+      - "Thực thi lệnh ngoài bằng subprocess.run, bắt đầu ra chuẩn và xử lý thời gian chờ."
+      - "Tránh lỗi bảo mật chèn lệnh shell bằng cách truyền danh sách đối số thay vì chuỗi shell."
+      - "Gửi yêu cầu HTTP cơ bản bằng urllib.request kèm tiêu đề, thời gian chờ và xử lý lỗi mạng."

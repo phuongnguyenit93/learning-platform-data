@@ -1,0 +1,3 @@
+menuLevel1: Kiểm thử đơn vị
+menuLevel2: Tạo test fixture với GoogleTest và dùng gtest_discover_tests để đăng ký ca kiểm thử vào CTest
+status: ""

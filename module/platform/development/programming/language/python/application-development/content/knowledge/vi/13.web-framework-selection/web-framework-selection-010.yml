@@ -1,0 +1,3 @@
+menuLevel1: Lựa chọn framework web
+menuLevel2: Quản lý dependency, lifespan, endpoint đồng bộ hoặc bất đồng bộ, middleware và lỗi trả về trong FastAPI
+status: WRITTEN

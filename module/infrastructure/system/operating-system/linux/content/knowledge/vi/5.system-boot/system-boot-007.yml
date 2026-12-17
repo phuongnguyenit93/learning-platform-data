@@ -1,0 +1,3 @@
+menuLevel1: Khởi động hệ thống
+menuLevel2: Đo thời gian khởi động bằng systemd-analyze
+status: WRITTEN

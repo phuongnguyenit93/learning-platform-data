@@ -1,0 +1,2501 @@
+menu:
+- slug: c-for-firmware
+  title: C trong firmware
+  childs:
+  - slug: c-for-firmware-001
+    title: Phạm vi C áp dụng trong firmware và kiến thức con trỏ, phép toán bit cần đối chiếu C Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-for-firmware-002
+    title: Tách translation unit và header cho driver, cấu hình bo và ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-for-firmware-003
+    title: Khai báo, định nghĩa và prototype trong giao diện hàm của mô-đun firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-for-firmware-004
+    title: Thiết kế tham số đầu vào, đầu ra và giá trị trả về cho thao tác thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-for-firmware-005
+    title: Scope, linkage và thời gian tồn tại của trạng thái dùng trong driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-for-firmware-006
+    title: Dùng const và static cho bảng tra, cấu hình cùng dữ liệu nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-for-firmware-007
+    title: Macro cấu hình, include guard và phụ thuộc giữa các header
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-for-firmware-008
+    title: Điều kiện kết thúc vòng lặp và giới hạn thời gian của nhánh xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-for-firmware-009
+    title: Chọn tập con C khả chuyển theo chuẩn ngôn ngữ, compiler và thư viện đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integers-and-scaling
+  title: Số nguyên và quy đổi
+  childs:
+  - slug: integers-and-scaling-001
+    title: Chọn kiểu stdint theo dải cảm biến, bộ đếm và định dạng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-scaling-002
+    title: Integer promotion trong phép toán với byte và trường thanh ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-scaling-003
+    title: Chuyển đổi signed với unsigned khi so sánh độ dài hoặc tính timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-scaling-004
+    title: Phân biệt tràn số có dấu, quay vòng số không dấu và phép tính bão hòa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-scaling-005
+    title: Kiểm tra dải trước khi thu hẹp kiểu hoặc đổi đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-scaling-006
+    title: Chia, làm tròn và hệ số tỉ lệ khi quy đổi ADC thành nhiệt độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-scaling-007
+    title: Giới hạn số bit dịch và quy tắc dịch toán hạng có dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-scaling-008
+    title: Dùng cảnh báo compiler và dữ liệu biên để phát hiện lỗi chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pointers-and-buffers
+  title: Con trỏ và vùng đệm
+  childs:
+  - slug: pointers-and-buffers-001
+    title: Kiểu con trỏ và địa chỉ trong giao diện truy cập bộ nhớ thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-buffers-002
+    title: Giải tham chiếu và số học con trỏ trong phạm vi vùng nhớ hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-buffers-003
+    title: Array decay và truyền riêng độ dài khi giao mảng cho driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-buffers-004
+    title: Con trỏ tới dữ liệu const và con trỏ const trong hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-buffers-005
+    title: Vùng đệm byte và kiểm tra biên khi đóng gói số đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-buffers-006
+    title: Chuỗi kết thúc bằng null và giới hạn độ dài của lệnh cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-buffers-007
+    title: Con trỏ hàm, callback và context cho nhiều phiên bản thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pointers-and-buffers-008
+    title: Vòng đời dữ liệu bất đồng bộ và lỗi giữ địa chỉ biến đã hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-and-data-layout
+  title: Trạng thái và định dạng
+  childs:
+  - slug: state-and-data-layout-001
+    title: Dùng struct cho trạng thái driver và cấu hình lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-data-layout-002
+    title: Enum cho chế độ vận hành, trạng thái máy và mã lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-data-layout-003
+    title: Padding, căn chỉnh và chi phí RAM của cấu trúc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-data-layout-004
+    title: offsetof và kiểm tra lúc biên dịch cho ràng buộc bố trí dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-data-layout-005
+    title: Union, type punning và giới hạn khả chuyển khi diễn giải dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-data-layout-006
+    title: Bố trí bit-field phụ thuộc implementation và cách kiểm chứng trên toolchain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-data-layout-007
+    title: Mã hóa byte tường minh thay cho chép nguyên struct ra giao tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: register-access
+  title: Truy cập thanh ghi
+  childs:
+  - slug: register-access-001
+    title: Tạo mặt nạ và trích trường bit từ định nghĩa thanh ghi của SDK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: register-access-002
+    title: Đặt, xóa và đảo bit mà vẫn giữ đúng các trường còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: register-access-003
+    title: Chèn giá trị vào trường bit với kiểm tra dải và vị trí dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: register-access-004
+    title: Read-modify-write và tranh chấp khi ngắt cùng thay đổi thanh ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: register-access-005
+    title: Thanh ghi set, clear chuyên dụng và cách dùng trên RP2040
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: register-access-006
+    title: Cờ write-one-to-clear và cách xác nhận sự kiện theo reference manual
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: register-access-007
+    title: Tác dụng phụ khi đọc và quy tắc giữ nguyên các bit dành riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: register-access-008
+    title: Độ rộng truy cập, căn chỉnh và thứ tự thao tác ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-data
+  title: Dữ liệu dùng chung
+  childs:
+  - slug: shared-data-001
+    title: volatile cho ngoại vi và truy cập quan sát được dưới tối ưu compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-002
+    title: Giới hạn của volatile đối với tính nguyên tử và đồng bộ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-003
+    title: Chia sẻ cờ, bộ đếm và vùng đệm giữa main với ISR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-004
+    title: Giữ ISR ngắn và chuyển xử lý dài sang vòng lặp với cơ chế bảo vệ dữ liệu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-005
+    title: Vùng tới hạn ngắn và trạng thái ngắt cần khôi phục sau thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-006
+    title: Atomic C11 và lựa chọn thứ tự bộ nhớ cho giao tiếp giữa các ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-007
+    title: Kiểm tra hỗ trợ lock-free trên RP2040 và chi phí của thư viện hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-008
+    title: 'Compiler barrier với memory barrier của CPU: mục tiêu và phạm vi tác dụng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-data-009
+    title: Sắp thứ tự truy cập RAM với bộ nhớ thiết bị theo kiến trúc đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-lifetimes
+  title: Vòng đời tài nguyên
+  childs:
+  - slug: resource-lifetimes-001
+    title: Dữ liệu automatic, static và dynamic trong một ứng dụng bare-metal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-002
+    title: Stack frame, độ sâu lời gọi và nguy cơ đệ quy không giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-003
+    title: Mảng giới hạn dung lượng và ngân sách RAM cho bản ghi cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-004
+    title: Phân mảnh heap và độ trễ cấp phát trong công việc có hạn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-005
+    title: Cấp phát tĩnh và object pool cho đối tượng có vòng đời kiểm soát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-006
+    title: Quyền sở hữu vùng đệm và điều kiện trả lại sau xử lý bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-007
+    title: Thu hồi tài nguyên theo từng bước khi khởi tạo hoặc truyền dữ liệu thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-lifetimes-008
+    title: 'Bài kiểm tra vòng đời: mô phỏng lỗi từng bước và phát hiện tài nguyên chưa giải phóng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: defensive-c
+  title: C phòng vệ
+  childs:
+  - slug: defensive-c-001
+    title: Hành vi không xác định và phụ thuộc implementation trong mã firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defensive-c-002
+    title: Strict aliasing, effective type và cách đọc byte có tính khả chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defensive-c-003
+    title: Thứ tự đánh giá và tác dụng phụ lặp lại trong macro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defensive-c-004
+    title: Mã trạng thái tường minh và thông tin lỗi đủ để quyết định phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defensive-c-005
+    title: Kiểm tra giá trị trả về tại ranh giới SDK, driver và lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defensive-c-006
+    title: Assertion lúc chạy và kiểm tra lúc build cho bất biến dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defensive-c-007
+    title: Định dạng log có giới hạn bằng snprintf và phát hiện kết quả bị cắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defensive-c-008
+    title: 'MISRA C và CERT C: chọn quy tắc rà soát phù hợp với dự án'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-toolchains
+  title: Chuỗi công cụ đích
+  childs:
+  - slug: cross-toolchains-001
+    title: Máy build, máy đích và lý do cần compiler chéo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-toolchains-002
+    title: Compiler, assembler, linker và debugger trong chuỗi arm-none-eabi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-toolchains-003
+    title: Tùy chọn CPU, tập lệnh và target tương thích với Pico RP2040
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-toolchains-004
+    title: ABI số chấm động và tính tương thích của các thư viện liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-toolchains-005
+    title: Sysroot, thư viện C nhúng và dịch vụ runtime cần cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-toolchains-006
+    title: Đối chiếu toolchain RISC-V khi chuyển firmware sang kiến trúc khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-toolchains-007
+    title: Ghim phiên bản compiler, SDK và công cụ build để tái lập kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-toolchains-008
+    title: 'Bài kiểm tra toolchain: xác định target, ABI và thư viện từ lệnh build thực tế'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: build-organization
+  title: Tổ chức bản build
+  childs:
+  - slug: build-organization-001
+    title: Makefile, phụ thuộc header và điều kiện biên dịch lại mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-organization-002
+    title: CMake toolchain file và tích hợp Pico SDK với cấu hình bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-organization-003
+    title: Nguồn, macro và thư viện riêng cho từng target firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-organization-004
+    title: 'Bản Debug, Release và tối ưu kích thước: mục đích cùng cách so sánh'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-organization-005
+    title: Tệp sinh tự động, cấu hình đầu vào và khả năng build tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-organization-006
+    title: compile_commands.json để đối chiếu cấu hình editor với compiler thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-organization-007
+    title: Build sạch bộ ghi cảm biến và lưu dấu phiên bản vào thông tin bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-files-and-linking
+  title: Tệp đối tượng và liên kết
+  childs:
+  - slug: object-files-and-linking-001
+    title: Xem đầu ra tiền xử lý và hợp ngữ khi compiler hiểu khác dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-files-and-linking-002
+    title: Object file và thư viện tĩnh trong tổ chức các mô-đun driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-files-and-linking-003
+    title: 'Symbol và relocation: liên kết lời gọi hàm với địa chỉ cuối cùng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-files-and-linking-004
+    title: Weak symbol và trình xử lý mặc định trong mã hỗ trợ nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-files-and-linking-005
+    title: Khoanh vùng lỗi undefined symbol hoặc định nghĩa trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-files-and-linking-006
+    title: Section garbage collection và phần mã có thể bị loại khi liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-files-and-linking-007
+    title: 'Freestanding với hosted: khác biệt giả định môi trường thực thi C'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-files-and-linking-008
+    title: Liên kết runtime tối thiểu và nhận diện chi phí thư viện phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: linker-scripts-and-map-files
+  title: Linker script và map
+  childs:
+  - slug: linker-scripts-and-map-files-001
+    title: MEMORY và cách khai báo vùng Flash, RAM theo chip cùng bo đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linker-scripts-and-map-files-002
+    title: Bố trí text, rodata, data và bss trong ảnh firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linker-scripts-and-map-files-003
+    title: Địa chỉ nạp với địa chỉ thực thi khi dữ liệu hoặc mã chuyển vào RAM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linker-scripts-and-map-files-004
+    title: Phân vùng stack, heap và khoảng dành riêng cho cấu hình hoặc nhật ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linker-scripts-and-map-files-005
+    title: Giữ bảng vector và section bắt buộc bằng quy tắc KEEP phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linker-scripts-and-map-files-006
+    title: Symbol ranh giới do linker tạo và giao diện với startup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linker-scripts-and-map-files-007
+    title: Section không khởi tạo và giới hạn duy trì dữ liệu qua từng loại reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linker-scripts-and-map-files-008
+    title: Đọc map file để giải thích mức dùng RAM, Flash và lỗi vượt vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linker-scripts-and-map-files-009
+    title: 'Bài phân tích map: tìm thư viện làm tăng kích thước và phần chiếm RAM lớn nhất'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reset-to-main
+  title: Từ reset đến main
+  childs:
+  - slug: reset-to-main-001
+    title: Boot ROM và lựa chọn nguồn boot trên RP2040
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reset-to-main-002
+    title: Mã boot giai đoạn hai, Flash ngoài và chuẩn bị đường thực thi XIP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reset-to-main-003
+    title: Stack pointer ban đầu, reset vector và vị trí entry của firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reset-to-main-004
+    title: Reset handler với startup hợp ngữ trước khi có môi trường C hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reset-to-main-005
+    title: Liên hệ nguồn ngắt được cấu hình ở ngoại vi với IRQ, bảng vector và handler tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reset-to-main-006
+    title: Sao chép data vào RAM và xóa bss theo symbol linker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reset-to-main-007
+    title: Khởi tạo hệ thống, xung nhịp và thứ tự chuẩn bị các thành phần SDK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reset-to-main-008
+    title: Runtime C, constructor C++ và mã chạy trước lời gọi main
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reset-to-main-009
+    title: Điều gì xảy ra khi main kết thúc hoặc startup không hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reset-to-main-010
+    title: 'Bài theo dõi startup: đặt breakpoint và đối chiếu RAM trước, sau khởi tạo'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: firmware-image-inspection
+  title: Kiểm tra ảnh firmware
+  childs:
+  - slug: firmware-image-inspection-001
+    title: Section ELF, symbol debug và thông tin cần giữ để gỡ lỗi đúng bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-image-inspection-002
+    title: 'BIN, Intel HEX và UF2: dữ liệu ảnh với cách biểu diễn địa chỉ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-image-inspection-003
+    title: Dùng objcopy trích ảnh và kiểm tra các section được đưa vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-image-inspection-004
+    title: Dùng nm tìm symbol, kích thước đối tượng và định nghĩa bất ngờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-image-inspection-005
+    title: Dùng objdump đối chiếu mã máy với đoạn C cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-image-inspection-006
+    title: Đọc báo cáo size và phân biệt kích thước tệp với dung lượng nạp hoặc RAM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-image-inspection-007
+    title: Địa chỉ nạp, offset Flash và cách kiểm tra ảnh phù hợp phân vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-image-inspection-008
+    title: Ghép ảnh với phiên bản bo, cấu hình target và tệp debug tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: main-loop
+  title: Vòng lặp chính
+  childs:
+  - slug: main-loop-001
+    title: Tách khởi tạo một lần khỏi các hàm phục vụ trong main loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: main-loop-002
+    title: Phân biệt công việc định kỳ với công việc chờ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: main-loop-003
+    title: Thiết kế hàm phục vụ không chặn và báo trạng thái chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: main-loop-004
+    title: Giới hạn lượng việc mỗi lượt để một thiết bị chậm không giữ toàn vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: main-loop-005
+    title: Tính độ trễ vòng lặp từ các nhánh thực thi xấu nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: main-loop-006
+    title: Chọn polling hoặc ngắt theo tần suất sự kiện và chi phí CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: main-loop-007
+    title: Xử lý nhàn rỗi và chuẩn bị điểm chuyển sang chế độ ngủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cooperative-scheduling
+  title: Lập lịch cộng tác
+  childs:
+  - slug: cooperative-scheduling-001
+    title: Bảng công việc và nguồn thời gian đơn điệu trong scheduler đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-scheduling-002
+    title: Chu kỳ với thời điểm phát hành kế tiếp của từng công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-scheduling-003
+    title: Callback chạy đến khi hoàn tất và giới hạn thời gian cho một lần gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-scheduling-004
+    title: Giữ mốc chu kỳ để hạn chế trôi thời gian khi tải thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-scheduling-005
+    title: Xử lý quá hạn, bỏ qua chu kỳ và giới hạn số lần chạy bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-scheduling-006
+    title: Công bằng và starvation khi nhiều công việc luôn sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-scheduling-007
+    title: Đo thời gian từng công việc và đối chiếu với ngân sách của bộ ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-machines
+  title: Máy trạng thái
+  childs:
+  - slug: state-machines-001
+    title: Từ yêu cầu thiết bị đến trạng thái, sự kiện và bảng chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-machines-002
+    title: Hành động khi vào, ra và chuyển trạng thái với thứ tự thực hiện rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-machines-003
+    title: Điều kiện bảo vệ và timeout riêng cho từng trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-machines-004
+    title: Cài đặt bằng switch với trạng thái và mã sự kiện có kiểu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-machines-005
+    title: Bảng chuyển trạng thái và cách kiểm tra mục chuyển hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-machines-006
+    title: Trạng thái phân cấp để dùng chung hành vi mà vẫn kiểm soát được chuyển tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-machines-007
+    title: Trạng thái lỗi, thử lại có giới hạn và đường trở về vận hành bình thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-machines-008
+    title: Triển khai máy trạng thái bộ ghi dữ liệu qua lấy mẫu, chờ truyền và phục hồi khi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-machines-009
+    title: Độ phủ chuyển tiếp, sự kiện không hợp lệ và kiểm thử với đồng hồ giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: events-and-buffers
+  title: Sự kiện và bộ đệm
+  childs:
+  - slug: events-and-buffers-001
+    title: Sự kiện có kiểu và payload phù hợp với vòng đời dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-buffers-002
+    title: Hàng đợi sự kiện giới hạn dung lượng giữa bên tạo và bên xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-buffers-003
+    title: Chỉ số vòng và phép cập nhật đầu đọc, đầu ghi trong circular buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-buffers-004
+    title: Phân biệt trạng thái đầy, rỗng và các ca quay vòng chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-buffers-005
+    title: Chính sách tràn, ưu tiên sự kiện và tín hiệu giảm tốc phía tạo dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-buffers-006
+    title: Chuyển vùng đệm zero-copy với quy tắc sở hữu và trả lại tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-buffers-007
+    title: Đồng bộ producer-consumer khi một phía hoạt động trong ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-buffers-008
+    title: Thử tốc độ tạo với tiêu thụ khác nhau và kiểm tra mất hoặc lặp sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: driver-boundaries
+  title: Ranh giới driver
+  childs:
+  - slug: driver-boundaries-001
+    title: Truy cập thanh ghi trực tiếp và vendor HAL trong cùng kiến trúc firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-002
+    title: BSP giữ thông tin bo nào và ứng dụng nên phụ thuộc vào đâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-003
+    title: 'Hợp đồng ngoại vi: cấu hình, dữ liệu, lỗi và giới hạn thời gian'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-004
+    title: Context thiết bị và trạng thái riêng cho từng instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-005
+    title: Bảng thao tác bus và con trỏ hàm để thay phần phụ thuộc phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-006
+    title: Quyền cấu hình chân với xung nhịp khi nhiều driver dùng chung tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-007
+    title: Driver giả và dữ liệu mẫu để kiểm thử logic trên máy phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-008
+    title: 'Bài thực hành bộ ghi: tách driver đọc cảm biến và driver truyền UART khỏi logic ứng dụng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-009
+    title: Thay đồng thời driver cảm biến và UART bằng driver giả để thử logic bộ ghi trên máy phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-010
+    title: Mô phỏng UART chậm hoặc bộ đệm truyền đầy và xác minh lấy mẫu không bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-011
+    title: Thử bộ ghi trên bo dưới tải, thay đổi tốc độ UART và ghi độ đầy tối đa bộ đệm, số lần đầy, số mẫu mất cùng độ trễ
+      theo từng tốc độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-boundaries-012
+    title: Chuyển driver giữa hai bo bằng cách thay BSP và xác minh lại hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: driver-lifecycle
+  title: Vòng đời driver
+  childs:
+  - slug: driver-lifecycle-001
+    title: Driver TMP36 analog và cảm biến số có thanh ghi khác nhau ở ranh giới nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-lifecycle-002
+    title: Khởi tạo, reset và kiểm tra device ID đối với thiết bị số có hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-lifecycle-003
+    title: Ghi cấu hình và đọc lại theo quy tắc của datasheet thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-lifecycle-004
+    title: API chặn với API bất đồng bộ và trạng thái thao tác đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-lifecycle-005
+    title: Callback hoàn tất, context và ngữ cảnh gọi trong thiết kế driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-lifecycle-006
+    title: Ánh xạ lỗi bus, lỗi cảm biến và timeout thành kết quả ứng dụng hiểu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-lifecycle-007
+    title: Hủy thao tác đang chạy và giải phóng tài nguyên đúng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-lifecycle-008
+    title: Chuyển trạng thái nguồn và khởi tạo lại driver sau khi thức dậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-lifecycle-009
+    title: Bộ kiểm thử theo datasheet với phản hồi hợp lệ, phản hồi lỗi và thao tác quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nonblocking-led-state-machine
+  title: Mô hình đèn không chặn
+  childs:
+  - slug: nonblocking-led-state-machine-001
+    title: Đặc tả pha cho mô hình LED để bàn và yêu cầu nút xin chuyển pha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonblocking-led-state-machine-002
+    title: Lập bảng chuyển pha với điều kiện, thời gian giữ và trạng thái ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonblocking-led-state-machine-003
+    title: Đưa sự kiện nút nhấn vào hàng đợi với quy tắc khi nhấn liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonblocking-led-state-machine-004
+    title: Điều khiển LED không chặn và cập nhật đầu ra theo trạng thái đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonblocking-led-state-machine-005
+    title: Đồng hồ giả để thử biên timeout, tràn bộ đếm và sự kiện cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonblocking-led-state-machine-006
+    title: Kiểm tra hành vi khi vòng lặp chậm hoặc sự kiện đến sai pha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonblocking-led-state-machine-007
+    title: Xuất trace chuyển pha và đối chiếu với lịch sự kiện đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonblocking-led-state-machine-008
+    title: Đo thời gian LED trên bo thật rồi so sánh với mô phỏng phần mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: energy-budgeting
+  title: Ngân sách năng lượng
+  childs:
+  - slug: energy-budgeting-001
+    title: Dòng điện, công suất và năng lượng trong một chu kỳ hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-budgeting-002
+    title: Phân tách dòng active, idle và sleep của bo với cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-budgeting-003
+    title: Duty cycle và dòng trung bình khi bộ ghi lấy mẫu theo chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-budgeting-004
+    title: Dung lượng pin với năng lượng sử dụng được theo điều kiện tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-budgeting-005
+    title: Hiệu suất bộ ổn áp và dòng tĩnh trong ngân sách thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-budgeting-006
+    title: Chi phí bật cảm biến, đo và truyền dữ liệu khi thêm mô-đun vô tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-budgeting-007
+    title: Ước lượng tuổi thọ pin từ số liệu đo và các giả định cần ghi rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-budgeting-008
+    title: 'Bài lập ngân sách bộ ghi: thay chu kỳ lấy mẫu và đối chiếu mức năng lượng dự kiến'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sleep-and-wakeup
+  title: Ngủ và thức dậy
+  childs:
+  - slug: sleep-and-wakeup-001
+    title: Đối chiếu sleep, deep sleep và dormant theo khả năng MCU đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sleep-and-wakeup-002
+    title: Miền xung, miền nguồn và ngoại vi còn hoạt động trong từng chế độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sleep-and-wakeup-003
+    title: RAM giữ lại với backup register và giới hạn duy trì theo nguồn hoặc reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sleep-and-wakeup-004
+    title: Nguồn đánh thức GPIO, timer, RTC và điều kiện hỗ trợ trên chip đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sleep-and-wakeup-005
+    title: Vào ngủ không mất sự kiện giữa lần kiểm tra công việc với lệnh ngủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sleep-and-wakeup-006
+    title: Độ trễ thức dậy, phục hồi xung và thời điểm được phép đọc cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sleep-and-wakeup-007
+    title: Khôi phục ngoại vi cùng trạng thái driver sau resume
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sleep-and-wakeup-008
+    title: 'Bài kiểm tra thức dậy: tạo sự kiện sát thời điểm ngủ và xác minh số lần xử lý'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: low-power-firmware-patterns
+  title: Mẫu firmware tiết kiệm
+  childs:
+  - slug: low-power-firmware-patterns-001
+    title: Vòng lặp nhàn rỗi theo sự kiện thay cho dò liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: low-power-firmware-patterns-002
+    title: Thay busy-wait bằng ngắt hoặc tín hiệu hoàn tất có giới hạn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: low-power-firmware-patterns-003
+    title: Gộp lần đọc cảm biến với lần truyền để giảm số lần đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: low-power-firmware-patterns-004
+    title: Sensor standby, power gating và thời gian ổn định trước phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: low-power-firmware-patterns-005
+    title: 'Tickless idle trong RTOS: đối chiếu điều kiện áp dụng với thiết kế bare-metal'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: low-power-firmware-patterns-006
+    title: Timer tiêu thụ thấp và truyền tự động khi ngoại vi hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: low-power-firmware-patterns-007
+    title: Cân bằng thời gian ngủ với độ trễ phản hồi và khả năng mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: power-measurement
+  title: Đo điện năng
+  childs:
+  - slug: power-measurement-001
+    title: Chọn điện trở shunt hoặc máy phân tích điện năng theo dải dòng cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-measurement-002
+    title: Bắt xung dòng ngắn và chọn tốc độ lấy mẫu dụng cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-measurement-003
+    title: Tách chi phí debugger, LED và mạch trên bo khỏi tải firmware cần đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-measurement-004
+    title: Dùng mốc GPIO để ghép dòng tiêu thụ với pha đo, ghi và truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-measurement-005
+    title: Tích phân năng lượng mỗi thao tác từ dữ liệu dòng với điện áp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-measurement-006
+    title: Đối chiếu dòng ngủ dự kiến với dòng thực đo và tìm nguồn tiêu thụ còn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-measurement-007
+    title: So sánh các cấu hình bằng cùng nguồn, tải và điều kiện thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-measurement-008
+    title: Kiểm tra hồi quy điện năng với ngưỡng và sai số phép đo đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpu-and-ram-optimization
+  title: Tối ưu CPU và RAM
+  childs:
+  - slug: cpu-and-ram-optimization-001
+    title: Chọn timer hoặc bộ đếm chu kỳ theo tính năng lõi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-ram-optimization-002
+    title: Đo thời gian ISR và công việc định kỳ mà có xét chi phí đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-ram-optimization-003
+    title: Tìm đường xử lý nóng và giảm bản sao vùng đệm không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-ram-optimization-004
+    title: So sánh các mức tối ưu compiler về tốc độ, kích thước và khả năng debug
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-ram-optimization-005
+    title: 'LTO và loại section không dùng: xác minh tác động trên ELF cùng map file'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-ram-optimization-006
+    title: Chuyển đoạn mã quan trọng sang RAM với đủ mã phụ thuộc và dữ liệu cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-ram-optimization-007
+    title: Ước lượng stack xấu nhất và theo dõi mức sử dụng cao nhất qua bài thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-ram-optimization-008
+    title: Ngân sách RAM tĩnh, pool và vùng đệm dưới tải lớn nhất dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-ram-optimization-009
+    title: Kiểm tra tính đúng sau tối ưu với dữ liệu biên và bản build phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-ram-optimization-010
+    title: Đối chiếu tốc độ, dung lượng và năng lượng thay vì tối ưu một chỉ tiêu riêng lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: storage-technologies
+  title: Công nghệ lưu trữ
+  childs:
+  - slug: storage-technologies-001
+    title: Flash trong với Flash ngoài và đường truy cập của Pico RP2040
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-technologies-002
+    title: 'NOR với NAND: tổ chức truy cập và yêu cầu quản lý dữ liệu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-technologies-003
+    title: 'EEPROM với FRAM: lựa chọn cho cấu hình thay đổi thường xuyên'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-technologies-004
+    title: SPI, QSPI và OctoSPI trong giao tiếp chip nhớ ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-technologies-005
+    title: 'Thẻ SD với eMMC: lớp thiết bị khối và giới hạn ứng dụng cần xét'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-technologies-006
+    title: Erase block, page và độ hạt ghi quyết định bố cục bản ghi ra sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-technologies-007
+    title: Độ bền xóa ghi, thời gian giữ dữ liệu và hiện tượng write disturb
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-technologies-008
+    title: Chọn phương tiện lưu theo dung lượng, độ trễ và số lần cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flash-programming
+  title: Lập trình Flash
+  childs:
+  - slug: flash-programming-001
+    title: Bộ điều khiển Flash, vùng bảo vệ và giới hạn thao tác được cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-programming-002
+    title: Trình tự xóa, lập trình và đọc kiểm tra theo thông số chip nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-programming-003
+    title: Căn chỉnh địa chỉ, biên page và kích thước đơn vị xóa ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-programming-004
+    title: Thực thi mã trong lúc Flash bận và các phụ thuộc XIP cần kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-programming-005
+    title: Dùng cơ chế ghi Flash của Pico SDK với ngắt cùng lõi xử lý được phối hợp đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-programming-006
+    title: Trạng thái busy, timeout và quyết định phục hồi khi thao tác không kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-programming-007
+    title: Bố trí phân vùng với khoảng dự phòng, tách dữ liệu khỏi ảnh chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-programming-008
+    title: Phát hiện ghi thất bại bằng đọc lại và phân loại lỗi xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flash-programming-009
+    title: 'Bài thử Flash trên vùng dành riêng: kiểm tra căn chỉnh và dữ liệu sau mỗi bước'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: persistent-configuration
+  title: Cấu hình lưu bền
+  childs:
+  - slug: persistent-configuration-001
+    title: Chọn key-value store hoặc bố cục bản ghi cho tham số bộ ghi nhiệt độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-configuration-002
+    title: Phiên bản schema, giá trị mặc định và kiểm tra giới hạn cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-configuration-003
+    title: Số thứ tự với kiểm tra toàn vẹn để chọn bản cấu hình hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-configuration-004
+    title: Bản sao dự phòng và commit marker trong quá trình cập nhật nhiều bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-configuration-005
+    title: Bất biến giữ bản cũ hợp lệ khi mất nguồn trước lúc commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-configuration-006
+    title: Giới hạn bảo vệ của CRC và cách xử lý bản ghi không toàn vẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-configuration-007
+    title: Wear leveling và gộp thay đổi để giảm tần suất xóa ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-configuration-008
+    title: Di trú cấu hình khi đổi firmware và xử lý phiên bản dữ liệu chưa hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-configuration-009
+    title: 'Bài thử cấu hình: ngắt từng giai đoạn ghi và xác minh bản được khôi phục'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: embedded-filesystems
+  title: Hệ thống tệp nhúng
+  childs:
+  - slug: embedded-filesystems-001
+    title: Phân vùng thô với hệ thống tệp theo kiểu dữ liệu và nhu cầu quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-filesystems-002
+    title: FatFs với thiết bị lưu trữ tháo rời và lớp driver thiết bị khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-filesystems-003
+    title: littlefs với Flash và hợp đồng read, program, erase, sync của block device
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-filesystems-004
+    title: Chính sách mount, format và phục hồi để giữ dữ liệu còn đọc được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-filesystems-005
+    title: Bộ đệm, sync và ranh giới dữ liệu đã được cam kết lưu bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-filesystems-006
+    title: Khóa hệ thống tệp khi dùng RTOS và ranh giới đồng bộ của driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-filesystems-007
+    title: Xử lý đầy thiết bị lưu trữ, lỗi I/O và tháo thẻ giữa thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-filesystems-008
+    title: Thử nghiệm lỗi mount hoặc sync với dữ liệu mẫu và kiểm tra khả năng đọc lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sensor-logs
+  title: Nhật ký cảm biến
+  childs:
+  - slug: sensor-logs-001
+    title: Bản ghi nhị phân có thời gian, mã mẫu và kiểm tra toàn vẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensor-logs-002
+    title: Dấu thời gian RTC, thời gian đơn điệu và trạng thái đồng hồ chưa hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensor-logs-003
+    title: Nhật ký vòng, cửa sổ giữ dữ liệu và chính sách xoay vùng lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensor-logs-004
+    title: Hàng đợi ghi giới hạn dung lượng giữa lấy mẫu với lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensor-logs-005
+    title: Gộp bản ghi với độ trễ đột biến của thiết bị lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensor-logs-006
+    title: Quét khởi động để nhận diện bản ghi chưa hoàn tất và điểm ghi tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensor-logs-007
+    title: Số thứ tự để tìm khoảng trống, bản ghi lặp và ranh giới các lần khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensor-logs-008
+    title: Xuất bản ghi sang máy phát triển và đối chiếu bộ giải mã với dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: power-loss-resilient-logger
+  title: Bộ ghi chịu mất nguồn
+  childs:
+  - slug: power-loss-resilient-logger-001
+    title: 'Đặc tả bộ ghi nhiệt độ: nguồn thời gian, chu kỳ và mức mất dữ liệu chấp nhận được'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-loss-resilient-logger-002
+    title: Ghép driver TMP36 với bản ghi append-only có CRC và số thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-loss-resilient-logger-003
+    title: Đặt dung lượng hàng đợi cùng chính sách flush theo thời gian hoặc lượng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-loss-resilient-logger-004
+    title: Định nghĩa xác nhận lưu bền và giới hạn mất số đo còn ở RAM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-loss-resilient-logger-005
+    title: Giữ hoạt động lấy mẫu khi lưu trữ chậm và áp dụng chính sách khi đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-loss-resilient-logger-006
+    title: Phục hồi sau bản ghi dở rồi tiếp tục ghi mà giữ dữ liệu đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-loss-resilient-logger-007
+    title: Ma trận cấp nguồn lại có kiểm soát theo các thời điểm trước, trong và sau commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-loss-resilient-logger-008
+    title: 'Bộ giải mã trên máy nhận: báo khoảng trống và đối chiếu số mẫu với lịch đầu vào'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-loss-resilient-logger-009
+    title: So sánh mô phỏng lỗi phần mềm với thử nguồn thật, kèm số đo thời gian và năng lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

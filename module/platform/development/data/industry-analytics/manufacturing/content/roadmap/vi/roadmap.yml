@@ -1,0 +1,32 @@
+roadmap:
+  - id: thoi-gian-san-xuat
+    title: "Thời gian sản xuất"
+    purpose: "Cân đối quỹ thời gian của từng máy trong ca."
+    objectives:
+      - "Tách dừng theo kế hoạch và dừng bất thường."
+      - "Xử lý khoảng dừng chồng lấn hoặc kéo qua ca."
+  - id: toc-do-va-cong-suat
+    title: "Tốc độ và công suất"
+    purpose: "Đo phần sản lượng mất do tốc độ và đổi chuyền."
+    objectives:
+      - "Khớp tốc độ chuẩn với từng mã hàng."
+      - "So ca sau khi chuẩn hóa cơ cấu sản phẩm."
+      - "Tính thành phần chất lượng của OEE từ sản phẩm đạt ngay."
+  - id: lo-va-vong-lam-lai
+    title: "Lô và vòng làm lại"
+    purpose: "Đối chiếu số sản phẩm thật qua từng công đoạn."
+    objectives:
+      - "Nối lô tách, gộp và tái xử lý."
+      - "So tỷ lệ đạt lần đầu với tỷ lệ đạt cuối chuyền."
+  - id: on-dinh-qua-trinh
+    title: "Ổn định quá trình"
+    purpose: "Đánh giá khả năng duy trì chất lượng theo thời gian."
+    objectives:
+      - "Tìm dấu hiệu thay đổi bất thường trên biểu đồ kiểm soát."
+      - "Phân biệt giới hạn kiểm soát và dung sai kỹ thuật."
+  - id: chi-phi-chat-luong
+    title: "Chi phí chất lượng"
+    purpose: "Chọn công đoạn cần ưu tiên cải thiện."
+    objectives:
+      - "Tính chi phí làm lại, loại bỏ và mất công suất."
+      - "Kiểm chứng lợi ích bằng sản lượng tốt cuối chuyền."

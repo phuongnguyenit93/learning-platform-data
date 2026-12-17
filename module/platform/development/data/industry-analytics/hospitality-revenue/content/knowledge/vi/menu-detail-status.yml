@@ -1,0 +1,2481 @@
+menu:
+- slug: booking-acceptance-decisions
+  title: Quyết định nhận khách
+  childs:
+  - slug: booking-acceptance-decisions-001
+    title: Chuyển câu hỏi về doanh thu lưu trú thành quyết định nhận đặt trên các đêm còn công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-decisions-002
+    title: Phân biệt số lần đặt, số phòng, số đêm lưu trú và số khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-decisions-003
+    title: Đánh giá lượng đặt tại một ngày quan sát riêng với kết quả thực ở cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-decisions-004
+    title: Tách tăng doanh thu do bán thêm phòng khỏi thay đổi cơ cấu giá trị và chi phí kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-decisions-005
+    title: Chọn doanh thu ròng hay lãi đóng góp làm đích so sánh cho từng quyết định nhận khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-decisions-006
+    title: Đặt cùng phạm vi công suất, ngày lưu trú và cơ sở doanh thu trước khi so sánh phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-decisions-007
+    title: Thiết kế chuỗi đối soát từ lịch sử đặt phòng đến doanh thu và công suất theo đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-decisions-008
+    title: Giữ phân tích phản ứng nhu cầu theo giá ở phạm vi chuyên đề định giá riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reservation-identity
+  title: Định danh lần đặt
+  childs:
+  - slug: reservation-identity-001
+    title: Liên kết mã đặt nội bộ với mã kênh phân phối và mã lưu trú thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-identity-002
+    title: Phân biệt người đặt, khách lưu trú và đơn vị thanh toán trong một hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-identity-003
+    title: Theo dõi một lần đặt có nhiều phòng hoặc nhiều loại phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-identity-004
+    title: Xử lý đổi mã khi chuyển kênh, chia hồ sơ hoặc ghép các phòng vào đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-identity-005
+    title: Liên kết lần đặt lại với lần hủy trước mà vẫn giữ cả hai sự kiện hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-identity-006
+    title: Nhận diện bản sao do đồng bộ nhiều hệ thống mà không loại nhầm hai phòng thực sự được đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-identity-007
+    title: Theo dõi phòng được đổi người ở nhưng lịch lưu trú không thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-identity-008
+    title: Giữ quan hệ hồ sơ đoàn với các lần đặt phòng thành viên để tránh cộng hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-identity-009
+    title: Đối chiếu số lần đặt và số phòng được đặt giữa nguồn kênh với nguồn lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: room-night-data
+  title: Phòng theo đêm
+  childs:
+  - slug: room-night-data-001
+    title: Tách lần đặt nhiều phòng nhiều đêm thành từng đơn vị phòng và đêm lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-night-data-002
+    title: Dùng ngày nhận phòng bao gồm và ngày trả phòng loại trừ khi mở rộng khoảng ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-night-data-003
+    title: Phân bổ doanh thu theo giá từng đêm thay vì chia đều tổng tiền khi giá đêm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-night-data-004
+    title: Theo dõi từng phòng trong lần đặt có ngày đến hoặc ngày đi không giống nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-night-data-005
+    title: Xử lý rút ngắn, kéo dài và hủy một phần số phòng trên đúng các đêm bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-night-data-006
+    title: Tách sử dụng ban ngày theo quy ước riêng thay vì tự chuyển thành một đêm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-night-data-007
+    title: Giữ ngày lưu trú tách biệt với ngày thanh toán, ngày tạo đặt và ngày ghi nhận điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-night-data-008
+    title: Dùng SQL dựng bảng phòng theo đêm có khóa truy nguyên về lần đặt và phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-night-data-009
+    title: Đối chiếu tổng phòng đêm và doanh thu sau mở rộng với hồ sơ nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: available-room-capacity
+  title: Công suất khả dụng
+  childs:
+  - slug: available-room-capacity-001
+    title: Lưu số phòng vật lý và lịch ngừng bán theo từng loại phòng và ngày lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-room-capacity-002
+    title: Loại phòng bảo trì hoặc đóng phục vụ theo khoảng có hiệu lực khi tính phòng khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-room-capacity-003
+    title: Phân biệt phòng đóng kỹ thuật với phòng bị giữ cho đoàn hoặc bị chặn trên một kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-room-capacity-004
+    title: Theo dõi phòng mở lại giữa kỳ mà không dùng công suất danh nghĩa cố định cả tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-room-capacity-005
+    title: Xác định cách xử lý phòng dùng nội bộ và phòng miễn phí trong công suất cùng số phòng có khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-room-capacity-006
+    title: Kiểm tra phòng bị loại trùng khi vừa bảo trì vừa có trạng thái ngừng bán khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-room-capacity-007
+    title: Giữ lịch sử công suất đã biết tại ngày dự báo riêng với công suất thực tế cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-room-capacity-008
+    title: Đối chiếu tổng công suất loại phòng với số phòng vật lý có thể phục vụ của cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: on-the-books-snapshots
+  title: Ảnh chụp lượng đặt
+  childs:
+  - slug: on-the-books-snapshots-001
+    title: Dựng số phòng đã đặt cho một đêm ở từ thông tin đã biết tại ngày quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-the-books-snapshots-002
+    title: Khôi phục giá trị và trạng thái lúc đó thay vì dùng ngày đến hoặc giá cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-the-books-snapshots-003
+    title: Lấy ảnh chụp ở các mốc còn 30, 14 và 7 ngày trước ngày lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-the-books-snapshots-004
+    title: Phân biệt thời điểm thay đổi có hiệu lực với lúc hệ thống nhận cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-the-books-snapshots-005
+    title: Xử lý sửa hồi tố mà vẫn tái lập được bản dự báo đã phát hành trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-the-books-snapshots-006
+    title: Giữ riêng đặt chắc chắn, đặt dự kiến và phần phòng đoàn chưa có tên theo quy ước nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-the-books-snapshots-007
+    title: Đối chiếu ảnh chụp lưu sẵn với kết quả dựng từ nhật ký thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-the-books-snapshots-008
+    title: Phát hiện khoảng thiếu lịch sử khiến đường lượng đặt trước ngày ở không thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: on-the-books-snapshots-009
+    title: Đồng bộ múi giờ và giờ khóa ngày khi dữ liệu kênh cập nhật liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: booking-change-bridge
+  title: Cầu nối lượng đặt
+  childs:
+  - slug: booking-change-bridge-001
+    title: Lập phương trình lượng đặt đầu mốc cộng luồng tăng trừ luồng giảm bằng lượng đặt cuối mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-change-bridge-002
+    title: Tách đặt mới khỏi thêm phòng hoặc thêm đêm của lần đặt đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-change-bridge-003
+    title: Theo dõi chuyển ngày vào và ra khỏi từng đêm mà không coi là hủy toàn bộ nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-change-bridge-004
+    title: Tách hủy phòng, giảm số phòng và rút ngắn lưu trú trong luồng giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-change-bridge-005
+    title: Đối chiếu thay đổi loại phòng và thay đổi kênh mà tổng phòng đêm toàn cơ sở không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-change-bridge-006
+    title: Phân biệt tăng lượng đặt ròng với tổng lượng đặt mới trước hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-change-bridge-007
+    title: Lập cầu nối doanh thu đặt cùng với cầu nối số phòng để nhận diện sửa giá trị hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-change-bridge-008
+    title: Truy nguyên phần dư về lần đặt bị chia, gộp hoặc cập nhật đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-change-bridge-009
+    title: Kiểm chứng tổng biến động theo từng đêm khớp biến động toàn khoảng lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cancellations-and-no-shows
+  title: Hủy và không đến
+  childs:
+  - slug: cancellations-and-no-shows-001
+    title: Phân biệt hủy trước nhận phòng với khách không đến sau hạn xác nhận được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-002
+    title: Theo dõi thời điểm hủy để xác định số ngày còn có thể bán lại phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-003
+    title: Tách hủy toàn bộ lần đặt với hủy một phòng hoặc một phần kỳ lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-004
+    title: Liên kết đặt lại sau hủy để phân biệt thay đổi lịch với nhu cầu thực sự rời đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-005
+    title: Đánh giá tỷ lệ hủy trên các lứa đặt đã có đủ thời gian quan sát kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-006
+    title: Phân biệt tiền phạt hủy hoặc không đến với doanh thu của phòng thực sự có khách ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-007
+    title: Theo dõi thời điểm giải phóng các đêm còn lại khi khách không đến ngày đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-008
+    title: Kiểm tra tỷ lệ không đến bị giảm giả khi hệ thống chuyển hồ sơ sang hủy sau ngày nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-009
+    title: Đối chiếu đặt dự kiến cuối cùng, khách đến, hủy và không đến trên cùng tập phòng đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: booking-curves
+  title: Đường đặt trước
+  childs:
+  - slug: booking-curves-001
+    title: Dựng đường lượng đặt theo số ngày còn lại trước mỗi đêm lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-curves-002
+    title: Phân biệt tốc độ đặt mới, tốc độ hủy và tăng lượng đặt ròng giữa các mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-curves-003
+    title: So sánh đường đặt của các ngày có cùng thứ trong tuần và mùa nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-curves-004
+    title: Tách kỳ nghỉ hoặc sự kiện đổi ngày giữa các năm khỏi lịch ngày tương ứng máy móc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-curves-005
+    title: Theo dõi đường đặt theo kênh, phân khúc và loại phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-curves-006
+    title: Phân tích đặt sát ngày riêng với các hồ sơ đặt sớm có nguy cơ hủy cao hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-curves-007
+    title: Kiểm tra đường đặt chậm do đóng kênh hoặc giới hạn nhận đặt thay vì thiếu nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-curves-008
+    title: Đánh giá tín hiệu từ các mốc đầu khi công suất được giữ cho đoàn chưa được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nightly-revenue-metrics
+  title: Chỉ số doanh thu đêm
+  childs:
+  - slug: nightly-revenue-metrics-001
+    title: Tính công suất từ số phòng thực có khách trên số phòng khả dụng cùng đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nightly-revenue-metrics-002
+    title: Xác định giá phòng bình quân trên cùng cơ sở doanh thu và số phòng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nightly-revenue-metrics-003
+    title: Tính RevPAR từ doanh thu phòng trước phí kênh trên phòng đêm sẵn sàng và đối chiếu với công suất nhân giá bình
+      quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nightly-revenue-metrics-004
+    title: So sánh RevPAR với doanh thu ròng sau phí kênh trên cùng mẫu số phòng đêm sẵn sàng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nightly-revenue-metrics-005
+    title: Giải thích chênh lệch giữa RevPAR và doanh thu ròng mỗi phòng đêm sẵn sàng bằng phí kênh trong tình huống mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nightly-revenue-metrics-006
+    title: Tổng hợp tháng bằng tổng doanh thu và tổng phòng đêm thay vì trung bình đơn giản các tỷ lệ ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nightly-revenue-metrics-007
+    title: Giữ phòng miễn phí và khách không đến trong đúng thước đo theo quy ước công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nightly-revenue-metrics-008
+    title: Xử lý đêm không còn phòng khả dụng mà không tạo tỷ lệ chia cho không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nightly-revenue-metrics-009
+    title: Tách tăng chỉ số do doanh thu tốt hơn với tăng do giảm số phòng có thể bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nightly-revenue-metrics-010
+    title: Đối chiếu doanh thu lưu trú theo đêm với nguồn doanh thu đã được đơn vị nghiệp vụ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distribution-channel-costs
+  title: Chi phí kênh
+  childs:
+  - slug: distribution-channel-costs-001
+    title: Lưu phiên bản hoa hồng, phí giao dịch và chi phí thanh toán của từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-channel-costs-002
+    title: Phân biệt mô hình kênh thu hộ chuyển ròng với mô hình cơ sở nhận toàn bộ rồi trả phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-channel-costs-003
+    title: Ngăn trừ hoa hồng hai lần khi giá trị nguồn đã là doanh thu sau phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-channel-costs-004
+    title: Gắn phí theo tỷ lệ, phí cố định và điều chỉnh vào đúng lần đặt cùng đêm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-channel-costs-005
+    title: Xử lý hoàn phí khi hủy và khoản phí vẫn phải trả dù khách không đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-channel-costs-006
+    title: Tách thuế và khoản thu hộ khỏi cơ sở doanh thu phòng dùng để so sánh kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-channel-costs-007
+    title: Theo dõi khoản phí được xác nhận muộn và tác động đến doanh thu ròng đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-channel-costs-008
+    title: So sánh doanh thu ròng mỗi phòng đêm giữa kênh trên cùng phân khúc và điều kiện lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-channel-costs-009
+    title: Đối chiếu tổng phí phân bổ cho phòng đêm với chứng từ phí nguồn được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stay-contribution-margin
+  title: Lãi đóng góp lưu trú
+  childs:
+  - slug: stay-contribution-margin-001
+    title: Phân biệt doanh thu phòng sau phí kênh với lãi còn lại sau chi phí tăng thêm để phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stay-contribution-margin-002
+    title: Tách chi phí theo đêm có khách với chi phí phát sinh một lần cho cả kỳ lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stay-contribution-margin-003
+    title: Đưa dọn phòng, giặt là và quyền lợi đi kèm vào đúng cơ sở chi phí được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stay-contribution-margin-004
+    title: Xử lý gói có bữa ăn hoặc dịch vụ khác theo phần doanh thu và chi phí đã được phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stay-contribution-margin-005
+    title: Phân biệt chi phí có thể tránh khi không nhận khách với chi phí cố định vẫn tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stay-contribution-margin-006
+    title: Đánh giá doanh thu phụ trợ tăng thêm mà không cộng lại phần đã nằm trong giá gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stay-contribution-margin-007
+    title: So sánh khách ở một đêm và nhiều đêm sau khi tính chi phí quay vòng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stay-contribution-margin-008
+    title: Kiểm chứng lãi đóng góp toàn kỳ bằng tổng các đêm và khoản chi cấp lần đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: length-of-stay
+  title: Độ dài kỳ lưu trú
+  childs:
+  - slug: length-of-stay-001
+    title: Theo dõi phân bố số đêm theo ngày đến, kênh và nhóm khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-002
+    title: Phân biệt số lượt nhận phòng với nhu cầu công suất của toàn bộ các đêm sẽ ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-003
+    title: Đánh giá một kỳ lưu trú đi qua cả đêm vắng và đêm có nguy cơ kín phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-004
+    title: Xử lý đến sớm, trả sớm và kéo dài thực ở so với lịch đặt ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-005
+    title: Theo dõi kỳ ở vắt qua tháng hoặc qua sự kiện mà không dồn doanh thu về ngày nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-006
+    title: Kiểm tra nhận đặt một đêm làm mất khả năng phục vụ yêu cầu nhiều đêm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-007
+    title: Đánh giá đêm trống bị kẹp giữa các kỳ lưu trú theo loại phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: length-of-stay-008
+    title: So sánh lãi đóng góp mỗi đêm với tổng lãi của cả kỳ ở khi công suất khan hiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: group-room-blocks
+  title: Quỹ phòng khách đoàn
+  childs:
+  - slug: group-room-blocks-001
+    title: Phân biệt đề nghị giữ phòng, quỹ phòng đã cam kết và phòng thành viên thực sự xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-room-blocks-002
+    title: Theo dõi số phòng giữ theo từng đêm và từng loại phòng trong đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-room-blocks-003
+    title: Nối hồ sơ thành viên với quỹ đoàn để không cộng trùng công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-room-blocks-004
+    title: Đo phần quỹ được chuyển thành đặt thực tế theo số ngày trước hạn chốt đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-room-blocks-005
+    title: Theo dõi giải phóng phòng chưa dùng sau thời hạn và khả năng bán lại còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-room-blocks-006
+    title: Xử lý giảm số phòng, đổi ngày và chia đoàn thành các kỳ lưu trú khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-room-blocks-007
+    title: Phân biệt tiền đặt cọc với doanh thu của các đêm thực ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-room-blocks-008
+    title: Lưu phiên bản điều kiện hủy, cam kết và phí kênh tại thời điểm đánh giá nhận đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-room-blocks-009
+    title: Giữ phòng đoàn chưa có tên trong đúng trạng thái ảnh chụp và dự báo hiện thực hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: censored-demand
+  title: Nhu cầu bị che
+  childs:
+  - slug: censored-demand-001
+    title: Phân biệt số phòng bán được với nhu cầu có thể phát sinh khi vẫn còn công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censored-demand-002
+    title: Nhận diện ngày và loại phòng đã kín hoặc bị đóng nhận đặt tại từng mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censored-demand-003
+    title: Theo dõi yêu cầu bị từ chối, tìm kiếm và báo hết phòng như các tín hiệu chưa phải đặt chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censored-demand-004
+    title: Loại yêu cầu thử lại hoặc tìm cùng kỳ nhiều lần trước khi ước lượng số nhu cầu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censored-demand-005
+    title: Tách hết phòng thực sự với hết quỹ trên một kênh hoặc không đáp ứng điều kiện lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censored-demand-006
+    title: Ước lượng nhu cầu chưa quan sát bằng các ngày tương đồng còn mở bán với giả định được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censored-demand-007
+    title: Đánh giá độ nhạy khi ngày kín phòng có cơ cấu nhu cầu khác ngày dùng làm tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censored-demand-008
+    title: Giữ khoảng bất định của nhu cầu bị che khi tính chi phí cơ hội nhận khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: censored-demand-009
+    title: Nêu giới hạn nhận diện nhu cầu khi nguồn chỉ có hồ sơ đặt thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: occupancy-forecasting
+  title: Dự báo công suất
+  childs:
+  - slug: occupancy-forecasting-001
+    title: Tách phòng đã đặt có khả năng đến với lượng đặt mới dự kiến còn phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-forecasting-002
+    title: Ước lượng hủy theo thời gian còn lại, kênh và điều kiện hồ sơ đã biết tại ngày dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-forecasting-003
+    title: Dự báo không đến riêng với hủy trước ngày nhận phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-forecasting-004
+    title: Mô hình hóa ngày đến và độ dài lưu trú để suy ra nhu cầu của từng đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-forecasting-005
+    title: Đưa phần quỹ đoàn có khả năng được dùng và phần giải phóng trở lại vào dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-forecasting-006
+    title: Tách dự báo nhu cầu không giới hạn với số phòng có thể phục vụ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-forecasting-007
+    title: Nối dự báo loại phòng với tổng cơ sở mà không cộng trùng hồ sơ nâng hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-forecasting-008
+    title: Cập nhật dự báo khi phòng bảo trì hoặc kế hoạch mở công suất thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-forecasting-009
+    title: Giữ phiên bản đầu vào và giả định cho từng lần dự báo trước ngày ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: booking-pickup-forecasting
+  title: Dự báo lượng đặt mới
+  childs:
+  - slug: booking-pickup-forecasting-001
+    title: Xây đường cơ sở từ mức tăng lượng đặt của các ngày lưu trú tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-pickup-forecasting-002
+    title: Phân biệt mô hình tăng đặt ròng với mô hình đặt mới và hủy được ước lượng riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-pickup-forecasting-003
+    title: Xử lý lượng đặt mới giảm vì đã hết chỗ thay vì coi đó là nhu cầu tự nhiên giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-pickup-forecasting-004
+    title: Đưa lịch sự kiện, ngày nghỉ và thay đổi quỹ phòng kênh vào giả định dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-pickup-forecasting-005
+    title: Theo dõi lượng đặt mới gắn với ngày đến thay vì chỉ ngày tạo hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-pickup-forecasting-006
+    title: Kiểm tra mô hình còn đúng khi cơ cấu thời gian đặt trước thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-pickup-forecasting-007
+    title: Dự báo doanh thu ròng từ cơ cấu kênh và điều kiện giá trị đã có thay vì suy diễn phản ứng giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-pickup-forecasting-008
+    title: Ước lượng khoảng kết quả khi đặt mới và hủy cùng biến động trong những ngày cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lead-time-backtesting
+  title: Kiểm chứng theo mốc
+  childs:
+  - slug: lead-time-backtesting-001
+    title: So sánh dự báo ở mốc còn 30, 14 và 7 ngày trên cùng tập ngày lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-time-backtesting-002
+    title: Chỉ dùng dữ liệu đã biết ở từng mốc để ngăn rò rỉ từ hồ sơ sửa về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-time-backtesting-003
+    title: Đo sai số số phòng theo đêm bên cạnh sai số công suất khi mẫu số thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-time-backtesting-004
+    title: Phân rã sai số do đặt mới, hủy, không đến và thay đổi công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-time-backtesting-005
+    title: Đánh giá riêng ngày cao điểm, ngày vắng và loại phòng ít công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-time-backtesting-006
+    title: Kiểm tra sai số tổng bị che khi dự báo thừa ở đêm vắng và thiếu ở đêm kín
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-time-backtesting-007
+    title: Đối chiếu độ phủ của khoảng dự báo với mức bất định thực tế đã quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-time-backtesting-008
+    title: Kiểm chứng cuốn chiếu qua các mùa và sự kiện thay vì chia ngẫu nhiên phòng đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lead-time-backtesting-009
+    title: Đánh giá dự báo còn đủ sớm để thay đổi quyết định nhận đoàn hoặc giải phóng quỹ phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: events-and-guest-mix
+  title: Sự kiện và cơ cấu khách
+  childs:
+  - slug: events-and-guest-mix-001
+    title: Căn chỉnh lịch lễ và sự kiện địa phương khi so sánh đường đặt giữa các năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-guest-mix-002
+    title: Tách nhu cầu do sự kiện với thay đổi công suất mở hoặc quỹ phòng giữ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-guest-mix-003
+    title: So sánh khách lẻ, khách công vụ và khách đoàn trên cùng tập đêm lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-guest-mix-004
+    title: Chuẩn hóa cơ cấu kênh, loại phòng và độ dài kỳ ở trước khi xếp hạng doanh thu ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-guest-mix-005
+    title: Phân tích công suất chung tăng do tỷ trọng đêm cuối tuần cao hơn dù các nhóm ngày không cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-guest-mix-006
+    title: Theo dõi hủy tập trung khi một sự kiện bị đổi lịch hoặc không diễn ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-guest-mix-007
+    title: Xử lý sự kiện mới thiếu lịch sử bằng kịch bản nhu cầu có khoảng giả định rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: events-and-guest-mix-008
+    title: Đánh giá mức tập trung doanh thu ở một đoàn, một sự kiện hoặc một kênh bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: booking-restrictions
+  title: Ràng buộc nhận đặt
+  childs:
+  - slug: booking-restrictions-001
+    title: Gắn điều kiện số đêm tối thiểu và hạn chế ngày đến với lịch có hiệu lực được nguồn cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-002
+    title: Phân biệt không có nhu cầu với yêu cầu không thể đặt vì điều kiện kỳ lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-003
+    title: Theo dõi công suất bị giữ nhưng không bán được khi điều kiện nhận đặt không phù hợp dòng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-004
+    title: Đánh giá yêu cầu nhiều đêm trên toàn bộ các đêm cần phòng thay vì chỉ ngày đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-005
+    title: So sánh phương án nhận đặt dưới cùng điều kiện giá và cùng nhu cầu giả định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-006
+    title: Xử lý ngày cao điểm nối với các đêm ít khách trong chi phí cơ hội của cả kỳ ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-007
+    title: Kiểm tra nới điều kiện một đêm có làm thay thế yêu cầu khác có lãi đóng góp cao hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-008
+    title: Giữ khuyến nghị trong phạm vi điều kiện nhận khách thay vì ước lượng độ nhạy theo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transient-demand-displacement
+  title: Khách lẻ bị thay thế
+  childs:
+  - slug: transient-demand-displacement-001
+    title: Xác định công suất còn lại sau lượng đặt hiện có và các cam kết đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transient-demand-displacement-002
+    title: Ước lượng số phòng đêm khách lẻ không còn nhận được nếu chấp nhận đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transient-demand-displacement-003
+    title: Tính phần đóng góp mất đi sau phí kênh và chi phí tăng thêm của khách lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transient-demand-displacement-004
+    title: Giữ giả định khách lẻ theo ngày đến và độ dài kỳ ở để tránh coi từng đêm là nhu cầu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transient-demand-displacement-005
+    title: Đánh giá một yêu cầu nhiều đêm bị mất khi chỉ một đêm trong kỳ không còn phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transient-demand-displacement-006
+    title: Tách khách lẻ thực sự mất khỏi khách có thể chuyển loại phòng hoặc ngày ở theo bằng chứng sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transient-demand-displacement-007
+    title: Kiểm tra không tính trùng chi phí cơ hội của cùng một kỳ lưu trú ở nhiều đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transient-demand-displacement-008
+    title: Dùng kịch bản nhu cầu bị che để lượng hóa khoảng chi phí cơ hội nhận đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transient-demand-displacement-009
+    title: Đối chiếu phần đóng góp kỳ vọng của đoàn với phần đóng góp khách lẻ bị thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-night-group-value
+  title: Giá trị đoàn nhiều đêm
+  childs:
+  - slug: multi-night-group-value-001
+    title: Lập lãi đóng góp đoàn theo từng đêm có xét phí kênh và chi phí riêng của đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-night-group-value-002
+    title: Tách doanh thu lưu trú với doanh thu phụ trợ thực sự tăng thêm do nhận đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-night-group-value-003
+    title: Đưa chi phí phục vụ một lần và quyền lợi chung vào toàn kỳ thay vì nhân theo mỗi đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-night-group-value-004
+    title: So sánh phương án nhận toàn đoàn, nhận một phần hoặc không nhận trong phạm vi điều kiện cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-night-group-value-005
+    title: Phân tích đêm vắng được lấp thêm và đêm cao điểm làm mất khách lẻ trong cùng hợp đồng đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-night-group-value-006
+    title: Theo dõi rủi ro đoàn giảm phòng, hủy hoặc chưa dùng hết quỹ khi ngày ở đến gần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-night-group-value-007
+    title: Tính giá trị kỳ vọng của điều kiện cam kết và khoản phí hủy theo dữ liệu được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-night-group-value-008
+    title: Kiểm tra thời hạn giải phóng quỹ làm thay đổi khả năng bán lại phòng bị giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-night-group-value-009
+    title: Đánh giá quyết định theo tổng đóng góp của toàn kỳ cùng các đêm bị ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: overbooking-risk
+  title: Rủi ro vượt công suất
+  childs:
+  - slug: overbooking-risk-001
+    title: Phân biệt số phòng đã nhận đặt vượt công suất với số khách thực đến vượt chỗ phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-risk-002
+    title: Ước tính số lượt đặt bị hủy và số lượt đặt có khách không đến trên cùng tập đặt phòng đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-risk-003
+    title: Đánh giá phụ thuộc giữa các phòng cùng đoàn thay vì giả định mọi khách đến độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-risk-004
+    title: Mô phỏng số phòng thiếu theo đêm và loại phòng khi tỷ lệ đến thực tế cao hơn dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-risk-005
+    title: Đưa chi phí bố trí thay thế và các giới hạn phục vụ được cơ sở cung cấp vào phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-risk-006
+    title: Kiểm tra rủi ro nhiều đêm liên tiếp khi một lần đặt vượt chỗ ảnh hưởng cả kỳ lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-risk-007
+    title: Theo dõi khác biệt giữa dự báo lúc nhận đặt và thông tin mới trước ngày đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-risk-008
+    title: So sánh đóng góp tăng thêm với rủi ro không phục vụ được theo ngưỡng đã được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: room-types-and-substitution
+  title: Loại phòng và thay thế
+  childs:
+  - slug: room-types-and-substitution-001
+    title: Lưu loại phòng đã đặt và loại phòng thực được phục vụ ở từng đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-types-and-substitution-002
+    title: Phân biệt nâng hạng có doanh thu tăng thêm với nâng hạng để giải quyết thiếu công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-types-and-substitution-003
+    title: Đánh giá khả năng thay thế loại phòng theo các ràng buộc do cơ sở cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-types-and-substitution-004
+    title: Giữ công suất vật lý không đổi khi chuyển phân loại hoặc nâng hạng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-types-and-substitution-005
+    title: Theo dõi kỳ lưu trú phải đổi phòng giữa chừng trong đánh giá phương án nhận khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-types-and-substitution-006
+    title: Đối chiếu phí kênh theo loại đã bán với chi phí phục vụ của loại thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-types-and-substitution-007
+    title: Kiểm tra một nâng hạng có làm mất chỗ cho nhu cầu giá trị cao hơn ở loại nhận hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-types-and-substitution-008
+    title: Giải thích chênh lệch công suất từng loại mà tổng cơ sở vẫn khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: net-revenue-decomposition
+  title: Phân rã doanh thu ròng
+  childs:
+  - slug: net-revenue-decomposition-001
+    title: Lập cầu nối doanh thu giữa hai kỳ từ phòng bán, giá trị mỗi phòng đêm và chi phí kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-decomposition-002
+    title: Tách thay đổi cơ cấu kênh khỏi thay đổi mức phí trong cùng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-decomposition-003
+    title: Giữ cùng loại phòng, nhóm ngày và cơ sở thuế trước khi so sánh giá trị thực thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-decomposition-004
+    title: Phân biệt thay đổi doanh thu ròng trên phòng khả dụng do tử số với do công suất ngừng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-decomposition-005
+    title: Phân rã phần tương tác theo quy ước rõ ràng khi số phòng và doanh thu bình quân cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-decomposition-006
+    title: Đối chiếu phần tiền phạt và điều chỉnh riêng thay vì gán vào cải thiện doanh thu lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-decomposition-007
+    title: Truy nguyên đóng góp của đoàn và khách lẻ trên từng đêm cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-decomposition-008
+    title: Kiểm chứng tổng tác động khớp chênh lệch nguồn mà không suy diễn thành phản ứng nhân quả theo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: option-evaluation
+  title: Đánh giá phương án
+  childs:
+  - slug: option-evaluation-001
+    title: So sánh hai phương án nhận đoàn bằng cùng nhu cầu khách lẻ và công suất ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: option-evaluation-002
+    title: Giữ lịch điều kiện nhận đặt và phí kênh đã biết khi tái hiện quyết định lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: option-evaluation-003
+    title: Kiểm tra kết quả thực tế bị giới hạn bởi chính phương án đã chọn khi đánh giá phương án không thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: option-evaluation-004
+    title: Đánh giá thay đổi điều kiện giữ phòng hoặc hạn giải phóng quỹ bằng nhóm ngày tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: option-evaluation-005
+    title: Theo dõi ảnh hưởng sang đêm trước, đêm sau và các loại phòng liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: option-evaluation-006
+    title: Phân biệt tăng đóng góp thực sự với chuyển khách từ kênh hoặc kỳ khác sang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: option-evaluation-007
+    title: Ước lượng bất định của chênh lệch đóng góp khi nhu cầu bị che chưa nhận diện đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: option-evaluation-008
+    title: Ghi nhận điều kiện cần kiểm chứng thêm trước khi áp dụng phương án rộng hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: booking-acceptance-scenarios
+  title: Kịch bản nhận khách
+  childs:
+  - slug: booking-acceptance-scenarios-001
+    title: Xây kịch bản khách đoàn giảm phòng đồng thời với nhu cầu khách lẻ yếu hơn dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-scenarios-002
+    title: Đánh giá trường hợp nhu cầu khách lẻ tăng đúng các đêm đoàn chiếm nhiều phòng nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-scenarios-003
+    title: Đưa đóng phòng bảo trì ngoài kế hoạch vào công suất còn có thể cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-scenarios-004
+    title: Kiểm tra độ nhạy với hủy theo kênh, phí thực trả và chi phí phục vụ đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-scenarios-005
+    title: Theo dõi ngày có khả năng thiếu phòng đầu tiên trong toàn kỳ nhiều đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-scenarios-006
+    title: So sánh phương án theo lãi đóng góp kỳ vọng và phần kết quả bất lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-scenarios-007
+    title: Giữ quan hệ giữa nhu cầu các đêm khi mô phỏng kỳ lưu trú dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-acceptance-scenarios-008
+    title: Công bố ngưỡng giả định làm đảo chiều lựa chọn nhận đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: revenue-operations-reporting
+  title: Điều hành dữ liệu
+  childs:
+  - slug: revenue-operations-reporting-001
+    title: Thiết kế trang BI nối đường đặt trước, công suất khả dụng, dự báo và doanh thu ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-operations-reporting-002
+    title: Đồng bộ ngày quan sát với ngày lưu trú trên mọi bảng so sánh lượng đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-operations-reporting-003
+    title: Cho phép truy từ biến động ròng về đặt mới, đổi ngày, hủy và hồ sơ nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-operations-reporting-004
+    title: Hiển thị công suất đóng, quỹ đoàn giữ và số phòng thực sự còn nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-operations-reporting-005
+    title: Công bố rõ phạm vi phí trong doanh thu ròng và phạm vi chi phí trong lãi đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-operations-reporting-006
+    title: Lưu phiên bản dự báo, điều kiện đoàn và giả định nhu cầu tại lúc ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-operations-reporting-007
+    title: Phân quyền thông tin khách và điều kiện hợp đồng đoàn theo nhu cầu công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-operations-reporting-008
+    title: Cảnh báo theo đêm khan hiếm, hạn giải phóng phòng và chênh lệch dự báo cần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revenue-operations-reporting-009
+    title: Đối chiếu tổng phòng đêm cùng doanh thu của báo cáo với các nguồn nghiệp vụ đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reconciliation-cases
+  title: Tình huống đối chiếu
+  childs:
+  - slug: reconciliation-cases-001
+    title: Đề bài đối chiếu RevPAR và doanh thu sau phí trong một đêm có 100 phòng, bảo trì 10 phòng, bán 72 phòng giá 1 triệu
+      đồng và phí kênh 10 phần trăm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-002
+    title: Đề bài một lần đặt ba đêm đổi ngày giữa hai mốc làm tăng một đêm và giảm một đêm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-003
+    title: Đề bài lượng đặt ròng không đổi dù cả đặt mới và hủy tăng mạnh trước ngày ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-004
+    title: Đề bài hồ sơ đoàn và hồ sơ thành viên bị cộng trùng phòng trong ảnh chụp lượng đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-005
+    title: Đề bài kênh chuyển tiền đã trừ hoa hồng nhưng báo cáo tiếp tục trừ thêm phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-006
+    title: Đề bài bán hết phòng nhiều ngày khiến dự báo nhầm doanh số quan sát là toàn bộ nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-007
+    title: Đề bài đoàn có lãi ở đêm vắng nhưng làm mất kỳ lưu trú khách lẻ đi qua đêm kín
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-008
+    title: Đề bài tỷ lệ công suất tăng vì đóng phòng trong khi doanh thu ròng toàn cơ sở giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reconciliation-cases-009
+    title: Đề bài tiền phạt không đến được cộng vào doanh thu phòng và làm sai giá bình quân thực ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: booking-forecast-project
+  title: Dự án dự báo lượng đặt
+  childs:
+  - slug: booking-forecast-project-001
+    title: Đặt đề bài kiểm chứng dự báo công suất ở mốc 30, 14 và 7 ngày trước ngày lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-forecast-project-002
+    title: Chuẩn bị lịch sử hồ sơ, công suất, quỹ đoàn và phòng thực ở theo ngày quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-forecast-project-003
+    title: Dựng bảng phòng theo đêm và ảnh chụp lượng đặt có khả năng tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-forecast-project-004
+    title: Lập cầu nối đặt mới, thay đổi kỳ ở, hủy và không đến giữa các mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-forecast-project-005
+    title: Xây dự báo từ lượng đặt còn hiện thực hóa và lượng mới dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-forecast-project-006
+    title: Kiểm chứng cuốn chiếu có tách ngày kín phòng và ngày còn mở bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-forecast-project-007
+    title: Phân rã sai số theo hủy, đặt mới và thay đổi công suất trên từng đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-forecast-project-008
+    title: Bàn giao dự báo có khoảng bất định cùng quy tắc cập nhật khi đường đặt thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: group-acceptance-project
+  title: Dự án nhận đoàn
+  childs:
+  - slug: group-acceptance-project-001
+    title: Đặt đề bài so sánh hai phương án nhận đoàn nhiều đêm sau phí kênh và chi phí cơ hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-acceptance-project-002
+    title: Chuẩn bị nhu cầu khách lẻ theo kỳ lưu trú cùng công suất và cam kết đã biết tại ngày quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-acceptance-project-003
+    title: Tính doanh thu ròng và lãi đóng góp đoàn trên từng đêm cùng khoản chi cho toàn đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-acceptance-project-004
+    title: Ước lượng nhu cầu bị che ở đêm kín với phạm vi giả định và dữ liệu tham chiếu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-acceptance-project-005
+    title: Mô phỏng khách lẻ bị thay thế theo toàn kỳ ở để không đếm trùng đóng góp mất đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-acceptance-project-006
+    title: Đưa rủi ro giảm phòng, hủy đoàn và khả năng bán lại sau hạn giải phóng vào so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-acceptance-project-007
+    title: Đối chiếu đóng góp tăng thêm với phần mất cơ hội theo từng đêm và toàn khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-acceptance-project-008
+    title: Kiểm tra độ nhạy của lựa chọn với nhu cầu, phí kênh và công suất tạm đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-acceptance-project-009
+    title: Bàn giao phương án nhận khách kèm ngưỡng đảo chiều quyết định và giới hạn ước lượng nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: net-revenue-project
+  title: Dự án doanh thu ròng
+  childs:
+  - slug: net-revenue-project-001
+    title: Đặt đề bài giải thích thay đổi doanh thu ròng trên mỗi phòng khả dụng giữa hai kỳ lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-project-002
+    title: Chuẩn bị phòng thực ở, giá từng đêm, phí kênh và lịch phòng ngừng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-project-003
+    title: Đối soát doanh thu gộp, phí đã trừ và điều chỉnh theo từng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-project-004
+    title: Tính chỉ số trên tổng phòng đêm khả dụng với quy ước tiền phạt và phòng miễn phí rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-project-005
+    title: Chuẩn hóa cơ cấu ngày, loại phòng và kênh trước khi phân rã chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-project-006
+    title: Tách đóng góp của số phòng bán, giá trị thu ròng và thay đổi mẫu số công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-project-007
+    title: Kiểm chứng tổng các tác động khớp dữ liệu nguồn và không trừ phí hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-revenue-project-008
+    title: Bàn giao giải thích doanh thu có thể truy nguyên cùng phạm vi quyết định vận hành được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

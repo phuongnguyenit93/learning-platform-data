@@ -1,0 +1,3 @@
+menuLevel1: Tích hợp WebAssembly
+menuLevel2: Nạp tệp Wasm bằng instantiateStreaming, kiểm tra MIME và dự phòng bằng ArrayBuffer
+status: ""

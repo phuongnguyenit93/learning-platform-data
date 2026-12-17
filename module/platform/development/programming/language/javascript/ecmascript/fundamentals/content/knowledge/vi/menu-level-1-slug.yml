@@ -1,0 +1,76 @@
+menu:
+  - title: "Phạm vi ECMAScript"
+    slug: ecmascript-scope
+    index: 0
+  - title: "Tiêu chuẩn và TC39"
+    slug: standards-and-tc39
+    index: 1
+  - title: "Tra cứu đặc tả"
+    slug: specification-navigation
+    index: 2
+  - title: "Ký pháp thuật toán"
+    slug: algorithm-notation
+    index: 3
+  - title: "Kiểu và giá trị"
+    slug: types-and-values
+    index: 4
+  - title: "Kết quả hoàn tất"
+    slug: completion-records
+    index: 5
+  - title: "Đọc ngữ pháp"
+    slug: grammar-reading
+    index: 6
+  - title: "Cú pháp và ngữ nghĩa"
+    slug: syntax-and-semantics
+    index: 7
+  - title: "Phép toán chuyển đổi"
+    slug: conversion-operations
+    index: 8
+  - title: "Đọc ngữ nghĩa biểu thức"
+    slug: expression-semantics
+    index: 9
+  - title: "Mô hình đối tượng"
+    slug: object-model
+    index: 10
+  - title: "Đối tượng đặc biệt"
+    slug: exotic-objects
+    index: 11
+  - title: "Ngữ cảnh thực thi"
+    slug: execution-contexts
+    index: 12
+  - title: "Hợp đồng API chuẩn"
+    slug: standard-api-contracts
+    index: 13
+  - title: "Thuật toán trên mảng"
+    slug: array-algorithms
+    index: 14
+  - title: "Giao thức lặp"
+    slug: iteration-protocols
+    index: 15
+  - title: "Chuỗi và Unicode"
+    slug: strings-and-unicode
+    index: 16
+  - title: "Ranh giới môi trường"
+    slug: host-boundaries
+    index: 17
+  - title: "Liên kết module"
+    slug: module-linking
+    index: 18
+  - title: "Job và Promise"
+    slug: jobs-and-promises
+    index: 19
+  - title: "Đọc ECMA-402"
+    slug: reading-ecma-402
+    index: 20
+  - title: "Đánh giá tính tuân thủ"
+    slug: conformance-assessment
+    index: 21
+  - title: "Kiểm chứng thực tế"
+    slug: empirical-verification
+    index: 22
+  - title: "Thực hành với Test262"
+    slug: test262-practice
+    index: 23
+  - title: "Bài tập đọc đặc tả"
+    slug: specification-reading-exercises
+    index: 24

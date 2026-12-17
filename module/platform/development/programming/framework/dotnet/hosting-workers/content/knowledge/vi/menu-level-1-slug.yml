@@ -1,0 +1,88 @@
+menu:
+  - title: "Tổng quan dịch vụ nền"
+    slug: background-services-overview
+    index: 0
+  - title: "Khởi tạo Generic Host"
+    slug: generic-host-setup
+    index: 1
+  - title: "Vòng đời ứng dụng"
+    slug: application-lifecycle
+    index: 2
+  - title: "Hosted services"
+    slug: hosted-services
+    index: 3
+  - title: "Dependency injection"
+    slug: dependency-injection
+    index: 4
+  - title: "Scope và tài nguyên"
+    slug: scopes-and-resources
+    index: 5
+  - title: "Nguồn cấu hình"
+    slug: configuration-sources
+    index: 6
+  - title: "Options và kiểm định"
+    slug: options-and-validation
+    index: 7
+  - title: "Logging có cấu trúc"
+    slug: structured-logging
+    index: 8
+  - title: "Vòng lặp xử lý"
+    slug: processing-loops
+    index: 9
+  - title: "Lập lịch tác vụ"
+    slug: task-scheduling
+    index: 10
+  - title: "Hàng đợi có giới hạn"
+    slug: bounded-queues
+    index: 11
+  - title: "Giới hạn đồng thời"
+    slug: concurrency-limits
+    index: 12
+  - title: "Hủy và thời hạn"
+    slug: cancellation-and-deadlines
+    index: 13
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 14
+  - title: "Khả năng phục hồi"
+    slug: resilience
+    index: 15
+  - title: "Dừng có kiểm soát"
+    slug: graceful-shutdown
+    index: 16
+  - title: "Dữ liệu và tích hợp"
+    slug: data-and-integration
+    index: 17
+  - title: "Phối hợp nhiều worker"
+    slug: multi-worker-coordination
+    index: 18
+  - title: "Quan sát và sức khỏe"
+    slug: observability-and-health
+    index: 19
+  - title: "Kiểm thử worker"
+    slug: worker-testing
+    index: 20
+  - title: "Kiểm thử gián đoạn"
+    slug: interruption-testing
+    index: 21
+  - title: "Triển khai hệ điều hành"
+    slug: operating-system-deployment
+    index: 22
+  - title: "Thực hành Windows Service"
+    slug: windows-service-practice
+    index: 23
+  - title: "Thực hành systemd"
+    slug: systemd-practice
+    index: 24
+  - title: "Container và mở rộng"
+    slug: containers-and-scaling
+    index: 25
+  - title: "Hiệu năng và vận hành"
+    slug: performance-and-operations
+    index: 26
+  - title: "Thực hành tổng hợp"
+    slug: integrated-practice
+    index: 27
+  - title: "Dự án đồng bộ dữ liệu"
+    slug: data-synchronization-project
+    index: 28

@@ -1,0 +1,50 @@
+roadmap:
+  - id: mo-hinh-du-lieu-va-giao-thuc-doi-tuong
+    title: "Mô hình dữ liệu và Giao thức"
+    purpose: "Hiểu cách các phương thức đặc biệt (dunder) kết nối đối tượng với cú pháp chuẩn của Python."
+    objectives:
+      - "Áp dụng phương thức biểu diễn, so sánh, băm và gọi như hàm qua __repr__, __eq__, __hash__ và __call__."
+      - "Tùy biến truy cập chỉ mục, độ dài và toán tử để xây dựng kiểu dữ liệu tự nhiên như built-in."
+      - "Phân biệt danh tính, giá trị và hợp đồng giao thức (duck typing) giữa các đối tượng."
+  - id: iterator-va-generator
+    title: "Iterator và Generator"
+    purpose: "Xử lý luồng dữ liệu lười (lazy) hiệu quả bộ nhớ bằng giao thức lặp và hàm sinh."
+    objectives:
+      - "Phân biệt iterable và iterator qua cặp phương thức __iter__ và __next__."
+      - "Viết generator function với yield, yield from và biểu thức generator để tiết kiệm bộ nhớ."
+      - "Kết hợp các công cụ xử lý chuỗi lười trong module itertools cho luồng dữ liệu lớn."
+  - id: decorator-va-closure
+    title: "Decorator và Closure"
+    purpose: "Mở rộng hoặc thay đổi hành vi hàm và lớp mà không sửa mã nguồn gốc."
+    objectives:
+      - "Nắm cơ chế phạm vi bao đóng (closure) và hàm bậc cao trong Python."
+      - "Viết decorator nhận tham số, decorator cho lớp và giữ nguyên metadata với functools.wraps."
+      - "Áp dụng decorator cho các bài toán ghi log, bộ nhớ đệm, kiểm tra quyền và thử lại."
+  - id: context-manager-va-quan-ly-tai-nguyen
+    title: "Context Manager và Tài nguyên"
+    purpose: "Đảm bảo cấp phát và giải phóng tài nguyên an toàn kể cả khi phát sinh ngoại lệ."
+    objectives:
+      - "Cài đặt context manager bằng cặp phương thức __enter__ và __exit__."
+      - "Dùng @contextlib.contextmanager và ExitStack để quản lý nhiều tài nguyên động."
+      - "Xử lý ngoại lệ lan truyền hoặc triệt tiêu có kiểm soát trong ngữ cảnh câu lệnh with."
+  - id: chu-thich-kieu-va-protocol
+    title: "Chú thích kiểu và Protocol"
+    purpose: "Tăng độ an toàn và khả năng bảo trì mã nguồn bằng hệ thống gợi ý kiểu hiện đại."
+    objectives:
+      - "Khai báo kiểu tham số, giá trị trả về, Generic, TypeVar và ParamSpec cho thành phần dùng lại."
+      - "Mô hình hóa cấu trúc hành vi bằng typing.Protocol thay cho kế thừa cứng."
+      - "Sử dụng công cụ kiểm tra kiểu tĩnh để phát hiện lỗi hợp đồng sớm trước khi chạy."
+  - id: descriptor-va-metaclass
+    title: "Descriptor và Metaclass"
+    purpose: "Kiểm soát sâu cơ chế truy cập thuộc tính và quá trình tạo lớp trong Python."
+    objectives:
+      - "Phân biệt data descriptor và non-data descriptor qua __get__, __set__ và __delete__."
+      - "Hiểu cách property, method, staticmethod và classmethod hoạt động nhờ descriptor."
+      - "Sử dụng __init_subclass__ và metaclass (type) khi cần tùy biến quy trình khởi tạo lớp."
+  - id: du-an-thanh-phan-dung-lai
+    title: "Hai dự án thư viện"
+    purpose: "Dùng kiểm thử để chứng minh thành phần tái sử dụng giữ đúng hợp đồng."
+    objectives:
+      - "Xây thư viện mô hình nghiệp vụ có kiểu và kiểm tra các quy tắc bất biến."
+      - "Kiểm chứng hợp đồng tuần tự hóa và cách dùng thư viện từ bản wheel đã cài."
+      - "Xử lý dữ liệu theo lô với iterator và kiểm tra giới hạn bộ nhớ khi đọc nguồn lớn."

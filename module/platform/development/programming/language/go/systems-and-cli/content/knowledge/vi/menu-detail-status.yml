@@ -1,0 +1,3577 @@
+menu:
+- slug: cli-behavior
+  title: Hành vi của CLI
+  childs:
+  - slug: cli-behavior-001
+    title: Viết hợp đồng đầu vào và đầu ra cho một lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-behavior-002
+    title: Dùng stdin làm nguồn dữ liệu có thể thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-behavior-003
+    title: Giữ stdout ổn định để ghép với công cụ khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-behavior-004
+    title: Đưa chẩn đoán và tiến độ ra stderr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-behavior-005
+    title: Quy định mã thoát cho lỗi sử dụng và lỗi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-behavior-006
+    title: Phân biệt phiên tương tác với đầu vào từ pipe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-behavior-007
+    title: Thiết kế trợ giúp và thông tin phiên bản dễ kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-behavior-008
+    title: Tách hàm Run khỏi main để điều khiển kết quả thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flags-and-subcommands
+  title: Cờ và lệnh con
+  childs:
+  - slug: flags-and-subcommands-001
+    title: Khai báo và đọc cờ bằng gói flag
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flags-and-subcommands-002
+    title: Phân tích đối số vị trí sau các cờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flags-and-subcommands-003
+    title: Hiểu điểm dừng phân tích cờ và dấu --
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flags-and-subcommands-004
+    title: Dùng FlagSet riêng cho từng lệnh con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flags-and-subcommands-005
+    title: Kiểm soát thông báo lỗi với ContinueOnError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flags-and-subcommands-006
+    title: Phân biệt cờ không được truyền với giá trị rỗng hoặc bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flags-and-subcommands-007
+    title: Từ chối đối số dư và tổ hợp cờ mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flags-and-subcommands-008
+    title: Tổ chức cây lệnh bằng Cobra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flags-and-subcommands-009
+    title: Phân biệt cờ cục bộ và cờ kế thừa trong Cobra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flags-and-subcommands-010
+    title: Truyền context qua cây lệnh để hỗ trợ hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: program-configuration
+  title: Cấu hình chương trình
+  childs:
+  - slug: program-configuration-001
+    title: Biểu diễn tùy chọn có kiểu và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-configuration-002
+    title: Chọn thứ tự ưu tiên giữa mặc định, tệp, môi trường và cờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-configuration-003
+    title: Phân biệt biến môi trường chưa đặt với biến có chuỗi rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-configuration-004
+    title: Theo dõi nguồn của giá trị cấu hình để giải thích kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-configuration-005
+    title: Tìm thư mục cấu hình và bộ nhớ đệm bằng API của os
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-configuration-006
+    title: Đọc YAML bằng thư viện ngoài với chính sách trường lạ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-configuration-007
+    title: Đọc TOML và chuyển dữ liệu sang cấu hình có kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-configuration-008
+    title: Giữ nguyên ý nghĩa của giá trị bằng không khi hợp nhất cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-configuration-009
+    title: Báo xung đột giữa cờ dòng lệnh và tệp cấu hình trước khi mở tệp đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: program-configuration-010
+    title: Tiêm cấu hình và phụ thuộc vào lệnh thay cho trạng thái toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cli-testing
+  title: Kiểm thử lệnh
+  childs:
+  - slug: cli-testing-001
+    title: Tiêm Reader và Writer để chạy lệnh trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-testing-002
+    title: Kiểm tra stdout, stderr và mã thoát trong cùng một ca thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-testing-003
+    title: Dùng phép thử golden cho trợ giúp và bảng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-testing-004
+    title: Loại bỏ thời gian và thứ tự ngẫu nhiên khỏi kết quả golden
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-testing-005
+    title: Mô phỏng đầu vào hỏng và lỗi ghi đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-testing-006
+    title: Kiểm thử cờ và lệnh con mà không gọi os.Exit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-testing-007
+    title: Chạy chương trình con mẫu để xác minh mã thoát thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-testing-008
+    title: Kiểm tra hợp đồng CLI trên đường dẫn có khoảng trắng và ký tự tiếng Việt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: io-contracts
+  title: Hợp đồng I/O
+  childs:
+  - slug: io-contracts-001
+    title: Hiểu số byte và lỗi mà io.Reader trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-contracts-002
+    title: Xử lý dữ liệu đã đọc trước khi xét io.EOF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-contracts-003
+    title: Dự đoán vòng đọc khi mỗi lần chỉ nhận một phần bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-contracts-004
+    title: Phân biệt hết luồng bình thường với io.ErrUnexpectedEOF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-contracts-005
+    title: Đọc đủ một khối bằng io.ReadFull
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-contracts-006
+    title: Nhận diện Reader trả về nhiều lần không có tiến triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-contracts-007
+    title: Xử lý lần ghi thiếu và io.ErrShortWrite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-contracts-008
+    title: Giữ lại số byte đã xử lý khi luồng kết thúc bằng lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-contracts-009
+    title: Chọn giao diện ReadSeeker và kiểm chứng vị trí sau Seek
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-contracts-010
+    title: Quy định quyền đóng tài nguyên qua io.Closer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stream-composition
+  title: Nối luồng dữ liệu
+  childs:
+  - slug: stream-composition-001
+    title: Sao chép dữ liệu bằng io.Copy và kiểm tra kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-composition-002
+    title: Chọn bộ đệm cho io.CopyBuffer và nhận diện đường tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-composition-003
+    title: Dùng io.CopyN để sao chép một độ dài bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-composition-004
+    title: Giới hạn dữ liệu đọc bằng io.LimitReader
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-composition-005
+    title: Đọc thêm một byte để phát hiện đầu vào vượt giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-composition-006
+    title: Ghép các nguồn tuần tự bằng io.MultiReader
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-composition-007
+    title: Hiểu thứ tự ghi và cách dừng lỗi của io.MultiWriter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-composition-008
+    title: Theo dõi dữ liệu đi qua io.TeeReader
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-composition-009
+    title: Nối bộ sinh và bộ tiêu thụ bằng io.Pipe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stream-composition-010
+    title: Truyền lỗi qua CloseWithError và tránh kẹt pipe khi bên kia dừng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: buffered-reading
+  title: Đọc dữ liệu có đệm
+  childs:
+  - slug: buffered-reading-001
+    title: Dùng strings.Reader làm nguồn nhập có thể tua lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-002
+    title: Phân biệt bytes.Reader với bytes.Buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-003
+    title: Quan sát cách bufio.Reader giảm số lần đọc nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-004
+    title: Đọc theo dấu phân cách và giữ dòng cuối không có ký tự xuống dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-005
+    title: Chọn ReadString, ReadBytes hoặc ReadSlice theo quyền sở hữu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-006
+    title: Xử lý ErrBufferFull khi bản ghi dài hơn bộ đệm đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-007
+    title: Nhìn trước và bỏ qua dữ liệu bằng Peek và Discard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-008
+    title: Tách token bằng các hàm Split có sẵn của Scanner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-009
+    title: Viết SplitFunc không làm mất token cuối hoặc lặp vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-010
+    title: Đặt giới hạn token và luôn kiểm tra Scanner.Err
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buffered-reading-011
+    title: Đối chiếu Scanner với Reader trên dữ liệu có dòng rất dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: writing-and-buffer-management
+  title: Ghi và quản lý đệm
+  childs:
+  - slug: writing-and-buffer-management-001
+    title: Gom nhiều lần ghi nhỏ bằng bufio.Writer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-and-buffer-management-002
+    title: Gọi Flush đúng thời điểm và giữ lỗi ghi cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-and-buffer-management-003
+    title: Phân biệt Flush bộ đệm với đồng bộ dữ liệu xuống thiết bị lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-and-buffer-management-004
+    title: Xây dữ liệu trong bộ nhớ bằng bytes.Buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-and-buffer-management-005
+    title: Nhận diện lát byte còn dùng chung vùng nhớ của bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-and-buffer-management-006
+    title: Sao chép token trước khi giữ lại sau lần đọc tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-and-buffer-management-007
+    title: Tái sử dụng bộ đệm mà không giữ nhầm dữ liệu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-and-buffer-management-008
+    title: Đo cấp phát khi thay đổi kích thước và vòng đời bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-directories
+  title: Tệp và thư mục
+  childs:
+  - slug: files-and-directories-001
+    title: Chọn đọc toàn tệp hoặc đọc theo luồng theo kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-002
+    title: Ghi toàn tệp và hiểu tác động ghi đè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-003
+    title: Kết hợp cờ của os.OpenFile để mở đúng chế độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-004
+    title: Tạo tệp mới độc quyền và xử lý trường hợp đã tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-005
+    title: Đọc quyền tệp trong bối cảnh umask và khác biệt hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-006
+    title: Tạo thư mục lồng nhau và phân loại lỗi từ hệ thống tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-007
+    title: Quản lý tệp tạm bằng CreateTemp và dọn dẹp trên mọi nhánh lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-008
+    title: Dùng MkdirTemp để cô lập dữ liệu của một lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-009
+    title: Đóng tệp ghi và xử lý lỗi Close mà không mất lỗi trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-010
+    title: Đọc thư mục theo lô thay vì giữ toàn bộ danh sách trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-011
+    title: Nhận diện thao tác trên tệp đã đóng bằng lỗi có thể kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: paths-and-symlinks
+  title: Đường dẫn và liên kết
+  childs:
+  - slug: paths-and-symlinks-001
+    title: Phân biệt đường dẫn dạng slash của path với đường dẫn hệ điều hành của filepath
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-002
+    title: Ghép và làm sạch đường dẫn bằng filepath.Join và Clean
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-003
+    title: Chuyển giữa đường dẫn tuyệt đối và tương đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-004
+    title: Chuẩn hóa dấu phân cách mà không thay đổi ý nghĩa đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-005
+    title: Kiểm tra tên tệp có Unicode và khoảng trắng trên nhiều nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-006
+    title: Phân biệt Stat và Lstat khi gặp liên kết tượng trưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-007
+    title: Giải liên kết hợp lệ và nhận diện liên kết hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-008
+    title: Đi qua cây thư mục bằng WalkDir và bỏ qua nhánh có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-009
+    title: Quy định cách xử lý lỗi quyền truy cập trong quá trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-010
+    title: Hiểu giới hạn của kiểm tra đường dẫn trước khi mở tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paths-and-symlinks-011
+    title: Xây chính sách theo hoặc bỏ qua symlink cho dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-replacement-and-recovery
+  title: Ghi thay thế và phục hồi
+  childs:
+  - slug: file-replacement-and-recovery-001
+    title: Chuẩn bị tệp đầu ra tạm trong cùng thư mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-replacement-and-recovery-002
+    title: Kiểm tra dữ liệu mới trước khi thay thế tệp hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-replacement-and-recovery-003
+    title: Gọi Sync và Close theo thứ tự để phát hiện lỗi ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-replacement-and-recovery-004
+    title: Thay thế tệp bằng Rename và xét giới hạn của từng hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-replacement-and-recovery-005
+    title: Phân biệt tính nguyên tử với độ bền sau khi mất điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-replacement-and-recovery-006
+    title: Đồng bộ thư mục khi nền tảng hỗ trợ và nêu rõ mức bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-replacement-and-recovery-007
+    title: Thiết kế bản sao lưu và khôi phục khi cập nhật thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-replacement-and-recovery-008
+    title: Dọn tệp tạm sau lỗi mà vẫn giữ nguyên dữ liệu có thể phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-replacement-and-recovery-009
+    title: Mô phỏng lỗi từng giai đoạn để xác minh tệp cũ hoặc tệp mới còn đọc được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: filesystems-and-embedded-files
+  title: fs.FS và tệp nhúng
+  childs:
+  - slug: filesystems-and-embedded-files-001
+    title: Viết bộ đọc chỉ phụ thuộc vào fs.FS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystems-and-embedded-files-002
+    title: Hiểu tên đường dẫn hợp lệ trong giao diện fs.FS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystems-and-embedded-files-003
+    title: Truy cập một cây thư mục bằng os.DirFS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystems-and-embedded-files-004
+    title: Dùng fs.ReadFile, fs.ReadDir và fs.WalkDir trên cùng nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystems-and-embedded-files-005
+    title: Giới hạn góc nhìn bằng fs.Sub và hiểu giới hạn với symlink
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystems-and-embedded-files-006
+    title: Nhúng tệp bằng go:embed và chọn kiểu lưu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystems-and-embedded-files-007
+    title: Kiểm tra mẫu nhúng và các tệp được đưa vào chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystems-and-embedded-files-008
+    title: Dùng embed.FS để phân phối mẫu và dữ liệu mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystems-and-embedded-files-009
+    title: Kiểm thử cùng một bộ đọc bằng fstest.MapFS và hệ thống tệp thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dates-and-time-zones
+  title: Ngày giờ và múi giờ
+  childs:
+  - slug: dates-and-time-zones-001
+    title: Phân biệt thời điểm time.Time với độ dài time.Duration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-002
+    title: Đọc và định dạng thời gian bằng mốc tham chiếu của Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-003
+    title: Kiểm tra chuỗi thời gian thiếu múi giờ trước khi chọn Parse hoặc ParseInLocation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-004
+    title: Chuyển đổi Unix giây, mili giây và nano giây không làm mất đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-005
+    title: Giữ độ chính xác khi trao đổi thời điểm qua JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-006
+    title: Nạp Location theo tên múi giờ và đổi cách hiển thị cùng một thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-007
+    title: Nhúng time/tzdata cho môi trường thiếu cơ sở dữ liệu múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-008
+    title: Phân biệt cộng một ngày lịch với cộng 24 giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-009
+    title: Khảo sát giờ địa phương bị thiếu hoặc lặp khi chuyển giờ mùa hè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-010
+    title: So sánh cùng một thời điểm bằng Equal thay cho toán tử ==
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-time-zones-011
+    title: Thiết kế bộ lọc ngày theo khoảng nửa mở trong múi giờ đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: durations-and-clocks
+  title: Thời lượng và đồng hồ
+  childs:
+  - slug: durations-and-clocks-001
+    title: Phân tích chuỗi thời lượng và kiểm tra giá trị không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durations-and-clocks-002
+    title: Đo thời gian đã trôi qua bằng đồng hồ đơn điệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durations-and-clocks-003
+    title: Nhận diện thao tác làm mất thành phần thời gian đơn điệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durations-and-clocks-004
+    title: Dùng Timer cho hạn chờ và xử lý vòng đời của bộ hẹn giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durations-and-clocks-005
+    title: Chọn Ticker cho công việc lặp và hiểu tình huống bỏ nhịp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durations-and-clocks-006
+    title: Tiêm hàm lấy thời gian để kiểm thử không phụ thuộc đồng hồ thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durations-and-clocks-007
+    title: Kiểm tra thời hạn và việc hủy bằng đồng hồ giả có thể điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durations-and-clocks-008
+    title: Đo riêng thời gian xử lý và thời gian chờ I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-execution
+  title: Khởi chạy tiến trình
+  childs:
+  - slug: process-execution-001
+    title: Đọc đối số và biến môi trường của chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-002
+    title: Gọi exec.Command với danh sách đối số không qua shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-003
+    title: Kiểm tra vị trí chương trình thực thi bằng LookPath
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-004
+    title: Chọn thư mục làm việc và môi trường cho tiến trình con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-005
+    title: Phân biệt chạy đồng bộ bằng Run với chu trình Start và Wait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-006
+    title: Thu stdout bằng Output và giữ stderr cho chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-007
+    title: Hiểu giới hạn của CombinedOutput khi cần phân biệt hai luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-008
+    title: Phân loại lỗi không khởi động được với lỗi tiến trình trả về mã khác không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-009
+    title: Đọc ExitError và kiểm chứng mã thoát của chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-010
+    title: Dùng CommandContext để áp thời hạn cho một lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-011
+    title: Tách phần phụ thuộc hệ điều hành bằng tên tệp và build constraint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pipes-and-signals
+  title: Pipe và tín hiệu
+  childs:
+  - slug: pipes-and-signals-001
+    title: Cấp dữ liệu cho tiến trình con qua StdinPipe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-002
+    title: Đóng đầu ghi stdin để báo hết dữ liệu cho tiến trình con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-003
+    title: Đọc đồng thời stdout và stderr để tránh đầy pipe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-004
+    title: Phối hợp StdoutPipe với Start và Wait đúng vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-005
+    title: Giới hạn lượng đầu ra được giữ lại từ tiến trình con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-006
+    title: Nối hai tiến trình mẫu và thu hồi tài nguyên khi một bên lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-007
+    title: Nối signal.NotifyContext với exec.CommandContext để dừng lệnh con khi nhấn Ctrl+C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-008
+    title: Thu hồi pipe và khôi phục cách xử lý Ctrl+C mặc định sau khi lệnh con thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-009
+    title: Phân biệt hủy lệnh trực tiếp với việc dừng cả cây tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-010
+    title: Đặt chính sách chờ kết thúc và cưỡng bức dừng theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-011
+    title: Chẩn đoán Wait bị giữ bởi pipe chưa đóng và áp dụng WaitDelay khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-signals-012
+    title: Kiểm thử yêu cầu dừng trên các hệ điều hành có khả năng tín hiệu khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: json-mapping
+  title: Ánh xạ JSON
+  childs:
+  - slug: json-mapping-001
+    title: Chuyển cấu trúc Go sang JSON bằng Marshal của encoding/json v1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-002
+    title: Giải mã JSON vào kiểu cụ thể bằng Unmarshal của encoding/json v1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-003
+    title: Điều khiển trường xuất bằng tên trường công khai và thẻ json
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-004
+    title: So sánh cách khớp tên trường khác chữ hoa và chữ thường giữa JSON v1 và v2 trên Go 1.27
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-005
+    title: Phân biệt trường bị thiếu, null và giá trị bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-006
+    title: Dùng con trỏ để biểu diễn trường tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-007
+    title: Chọn omitempty theo quy tắc rỗng của encoding/json v1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-008
+    title: Đối chiếu omitempty của encoding/json và encoding/json/v2 với số 0 và struct rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-009
+    title: Bỏ giá trị bằng không với omitzero và phương thức IsZero
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-010
+    title: Quan sát encoding/json v1 mã hóa slice nil và slice rỗng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-011
+    title: Xử lý lỗi kiểu dữ liệu mà không sử dụng kết quả giải mã dở dang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-012
+    title: Viết MarshalJSON cho một kiểu có hợp đồng biểu diễn riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-013
+    title: Viết UnmarshalJSON và kiểm tra dữ liệu trước khi cập nhật giá trị nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-014
+    title: Giữ JSON chưa giải mã bằng RawMessage của encoding/json v1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-mapping-015
+    title: Kiểm thử khứ hồi và tương thích khi thêm hoặc đổi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: strict-json-decoding
+  title: Giải mã JSON chặt chẽ
+  childs:
+  - slug: strict-json-decoding-001
+    title: Dùng Decoder của encoding/json v1 để đọc JSON từ Reader
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-002
+    title: Giữ số dạng json.Number bằng UseNumber của encoding/json v1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-003
+    title: Phát hiện mất chính xác khi số nguyên đi qua float64
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-004
+    title: Từ chối trường lạ bằng DisallowUnknownFields của encoding/json v1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-005
+    title: Đọc thêm lần nữa để phát hiện giá trị JSON thừa ở cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-006
+    title: Giới hạn kích thước đầu vào trước khi giải mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-007
+    title: Tách lỗi cú pháp, lỗi kiểu và lỗi ràng buộc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-008
+    title: Báo vị trí lỗi JSON bằng thông tin offset có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-009
+    title: Quan sát giá trị bị ghi đè hoặc hợp nhất khi khóa JSON lặp lại trong encoding/json v1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-010
+    title: Kiểm chứng encoding/json/v2 mặc định từ chối khóa trùng mà encoding/json v1 chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-011
+    title: So sánh cách encoding/json và encoding/json/v2 xử lý UTF-8 không hợp lệ trong chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strict-json-decoding-012
+    title: Xác minh cấu hình lỗi không làm thay đổi trạng thái đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-json
+  title: JSON theo luồng
+  childs:
+  - slug: streaming-json-001
+    title: Đọc nhiều giá trị JSON liên tiếp mà không nạp toàn bộ tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-json-002
+    title: Duyệt từng phần tử mảng bằng Token và More của encoding/json v1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-json-003
+    title: Kiểm tra dấu kết thúc mảng và phần dữ liệu theo sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-json-004
+    title: Đọc mảng JSON theo luồng bằng ReadToken và ReadValue của encoding/json/jsontext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-json-005
+    title: Ghi lần lượt bản ghi bằng Encoder của encoding/json v1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-json-006
+    title: Xây đầu ra JSON dạng mảng mà vẫn truyền lỗi ghi đúng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-json-007
+    title: Chọn chính sách dừng hoặc bỏ bản ghi hỏng cho luồng JSON từng dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-json-008
+    title: Đo bộ nhớ khi số lượng bản ghi tăng nhưng kích thước từng bản ghi cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-json-009
+    title: Kiểm tra kết quả luồng trên đầu vào rỗng và bản ghi cuối chưa hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: csv-tables
+  title: Bảng CSV
+  childs:
+  - slug: csv-tables-001
+    title: Đọc bản ghi CSV bằng csv.Reader
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-002
+    title: Xử lý dấu phẩy, dấu nháy và ký tự xuống dòng trong trường được trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-003
+    title: Cấu hình số trường và kiểm tra tiêu đề bảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-004
+    title: Ánh xạ cột theo tên để chịu được thay đổi thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-005
+    title: Chuyển chuỗi thành kiểu nghiệp vụ và giữ ngữ cảnh lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-006
+    title: Báo dòng vật lý và cột bằng ParseError cùng FieldPos
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-007
+    title: Hiểu thời điểm dữ liệu bản ghi bị tái sử dụng khi bật ReuseRecord
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-008
+    title: Theo dõi vị trí nguồn bằng InputOffset cho bản ghi nhiều dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-009
+    title: Đọc tệp CSV lớn theo từng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-010
+    title: Ghi CSV và kiểm tra Error sau Flush
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: csv-tables-011
+    title: Kiểm chứng dữ liệu khứ hồi có trường rỗng, Unicode và dòng cuối thiếu xuống dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: binary-data
+  title: Dữ liệu nhị phân
+  childs:
+  - slug: binary-data-001
+    title: Chọn thứ tự byte khi dùng encoding/binary
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-002
+    title: Mã hóa bản ghi có trường độ rộng cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-003
+    title: Đọc dữ liệu bị cắt giữa bản ghi và giữ vị trí lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-004
+    title: Thêm tiền tố độ dài và kiểm tra giới hạn trước khi cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-005
+    title: Mã hóa số nguyên bằng varint và nhận diện dữ liệu tràn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-006
+    title: Phân biệt biểu diễn nhị phân với bố cục bộ nhớ của struct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-007
+    title: Chuyển byte sang chuỗi hexadecimal và xử lý đầu vào sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-008
+    title: Chọn bảng chữ và quy tắc padding của base64
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-009
+    title: Đánh phiên bản định dạng để giữ khả năng đọc dữ liệu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-010
+    title: Dùng mẫu byte cố định để kiểm tra tương thích định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compression-and-data-integrity
+  title: Nén và toàn vẹn dữ liệu
+  childs:
+  - slug: compression-and-data-integrity-001
+    title: Nén dữ liệu theo luồng bằng gzip.Writer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compression-and-data-integrity-002
+    title: Đóng bộ nén để ghi đủ phần cuối và giữ lỗi Close
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compression-and-data-integrity-003
+    title: Giải nén gzip và đọc đến cuối để phát hiện dữ liệu hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compression-and-data-integrity-004
+    title: Dùng zlib khi định dạng trao đổi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compression-and-data-integrity-005
+    title: Giới hạn kích thước dữ liệu sau giải nén
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compression-and-data-integrity-006
+    title: Tính checksum khi dữ liệu đi qua Reader
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compression-and-data-integrity-007
+    title: Phân biệt checksum phát hiện hỏng dữ liệu với kiểm tra tính xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compression-and-data-integrity-008
+    title: Đo tỷ lệ nén, thời gian và bộ nhớ trên dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compression-and-data-integrity-009
+    title: Kiểm tra tệp nén rỗng, bị cắt và có phần dữ liệu thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-and-html-templates
+  title: Mẫu văn bản và HTML
+  childs:
+  - slug: text-and-html-templates-001
+    title: Tạo văn bản từ dữ liệu bằng text/template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-html-templates-002
+    title: Điều khiển phạm vi dữ liệu qua if, range và with
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-html-templates-003
+    title: Kết hợp pipeline và hàm tùy chỉnh trong FuncMap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-html-templates-004
+    title: Báo lỗi trường thiếu và lỗi thực thi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-html-templates-005
+    title: Tái sử dụng mẫu lồng nhau bằng define, template và block
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-html-templates-006
+    title: Nạp bộ mẫu từ embed.FS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-html-templates-007
+    title: Chọn html/template cho nội dung HTML cần thoát theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-html-templates-008
+    title: Quan sát cách dữ liệu được thoát trong văn bản, thuộc tính và URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-html-templates-009
+    title: Tránh biến dữ liệu thông thường thành kiểu HTML được tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-and-html-templates-010
+    title: Dùng dữ liệu giả lập để kiểm tra văn bản, HTML và lỗi Writer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expense-tracker-cli
+  title: Sổ chi tiêu dòng lệnh
+  childs:
+  - slug: expense-tracker-cli-001
+    title: Chốt tập lệnh add, list và summary cùng dữ liệu mẫu của sổ chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-tracker-cli-002
+    title: Lưu số tiền bằng đơn vị nguyên nhỏ nhất và kiểm tra tràn số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-tracker-cli-003
+    title: Thiết kế bản ghi chi tiêu có mã, ngày và danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-tracker-cli-004
+    title: Thêm khoản chi từ cờ với thông báo lỗi xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-tracker-cli-005
+    title: Liệt kê chi tiêu theo thứ tự ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-tracker-cli-006
+    title: Lọc khoản chi theo ngày trong múi giờ đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-tracker-cli-007
+    title: Lọc danh mục và quy định cách xử lý danh mục chưa tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-tracker-cli-008
+    title: Cộng tổng theo danh mục mà không dùng số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-tracker-cli-009
+    title: Kiểm thử tương tác giữa lệnh, cấu hình và mã thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-tracker-cli-010
+    title: Dùng golden để khóa định dạng bảng chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expense-storage
+  title: Lưu trữ sổ chi tiêu
+  childs:
+  - slug: expense-storage-001
+    title: Định nghĩa định dạng lưu sổ cùng số phiên bản dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-002
+    title: Đọc sổ rỗng, sổ thiếu tệp và sổ bị hỏng theo chính sách rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-003
+    title: Kiểm tra toàn bộ bản cập nhật trước khi thay thế tệp sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-004
+    title: Tạo bản sao lưu và diễn tập phục hồi sổ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-005
+    title: Phát hiện sổ đã thay đổi kể từ lúc đọc để tránh ghi đè mù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-006
+    title: Quy định giới hạn của cơ chế phát hiện xung đột khi nhiều tiến trình cùng ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-007
+    title: Nhập CSV với báo cáo dòng lỗi và chính sách chấp nhận theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-008
+    title: Phát hiện mã khoản chi trùng khi nhập lại dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-009
+    title: Xuất CSV có tiêu đề và thứ tự cột cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-010
+    title: Kiểm chứng tổng tiền không đổi sau xuất rồi nhập lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-011
+    title: Mô phỏng lỗi ghi để xác minh bản sổ còn lại vẫn hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expense-storage-012
+    title: Tạo gói phát hành đa nền tảng và thử chạy với thư mục dữ liệu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: batch-file-processing
+  title: Xử lý tệp theo lô
+  childs:
+  - slug: batch-file-processing-001
+    title: Lập danh sách tệp theo quy tắc lọc có thể kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-002
+    title: Duy trì thứ tự kết quả khi hệ thống tệp trả về nhiều nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-003
+    title: Tính hash tệp theo luồng mà không đọc toàn bộ vào RAM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-004
+    title: Biến đổi từng tệp bằng đường ống Reader và Writer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-005
+    title: Giới hạn số tác vụ và số tệp mở cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-006
+    title: Dừng nhận việc mới khi context bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-007
+    title: Tách tiến độ trên stderr khỏi dữ liệu kết quả trên stdout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-008
+    title: Tạo chế độ dry-run với bản xem trước các thay đổi dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-009
+    title: Lưu dấu tiến độ để tiếp tục công việc đã gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-010
+    title: Nhận diện đầu vào đã đổi trước khi dùng lại kết quả cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-011
+    title: Tổng hợp lỗi từng tệp và chọn mã thoát cho thất bại một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batch-file-processing-012
+    title: Đo thông lượng và số tài nguyên mở trên tập tệp giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streaming-log-parsing
+  title: Đọc log theo luồng
+  childs:
+  - slug: streaming-log-parsing-001
+    title: Định nghĩa lược đồ log mẫu và các trường hợp dữ liệu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-log-parsing-002
+    title: Dùng cùng bộ xử lý cho tệp log và stdin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-log-parsing-003
+    title: Đọc log văn bản theo dòng và giữ bản ghi cuối không có xuống dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-log-parsing-004
+    title: Đọc log JSON từng bản ghi mà không tích lũy toàn bộ đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-log-parsing-005
+    title: Cho phép cấu hình giới hạn token và kích thước bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-log-parsing-006
+    title: Gắn số dòng và offset byte vào lỗi dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-log-parsing-007
+    title: Phân biệt offset byte với vị trí ký tự khi log chứa Unicode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-log-parsing-008
+    title: Chọn dừng ngay hoặc bỏ dòng lỗi kèm bộ đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streaming-log-parsing-009
+    title: Kiểm tra bản ghi quá dài và dữ liệu bị cắt ở cuối luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bounded-log-aggregation
+  title: Tổng hợp log có giới hạn
+  childs:
+  - slug: bounded-log-aggregation-001
+    title: Nhóm bản ghi theo dịch vụ và mã trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-002
+    title: Giới hạn số nhóm để tránh tăng bộ nhớ theo dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-003
+    title: Tính top-k chính xác khi miền nhóm được giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-004
+    title: Chọn thuật toán top-k xấp xỉ và mô tả sai số khi miền nhóm không giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-005
+    title: Giữ thứ tự ổn định khi nhiều nhóm có cùng số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-006
+    title: Ghi báo cáo CSV theo hợp đồng cột đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-007
+    title: Ghi báo cáo JSON cùng số bản ghi hợp lệ và bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-008
+    title: Đối chiếu kết quả tổng hợp với tập log nhỏ có đáp án tính tay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-009
+    title: Sinh log lớn có đáp án biết trước để đo thông lượng và đỉnh bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-010
+    title: Kiểm chứng bộ nhớ không tăng theo tổng số dòng khi giới hạn nhóm được giữ cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bounded-log-aggregation-011
+    title: Thử hủy giữa chừng và xác minh chính sách báo cáo chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: code-generation
+  title: Sinh mã bằng Go
+  childs:
+  - slug: code-generation-001
+    title: Phân biệt go generate với các bước build và test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-002
+    title: Viết chỉ thị go:generate với cách tách đối số của công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-003
+    title: Dự đoán thứ tự thực thi chỉ thị trong một gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-004
+    title: Quản lý phiên bản và đường dẫn của công cụ sinh mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-005
+    title: Sinh mã từ mô tả dữ liệu và mẫu có đầu vào xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-006
+    title: Tạo tên định danh hợp lệ và xử lý xung đột tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-007
+    title: Đánh dấu tệp được sinh và quy định cách cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-008
+    title: Định dạng đầu ra bằng go/format trước khi ghi tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-009
+    title: Giữ đầu ra ổn định khi chạy lại trên cùng đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-010
+    title: Kiểm tra trong CI rằng chạy sinh mã không để lại thay đổi ngoài dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: source-code-analysis
+  title: Phân tích mã nguồn
+  childs:
+  - slug: source-code-analysis-001
+    title: Đọc mã Go bằng go/parser và giữ lỗi cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-analysis-002
+    title: Điều hướng cây cú pháp bằng go/ast
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-analysis-003
+    title: Nhận diện khai báo hàm, kiểu và lời gọi trong AST
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-analysis-004
+    title: Dùng token.FileSet để đổi vị trí thành tệp, dòng và cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-analysis-005
+    title: Giữ nhận xét khi biến đổi mã nguồn cần bảo toàn chú thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-analysis-006
+    title: Kiểm tra kiểu bằng go/types thay cho suy luận từ tên cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-analysis-007
+    title: Tra thông tin định danh và biểu thức qua types.Info
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-analysis-008
+    title: Nhận diện kiểu đã định nghĩa, alias và kiểu nền khi phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-analysis-009
+    title: Nạp gói cùng thông tin cú pháp và kiểu bằng go/packages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-code-analysis-010
+    title: Chọn chế độ nạp đủ thông tin và xử lý lỗi của các gói phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: static-analyzers
+  title: Bộ kiểm tra tĩnh
+  childs:
+  - slug: static-analyzers-001
+    title: Chọn một quy tắc kiểm tra mã có ví dụ đúng và sai cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-002
+    title: Khai báo Analyzer của golang.org/x/tools/go/analysis với hàm Run và kết quả phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-003
+    title: Chia sẻ công việc giữa các analyzer bằng Requires
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-004
+    title: Duyệt cú pháp kết hợp thông tin kiểu để giảm báo nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-005
+    title: Báo Diagnostic tại đúng khoảng vị trí trong mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-006
+    title: Thiết kế SuggestedFix chỉ sửa vùng đã xác định chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-007
+    title: Tạo lệnh chạy độc lập bằng singlechecker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-008
+    title: Kết hợp nhiều quy tắc bằng multichecker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-009
+    title: Kiểm tra thông báo bằng analysistest và chú thích want
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-010
+    title: Kiểm thử bản sửa gợi ý bằng tệp golden
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-011
+    title: Tích hợp bộ kiểm tra với go vet qua giao thức vettool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: static-analyzers-012
+    title: Đánh giá báo nhầm và thời gian chạy trên các gói mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dynamic-types-with-reflection
+  title: Kiểu động qua reflection
+  childs:
+  - slug: dynamic-types-with-reflection-001
+    title: Phân biệt reflect.Type và reflect.Value
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-002
+    title: Dùng Kind mà không đánh mất tên của kiểu được định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-003
+    title: Nhận diện reflect.Value không hợp lệ trước khi thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-004
+    title: Phân biệt interface nil với interface chứa con trỏ nil
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-005
+    title: Gọi IsNil chỉ trên các Kind được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-006
+    title: Đi qua con trỏ và interface bằng Elem có kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-007
+    title: Đọc trường struct và phân tích thẻ bằng StructTag.Lookup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-008
+    title: Kiểm tra CanInterface trước khi lấy giá trị của trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-009
+    title: Hiểu khả năng định địa chỉ và điều kiện CanSet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-010
+    title: Kiểm tra tính gán được và chuyển đổi được trước khi đặt giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-011
+    title: Xây bộ xác thực struct động với lỗi gắn tên trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-types-with-reflection-012
+    title: Đo chi phí reflection và cân nhắc interface, generic hoặc mã sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unsafe-boundaries
+  title: Ranh giới unsafe
+  childs:
+  - slug: unsafe-boundaries-001
+    title: Quan sát Sizeof, Alignof và Offsetof trên các kiểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-002
+    title: Phân biệt kích thước giá trị với bộ nhớ mà giá trị tham chiếu tới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-003
+    title: Hiểu các dạng chuyển đổi con trỏ được unsafe cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-004
+    title: Nhận diện uintptr không giữ đối tượng sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-005
+    title: Dùng unsafe.Add trong phạm vi đối tượng còn hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-006
+    title: Kiểm tra yêu cầu căn chỉnh khi đọc dữ liệu mức thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-007
+    title: Tạo lát byte bằng unsafe.Slice và ràng buộc độ dài với vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-008
+    title: Hiểu quyền sở hữu khi dùng unsafe.String và StringData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-009
+    title: Tránh sửa vùng nhớ còn được nhìn qua một chuỗi bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-010
+    title: Giữ vòng đời tài nguyên bằng runtime.KeepAlive đúng mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-011
+    title: Bao thao tác unsafe sau API có kiểm tra độ dài và thời hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-012
+    title: Dùng checkptr và phép thử biên để rà soát giả định của mã unsafe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unsafe-boundaries-013
+    title: Đánh giá khả năng chuyển kiến trúc của đoạn mã phụ thuộc bố cục bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: c-library-integration
+  title: Kết nối thư viện C
+  childs:
+  - slug: c-library-integration-001
+    title: Chuẩn bị trình biên dịch C cho một ví dụ cgo tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-library-integration-002
+    title: Đặt phần khai báo C ngay trước import "C" và kiểm tra phạm vi tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-library-integration-003
+    title: Khai báo đường dẫn header và thư viện bằng chỉ thị cgo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-library-integration-004
+    title: Chuyển đổi kiểu số giữa C và Go có kiểm tra miền giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-library-integration-005
+    title: Trao đổi chuỗi với C.CString và giải phóng đúng bên cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-library-integration-006
+    title: Chuyển buffer cùng độ dài thay cho giả định chuỗi kết thúc bằng NUL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-library-integration-007
+    title: Dịch mã lỗi của thư viện C thành lỗi Go có ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-library-integration-008
+    title: Bao tài nguyên C bằng hàm Close có thể gọi lặp an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-library-integration-009
+    title: Đo chi phí gọi qua cgo và gom thao tác nhỏ thành lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-library-integration-010
+    title: Phân tích yêu cầu công cụ khi biên dịch cgo cho nền tảng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cgo-memory-management
+  title: Bộ nhớ qua cgo
+  childs:
+  - slug: cgo-memory-management-001
+    title: Phân biệt con trỏ Go với con trỏ do C cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-002
+    title: Xác định vùng nhớ được phép truyền qua một lần gọi cgo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-003
+    title: Nhận diện cấu trúc có chứa con trỏ Go trước khi đưa cho C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-004
+    title: Ghim bộ nhớ Go bằng runtime.Pinner theo quy tắc cgo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-005
+    title: Kết thúc ghim bộ nhớ đúng lúc và tránh dùng sau Unpin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-006
+    title: Truyền trạng thái callback bằng cgo.Handle của runtime/cgo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-007
+    title: Giải phóng Handle sau khi phía C không còn phát callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-008
+    title: Phối hợp callback và đóng tài nguyên để không truy cập trạng thái đã hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-009
+    title: Bảo toàn quy tắc sở hữu khi thư viện C giữ buffer sau khi hàm trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-010
+    title: Kiểm tra rò rỉ tài nguyên bằng số lần cấp phát và giải phóng ở ví dụ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cgo-memory-management-011
+    title: Phân biệt giữ đối tượng sống với ghim bộ nhớ khi gọi C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: webassembly-targets
+  title: Đích chạy WebAssembly
+  childs:
+  - slug: webassembly-targets-001
+    title: Phân biệt js/wasm với wasip1/wasm theo giao diện môi trường chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-targets-002
+    title: Tách lõi xử lý thuần Go khỏi I/O phụ thuộc nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-targets-003
+    title: Biên dịch ví dụ cho từng đích WebAssembly với phiên bản Go đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-targets-004
+    title: Chọn và ghi nhận phiên bản môi trường chủ tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-targets-005
+    title: Chạy công cụ wasip1/wasm với stdin, stdout và mã thoát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-targets-006
+    title: Cấp khả năng truy cập thư mục cho chương trình WASI theo môi trường chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-targets-007
+    title: Kiểm tra API hệ thống không được hỗ trợ trước khi chuyển công cụ native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-targets-008
+    title: Tách tệp theo build constraint cho phần thích nghi WebAssembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-targets-009
+    title: Đối chiếu kết quả xử lý cùng dữ liệu trên native và WASI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webassembly-targets-010
+    title: Đo thời gian khởi động và kích thước tệp wasm bằng điều kiện cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: go-in-javascript
+  title: Go trong JavaScript
+  childs:
+  - slug: go-in-javascript-001
+    title: Nạp chương trình js/wasm bằng bộ hỗ trợ phù hợp phiên bản Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-in-javascript-002
+    title: Trao đổi giá trị với JavaScript qua syscall/js
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-in-javascript-003
+    title: Kiểm tra kiểu trước khi đọc thuộc tính hoặc gọi hàm JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-in-javascript-004
+    title: Chuyển dữ liệu byte bằng CopyBytesToGo và CopyBytesToJS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-in-javascript-005
+    title: Đăng ký callback bằng js.FuncOf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-in-javascript-006
+    title: Giữ chương trình sống trong thời gian callback còn được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-in-javascript-007
+    title: Gỡ callback và gọi Release khi kết thúc vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-in-javascript-008
+    title: Tránh chặn vòng sự kiện khi callback gọi tác vụ bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-in-javascript-009
+    title: Phân biệt khả năng của trình duyệt với môi trường JavaScript khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-in-javascript-010
+    title: Kiểm thử lõi xử lý native và đường giao tiếp JavaScript bằng cùng bộ dữ liệu giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

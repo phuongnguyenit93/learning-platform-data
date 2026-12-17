@@ -1,0 +1,3 @@
+menuLevel1: GUI desktop
+menuLevel2: Kiểm thử callback, tác vụ nền và đóng cửa sổ bằng adapter giả, vòng lặp Tk có giới hạn hoặc pytest-qt
+status: WRITTEN

@@ -1,0 +1,64 @@
+roadmap:
+  - id: ban-do-nghiep-vu-y-te
+    title: "Bản đồ nghiệp vụ"
+    purpose: "Nhận diện hành trình người bệnh và ranh giới giữa các đối tượng nghiệp vụ."
+    objectives:
+      - "Phân biệt hồ sơ người bệnh, lịch hẹn, lượt khám, chỉ định và kết quả."
+      - "Xác định trách nhiệm của tiếp đón, chuyên môn, nhà thuốc, thu ngân và bảo hiểm."
+      - "Theo dõi một dịch vụ từ yêu cầu đến thực hiện và thanh toán."
+  - id: ho-so-va-quyen-truy-cap
+    title: "Hồ sơ và quyền truy cập"
+    purpose: "Quản lý định danh người bệnh và quyền sử dụng dữ liệu có lưu vết."
+    objectives:
+      - "Đặc tả nhận diện, phát hiện trùng và gộp hồ sơ có phê duyệt."
+      - "Xác định quyền xem, sửa, duyệt và xuất dữ liệu theo vai trò và phạm vi phụ trách."
+      - "Bảo toàn liên kết hồ sơ và lịch sử thay đổi khi sửa thông tin."
+  - id: dat-lich-va-tiep-nhan
+    title: "Đặt lịch và tiếp nhận"
+    purpose: "Điều phối năng lực phục vụ từ giữ chỗ đến xác nhận người bệnh đến khám."
+    objectives:
+      - "Quản lý khung giờ, nhân sự, phòng và thiết bị cùng điều kiện đặt lịch."
+      - "Kiểm chứng đặt trùng, đổi lịch, hủy lịch và vắng hẹn bằng dữ liệu giả lập."
+      - "Chuyển lịch hẹn thành lượt khám mà không tạo trùng khi tiếp nhận lại."
+  - id: luot-kham-va-chi-dinh
+    title: "Lượt khám và chỉ định"
+    purpose: "Mô hình hóa vòng đời lượt khám và công việc thực hiện dịch vụ."
+    objectives:
+      - "Quy định mở, chuyển, kết thúc và mở lại lượt khám theo thẩm quyền."
+      - "Tách trạng thái chỉ định, thực hiện dịch vụ và ghi nhận chi phí."
+      - "Xử lý dịch vụ bị từ chối, thực hiện một phần hoặc cần hủy."
+  - id: ket-qua-va-dieu-chinh
+    title: "Kết quả và lưu vết"
+    purpose: "Bảo đảm kết quả được gắn đúng người, đúng chỉ định và đúng phiên bản."
+    objectives:
+      - "Theo dõi tiếp nhận mẫu, tiến độ thực hiện, duyệt và phát hành kết quả."
+      - "Đặc tả sửa kết quả đã phát hành với lý do, phiên bản và người phê duyệt."
+      - "Kiểm chứng việc thông báo và thu hồi bản cũ sau điều chỉnh."
+  - id: cap-phat-thuoc
+    title: "Cấp phát thuốc"
+    purpose: "Phân tích luồng nhận đơn, chuẩn bị và bàn giao thuốc ở mức vận hành."
+    objectives:
+      - "Phân biệt đơn thuốc, lần cấp phát, giao nhận và biến động tồn kho."
+      - "Theo dõi cấp một phần, thiếu hàng, trả lại và hủy cấp phát."
+      - "Đối chiếu số lượng đã giao, chi phí và trách nhiệm thanh toán."
+  - id: vien-phi-va-thanh-toan
+    title: "Viện phí và thanh toán"
+    purpose: "Theo dõi khoản phải thu và dòng tiền từ tạm thu đến quyết toán."
+    objectives:
+      - "Tách giá dịch vụ, giảm trừ, khoản phải thu và tiền đã thu."
+      - "Phân bổ viện phí cho người bệnh, bảo hiểm và bên bảo lãnh."
+      - "Kiểm chứng hủy dịch vụ đã thu tiền bằng điều chỉnh công nợ và hoàn tiền có phê duyệt."
+  - id: quyen-loi-va-doi-soat
+    title: "Quyền lợi và đối soát"
+    purpose: "Phân tích xác minh quyền lợi và đối chiếu nghĩa vụ của từng bên chi trả."
+    objectives:
+      - "Phân biệt quyền lợi dự kiến, khoản gửi đề nghị và số được chấp nhận thanh toán."
+      - "Đặc tả hồ sơ đề nghị, phản hồi từ chối và xử lý chênh lệch."
+      - "Quản lý quy tắc quyền lợi theo phiên bản và ngày hiệu lực đã được đơn vị xác nhận."
+  - id: kiem-chung-van-hanh
+    title: "Kiểm chứng vận hành"
+    purpose: "Nghiệm thu quy trình liên thông bằng dữ liệu giả lập và bằng chứng truy vết."
+    objectives:
+      - "Đối chiếu trạng thái nghiệp vụ giữa HIS, LIS, RIS/PACS, nhà thuốc và thu ngân."
+      - "Chạy tình huống đặt trùng, gộp hồ sơ, hủy dịch vụ đã thu và sửa kết quả."
+      - "Xác nhận quyền truy cập, số tiền từng bên chịu và xử lý lỗi khi vận hành."

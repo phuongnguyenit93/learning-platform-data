@@ -1,0 +1,3691 @@
+menu:
+- slug: employee-lifecycle
+  title: Vòng đời nhân sự
+  childs:
+  - slug: employee-lifecycle-001
+    title: Phân biệt hồ sơ cá nhân, quan hệ lao động và nhiệm vụ được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-002
+    title: Trạng thái ứng viên, nhân viên và người đã nghỉ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-003
+    title: Phân biệt nhân viên, cộng tác viên và lao động thuê ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-004
+    title: Mốc tuyển dụng, nhận việc, thay đổi và chấm dứt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-005
+    title: Luồng chứng từ từ nhân sự đến chấm công và tiền lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-006
+    title: Trách nhiệm của nhân viên, quản lý, nhân sự và tiền lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-007
+    title: Mã định danh xuyên suốt khi một người có nhiều quan hệ lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-008
+    title: Phân biệt số người, số vị trí và lao động quy đổi toàn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-009
+    title: Ảnh hưởng của nhiều pháp nhân và nhiều nơi làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-010
+    title: Đối chiếu trạng thái nhân sự với danh sách được tính lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: organization-and-positions
+  title: Cơ cấu và vị trí
+  childs:
+  - slug: organization-and-positions-001
+    title: Pháp nhân sử dụng lao động và đơn vị quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organization-and-positions-002
+    title: Phòng ban, địa điểm và trung tâm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organization-and-positions-003
+    title: Vị trí công việc, chức danh và nhóm nghề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organization-and-positions-004
+    title: Ngạch bậc, cấp quản lý và phạm vi trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organization-and-positions-005
+    title: Định biên của vị trí và số người đang đảm nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organization-and-positions-006
+    title: Quan hệ quản lý trực tiếp và quản lý chức năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organization-and-positions-007
+    title: Vị trí khuyết, tạm giữ và đã ngừng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organization-and-positions-008
+    title: Lịch sử thay đổi cơ cấu và báo cáo tại một thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organization-and-positions-009
+    title: Nhân viên kiêm nhiệm nhiều vị trí trong cùng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organization-and-positions-010
+    title: Điều chuyển quản lý giữa kỳ và chuyển trách nhiệm phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-planning
+  title: Kế hoạch nhân lực
+  childs:
+  - slug: workforce-planning-001
+    title: Nhu cầu nhân lực theo sản lượng và khối lượng công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-002
+    title: Định biên theo ca và yêu cầu kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-003
+    title: Nguồn cung nhân lực hiện có và vị trí còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-004
+    title: Dự báo nghỉ việc, nghỉ dài hạn và thiếu hụt nhân sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-005
+    title: Phương án tuyển mới, điều chuyển hoặc thuê ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-006
+    title: Ngân sách nhân lực theo vị trí và thời gian sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-007
+    title: Kế hoạch tăng giảm lao động theo mùa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-008
+    title: Điều chỉnh kế hoạch khi nhu cầu kinh doanh thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-planning-009
+    title: Đối chiếu kế hoạch nhân lực với số người thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: job-requisitions
+  title: Yêu cầu tuyển dụng
+  childs:
+  - slug: job-requisitions-001
+    title: Phiếu đề nghị tuyển mới và tuyển thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-requisitions-002
+    title: Liên kết yêu cầu tuyển với vị trí và định biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-requisitions-003
+    title: Mô tả công việc và tiêu chuẩn tuyển chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-requisitions-004
+    title: Số lượng tuyển, ngày cần người và địa điểm làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-requisitions-005
+    title: Khoảng lương dự kiến và nguồn ngân sách tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-requisitions-006
+    title: Phê duyệt yêu cầu vượt định biên hoặc vượt ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-requisitions-007
+    title: Phân công người tuyển và người quyết định tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-requisitions-008
+    title: Thay đổi số lượng sau khi đã tiếp nhận ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-requisitions-009
+    title: Tạm dừng, mở lại và hủy yêu cầu tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-requisitions-010
+    title: Nghiệm thu yêu cầu đã đủ người nhưng còn thư mời chưa phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: candidate-records
+  title: Hồ sơ ứng viên
+  childs:
+  - slug: candidate-records-001
+    title: Thông tin ứng viên và hồ sơ ứng tuyển từng vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: candidate-records-002
+    title: Nguồn ứng viên và phân biệt người giới thiệu với kênh tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: candidate-records-003
+    title: Nhận diện một ứng viên có nhiều địa chỉ liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: candidate-records-004
+    title: Hợp nhất hồ sơ trùng mà vẫn giữ lịch sử ứng tuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: candidate-records-005
+    title: Trạng thái ứng tuyển và lý do chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: candidate-records-006
+    title: Hồ sơ ứng viên nội bộ và người từng làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: candidate-records-007
+    title: Thời hạn sử dụng hồ sơ trong nguồn ứng viên dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: candidate-records-008
+    title: Yêu cầu sửa, rút hoặc xóa thông tin ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: candidate-records-009
+    title: Giới hạn quyền xem hồ sơ và nhận xét tuyển dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: selection-and-job-offers
+  title: Tuyển chọn và thư mời
+  childs:
+  - slug: selection-and-job-offers-001
+    title: Sàng lọc hồ sơ theo tiêu chuẩn của vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selection-and-job-offers-002
+    title: Lịch phỏng vấn và thay đổi thành viên hội đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selection-and-job-offers-003
+    title: Bài đánh giá, điểm số và bằng chứng tuyển chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selection-and-job-offers-004
+    title: Tổng hợp nhận xét khi người phỏng vấn có ý kiến khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selection-and-job-offers-005
+    title: Kiểm tra thông tin tham chiếu và điều kiện trước nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selection-and-job-offers-006
+    title: Quyết định tuyển và danh sách ứng viên dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selection-and-job-offers-007
+    title: Phiên bản thư mời khi thương lượng lương và ngày nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selection-and-job-offers-008
+    title: Chấp nhận thư mời có điều kiện và theo dõi điều kiện còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selection-and-job-offers-009
+    title: Ứng viên từ chối, không phản hồi hoặc doanh nghiệp rút thư mời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selection-and-job-offers-010
+    title: Chốt chỉ tiêu tuyển khi một ứng viên nhận nhiều thư mời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: employee-onboarding
+  title: Tiếp nhận nhân viên
+  childs:
+  - slug: employee-onboarding-001
+    title: Chuyển hồ sơ ứng viên thành hồ sơ nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-onboarding-002
+    title: Ngày dự kiến nhận việc và ngày thực tế bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-onboarding-003
+    title: Danh mục hồ sơ cần nộp và chứng từ còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-onboarding-004
+    title: Phân công nhiệm vụ tiếp nhận cho nhân sự và quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-onboarding-005
+    title: Bàn giao tài sản, tài khoản và nơi làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-onboarding-006
+    title: Xác nhận chính sách đã phổ biến cho nhân viên mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-onboarding-007
+    title: Đăng ký ca làm, chấm công và thông tin trả lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-onboarding-008
+    title: Đổi ngày nhận việc sau khi đã phát sinh lịch ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-onboarding-009
+    title: Không đến nhận việc và thu hồi các chuẩn bị đã thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-onboarding-010
+    title: Tiêu chí hoàn tất tiếp nhận trước kỳ lương đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: probation
+  title: Thử việc
+  childs:
+  - slug: probation-001
+    title: Điều kiện thử việc và mốc đánh giá được thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probation-002
+    title: Chức danh, mức lương và lịch làm việc trong thử việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probation-003
+    title: Mục tiêu đánh giá thử việc gắn với công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probation-004
+    title: Nhắc hạn và phân công người đánh giá thử việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probation-005
+    title: Nghỉ trong thời gian thử việc và tác động đến mốc đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probation-006
+    title: Kết quả đạt, không đạt và xử lý quyết định chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probation-007
+    title: Chuyển sang điều kiện lao động chính thức theo ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probation-008
+    title: Chấm dứt trong thử việc và đầu vào tính lương còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: probation-009
+    title: Đối chiếu lương khi ngày kết thúc thử việc nằm giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: employee-records
+  title: Hồ sơ nhân viên
+  childs:
+  - slug: employee-records-001
+    title: Thông tin cá nhân và thông tin quan hệ lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-records-002
+    title: Giấy tờ định danh và lịch sử thay đổi số giấy tờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-records-003
+    title: Thông tin liên hệ, địa chỉ và người liên hệ khẩn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-records-004
+    title: Tài khoản nhận lương và xác minh thay đổi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-records-005
+    title: Người phụ thuộc và bằng chứng quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-records-006
+    title: Trình độ, chứng chỉ và thời hạn chứng chỉ nghề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-records-007
+    title: Hồ sơ sức khỏe và giới hạn người được tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-records-008
+    title: Chứng từ gốc, bản cập nhật và tình trạng xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-records-009
+    title: Nhân viên tự cập nhật thông tin cần phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-records-010
+    title: Kiểm tra hồ sơ thiếu trước tính lương và giải quyết chế độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: employment-contracts
+  title: Hợp đồng lao động
+  childs:
+  - slug: employment-contracts-001
+    title: Quan hệ giữa hợp đồng, hồ sơ nhân viên và phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-002
+    title: Loại hợp đồng và điều kiện áp dụng theo bối cảnh pháp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-003
+    title: Ngày ký, ngày bắt đầu và ngày kết thúc hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-004
+    title: Công việc, địa điểm và thời giờ làm việc đã thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-005
+    title: Mức lương, phụ cấp và quyền lợi ghi trên hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-006
+    title: Phụ lục hợp đồng và phạm vi điều khoản được thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-007
+    title: Gia hạn hợp đồng và khoảng trống giữa hai hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-008
+    title: Tạm hoãn hợp đồng và điều kiện quay lại làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-009
+    title: Nhiều hợp đồng cùng có hiệu lực đối với một người lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-010
+    title: Chấm dứt hợp đồng khi còn thay đổi đã hẹn trong tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employment-contracts-011
+    title: Nghiệm thu hợp đồng chồng hiệu lực và hợp đồng hết hạn chưa xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hr-data-effective-dates
+  title: Hiệu lực dữ liệu
+  childs:
+  - slug: hr-data-effective-dates-001
+    title: Ngày phát sinh, ngày nhập và ngày có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-002
+    title: Khoảng hiệu lực của hợp đồng, phân công và mức lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-003
+    title: Sửa sai thông tin và tạo một thay đổi nghiệp vụ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-004
+    title: Quy ước đầu khoảng, cuối khoảng và thời điểm trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-005
+    title: Thay đổi quá khứ, hiện tại và tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-006
+    title: Xử lý hai quyết định có cùng ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-007
+    title: Phát hiện khoảng trống và chồng lấn trong lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-008
+    title: Hủy quyết định chưa hiệu lực và giữ dấu vết phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-009
+    title: Đối chiếu lịch sử hợp đồng với phiên bản bảng công và phiếu lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-010
+    title: Truy vấn dữ liệu đúng tại ngày làm việc và ngày tính lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-effective-dates-011
+    title: Nghiệm thu thay đổi hồi tố khi đã có quyết định tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: personnel-changes
+  title: Biến động nhân sự
+  childs:
+  - slug: personnel-changes-001
+    title: Điều chuyển phòng ban và thay đổi người quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personnel-changes-002
+    title: Thăng chức, hạ bậc và thay đổi phạm vi công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personnel-changes-003
+    title: Thay đổi địa điểm làm việc và chính sách liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personnel-changes-004
+    title: Điều động tạm thời và ngày trở về đơn vị gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personnel-changes-005
+    title: Kiêm nhiệm và phân chia thời gian giữa các nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personnel-changes-006
+    title: Thay đổi pháp nhân sử dụng lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personnel-changes-007
+    title: Chuyển từ làm toàn thời gian sang bán thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personnel-changes-008
+    title: Biến động ảnh hưởng đến người duyệt công và nghỉ phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personnel-changes-009
+    title: Bàn giao hồ sơ khi người phụ trách nhân sự thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: personnel-changes-010
+    title: Đối chiếu biến động giữa kỳ với công, lương và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: work-calendars-and-shifts
+  title: Lịch và ca làm việc
+  childs:
+  - slug: work-calendars-and-shifts-001
+    title: Lịch làm việc theo tuần và ngày nghỉ của từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-002
+    title: Ca cố định, ca luân phiên và ca linh hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-003
+    title: Giờ bắt đầu, kết thúc và khoảng nghỉ trong ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-004
+    title: Phân ca theo nhân viên, tổ và địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-005
+    title: Chu kỳ xoay ca và ngày bắt đầu áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-006
+    title: Năng lực nhân sự tối thiểu và kỹ năng bắt buộc của ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-007
+    title: Ngày lễ và ngày nghỉ theo lịch áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-008
+    title: Nhân viên bán thời gian và ca có độ dài khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-009
+    title: Thay đổi lịch giữa kỳ đã có đơn nghỉ được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-010
+    title: Lịch công bố, lịch thực tế và lịch dùng tính công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-calendars-and-shifts-011
+    title: Nghiệm thu phân ca trùng và thiếu khoảng nghỉ cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: night-shifts-and-shift-swaps
+  title: Ca đêm và đổi ca
+  childs:
+  - slug: night-shifts-and-shift-swaps-001
+    title: Xác định ngày công của ca vượt qua nửa đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-shifts-and-shift-swaps-002
+    title: Tách khoảng thời gian ban ngày và ban đêm theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-shifts-and-shift-swaps-003
+    title: Ca qua ngày nghỉ, ngày lễ hoặc ranh giới kỳ lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-shifts-and-shift-swaps-004
+    title: Nghỉ giữa ca đêm và thời gian thực sự được trả công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-shifts-and-shift-swaps-005
+    title: Ca kéo dài sang ca tiếp theo và phát hiện làm việc liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-shifts-and-shift-swaps-006
+    title: Đổi ca giữa hai nhân viên và điều kiện chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-shifts-and-shift-swaps-007
+    title: Đổi ca sau khi đã có dấu chấm công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-shifts-and-shift-swaps-008
+    title: Điều chuyển địa điểm trong một ca làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-shifts-and-shift-swaps-009
+    title: Ca tại nhiều múi giờ và cách lưu mốc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-shifts-and-shift-swaps-010
+    title: Nghiệm thu ca 22 giờ đến 6 giờ với nghỉ phép từ 0 giờ đến 2 giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-and-attendance-records
+  title: Dữ liệu chấm công
+  childs:
+  - slug: time-and-attendance-records-001
+    title: Nguồn dấu chấm công từ thiết bị và khai báo thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-002
+    title: Mã nhân viên trên thiết bị và định danh trong hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-003
+    title: Thời gian ghi nhận, thời gian đồng bộ và sai lệch đồng hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-004
+    title: Ghép dấu vào ra theo lịch ca có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-005
+    title: Nhiều dấu gần nhau và quy tắc loại dấu trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-006
+    title: Thiếu dấu vào, thiếu dấu ra và bằng chứng bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-007
+    title: Dấu ngoài lịch và nhân viên chưa được phân ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-008
+    title: Làm việc từ xa, đi công tác và xác nhận hiện diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-009
+    title: Dữ liệu thiết bị gửi muộn sau khi đã tổng hợp công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-010
+    title: Thay đổi dấu chấm công và giữ nguyên dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-attendance-records-011
+    title: Nghiệm thu dữ liệu gửi lại mà không tăng số giờ làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: work-hours-and-overtime
+  title: Quy đổi công và tăng ca
+  childs:
+  - slug: work-hours-and-overtime-001
+    title: Giờ hiện diện, giờ làm thực tế và giờ được trả lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-002
+    title: Đi muộn, về sớm và khoảng dung sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-003
+    title: Quy đổi giờ thành ngày công theo lịch làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-004
+    title: Làm tròn thời gian và sai lệch do cộng dồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-005
+    title: Tăng ca đề nghị, tăng ca thực tế và tăng ca được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-006
+    title: Phân loại tăng ca theo ngày làm việc và khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-007
+    title: Thời gian nghỉ không lương trong ca và thời gian nghỉ có lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-008
+    title: Tăng ca đổi thành nghỉ bù và kiểm soát ghi nhận hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-009
+    title: Đi công tác hoặc đào tạo trong ngày có lịch ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-010
+    title: Giới hạn giờ làm theo chính sách và bối cảnh pháp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-hours-and-overtime-011
+    title: Đối chiếu tổng phút từ dấu nguồn đến các loại công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timesheet-close-and-corrections
+  title: Chốt và điều chỉnh công
+  childs:
+  - slug: timesheet-close-and-corrections-001
+    title: Kỳ công, hạn nộp bổ sung và thời điểm khóa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-002
+    title: Bảng công cá nhân, bảng công tổ và bảng công tính lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-003
+    title: Nhân viên xác nhận công và quản lý xử lý bất đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-004
+    title: Danh sách ngoại lệ phải xử lý trước khi chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-005
+    title: Phê duyệt bảng công và trách nhiệm theo đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-006
+    title: Phiên bản bảng công bàn giao cho người tính lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-007
+    title: Yêu cầu sửa công sau khóa kỳ và chứng từ kèm theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-008
+    title: Mở lại kỳ hay ghi chênh lệch vào kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-009
+    title: Điều chỉnh đã duyệt làm thay đổi công và nghỉ phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-010
+    title: Ngăn sửa công trực tiếp khi lương đã được chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timesheet-close-and-corrections-011
+    title: Nghiệm thu bổ sung hai giờ công sau khóa mà vẫn giữ số công gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: leave-entitlements
+  title: Quyền nghỉ phép
+  childs:
+  - slug: leave-entitlements-001
+    title: Loại nghỉ và điều kiện được hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-entitlements-002
+    title: Đơn vị quản lý phép theo ngày, giờ hoặc ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-entitlements-003
+    title: Năm phép và mốc bắt đầu chu kỳ quyền hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-entitlements-004
+    title: Tích lũy phép theo thời gian làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-entitlements-005
+    title: Quyền phép của nhân viên vào hoặc nghỉ giữa năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-entitlements-006
+    title: Thâm niên và thay đổi mức phép được hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-entitlements-007
+    title: Chuyển phép sang kỳ sau và thời điểm hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-entitlements-008
+    title: Thứ tự trừ các nguồn phép khi một đơn sử dụng nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-entitlements-009
+    title: Ứng phép, số dư âm và điều kiện thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-entitlements-010
+    title: Đối chiếu số dư đầu kỳ, phát sinh, sử dụng và hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: leave-requests-and-absences
+  title: Đơn nghỉ và vắng mặt
+  childs:
+  - slug: leave-requests-and-absences-001
+    title: Khoảng nghỉ yêu cầu và phần giao với lịch làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-002
+    title: Nghỉ nửa ngày và nghỉ theo giờ trong ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-003
+    title: Nghỉ phép trùng ca qua đêm và ngày nghỉ theo lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-004
+    title: Nhiều đơn nghỉ chồng nhau của cùng một nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-005
+    title: Quyền duyệt nghỉ và kiểm tra người thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-006
+    title: Chứng từ nghỉ ốm hoặc nghỉ theo chế độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-007
+    title: Nghỉ dài hạn và tác động đến quan hệ lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-008
+    title: Rút đơn đang chờ và hủy đơn đã duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-009
+    title: Thay đổi lịch ca sau khi đơn nghỉ đã trừ số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-010
+    title: Vắng không phép và xử lý khi có bổ sung chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: leave-requests-and-absences-011
+    title: Nghiệm thu hủy phép sau khóa công và hoàn trả đúng số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compensation-structure
+  title: Cơ cấu thu nhập
+  childs:
+  - slug: compensation-structure-001
+    title: Lương theo vị trí, bậc và thỏa thuận cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-structure-002
+    title: Lương tháng, lương giờ và lương theo sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-structure-003
+    title: Các khoản cố định và các khoản phụ thuộc điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-structure-004
+    title: Phụ cấp theo vị trí, địa điểm và tính chất công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-structure-005
+    title: Phân biệt thu nhập tiền mặt và quyền lợi hiện vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-structure-006
+    title: Khoản trả thường xuyên và khoản trả một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-structure-007
+    title: Điều kiện bắt đầu, ngừng và thay đổi khoản hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-structure-008
+    title: Căn cứ tính các khoản dựa trên lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-structure-009
+    title: Thỏa thuận lương trước khấu trừ và lương thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compensation-structure-010
+    title: Truy vết quyết định lương đến từng khoản trên phiếu lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payroll-policies-and-periods
+  title: Chính sách và kỳ lương
+  childs:
+  - slug: payroll-policies-and-periods-001
+    title: Nhóm trả lương và tần suất thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-policies-and-periods-002
+    title: Kỳ hưởng lương, kỳ công và ngày thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-policies-and-periods-003
+    title: Thời điểm chốt đầu vào của từng khoản lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-policies-and-periods-004
+    title: Phiên bản chính sách lương theo ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-policies-and-periods-005
+    title: Tập nhân viên đủ điều kiện tham gia một lần tính lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-policies-and-periods-006
+    title: Thứ tự tính thu nhập, nghĩa vụ và khấu trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-policies-and-periods-007
+    title: Tiền tệ tính lương, tiền tệ thanh toán và tỷ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-policies-and-periods-008
+    title: Độ chính xác tiền tệ và quy tắc làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-policies-and-periods-009
+    title: Kỳ lương bổ sung ngoài lịch thanh toán thường kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-policies-and-periods-010
+    title: Kiểm tra hai chính sách cùng tác động một khoản thu nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-based-pay
+  title: Tính lương theo thời gian
+  childs:
+  - slug: time-based-pay-001
+    title: Mẫu số phân bổ lương tháng theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-based-pay-002
+    title: Lương của nhân viên bắt đầu làm việc giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-based-pay-003
+    title: Lương khi nghỉ việc trước ngày kết thúc kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-based-pay-004
+    title: Thay đổi mức lương giữa kỳ và chia khoảng tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-based-pay-005
+    title: Lương ngày nghỉ có hưởng lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-based-pay-006
+    title: Giảm lương do nghỉ không hưởng lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-based-pay-007
+    title: Tiền làm thêm từ giờ tăng ca đã duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-based-pay-008
+    title: Khoản hưởng theo giờ làm ban đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-based-pay-009
+    title: Phụ cấp theo số ca và ngày thực tế đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-based-pay-010
+    title: Nghiệm thu tổng lương khi có ca đêm, nghỉ giờ và tăng lương giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: variable-pay
+  title: Thu nhập biến đổi
+  childs:
+  - slug: variable-pay-001
+    title: Lương sản lượng và bằng chứng nghiệm thu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variable-pay-002
+    title: Đơn giá sản lượng thay đổi trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variable-pay-003
+    title: Thưởng doanh số và thời điểm đủ điều kiện hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variable-pay-004
+    title: Đơn hàng bị trả lại và điều chỉnh khoản thưởng đã tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variable-pay-005
+    title: Thưởng mục tiêu theo kết quả đã được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variable-pay-006
+    title: Thưởng theo nhóm và phân bổ cho thành viên thay đổi giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variable-pay-007
+    title: Thưởng giữ chân và mốc hoàn thành cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variable-pay-008
+    title: Thưởng theo thời gian làm việc và nhân viên vắng dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variable-pay-009
+    title: Khoản thu nhập phát sinh từ dữ liệu ngoài bộ phận nhân sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variable-pay-010
+    title: Ngăn một chứng từ thưởng được đưa vào lương nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payroll-deductions-and-advances
+  title: Khấu trừ và tạm ứng
+  childs:
+  - slug: payroll-deductions-and-advances-001
+    title: Tạm ứng lương và lịch thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-deductions-and-advances-002
+    title: Khoản vay nhân viên và số dư phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-deductions-and-advances-003
+    title: Khấu trừ tự nguyện và bằng chứng chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-deductions-and-advances-004
+    title: Khấu trừ theo yêu cầu có thẩm quyền trong bối cảnh áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-deductions-and-advances-005
+    title: Hoàn trả tiền đã trả thừa và cách thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-deductions-and-advances-006
+    title: Thu hồi chi phí đào tạo theo thỏa thuận còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-deductions-and-advances-007
+    title: Thứ tự ưu tiên khi có nhiều khoản khấu trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-deductions-and-advances-008
+    title: Giới hạn khấu trừ và số tiền thực nhận tối thiểu theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-deductions-and-advances-009
+    title: Khoản khấu trừ chưa thu hết chuyển sang kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-deductions-and-advances-010
+    title: Nghiệm thu hủy hoặc trả lại khoản khấu trừ đã thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payroll-taxes-and-insurance
+  title: Thuế và bảo hiểm
+  childs:
+  - slug: payroll-taxes-and-insurance-001
+    title: Xác định nơi áp dụng nghĩa vụ thuế và bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-taxes-and-insurance-002
+    title: Tình trạng tham gia và mốc bắt đầu, kết thúc nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-taxes-and-insurance-003
+    title: Phân loại khoản thu nhập theo căn cứ thuế và đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-taxes-and-insurance-004
+    title: Ngưỡng, mức trần và tỷ lệ theo phiên bản có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-taxes-and-insurance-005
+    title: Người phụ thuộc và thời điểm ghi nhận giảm trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-taxes-and-insurance-006
+    title: Phần đóng của người lao động và phần của doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-taxes-and-insurance-007
+    title: Thay đổi tình trạng cư trú hoặc tham gia trong năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-taxes-and-insurance-008
+    title: Điều chỉnh nghĩa vụ khi thu nhập kỳ trước thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-taxes-and-insurance-009
+    title: Đối chiếu bảng lương với tờ khai và chứng từ nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-taxes-and-insurance-010
+    title: Kiểm thử khi quy định đổi từ một kỳ cụ thể mà không sửa kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retroactive-pay
+  title: Tính lương hồi tố
+  childs:
+  - slug: retroactive-pay-001
+    title: Sự kiện hồi tố từ hợp đồng, mức lương và bảng công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-002
+    title: Ngày hiệu lực của thay đổi và ngày ghi nhận vào hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-003
+    title: Xác định kỳ đầu tiên và các kỳ sau bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-004
+    title: Đầu vào cũ, đầu vào điều chỉnh và kết quả đã trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-005
+    title: Tính lại theo chính sách có hiệu lực của từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-006
+    title: Chênh lệch thu nhập, khấu trừ và phần nghĩa vụ liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-007
+    title: Truy lĩnh và thu hồi khi kết quả tính lại khác số đã trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-008
+    title: Chọn kỳ thanh toán chênh lệch và giải thích trên phiếu lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-009
+    title: Nhiều quyết định hồi tố chồng nhau và thứ tự xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-010
+    title: Hủy thay đổi hồi tố đã từng tạo khoản chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retroactive-pay-011
+    title: Nghiệm thu tăng lương hồi tố sau hai kỳ đã chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payroll-validation
+  title: Kiểm tra bảng lương
+  childs:
+  - slug: payroll-validation-001
+    title: Đối chiếu danh sách nhân viên với tập được tính lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-validation-002
+    title: Kiểm tra hợp đồng, mức lương và công đầu vào còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-validation-003
+    title: So sánh bảng lương hiện tại với kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-validation-004
+    title: Giải thích biến động lớn theo từng khoản lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-validation-005
+    title: Phát hiện khoản trùng, khoản âm và số thực nhận bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-validation-006
+    title: Đối chiếu tổng thu nhập, tổng khấu trừ và tổng thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-validation-007
+    title: Đối chiếu kết quả tính lại của từng nhóm nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-validation-008
+    title: Phê duyệt bảng lương và khóa phiên bản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-validation-009
+    title: Tách người tính, người kiểm tra và người duyệt lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-validation-010
+    title: Nghiệm thu chạy lại cùng đầu vào cho cùng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payslips-and-payments
+  title: Phiếu lương và chi trả
+  childs:
+  - slug: payslips-and-payments-001
+    title: Nội dung phiếu lương và kỳ phát sinh của từng khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payslips-and-payments-002
+    title: Giải thích số giờ, đơn giá và số tiền cho nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payslips-and-payments-003
+    title: Công bố phiếu lương và thời điểm nhân viên được xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payslips-and-payments-004
+    title: Thay thế phiếu lương sau điều chỉnh và giữ bản đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payslips-and-payments-005
+    title: Lập danh sách thanh toán từ bảng lương được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payslips-and-payments-006
+    title: Tách khoản chi qua ngân hàng và phương thức khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payslips-and-payments-007
+    title: Thanh toán bị từ chối do tài khoản không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payslips-and-payments-008
+    title: Chi trả một phần, chi lại và ngăn thanh toán trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payslips-and-payments-009
+    title: Đối chiếu giao dịch ngân hàng với số thực nhận từng người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payslips-and-payments-010
+    title: Tiếp nhận thắc mắc phiếu lương và theo dõi khoản cần sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workforce-costs
+  title: Chi phí nhân sự
+  childs:
+  - slug: workforce-costs-001
+    title: Chi phí lương và tổng chi phí sử dụng lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-002
+    title: Phân bổ chi phí theo phòng ban và trung tâm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-003
+    title: Phân chia chi phí khi nhân viên điều chuyển giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-004
+    title: Phân bổ nhân viên kiêm nhiệm theo tỷ lệ hoặc giờ làm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-005
+    title: Chi phí tăng ca và chi phí nhân lực bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-006
+    title: Khoản doanh nghiệp đóng và phúc lợi do doanh nghiệp chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-007
+    title: Ghi nhận chi phí dự kiến cho khoản thưởng chưa thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-008
+    title: Đối chiếu tổng chi phí nhân sự với số liệu kế toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workforce-costs-009
+    title: Điều chỉnh phân bổ chi phí khi tiền lương thay đổi hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: employee-benefits
+  title: Phúc lợi nhân viên
+  childs:
+  - slug: employee-benefits-001
+    title: Nhóm phúc lợi và điều kiện đủ tư cách tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-benefits-002
+    title: Ngày bắt đầu hưởng và thời gian chờ theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-benefits-003
+    title: Đăng ký mới, thay đổi và chấm dứt quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-benefits-004
+    title: Phúc lợi cho người thân và chứng từ xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-benefits-005
+    title: Hạn mức theo năm, theo sự kiện và theo người hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-benefits-006
+    title: Yêu cầu hoàn trả chi phí phúc lợi và bằng chứng chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-benefits-007
+    title: Phần doanh nghiệp tài trợ và phần nhân viên đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-benefits-008
+    title: Quyền lợi khi điều chuyển, nghỉ dài hạn hoặc nghỉ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-benefits-009
+    title: Đối chiếu danh sách hưởng với nhà cung cấp và bảng lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: goals-and-performance
+  title: Mục tiêu và hiệu suất
+  childs:
+  - slug: goals-and-performance-001
+    title: Chu kỳ hiệu suất và đối tượng tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-performance-002
+    title: Mục tiêu vị trí và đóng góp của từng nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-performance-003
+    title: Chỉ tiêu kết quả, hành vi và bằng chứng hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-performance-004
+    title: Trọng số mục tiêu và điều kiện tính điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-performance-005
+    title: Thay đổi mục tiêu khi công việc thay đổi giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-performance-006
+    title: Theo dõi tiến độ và phản hồi trong chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-performance-007
+    title: Nhân viên vào giữa kỳ hoặc nghỉ dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-performance-008
+    title: Thay đổi người quản lý và bàn giao bằng chứng đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-performance-009
+    title: Mục tiêu nhóm và phần đóng góp của cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goals-and-performance-010
+    title: Phân biệt thiếu dữ liệu với kết quả không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-reviews-and-rewards
+  title: Đánh giá và đãi ngộ
+  childs:
+  - slug: performance-reviews-and-rewards-001
+    title: Tự đánh giá, đánh giá của quản lý và ý kiến bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reviews-and-rewards-002
+    title: Thang đánh giá và cách tổng hợp kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reviews-and-rewards-003
+    title: Hiệu chỉnh kết quả giữa các nhóm quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reviews-and-rewards-004
+    title: Chênh lệch nhận xét và quy trình xem xét lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reviews-and-rewards-005
+    title: Chốt kết quả đánh giá và quyền xem nhận xét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reviews-and-rewards-006
+    title: Kế hoạch cải thiện hiệu suất và mốc theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reviews-and-rewards-007
+    title: Điều kiện tăng lương theo kết quả và ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reviews-and-rewards-008
+    title: Đề xuất thưởng từ kết quả đánh giá đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reviews-and-rewards-009
+    title: Ngày hiệu lực quyết định đãi ngộ và thời điểm trả tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-reviews-and-rewards-010
+    title: Nghiệm thu sửa kết quả đánh giá sau khi đã tính thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: learning-and-development
+  title: Đào tạo và phát triển
+  childs:
+  - slug: learning-and-development-001
+    title: Khoảng thiếu năng lực theo vị trí và nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-and-development-002
+    title: Nhu cầu đào tạo gắn với kết quả đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-and-development-003
+    title: Kế hoạch học và điều kiện tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-and-development-004
+    title: Đào tạo bắt buộc trước khi nhận việc hoặc nhận ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-and-development-005
+    title: Đăng ký, tham dự và kết quả hoàn thành khóa học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-and-development-006
+    title: Chứng chỉ có hạn và điều kiện được tiếp tục hành nghề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-and-development-007
+    title: Chi phí đào tạo và thời gian học được ghi nhận công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-and-development-008
+    title: Cam kết đào tạo và thông tin bàn giao khi nghỉ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: learning-and-development-009
+    title: Lộ trình phát triển và danh sách nhân sự kế cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: employee-relations
+  title: Quan hệ lao động
+  childs:
+  - slug: employee-relations-001
+    title: Tiếp nhận phản ánh và giới hạn người được biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-relations-002
+    title: Vụ việc, người liên quan và bằng chứng xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-relations-003
+    title: Phân biệt phản ánh, khiếu nại và vi phạm nội quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-relations-004
+    title: Các mốc xử lý theo nội quy và bối cảnh pháp lý áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-relations-005
+    title: Biện pháp tạm thời và tác động đến phân ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-relations-006
+    title: Kết luận vụ việc và quyết định có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-relations-007
+    title: Xem xét lại quyết định khi có bằng chứng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-relations-008
+    title: Tác động của quyết định đến hồ sơ và quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-relations-009
+    title: Lưu hồ sơ vụ việc và kiểm tra truy cập trái phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: separation-and-rehiring
+  title: Nghỉ việc và tái tuyển
+  childs:
+  - slug: separation-and-rehiring-001
+    title: Đề nghị nghỉ việc và lý do chấm dứt quan hệ lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-002
+    title: Ngày báo nghỉ, ngày làm cuối và ngày chấm dứt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-003
+    title: Thời gian báo trước theo thỏa thuận và quy định áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-004
+    title: Thay đổi hoặc rút đề nghị nghỉ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-005
+    title: Bàn giao công việc, tài sản và trách nhiệm còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-006
+    title: Thu hồi quyền truy cập theo thời điểm kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-007
+    title: Xử lý đơn nghỉ, lịch ca và nhiệm vụ phê duyệt còn tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-008
+    title: Phỏng vấn nghỉ việc và phân loại nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-009
+    title: Đóng quan hệ lao động nhưng giữ lịch sử nhân viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-010
+    title: Tái tuyển và liên kết hồ sơ với lần làm việc trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: separation-and-rehiring-011
+    title: Nghiệm thu tái tuyển khi lần nghỉ trước còn khoản lương chưa trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: final-pay-and-settlement
+  title: Quyết toán khi nghỉ việc
+  childs:
+  - slug: final-pay-and-settlement-001
+    title: Tập hợp công và thu nhập đến ngày kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-pay-and-settlement-002
+    title: Số dư phép còn lại và cách giải quyết theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-pay-and-settlement-003
+    title: Quyền lợi chấm dứt hợp đồng theo căn cứ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-pay-and-settlement-004
+    title: Thưởng chưa đến ngày trả và điều kiện còn được hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-pay-and-settlement-005
+    title: Tạm ứng, khoản vay và khoản phải thu còn tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-pay-and-settlement-006
+    title: Nghĩa vụ thuế, bảo hiểm và chứng từ bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-pay-and-settlement-007
+    title: Lương cuối cùng khác kỳ lương thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-pay-and-settlement-008
+    title: Khoản chưa xác định khi phải chốt thanh toán cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-pay-and-settlement-009
+    title: Điều chỉnh phát sinh sau khi nhân viên đã nghỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: final-pay-and-settlement-010
+    title: Đối chiếu phiếu quyết toán với chứng từ chi và xác nhận bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hr-data-access-and-privacy
+  title: Quyền và bảo vệ dữ liệu
+  childs:
+  - slug: hr-data-access-and-privacy-001
+    title: Quyền xem, sửa và phê duyệt theo từng loại hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-002
+    title: Phạm vi dữ liệu theo pháp nhân, đơn vị và quan hệ quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-003
+    title: Nhân viên xem dữ liệu của mình và yêu cầu chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-004
+    title: Quản lý xem công của nhóm nhưng không tự do xem lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-005
+    title: Phân tách người đổi tài khoản nhận lương và người duyệt chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-006
+    title: Ủy quyền phê duyệt khi người quản lý vắng mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-007
+    title: Giới hạn truy cập hồ sơ sức khỏe và vụ việc lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-008
+    title: Nhật ký xem, xuất và thay đổi dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-009
+    title: Thời hạn lưu và xử lý hồ sơ hết mục đích sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-010
+    title: Che dữ liệu cá nhân trong môi trường nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-access-and-privacy-011
+    title: Kiểm tra việc thu hồi quyền truy cập sau điều chuyển hoặc nghỉ việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hr-data-exchange-and-reporting
+  title: Trao đổi dữ liệu và báo cáo
+  childs:
+  - slug: hr-data-exchange-and-reporting-001
+    title: Đối chiếu mã người giữa tuyển dụng, nhân sự và tiền lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-exchange-and-reporting-002
+    title: Bàn giao dữ liệu hợp đồng và phân công theo ngày hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-exchange-and-reporting-003
+    title: Trao đổi ca, công và đơn nghỉ giữa các hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-exchange-and-reporting-004
+    title: Xử lý dữ liệu gửi thiếu, gửi muộn hoặc gửi lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-exchange-and-reporting-005
+    title: Thứ tự tiếp nhận khi thay đổi mới đến trước thay đổi cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-exchange-and-reporting-006
+    title: Đối chiếu số lượng và tổng tiền sau mỗi lần bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-exchange-and-reporting-007
+    title: Báo cáo nhân sự tại ngày chốt và biến động trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-exchange-and-reporting-008
+    title: Chỉ số tuyển dụng theo vị trí và nhóm ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-exchange-and-reporting-009
+    title: Tỷ lệ vắng mặt, nghỉ việc và chi phí theo cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-data-exchange-and-reporting-010
+    title: Giải thích chênh lệch khi báo cáo lịch sử dùng dữ liệu đã điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payroll-cycle-case-study
+  title: Thực hành xuyên suốt
+  childs:
+  - slug: payroll-cycle-case-study-001
+    title: Bộ dữ liệu nhân sự giả lập gồm NV001, NV002, NV003 và kỳ lương 10/2026
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-002
+    title: Giả định ca đêm từ 22 giờ đến 6 giờ hôm sau, nghỉ giữa ca 30 phút và tính phép theo giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-003
+    title: NV001 từ ứng viên UV021 đến hợp đồng có hiệu lực ngày 01/10
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-004
+    title: NV002 điều chuyển ngày 16/10 và chia khoảng phân bổ chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-005
+    title: NV003 đối chiếu ca từ 22 giờ ngày 30/09 đến 06 giờ ngày 01/10
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-006
+    title: NV003 nghỉ phép từ 00 đến 02 giờ ngày 01/10 trùng ca qua đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-007
+    title: NV003 thiếu dấu ra ngày 12/10 và bổ sung bằng chứng được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-008
+    title: Chốt bảng công tháng 10 ngày 02/11 và xác nhận đầu vào lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-009
+    title: Điều chỉnh hai giờ công ngày 20/10 sau khi kỳ đã khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-010
+    title: NV002 tăng lương giả định từ 12 lên 13,2 triệu đồng từ 16/10, duyệt ngày 10/11
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-011
+    title: Tính truy lĩnh kỳ 11/2026 và giữ phiếu lương tháng 10 để đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-012
+    title: NV001 nghỉ việc ngày 20/11 và đối chiếu phép còn lại với tạm ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-013
+    title: Kiểm tra quyền xem của quản lý, quyền sửa của nhân sự và quyền duyệt lương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payroll-cycle-case-study-014
+    title: Bộ bằng chứng nghiệm thu từ lịch sử hợp đồng đến giao dịch thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

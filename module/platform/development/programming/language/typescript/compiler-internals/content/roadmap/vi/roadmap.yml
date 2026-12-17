@@ -1,0 +1,43 @@
+roadmap:
+  - id: du-an-thu
+    title: "Mẫu đối chiếu"
+    purpose: "Chuẩn bị một dự án nhỏ để lần theo kết quả biên dịch."
+    objectives:
+      - "Ghi lại phiên bản trình biên dịch, thư viện chuẩn và cấu hình."
+      - "Đối chiếu danh sách tệp, chẩn đoán và đầu ra của cùng một lần chạy."
+  - id: scanner-parser
+    title: "Từ mã đến cây"
+    purpose: "Quan sát cách văn bản trở thành cây cú pháp."
+    objectives:
+      - "Theo dõi token, vị trí và khoảng trắng qua scanner."
+      - "Duyệt các nút AST và xem parser tiếp tục ra sao khi thiếu dấu."
+  - id: binder
+    title: "Tên và phạm vi"
+    purpose: "Tìm khai báo gắn với mỗi tên trong chương trình."
+    objectives:
+      - "Lần theo binder khi tạo symbol và bảng tên cục bộ."
+      - "Phân biệt tên được che khuất, khai báo hợp nhất và bí danh nhập."
+  - id: checker
+    title: "Kiểm tra kiểu"
+    purpose: "Giải thích kiểu tại một vị trí cụ thể trong mã."
+    objectives:
+      - "Theo dõi kiểu theo ngữ cảnh, suy luận tham số kiểu và thu hẹp theo luồng."
+      - "Xác định quan hệ kiểu hoặc chữ ký khiến một lời gọi bị từ chối."
+  - id: diagnostics-emit
+    title: "Chẩn đoán và đầu ra"
+    purpose: "Tách lỗi phát hiện trong từng giai đoạn khỏi kết quả sinh mã."
+    objectives:
+      - "Liên hệ vị trí báo lỗi với nút và giai đoạn phát hiện."
+      - "So sánh cây ban đầu với JavaScript, bản đồ nguồn và tệp khai báo."
+  - id: incremental
+    title: "Biên dịch tăng dần"
+    purpose: "Dự đoán phần công việc cần thực hiện lại khi mã thay đổi."
+    objectives:
+      - "Phân biệt thay đổi thân hàm với thay đổi chữ ký xuất ra."
+      - "Đo lượt kiểm tra và sinh mã lại qua đồ thị phụ thuộc."
+  - id: language-service
+    title: "Dịch vụ ngôn ngữ"
+    purpose: "Giải thích cách trình soạn thảo trả kết quả sau một lần sửa."
+    objectives:
+      - "Cập nhật phiên bản văn bản và ảnh chụp tệp."
+      - "Đối chiếu thông tin kiểu, vị trí khai báo và chẩn đoán với lần biên dịch sạch."

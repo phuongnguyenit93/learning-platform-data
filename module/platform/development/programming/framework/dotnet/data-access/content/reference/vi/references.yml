@@ -1,0 +1,19 @@
+references:
+- title: Microsoft Learn — Microsoft.Data.SqlClient namespace and compatibility
+  url: https://learn.microsoft.com/en-us/sql/connect/ado-net/introduction-microsoft-data-sqlclient-namespace
+  description: Giới thiệu mô hình ADO.NET qua provider SQL Server, kết nối, lệnh, tham số, bộ đọc dữ liệu và giao dịch.
+- title: Microsoft Learn — Entity Framework Core
+  url: https://learn.microsoft.com/en-us/ef/core/
+  description: Tài liệu tổng quan về entity, DbContext, truy vấn LINQ, lưu dữ liệu, migration và lưu ý khi vận hành.
+- title: Dapper — DapperLib
+  url: https://github.com/DapperLib/Dapper
+  description: Cách truyền tham số, đọc nhiều kết quả và ánh xạ dữ liệu trong Dapper.
+- title: Testcontainers for .NET
+  url: https://dotnet.testcontainers.org/
+  description: Khởi tạo và quản lý dịch vụ phụ thuộc trong kiểm thử tích hợp.
+- title: Microsoft Learn — What’s new in EF Core 10
+  url: https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-10.0/whatsnew
+  description: Hỗ trợ các toán tử LINQ mới và những thay đổi trong truy vấn EF Core 10.
+- title: Microsoft Learn — Choosing a testing strategy for EF Core
+  url: https://learn.microsoft.com/en-us/ef/core/testing/choosing-a-testing-strategy
+  description: Cân nhắc khi nào dùng cơ sở dữ liệu thật hoặc bản thay thế để kiểm tra truy vấn và giao dịch.

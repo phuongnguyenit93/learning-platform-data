@@ -1,0 +1,82 @@
+menu:
+  - title: "Thiết kế hợp đồng API"
+    slug: api-contract-design
+    index: 0
+  - title: "Khai báo generic"
+    slug: generic-declarations
+    index: 1
+  - title: "Ràng buộc kiểu"
+    slug: type-constraints
+    index: 2
+  - title: "Suy luận và overload"
+    slug: type-inference-and-overloads
+    index: 3
+  - title: "Phương sai generic"
+    slug: generic-variance
+    index: 4
+  - title: "API generic"
+    slug: generic-api-design
+    index: 5
+  - title: "Delegate"
+    slug: delegates
+    index: 6
+  - title: "Lambda và closure"
+    slug: lambdas-and-closures
+    index: 7
+  - title: "Hợp đồng callback"
+    slug: callback-contracts
+    index: 8
+  - title: "Sự kiện"
+    slug: events
+    index: 9
+  - title: "Vòng đời sự kiện"
+    slug: event-lifetimes
+    index: 10
+  - title: "Phương thức mở rộng"
+    slug: extension-methods
+    index: 11
+  - title: "Record"
+    slug: records
+    index: 12
+  - title: "Bất biến và bình đẳng"
+    slug: immutability-and-equality
+    index: 13
+  - title: "Đối sánh mẫu"
+    slug: pattern-matching
+    index: 14
+  - title: "Luồng xử lý theo mẫu"
+    slug: pattern-based-control-flow
+    index: 15
+  - title: "Union và phân cấp đóng"
+    slug: unions-and-closed-hierarchies
+    index: 16
+  - title: "Tham chiếu nullable"
+    slug: nullable-reference-types
+    index: 17
+  - title: "Hợp đồng null"
+    slug: nullability-contracts
+    index: 18
+  - title: "Chuyển đổi sang nullable"
+    slug: nullable-migration
+    index: 19
+  - title: "Khai báo attribute"
+    slug: attribute-declarations
+    index: 20
+  - title: "Ứng dụng attribute"
+    slug: attribute-applications
+    index: 21
+  - title: "Thực hành reflection"
+    slug: reflection-practice
+    index: 22
+  - title: "Analyzer và sinh mã"
+    slug: analyzers-and-code-generation
+    index: 23
+  - title: "Lỗi và hậu điều kiện"
+    slug: errors-and-postconditions
+    index: 24
+  - title: "Tương thích API"
+    slug: api-compatibility
+    index: 25
+  - title: "Tích hợp và kiểm thử"
+    slug: integration-and-testing
+    index: 26

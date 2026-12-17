@@ -1,0 +1,3 @@
+menuLevel1: unique_ptr
+menuLevel2: Khởi tạo bằng std::make_unique và nhận con trỏ từ API bên ngoài
+status: ""

@@ -1,0 +1,109 @@
+menu:
+  - title: "Khung quyết định"
+    slug: sales-decision-framework
+    index: 0
+  - title: "Chuẩn doanh số"
+    slug: sales-value-definitions
+    index: 1
+  - title: "Lịch và thời điểm"
+    slug: fiscal-calendar-and-cutoffs
+    index: 2
+  - title: "Lịch sử cơ hội"
+    slug: opportunity-history
+    index: 3
+  - title: "Định danh cơ hội"
+    slug: opportunity-identity-and-lineage
+    index: 4
+  - title: "Chất lượng dữ liệu"
+    slug: pipeline-data-quality
+    index: 5
+  - title: "Cầu nối cơ hội"
+    slug: pipeline-reconciliation
+    index: 6
+  - title: "Tách và mở lại"
+    slug: opportunity-splits-and-reopens
+    index: 7
+  - title: "Dời ngày chốt"
+    slug: close-date-slippage
+    index: 8
+  - title: "Thay đổi giá trị"
+    slug: opportunity-value-changes
+    index: 9
+  - title: "Đổi người phụ trách"
+    slug: opportunity-ownership-transfers
+    index: 10
+  - title: "Phiên bản địa bàn"
+    slug: territory-versioning
+    index: 11
+  - title: "Chia doanh số"
+    slug: sales-credit-splits
+    index: 12
+  - title: "Phiên bản chỉ tiêu"
+    slug: quota-versioning
+    index: 13
+  - title: "Đối soát mức đạt"
+    slug: quota-attainment-reconciliation
+    index: 14
+  - title: "Tiềm năng địa bàn"
+    slug: territory-potential
+    index: 15
+  - title: "Thời gian làm quen"
+    slug: sales-rep-ramp-up
+    index: 16
+  - title: "Năng suất nhân viên"
+    slug: sales-rep-productivity
+    index: 17
+  - title: "So sánh đội ngũ"
+    slug: sales-team-comparisons
+    index: 18
+  - title: "Bao phủ chỉ tiêu"
+    slug: pipeline-coverage
+    index: 19
+  - title: "Khả năng chốt kỳ"
+    slug: in-period-close-probability
+    index: 20
+  - title: "Cấu trúc dự báo"
+    slug: forecast-structure
+    index: 21
+  - title: "Cam kết dự báo"
+    slug: forecast-commitments
+    index: 22
+  - title: "Điều chỉnh quản lý"
+    slug: management-forecast-overrides
+    index: 23
+  - title: "Sai số dự báo"
+    slug: forecast-error
+    index: 24
+  - title: "Hiệu chỉnh xác suất"
+    slug: probability-calibration
+    index: 25
+  - title: "Kiểm chứng mô hình"
+    slug: forecast-model-validation
+    index: 26
+  - title: "Kịch bản doanh số"
+    slug: sales-scenarios
+    index: 27
+  - title: "Rủi ro danh mục"
+    slug: pipeline-risk
+    index: 28
+  - title: "Phân bổ nguồn lực"
+    slug: sales-resource-allocation
+    index: 29
+  - title: "Hiệu quả can thiệp"
+    slug: sales-intervention-evaluation
+    index: 30
+  - title: "Điều hành bằng dữ liệu"
+    slug: sales-management-reporting
+    index: 31
+  - title: "Bài toán đối soát"
+    slug: reconciliation-exercises
+    index: 32
+  - title: "Dự án biến động"
+    slug: pipeline-movement-project
+    index: 33
+  - title: "Dự án dự báo"
+    slug: sales-forecast-project
+    index: 34
+  - title: "Dự án chỉ tiêu"
+    slug: quota-attainment-project
+    index: 35

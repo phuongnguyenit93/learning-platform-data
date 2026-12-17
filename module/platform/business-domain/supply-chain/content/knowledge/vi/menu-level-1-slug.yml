@@ -1,0 +1,112 @@
+menu:
+  - title: "Phạm vi hoạch định"
+    slug: supply-planning-scope
+    index: 0
+  - title: "Mạng lưới hoạch định"
+    slug: supply-network-design
+    index: 1
+  - title: "Dữ liệu nền hoạch định"
+    slug: planning-master-data
+    index: 2
+  - title: "Chất lượng dữ liệu"
+    slug: planning-data-quality
+    index: 3
+  - title: "Phân đoạn nhu cầu"
+    slug: demand-segmentation
+    index: 4
+  - title: "Lịch sử nhu cầu"
+    slug: demand-history
+    index: 5
+  - title: "Dự báo nền"
+    slug: baseline-forecasting
+    index: 6
+  - title: "Đánh giá dự báo"
+    slug: forecast-accuracy
+    index: 7
+  - title: "Kế hoạch nhu cầu"
+    slug: demand-planning
+    index: 8
+  - title: "Đơn hàng và dự báo"
+    slug: orders-and-forecast-consumption
+    index: 9
+  - title: "Chu kỳ cân đối kế hoạch"
+    slug: sales-and-operations-planning
+    index: 10
+  - title: "Cân đối theo thời gian"
+    slug: time-phased-supply-demand-balancing
+    index: 11
+  - title: "Thời gian và lịch"
+    slug: lead-times-and-calendars
+    index: 12
+  - title: "Mô hình nguồn cung"
+    slug: supply-source-modeling
+    index: 13
+  - title: "Năng lực nhà cung cấp"
+    slug: supplier-capacity
+    index: 14
+  - title: "Lựa chọn nguồn cung"
+    slug: sourcing-decisions
+    index: 15
+  - title: "Kế hoạch mua"
+    slug: purchasing-plans
+    index: 16
+  - title: "Nhu cầu vật tư"
+    slug: material-requirements-planning
+    index: 17
+  - title: "Lượng sản xuất khả thi"
+    slug: feasible-production-quantities
+    index: 18
+  - title: "Chính sách tồn kho"
+    slug: inventory-policies
+    index: 19
+  - title: "Tồn kho an toàn"
+    slug: safety-stock
+    index: 20
+  - title: "Cỡ lô và điểm đặt hàng"
+    slug: lot-sizing-and-reorder-points
+    index: 21
+  - title: "Bổ sung theo chu kỳ"
+    slug: periodic-replenishment
+    index: 22
+  - title: "Bổ sung nhiều tầng"
+    slug: multi-echelon-replenishment
+    index: 23
+  - title: "Phân bổ nguồn cung"
+    slug: supply-allocation
+    index: 24
+  - title: "Điều chuyển cân bằng"
+    slug: inventory-rebalancing
+    index: 25
+  - title: "Vòng đời sản phẩm"
+    slug: product-lifecycle-planning
+    index: 26
+  - title: "Hạn sử dụng"
+    slug: shelf-life-planning
+    index: 27
+  - title: "Chi phí và vốn"
+    slug: supply-costs-and-working-capital
+    index: 28
+  - title: "Biến động và gián đoạn"
+    slug: supply-variability-and-disruptions
+    index: 29
+  - title: "Kịch bản và độ nhạy"
+    slug: scenarios-and-sensitivity-analysis
+    index: 30
+  - title: "Cam kết và bàn giao"
+    slug: order-promising-and-plan-handover
+    index: 31
+  - title: "Cảnh báo và tái hoạch định"
+    slug: planning-alerts-and-replanning
+    index: 32
+  - title: "Đo lường và cải tiến"
+    slug: planning-metrics-and-improvement
+    index: 33
+  - title: "Quy tắc và giải thích"
+    slug: planning-rules-and-rationale
+    index: 34
+  - title: "Nghiệm thu hoạch định"
+    slug: supply-plan-acceptance
+    index: 35
+  - title: "Thực hành xuyên suốt"
+    slug: supply-allocation-case-study
+    index: 36

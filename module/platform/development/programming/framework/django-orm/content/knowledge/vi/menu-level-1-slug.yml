@@ -1,0 +1,91 @@
+menu:
+  - title: "Nền tảng ORM"
+    slug: orm-foundations
+    index: 0
+  - title: "Trường và giá trị"
+    slug: fields-and-values
+    index: 1
+  - title: "Quan hệ dữ liệu"
+    slug: data-relationships
+    index: 2
+  - title: "Vòng đời bản ghi"
+    slug: record-lifecycle
+    index: 3
+  - title: "Kế thừa model"
+    slug: model-inheritance
+    index: 4
+  - title: "Trường tùy chỉnh"
+    slug: custom-fields
+    index: 5
+  - title: "QuerySet căn bản"
+    slug: queryset-basics
+    index: 6
+  - title: "Truy vấn quan hệ"
+    slug: relationship-queries
+    index: 7
+  - title: "Ghi dữ liệu theo lô"
+    slug: bulk-writes
+    index: 8
+  - title: "Manager và QuerySet riêng"
+    slug: custom-managers-and-querysets
+    index: 9
+  - title: "Biểu thức và hàm"
+    slug: expressions-and-functions
+    index: 10
+  - title: "Tổng hợp dữ liệu"
+    slug: data-aggregation
+    index: 11
+  - title: "Điều kiện và truy vấn con"
+    slug: conditions-and-subqueries
+    index: 12
+  - title: "Truy vấn cửa sổ"
+    slug: window-functions
+    index: 13
+  - title: "JSON và kiểu đặc thù"
+    slug: json-and-specialized-types
+    index: 14
+  - title: "Ràng buộc và chỉ mục"
+    slug: constraints-and-indexes
+    index: 15
+  - title: "Giao dịch và savepoint"
+    slug: transactions-and-savepoints
+    index: 16
+  - title: "Cập nhật đồng thời"
+    slug: concurrent-updates
+    index: 17
+  - title: "Tải dữ liệu hiệu quả"
+    slug: efficient-data-loading
+    index: 18
+  - title: "SQL và EXPLAIN"
+    slug: sql-and-explain
+    index: 19
+  - title: "Backend và kết nối"
+    slug: backends-and-connections
+    index: 20
+  - title: "Nhiều cơ sở dữ liệu"
+    slug: multiple-databases
+    index: 21
+  - title: "Async ORM"
+    slug: async-orm
+    index: 22
+  - title: "Migration căn bản"
+    slug: migration-basics
+    index: 23
+  - title: "Lịch sử migration"
+    slug: migration-history
+    index: 24
+  - title: "Data migration và backfill"
+    slug: data-migrations-and-backfills
+    index: 25
+  - title: "Thay đổi khi vận hành"
+    slug: production-schema-changes
+    index: 26
+  - title: "Rollback và phục hồi"
+    slug: rollback-and-recovery
+    index: 27
+  - title: "Kiểm thử dữ liệu"
+    slug: database-testing
+    index: 28
+  - title: "Dự án kho đơn hàng"
+    slug: inventory-and-orders-project
+    index: 29

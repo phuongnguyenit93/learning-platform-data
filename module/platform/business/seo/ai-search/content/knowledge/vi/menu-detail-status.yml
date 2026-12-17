@@ -1,0 +1,2350 @@
+menu:
+- slug: ai-search-overview
+  title: Tổng quan AI Search
+  childs:
+  - slug: ai-search-overview-001
+    title: Phân biệt SEO truyền thống, AEO và GEO theo mục tiêu và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-search-overview-002
+    title: Các dạng tìm kiếm có câu trả lời trực tiếp và câu trả lời do AI tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-search-overview-003
+    title: Vai trò của Google, Bing, Copilot, ChatGPT Search và Perplexity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-search-overview-004
+    title: Phân biệt được thu thập, lập chỉ mục, truy xuất, sử dụng và trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-search-overview-005
+    title: Phân biệt nguồn được dẫn với nội dung thực sự hỗ trợ câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-search-overview-006
+    title: Quan hệ giữa hiện diện thương hiệu, lượt truy cập và giá trị kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-search-overview-007
+    title: Giới hạn kiểm soát của chủ website đối với câu trả lời do AI tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-search-overview-008
+    title: Những ngộ nhận về công thức tối ưu và cam kết được AI trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: answer-generation-mechanisms
+  title: Cơ chế tạo câu trả lời
+  childs:
+  - slug: answer-generation-mechanisms-001
+    title: Tách kiến thức mô hình khỏi thông tin được tìm kiếm tại thời điểm trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-mechanisms-002
+    title: Hiểu quy trình hiểu câu hỏi, mở rộng truy vấn và lựa chọn nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-mechanisms-003
+    title: Vai trò của truy xuất tăng cường, đoạn nội dung và ngữ cảnh liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-mechanisms-004
+    title: Ảnh hưởng của thực thể, độ mới và thẩm quyền nguồn tới lựa chọn nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-mechanisms-005
+    title: Cách câu trả lời tổng hợp thông tin từ nhiều nguồn và xử lý mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-mechanisms-006
+    title: Khả năng diễn giải sai, bỏ sót điều kiện và gán nhầm trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-mechanisms-007
+    title: Ảnh hưởng của ngôn ngữ, vị trí, tài khoản và lịch sử hội thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-mechanisms-008
+    title: Phân biệt khác biệt giữa sản phẩm, chế độ trả lời và phiên bản mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-needs-research
+  title: Nghiên cứu nhu cầu
+  childs:
+  - slug: user-needs-research-001
+    title: Xác định nhóm người dùng và công việc cần hoàn thành qua AI Search
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-needs-research-002
+    title: Phân loại ý định tìm hiểu, so sánh, lựa chọn và thực hiện giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-needs-research-003
+    title: Thu thập câu hỏi từ tìm kiếm, hỗ trợ khách hàng và dữ liệu bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-needs-research-004
+    title: Phân tích câu hỏi hội thoại, câu hỏi nối tiếp và nhu cầu nhiều bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-needs-research-005
+    title: Lập nhóm câu hỏi theo thực thể, thuộc tính, điều kiện và ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-needs-research-006
+    title: Phân biệt nhu cầu có câu trả lời ngắn với nhu cầu cần nguồn chuyên sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-needs-research-007
+    title: Nghiên cứu truy vấn tiếng Việt, tiếng Anh và tên gọi không thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-needs-research-008
+    title: Xây dựng bộ truy vấn đại diện có tiêu chí chọn mẫu và phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: current-state-audit
+  title: Khảo sát hiện trạng
+  childs:
+  - slug: current-state-audit-001
+    title: Kiểm kê nội dung, tác giả, dữ liệu gốc và tài sản có thể làm nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: current-state-audit-002
+    title: Đánh giá khả năng truy cập, lập chỉ mục và đọc nội dung chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: current-state-audit-003
+    title: Kiểm tra mức độ đầy đủ của câu trả lời theo từng nhóm nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: current-state-audit-004
+    title: Ghi nhận thương hiệu, trang và nguồn đang xuất hiện trên từng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: current-state-audit-005
+    title: So sánh nguồn cạnh tranh theo độ liên quan, bằng chứng và cách trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: current-state-audit-006
+    title: Phát hiện nội dung trùng lặp, lỗi thời, thiếu nguồn và mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: current-state-audit-007
+    title: Xác định trở ngại từ kỹ thuật, quyền truy cập và cấu trúc nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: current-state-audit-008
+    title: Thiết lập số liệu ban đầu kèm thời gian, điều kiện và bằng chứng quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: aeo-and-geo-strategy
+  title: Chiến lược AEO và GEO
+  childs:
+  - slug: aeo-and-geo-strategy-001
+    title: Gắn mục tiêu được tìm thấy, được dùng và được dẫn với nhu cầu kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aeo-and-geo-strategy-002
+    title: Ưu tiên chủ đề theo giá trị, khoảng trống nội dung và khả năng thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aeo-and-geo-strategy-003
+    title: Lựa chọn trang đích và nội dung nguồn cho từng nhóm câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aeo-and-geo-strategy-004
+    title: Xây dựng giá trị thông tin riêng vượt ra ngoài việc tổng hợp nguồn khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aeo-and-geo-strategy-005
+    title: Phân bổ nỗ lực theo nền tảng, ngôn ngữ, thị trường và nhóm người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aeo-and-geo-strategy-006
+    title: Kết hợp SEO nền tảng với nội dung chuyên sâu và phân phối nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aeo-and-geo-strategy-007
+    title: Đặt giả thuyết tác động cùng chỉ số, thời hạn và tiêu chí đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aeo-and-geo-strategy-008
+    title: Xây dựng lộ trình theo nguồn lực và mức độ phụ thuộc giữa các hạng mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: entities-and-topics
+  title: Thực thể và chủ đề
+  childs:
+  - slug: entities-and-topics-001
+    title: Xác định thực thể thương hiệu, tổ chức, sản phẩm, tác giả và địa điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entities-and-topics-002
+    title: Chuẩn hóa tên gọi, định danh, thuộc tính và quan hệ giữa các thực thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entities-and-topics-003
+    title: Xử lý thực thể trùng tên, tên viết tắt và biến thể đa ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entities-and-topics-004
+    title: Xây dựng bản đồ chủ đề và mối liên hệ với nhu cầu người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entities-and-topics-005
+    title: Thiết kế nội dung giải thích thuộc tính, quan hệ và điều kiện áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entities-and-topics-006
+    title: Duy trì thông tin nhất quán giữa website và nguồn công khai liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entities-and-topics-007
+    title: Liên kết hồ sơ tác giả, tổ chức và nội dung chuyên môn có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: entities-and-topics-008
+    title: Kiểm tra lỗi nhận diện thực thể và gán thông tin sai trong câu trả lời AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-architecture
+  title: Kiến trúc nội dung
+  childs:
+  - slug: content-architecture-001
+    title: Thiết kế cụm chủ đề, trang trung tâm và nội dung hỗ trợ theo hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-architecture-002
+    title: Phân chia URL theo mục đích tìm kiếm và phạm vi câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-architecture-003
+    title: Tạo cấu trúc tiêu đề thể hiện rõ câu hỏi, chủ thể và điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-architecture-004
+    title: Tổ chức nội dung thành các đoạn độc lập nhưng giữ đủ ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-architecture-005
+    title: Thiết kế liên kết nội bộ giúp tìm nguồn gốc và nội dung bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-architecture-006
+    title: Xử lý nội dung chồng chéo, cạnh tranh nội bộ và nhiều phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-architecture-007
+    title: Quản lý trang đa ngôn ngữ, thị trường và thông tin có hiệu lực theo khu vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-architecture-008
+    title: Duy trì URL, lịch sử cập nhật và đường dẫn ổn định tới bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: answer-ready-content
+  title: Nội dung dễ trả lời
+  childs:
+  - slug: answer-ready-content-001
+    title: Viết câu trả lời trực tiếp với phạm vi áp dụng được nêu rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-ready-content-002
+    title: Kết hợp phần tóm tắt ngắn với giải thích và bằng chứng chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-ready-content-003
+    title: Viết định nghĩa chính xác kèm thuật ngữ tương đương và ví dụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-ready-content-004
+    title: Trình bày quy trình theo bước với đầu vào, điều kiện và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-ready-content-005
+    title: Dùng bảng so sánh có tiêu chí, đơn vị và thời điểm cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-ready-content-006
+    title: Nêu điều kiện ngoại lệ, giới hạn và trường hợp không áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-ready-content-007
+    title: Giải thích số liệu cùng mẫu đo, thời gian và cách tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-ready-content-008
+    title: Giảm đại từ mơ hồ và giữ liên hệ rõ giữa phát biểu với chủ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-ready-content-009
+    title: Viết tự nhiên, tránh nhồi từ khóa và lặp câu hỏi thiếu giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-ready-content-010
+    title: Kiểm tra đoạn trích có giữ đúng ý nghĩa khi tách khỏi toàn trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-and-evidence
+  title: Dữ liệu và bằng chứng
+  childs:
+  - slug: data-and-evidence-001
+    title: Phân biệt dữ liệu gốc, nguồn sơ cấp, nguồn thứ cấp và nhận định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-evidence-002
+    title: Thiết kế nghiên cứu, khảo sát và thử nghiệm tạo thông tin riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-evidence-003
+    title: Công bố phương pháp, cỡ mẫu, thời gian và giới hạn của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-evidence-004
+    title: Gắn từng phát biểu quan trọng với nguồn hỗ trợ có thể truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-evidence-005
+    title: Chuẩn hóa trích dẫn, ngày kiểm tra nguồn và thông tin tác giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-evidence-006
+    title: Đối chiếu nguồn mâu thuẫn và trình bày mức độ không chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-evidence-007
+    title: Công bố bảng dữ liệu, tài liệu phương pháp và phiên bản có thể kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-evidence-008
+    title: Quản lý dữ liệu thay đổi theo thời gian, đơn vị và phạm vi địa lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-evidence-009
+    title: Xây dựng quy trình sửa sai, thay thế nguồn hỏng và rút thông tin thiếu căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: source-credibility
+  title: Uy tín nguồn
+  childs:
+  - slug: source-credibility-001
+    title: Trình bày tác giả, chuyên môn, kinh nghiệm và trách nhiệm biên tập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-credibility-002
+    title: Công khai tổ chức, thông tin liên hệ và mục đích của website
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-credibility-003
+    title: Xây dựng chính sách biên tập, kiểm chứng và cập nhật nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-credibility-004
+    title: Minh bạch tài trợ, quan hệ thương mại và xung đột lợi ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-credibility-005
+    title: Đưa trải nghiệm thực tế, minh họa và kết quả có thể xác minh vào nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-credibility-006
+    title: Đánh giá nguồn dẫn ngoài theo độ phù hợp và tính độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-credibility-007
+    title: Bảo đảm tính nhất quán giữa lời giới thiệu, hồ sơ và bằng chứng chuyên môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: source-credibility-008
+    title: Nhận diện giới hạn của tín hiệu uy tín và tránh suy diễn thành điểm xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: content-formats
+  title: Định dạng nội dung
+  childs:
+  - slug: content-formats-001
+    title: Tối ưu trang giải thích khái niệm và tài liệu hướng dẫn chuyên sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-formats-002
+    title: Thiết kế câu hỏi thường gặp từ nhu cầu thực tế có câu trả lời đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-formats-003
+    title: Viết bài so sánh, lựa chọn thay thế và tiêu chí ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-formats-004
+    title: Trình bày trang sản phẩm, dịch vụ và điều kiện cung cấp rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-formats-005
+    title: Xây dựng nghiên cứu tình huống có bối cảnh, phương pháp và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-formats-006
+    title: Công bố báo cáo, thống kê, từ điển thuật ngữ và nguồn tham khảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-formats-007
+    title: Tối ưu tài liệu PDF với văn bản đọc được và trang HTML hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-formats-008
+    title: Bổ sung bản chép lời, mô tả và thông tin nguồn cho âm thanh và video
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: content-formats-009
+    title: Mô tả ảnh, biểu đồ và bảng dữ liệu đủ để hiểu trong ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structured-data
+  title: Dữ liệu có cấu trúc
+  childs:
+  - slug: structured-data-001
+    title: Hiểu vai trò và giới hạn của dữ liệu có cấu trúc trong AI Search
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-002
+    title: Chọn loại Schema.org phù hợp với nội dung thực tế và mục tiêu trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-003
+    title: Mô tả tổ chức, tác giả và thực thể bằng định danh nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-004
+    title: Khai báo bài viết, sản phẩm, địa điểm và dữ liệu liên quan khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-005
+    title: Đồng bộ đánh dấu với nội dung hiển thị, ngày cập nhật và nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-006
+    title: Phân biệt tính hợp lệ của Schema.org với điều kiện hỗ trợ của từng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-007
+    title: Kiểm tra lỗi cú pháp, thuộc tính, URL và thực thể trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-008
+    title: Theo dõi thay đổi tài liệu chính thức và loại bỏ đánh dấu gây hiểu sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-data-009
+    title: Đánh giá tác động mà không xem dữ liệu có cấu trúc là bảo đảm được trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: technical-seo
+  title: SEO kỹ thuật
+  childs:
+  - slug: technical-seo-001
+    title: Kiểm tra mã phản hồi, chuyển hướng và khả năng tải nội dung chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-seo-002
+    title: Đánh giá khả năng đọc HTML, nội dung kết xuất và trang phụ thuộc JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-seo-003
+    title: Quản lý URL chuẩn, nội dung trùng lặp và biến thể tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-seo-004
+    title: Duy trì sitemap, liên kết khám phá và tín hiệu nội dung được cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-seo-005
+    title: Kiểm tra tốc độ phản hồi, độ ổn định và lỗi thu thập theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-seo-006
+    title: Xử lý trang phân trang, bộ lọc và nội dung nạp động có giá trị làm nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-seo-007
+    title: Tối ưu khả năng tiếp cận văn bản, bảng, ảnh và tài liệu đính kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-seo-008
+    title: Kiểm tra địa chỉ theo ngôn ngữ và thị trường để tránh dùng sai phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-seo-009
+    title: Chẩn đoán sự khác nhau giữa khả năng truy cập, lập chỉ mục và được truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ai-access-control
+  title: Quyền truy cập AI
+  childs:
+  - slug: ai-access-control-001
+    title: Lập ma trận chính sách cho tìm kiếm, huấn luyện và truy cập do người dùng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-002
+    title: Xác minh tác nhân và cơ chế nhận diện theo tài liệu hiện hành của từng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-003
+    title: Thiết lập robots.txt theo nhóm tác nhân và đường dẫn nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-004
+    title: Kiểm tra hỗ trợ và giới hạn của noindex, chỉ thị đoạn trích và tiêu đề HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-005
+    title: Đánh giá CDN, WAF, CAPTCHA và giới hạn tốc độ đối với truy cập hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-006
+    title: Xử lý đăng nhập, nội dung trả phí và quyền sử dụng tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-007
+    title: Phân biệt chỉ thị cho trình thu thập với cơ chế bảo vệ dữ liệu bằng xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-008
+    title: Kiểm tra log, phản hồi máy chủ và nhận diện yêu cầu giả mạo tác nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-009
+    title: Đánh giá đánh đổi giữa mức độ hiển thị, trích dẫn, lưu lượng và quyền nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-010
+    title: Quản lý thay đổi quyền truy cập kèm kiểm thử, ghi nhận và phương án khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-access-control-011
+    title: Đánh giá llms.txt và đề xuất mới theo mức hỗ trợ có thể xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: google
+  title: Google
+  childs:
+  - slug: google-001
+    title: Xác định dạng câu trả lời và trải nghiệm tìm kiếm AI đang khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-002
+    title: Đối chiếu AI Overviews và AI Mode qua câu hỏi, phần trả lời cùng vị trí nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-003
+    title: Kiểm tra điều kiện xuất hiện và tài liệu chính thức theo thời điểm triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-004
+    title: Đánh giá khả năng thu thập, lập chỉ mục và sử dụng nội dung làm đoạn trích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-005
+    title: Tối ưu nội dung trả lời trực tiếp cho câu hỏi thông tin có phạm vi rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-006
+    title: Phân tích các nguồn được dẫn và vị trí liên kết trong câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-007
+    title: Kiểm tra tác động của chỉ thị xem trước nội dung và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-008
+    title: Đối chiếu Googlebot, Google-Extended và mục đích sử dụng được Google công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-009
+    title: Thử nosnippet, max-snippet và data-nosnippet trên các trang mẫu có cùng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-010
+    title: Sử dụng Search Console trong giới hạn dữ liệu thực tế được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-011
+    title: Đọc báo cáo Generative AI performance trong Search Console theo trang và khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-012
+    title: Đối chiếu phạm vi báo cáo Web và báo cáo AI để tránh tính trùng số liệu trong Search Console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-013
+    title: Theo dõi sự khác biệt theo truy vấn, ngôn ngữ, thị trường và thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: google-014
+    title: Phân biệt thay đổi do SEO chung với dấu hiệu liên quan trải nghiệm AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bing
+  title: Bing
+  childs:
+  - slug: bing-001
+    title: Xác định bề mặt tìm kiếm và loại câu trả lời trên Bing cần đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-002
+    title: Kiểm tra khả năng khám phá, thu thập và lập chỉ mục của website
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-003
+    title: Sử dụng Bing Webmaster Tools để chẩn đoán và khai thác dữ liệu được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-004
+    title: Đọc số lượt trích dẫn và số trang được dẫn trong Bing AI Performance trên một tập URL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-005
+    title: Đối chiếu grounding queries với chủ đề trang mà không coi đó là toàn bộ câu hỏi người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-006
+    title: Đánh giá sitemap và thông báo cập nhật qua IndexNow khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-007
+    title: Kiểm tra nguồn được chọn cho câu trả lời và các biến thể truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-008
+    title: Xác minh chỉ thị nội dung và quyền truy cập theo tài liệu hiện hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-009
+    title: Theo dõi độ trễ cập nhật, URL cũ và nội dung không còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bing-010
+    title: Đối chiếu dữ liệu nền tảng với log máy chủ và phân tích website
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: copilot
+  title: Copilot
+  childs:
+  - slug: copilot-001
+    title: Xác định sản phẩm, chế độ và ngữ cảnh Copilot thuộc phạm vi đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copilot-002
+    title: Kiểm tra khi nào câu trả lời truy xuất web và khi nào không có nguồn web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copilot-003
+    title: Khảo sát quan hệ giữa dữ liệu tìm kiếm, nguồn truy xuất và nguồn được dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copilot-004
+    title: Thiết kế nội dung hỗ trợ câu hỏi nhiều bước và yêu cầu tổng hợp so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copilot-005
+    title: Kiểm tra độ chính xác của trích dẫn và trang đích được liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copilot-006
+    title: Ghi nhận khác biệt do tài khoản, thị trường và ngữ cảnh hội thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copilot-007
+    title: Theo dõi lượt truy cập có thể nhận diện và giới hạn gán nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: copilot-008
+    title: Đối chiếu thay đổi chính sách và khả năng quan sát từ tài liệu chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: chatgpt-search
+  title: ChatGPT Search
+  childs:
+  - slug: chatgpt-search-001
+    title: Xác định chế độ tìm kiếm và điều kiện truy xuất web trong phiên khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-002
+    title: Phân biệt tác nhân tìm kiếm, huấn luyện và truy cập theo yêu cầu người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-003
+    title: Lập bảng quy tắc riêng cho OAI-SearchBot và GPTBot trên hai nhóm đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-004
+    title: Phân loại yêu cầu ChatGPT-User trong nhật ký truy cập và ghi rõ giới hạn nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-005
+    title: Kiểm tra cấu hình truy cập theo tài liệu chính thức tại thời điểm thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-006
+    title: Đánh giá nội dung nguồn cho câu hỏi hội thoại và chuỗi câu hỏi nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-007
+    title: Theo dõi thương hiệu, URL và vị trí nguồn trong câu trả lời có tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-008
+    title: Kiểm tra mức độ hỗ trợ của từng nguồn đối với phát biểu được trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-009
+    title: Đối chiếu nguồn tham khảo hiển thị với lượt truy cập và log máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-010
+    title: Xử lý trường hợp thương hiệu được nhắc nhưng không có liên kết nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chatgpt-search-011
+    title: Ghi nhận biến động theo ngôn ngữ, vị trí và ngữ cảnh phiên tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: perplexity
+  title: Perplexity
+  childs:
+  - slug: perplexity-001
+    title: Xác định chế độ tìm kiếm, loại nguồn và phạm vi truy vấn được khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: perplexity-002
+    title: Kiểm tra tài liệu hiện hành về tác nhân truy cập và chính sách nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: perplexity-003
+    title: Phân biệt PerplexityBot dùng cho tìm kiếm với Perplexity-User theo tài liệu chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: perplexity-004
+    title: Đối chiếu tác nhân và dải IP công bố cho một mẫu log của Perplexity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: perplexity-005
+    title: Đánh giá khả năng truy cập trang nguồn và độ mới của thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: perplexity-006
+    title: Phân tích nguồn được dẫn trong câu trả lời tổng hợp và câu hỏi nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: perplexity-007
+    title: Kiểm tra sự khớp đúng giữa số liệu, phát biểu và tài liệu được liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: perplexity-008
+    title: Theo dõi khác biệt theo cấu hình tìm kiếm và điều kiện phiên khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: perplexity-009
+    title: Đối chiếu lượt truy cập từ Perplexity với nguồn dẫn được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: perplexity-010
+    title: Xử lý trích dẫn sai, URL lỗi và thông tin đã thay đổi theo kênh hỗ trợ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: citations-and-visibility
+  title: Trích dẫn và hiện diện
+  childs:
+  - slug: citations-and-visibility-001
+    title: Xây dựng bảng theo dõi theo nền tảng, truy vấn, thời gian và điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-visibility-002
+    title: Phân loại nhắc tên thương hiệu, dùng thông tin, dẫn nguồn và gửi lượt truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-visibility-003
+    title: Đo tỷ lệ xuất hiện và tỷ lệ được dẫn trên bộ truy vấn có định nghĩa rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-visibility-004
+    title: Ghi nhận URL nguồn, vị trí trích dẫn và phát biểu liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-visibility-005
+    title: Lưu bằng chứng câu trả lời với thời điểm, ảnh chụp và liên kết khi khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-visibility-006
+    title: Đánh giá độ chính xác, mức độ đầy đủ và sắc thái khi thương hiệu được nhắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-visibility-007
+    title: Phân tích tỷ trọng hiện diện so với nhóm nguồn cạnh tranh trong cùng mẫu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-visibility-008
+    title: Phát hiện mất trích dẫn, nguồn thay thế và trích dẫn nội dung lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-visibility-009
+    title: Kiểm tra giới hạn của công cụ theo dõi tự động bằng mẫu đối chiếu thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: effectiveness-measurement
+  title: Đo lường hiệu quả
+  childs:
+  - slug: effectiveness-measurement-001
+    title: Thiết lập hệ chỉ số từ khả năng được tìm thấy đến chuyển đổi và doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-002
+    title: Định nghĩa mẫu số, đơn vị đo và chu kỳ báo cáo cho từng chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-003
+    title: Nhận diện lưu lượng giới thiệu từ nền tảng AI trong công cụ phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-004
+    title: Kiểm tra mất thông tin giới thiệu, lưu lượng trực tiếp và phân loại sai nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-005
+    title: Phân loại phiên từ AI Overviews, AI Mode và trợ lý AI theo nhóm kênh mặc định của GA4
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-006
+    title: Đối chiếu lượt nhấp Search Console với phiên GA4 và giải thích chênh lệch theo trang đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-007
+    title: Đối chiếu dữ liệu phân tích, dữ liệu nền tảng và log máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-008
+    title: Phân biệt truy cập của tác nhân tự động với phiên truy cập của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-009
+    title: Đo tương tác, khách hàng tiềm năng và chuyển đổi theo trang đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-010
+    title: Đánh giá chuyển đổi có hỗ trợ và giới hạn khi không có lượt nhấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-011
+    title: Kết nối dữ liệu khách hàng và bán hàng với quyền truy cập phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: effectiveness-measurement-012
+    title: Báo cáo độ tin cậy, khoảng trống dữ liệu và giới hạn suy luận tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experimentation-and-verification
+  title: Thử nghiệm và kiểm chứng
+  childs:
+  - slug: experimentation-and-verification-001
+    title: Chuyển giả thuyết AEO hoặc GEO thành thay đổi và tiêu chí đánh giá cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-002
+    title: Thiết kế nhóm so sánh hoặc chuỗi thời gian phù hợp với quy mô website
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-003
+    title: Giữ bộ truy vấn, điều kiện khảo sát và cách chấm nhất quán giữa các lần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-004
+    title: Lặp quan sát để đánh giá biến động của câu trả lời và trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-005
+    title: Thử nghiệm cấu trúc câu trả lời, bằng chứng, liên kết nội bộ và độ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-006
+    title: Theo dõi độ trễ thu thập, lập chỉ mục và xuất hiện sau khi cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-007
+    title: Kiểm soát mùa vụ, chiến dịch thương hiệu và thay đổi nền tảng gây nhiễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-008
+    title: Phân biệt tương quan quan sát được với quan hệ nhân quả có bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-009
+    title: Ghi nhật ký thay đổi và công bố cả kết quả không cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-010
+    title: Xác định khi nào mở rộng, điều chỉnh hoặc hoàn tác dựa trên dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-011
+    title: Chạy cùng bộ câu hỏi trên Google, Bing, Copilot, ChatGPT Search và Perplexity rồi lưu bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-012
+    title: Đối chiếu từng nhận định trong mẫu khảo sát với nguồn được dẫn và báo cáo tỷ lệ có đủ bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-013
+    title: Chọn hai nhóm trang sản phẩm tương đồng và chỉ sửa nội dung của nhóm thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-verification-014
+    title: So sánh lượt trích dẫn và doanh thu giữa hai nhóm trang, ghi rõ dữ liệu thực hay mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-click-conversion
+  title: Chuyển đổi sau truy cập
+  childs:
+  - slug: post-click-conversion-001
+    title: Thiết kế trang đích tiếp nối đúng nội dung người dùng đã xem trong câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-click-conversion-002
+    title: Hiển thị bằng chứng, điều kiện và bước hành động phù hợp với ý định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-click-conversion-003
+    title: Duy trì trải nghiệm đọc rõ ràng trên thiết bị và trình duyệt liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-click-conversion-004
+    title: Tối ưu biểu mẫu, đăng ký, dùng thử và liên hệ theo từng hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-click-conversion-005
+    title: Đo chất lượng khách hàng tiềm năng thay vì chỉ đếm lượt truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-click-conversion-006
+    title: Theo dõi sai lệch giữa nội dung AI giới thiệu và thông tin trên trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-click-conversion-007
+    title: Thử nghiệm thông điệp và lời kêu gọi hành động bằng kết quả thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-click-conversion-008
+    title: Kết hợp phản hồi người dùng để xác định nhu cầu chưa được giải đáp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: branding-and-distribution
+  title: Thương hiệu và phân phối
+  childs:
+  - slug: branding-and-distribution-001
+    title: Xác định nguồn bên ngoài đang ảnh hưởng đến cách AI mô tả thương hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: branding-and-distribution-002
+    title: Phân phối nghiên cứu và dữ liệu gốc tới cộng đồng có nhu cầu sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: branding-and-distribution-003
+    title: Xây dựng quan hệ biên tập và đóng góp chuyên môn có bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: branding-and-distribution-004
+    title: Duy trì hồ sơ doanh nghiệp và thông tin công khai nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: branding-and-distribution-005
+    title: Đánh giá vai trò của đánh giá khách hàng, diễn đàn và nội dung cộng đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: branding-and-distribution-006
+    title: Xử lý nội dung sao chép, thiếu ghi nguồn và gán sai tác giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: branding-and-distribution-007
+    title: Theo dõi thông tin sai về thương hiệu và quy trình đề nghị đính chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: branding-and-distribution-008
+    title: Phân biệt đề cập tự nhiên với hoạt động quảng bá có trả phí và công bố phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: use-cases
+  title: Tình huống ứng dụng
+  childs:
+  - slug: use-cases-001
+    title: Áp dụng cho website mới với dữ liệu và mức độ nhận biết còn hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-cases-002
+    title: Áp dụng cho doanh nghiệp B2B và hành trình mua hàng dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-cases-003
+    title: Áp dụng cho thương mại điện tử với giá, tồn kho và thuộc tính sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-cases-004
+    title: Áp dụng cho dịch vụ địa phương với địa điểm và phạm vi phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-cases-005
+    title: Áp dụng cho giáo dục, tài liệu học tập và câu hỏi cần giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-cases-006
+    title: Áp dụng cho phần mềm, tài liệu kỹ thuật và nội dung phụ thuộc phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-cases-007
+    title: Áp dụng cho tin tức và nội dung có thời hạn sử dụng ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-cases-008
+    title: Áp dụng cho chủ đề sức khỏe, tài chính và pháp lý cần kiểm duyệt chuyên môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: use-cases-009
+    title: Áp dụng cho website đa ngôn ngữ và nhiều thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: governance-and-risk
+  title: Quản trị và rủi ro
+  childs:
+  - slug: governance-and-risk-001
+    title: Phân công trách nhiệm giữa nội dung, SEO, kỹ thuật, pháp chế và phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-risk-002
+    title: Kiểm soát nội dung AI hỗ trợ bằng biên tập và kiểm chứng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-risk-003
+    title: Ngăn dữ liệu riêng tư, dữ liệu khách hàng và nội dung nội bộ bị công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-risk-004
+    title: Quản lý bản quyền, giấy phép và điều kiện sử dụng tài liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-risk-005
+    title: Phát hiện chỉ dẫn độc hại hoặc nội dung thao túng nhắm vào tác nhân AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-risk-006
+    title: Tránh tạo hàng loạt nội dung rỗng, uy tín giả và trích dẫn không tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-risk-007
+    title: Thiết lập quy trình phản ứng khi AI dẫn sai hoặc lan truyền thông tin có hại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-risk-008
+    title: Đánh giá công cụ theo dõi theo chất lượng dữ liệu, quyền truy cập và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: governance-and-risk-009
+    title: Theo dõi thay đổi chính sách nền tảng bằng nguồn chính thức có ngày kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: implementation-workflow
+  title: Quy trình triển khai
+  childs:
+  - slug: implementation-workflow-001
+    title: Lập danh sách kiểm tra tiếp nhận website và xác định phạm vi dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-workflow-002
+    title: Hoàn thành khảo sát hiện trạng cùng bộ truy vấn và số liệu ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-workflow-003
+    title: Xây dựng kế hoạch nội dung theo khoảng trống bằng chứng và giá trị sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-workflow-004
+    title: Tổ chức kiểm duyệt biên tập, chuyên môn và kỹ thuật trước khi xuất bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-workflow-005
+    title: Kiểm tra quyền truy cập và khả năng đọc sau mỗi đợt phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-workflow-006
+    title: Vận hành báo cáo trích dẫn, lưu lượng và chuyển đổi theo lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-workflow-007
+    title: Ưu tiên cập nhật nội dung dựa trên sai lệch và hiệu quả quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-workflow-008
+    title: Lưu hồ sơ thử nghiệm, quyết định và bằng chứng để có thể tái kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-workflow-009
+    title: Bàn giao quy trình, trách nhiệm và tiêu chí duy trì chất lượng dài hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

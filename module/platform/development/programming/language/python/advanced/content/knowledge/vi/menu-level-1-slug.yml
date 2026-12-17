@@ -1,0 +1,121 @@
+menu:
+  - title: "Mô hình đối tượng"
+    slug: object-model
+    index: 0
+  - title: "Chữ ký và lời gọi"
+    slug: signatures-and-calls
+    index: 1
+  - title: "Closure và callable"
+    slug: closures-and-callables
+    index: 2
+  - title: "Decorator hàm"
+    slug: function-decorators
+    index: 3
+  - title: "Decorator dùng lại"
+    slug: reusable-decorators
+    index: 4
+  - title: "Giao thức biểu diễn"
+    slug: representation-protocols
+    index: 5
+  - title: "So sánh và toán tử"
+    slug: comparisons-and-operators
+    index: 6
+  - title: "Thuộc tính động"
+    slug: dynamic-attributes
+    index: 7
+  - title: "Ràng buộc phương thức"
+    slug: method-binding
+    index: 8
+  - title: "Tạo và khởi tạo đối tượng"
+    slug: object-construction
+    index: 9
+  - title: "Kế thừa hợp tác"
+    slug: cooperative-inheritance
+    index: 10
+  - title: "Dataclass nâng cao"
+    slug: advanced-dataclasses
+    index: 11
+  - title: "Giao thức container"
+    slug: container-protocols
+    index: 12
+  - title: "Iterator"
+    slug: iterators
+    index: 13
+  - title: "Luồng dữ liệu lười"
+    slug: lazy-data-pipelines
+    index: 14
+  - title: "Generator"
+    slug: generators
+    index: 15
+  - title: "Ủy quyền generator"
+    slug: generator-delegation
+    index: 16
+  - title: "Context manager"
+    slug: context-managers
+    index: 17
+  - title: "Công cụ contextlib"
+    slug: contextlib-tools
+    index: 18
+  - title: "Giao thức bất đồng bộ"
+    slug: async-protocols
+    index: 19
+  - title: "Thiết kế ngoại lệ"
+    slug: exception-design
+    index: 20
+  - title: "Chú thích kiểu"
+    slug: type-annotations
+    index: 21
+  - title: "Generic và variance"
+    slug: generics-and-variance
+    index: 22
+  - title: "Kiểu của callable"
+    slug: callable-types
+    index: 23
+  - title: "Protocol và ABC"
+    slug: protocols-and-abcs
+    index: 24
+  - title: "Kiểu dữ liệu có cấu trúc"
+    slug: structured-data-types
+    index: 25
+  - title: "Annotation lúc chạy"
+    slug: runtime-annotations
+    index: 26
+  - title: "Kiểm tra kiểu tĩnh"
+    slug: static-type-checking
+    index: 27
+  - title: "Descriptor"
+    slug: descriptors
+    index: 28
+  - title: "Descriptor dùng lại"
+    slug: reusable-descriptors
+    index: 29
+  - title: "Hook tạo lớp"
+    slug: class-creation-hooks
+    index: 30
+  - title: "Metaclass"
+    slug: metaclasses
+    index: 31
+  - title: "Phối hợp metaclass"
+    slug: metaclass-cooperation
+    index: 32
+  - title: "Introspection và API động"
+    slug: introspection-and-dynamic-apis
+    index: 33
+  - title: "Bộ nhớ và sao chép"
+    slug: memory-and-copying
+    index: 34
+  - title: "Kiểm thử giao thức"
+    slug: protocol-testing
+    index: 35
+  - title: "Thiết kế và hiệu năng"
+    slug: design-and-performance
+    index: 36
+  - title: "Bài tập mở rộng"
+    slug: advanced-exercises
+    index: 37
+  - title: "Dự án thư viện nghiệp vụ"
+    slug: domain-model-library-project
+    index: 38
+  - title: "Dự án xử lý nhật ký"
+    slug: log-stream-processing-project
+    index: 39

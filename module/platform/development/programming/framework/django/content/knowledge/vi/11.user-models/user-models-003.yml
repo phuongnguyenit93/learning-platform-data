@@ -1,0 +1,3 @@
+menuLevel1: Mô hình người dùng
+menuLevel2: Khai báo custom user model và AUTH_USER_MODEL trước khi tạo migration đầu tiên
+status: ""

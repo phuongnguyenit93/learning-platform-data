@@ -1,0 +1,3 @@
+menuLevel1: Ràng buộc generic
+menuLevel2: Viết hàm đọc thuộc tính bằng T cùng K extends keyof T
+status: ""

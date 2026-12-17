@@ -1,0 +1,3 @@
+menuLevel1: Kiểu cho iterator và generator
+menuLevel2: Dùng AsyncIterable<T> và for await...of để đọc dữ liệu phân trang có kiểu
+status: ""

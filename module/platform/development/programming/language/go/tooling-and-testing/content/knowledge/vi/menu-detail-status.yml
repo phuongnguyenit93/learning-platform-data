@@ -1,0 +1,2335 @@
+menu:
+- slug: tooling-overview
+  title: Tổng quan công cụ
+  childs:
+  - slug: tooling-overview-001
+    title: Vai trò của Go toolchain và vòng đời phát triển dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-overview-002
+    title: Khảo sát lệnh và cờ bằng go help
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-overview-003
+    title: Kiểm tra môi trường với go version và go env
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-overview-004
+    title: Phân biệt module, workspace, package và chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-overview-005
+    title: Luồng chỉnh sửa, build, kiểm thử và phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-overview-006
+    title: Phân biệt thư viện chuẩn, công cụ tích hợp và công cụ bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tooling-overview-007
+    title: Thiết lập môi trường phát triển thống nhất trong nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-structure
+  title: Cấu trúc dự án
+  childs:
+  - slug: project-structure-001
+    title: Chọn cấu trúc cho thư viện, ứng dụng CLI và dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-002
+    title: Tổ chức nhiều chương trình trong thư mục cmd
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-003
+    title: Giới hạn phạm vi sử dụng mã bằng thư mục internal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-004
+    title: Tách mã nghiệp vụ khỏi giao tiếp mạng và lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-005
+    title: Bố trí cấu hình, tài nguyên và dữ liệu kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-006
+    title: Quy ước đặt tên thư mục, package và file Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-007
+    title: Tổ chức monorepo và quyết định ranh giới module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-008
+    title: Tách công cụ phát triển khỏi phụ thuộc chạy ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: packages
+  title: Package
+  childs:
+  - slug: packages-001
+    title: Quan hệ giữa thư mục, tên package và import path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-002
+    title: Tổ chức API công khai và chi tiết triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-003
+    title: Chọn tên package ngắn gọn và dễ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-004
+    title: Phân tích đồ thị import và xử lý vòng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-005
+    title: Khởi tạo package, biến toàn cục và tác động tới kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-006
+    title: Sử dụng go list để khảo sát package và phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-007
+    title: Quy tắc file theo hệ điều hành, kiến trúc và hậu tố test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-008
+    title: Di chuyển package và duy trì khả năng tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: go-modules
+  title: Go module
+  childs:
+  - slug: go-modules-001
+    title: Khởi tạo module bằng go mod init
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-modules-002
+    title: Chọn module path và tổ chức đường dẫn import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-modules-003
+    title: Vai trò và cấu trúc của go.mod
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-modules-004
+    title: Vai trò của go.sum và kiểm tra tính toàn vẹn phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-modules-005
+    title: Đồng bộ khai báo phụ thuộc bằng go mod tidy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-modules-006
+    title: Đọc thông tin module bằng go list -m
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-modules-007
+    title: Quy tắc phiên bản ngữ nghĩa và hậu tố major version
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-modules-008
+    title: Phân biệt module chính và module phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-modules-009
+    title: Sử dụng require, replace, exclude và retract đúng mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-modules-010
+    title: Kiểm tra tính độc lập của module trước khi chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: toolchain
+  title: Toolchain
+  childs:
+  - slug: toolchain-001
+    title: Vai trò của các chỉ thị go và toolchain trong go.mod
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-002
+    title: Chọn phiên bản Go tối thiểu và phiên bản dùng để phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-003
+    title: Quản lý lựa chọn toolchain bằng GOTOOLCHAIN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-004
+    title: Phân biệt GOROOT, GOPATH và cache của Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-005
+    title: Cấu hình biến môi trường tạm thời và bằng go env -w
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-006
+    title: Đồng bộ toolchain giữa máy cá nhân và CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-007
+    title: Lập kế hoạch nâng cấp Go và kiểm tra tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-management
+  title: Quản lý phụ thuộc
+  childs:
+  - slug: dependency-management-001
+    title: Thêm, cập nhật và hạ phiên bản phụ thuộc bằng go get
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-002
+    title: Phân biệt phụ thuộc trực tiếp và gián tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-003
+    title: Hiểu cơ chế Minimal Version Selection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-004
+    title: Phân tích quan hệ phiên bản giữa các module bằng go mod graph
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-005
+    title: Truy tìm lý do tồn tại phụ thuộc bằng go mod why
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-006
+    title: Lựa chọn phiên bản ổn định, prerelease và pseudo-version
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-007
+    title: Đánh giá tác động của nâng cấp major version
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-008
+    title: Thử nghiệm thay thế module cục bộ bằng replace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-009
+    title: Kiểm soát thay đổi go.mod và go.sum trong code review
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-010
+    title: Loại bỏ phụ thuộc không còn sử dụng và giảm đồ thị phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: proxies-and-private-modules
+  title: Proxy và module riêng
+  childs:
+  - slug: proxies-and-private-modules-001
+    title: Luồng tải module qua GOPROXY và nguồn trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxies-and-private-modules-002
+    title: Vai trò của checksum database và GOSUMDB
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxies-and-private-modules-003
+    title: Cấu hình GOPRIVATE cho module riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxies-and-private-modules-004
+    title: Phân biệt phạm vi GONOPROXY và GONOSUMDB
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxies-and-private-modules-005
+    title: Xác thực truy cập Git và kho module nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxies-and-private-modules-006
+    title: Tránh đưa thông tin đăng nhập vào cấu hình và log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxies-and-private-modules-007
+    title: Thiết kế proxy nội bộ và khả năng làm việc ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: proxies-and-private-modules-008
+    title: Chẩn đoán lỗi tải module, xác thực và checksum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vendoring-and-caches
+  title: Vendor và cache
+  childs:
+  - slug: vendoring-and-caches-001
+    title: Tạo thư mục vendor bằng go mod vendor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendoring-and-caches-002
+    title: Vai trò của vendor/modules.txt và chế độ -mod=vendor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendoring-and-caches-003
+    title: Lựa chọn giữa vendoring và tải module từ proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendoring-and-caches-004
+    title: Đồng bộ vendor sau khi thay đổi phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendoring-and-caches-005
+    title: Phân biệt module cache, build cache và test cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendoring-and-caches-006
+    title: Kiểm tra và dọn cache bằng go clean
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vendoring-and-caches-007
+    title: Xác minh phụ thuộc đã tải bằng go mod verify
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workspaces
+  title: Workspace
+  childs:
+  - slug: workspaces-001
+    title: Khởi tạo workspace bằng go work init
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspaces-002
+    title: Thêm và loại module khỏi workspace bằng go work use và chỉnh sửa go.work
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspaces-003
+    title: Cấu trúc go.work và vai trò của go.work.sum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspaces-004
+    title: Phát triển đồng thời các module phụ thuộc lẫn nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspaces-005
+    title: Tác động của workspace replace tới lựa chọn module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspaces-006
+    title: Đồng bộ yêu cầu phiên bản bằng go work sync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspaces-007
+    title: Bật, tắt và chọn workspace qua GOWORK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspaces-008
+    title: Quyết định đưa go.work vào quản lý phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workspaces-009
+    title: Kiểm thử từng module ngoài workspace trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: building
+  title: Build
+  childs:
+  - slug: building-001
+    title: Phân biệt go build, go run và go install
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-002
+    title: Cài công cụ bằng go install với phiên bản cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-003
+    title: Chọn package đích và mẫu đường dẫn ./...
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-004
+    title: Điều khiển quá trình build bằng build constraints và -tags
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-005
+    title: Biên dịch chéo với GOOS và GOARCH
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-006
+    title: Ảnh hưởng của CGO_ENABLED và thư viện native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-007
+    title: Sử dụng cờ -ldflags, -gcflags và thông tin build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-008
+    title: Nhúng tài nguyên bằng go:embed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-009
+    title: Cải thiện khả năng tái tạo với -trimpath và cấu hình nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: building-010
+    title: Kiểm tra nguồn gốc binary bằng go version -m
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: code-quality
+  title: Chất lượng mã
+  childs:
+  - slug: code-quality-001
+    title: Định dạng mã bằng gofmt và go fmt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-002
+    title: Quản lý import bằng công cụ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-003
+    title: Phân tích lỗi thường gặp bằng go vet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-004
+    title: Bổ sung phân tích tĩnh với Staticcheck và bộ lint phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-005
+    title: Lựa chọn quy tắc lint và giới hạn cảnh báo nhiễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-006
+    title: Cấu hình và cố định phiên bản công cụ kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-007
+    title: Kiểm tra build constraints và mã chỉ xuất hiện trên một nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-008
+    title: Áp dụng kiểm tra định dạng và phân tích tĩnh trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: go-test-command
+  title: Lệnh go test
+  childs:
+  - slug: go-test-command-001
+    title: Quy tắc file _test.go và hàm TestXxx
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-002
+    title: Chạy test theo package và toàn module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-003
+    title: Lọc test bằng -run và hiển thị bằng -v
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-004
+    title: Điều khiển test cache và chạy lại bằng -count
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-005
+    title: Giới hạn thời gian chạy bằng -timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-006
+    title: Kiểm tra nhanh bằng -short và testing.Short
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-007
+    title: Trộn thứ tự test bằng -shuffle để tìm phụ thuộc ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-008
+    title: Điều khiển tiến trình và song song bằng -p và -parallel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-009
+    title: Xuất sự kiện có cấu trúc bằng go test -json
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-010
+    title: Dừng sớm bằng -failfast và biên dịch test bằng -c
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-test-command-011
+    title: Truyền tham số cho test binary và chẩn đoán lỗi thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unit-testing
+  title: Unit test
+  childs:
+  - slug: unit-testing-001
+    title: Thiết kế unit test theo hành vi và hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-002
+    title: Tổ chức dữ liệu bằng table-driven tests
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-003
+    title: Chia trường hợp bằng t.Run và đặt tên subtest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-004
+    title: Lựa chọn t.Error, t.Fatal và các biến thể định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-005
+    title: Dùng t.Helper để báo đúng vị trí lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-006
+    title: Dọn tài nguyên bằng t.Cleanup và t.TempDir
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-007
+    title: So sánh giá trị và cấu trúc dữ liệu; kiểm tra lỗi bằng errors.Is hoặc errors.As
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-008
+    title: Kiểm thử trường hợp biên, đầu vào sai và panic có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-009
+    title: Viết kiểm thử xác định và loại bỏ phụ thuộc thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-010
+    title: Cân nhắc thư viện assertion so với thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-design
+  title: Thiết kế test
+  childs:
+  - slug: test-design-001
+    title: Lựa chọn package test nội bộ và package _test bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-design-002
+    title: Sử dụng TestMain cho thiết lập và kết thúc cấp package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-design-003
+    title: Thiết kế interface tại điểm cần thay thế phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-design-004
+    title: Phân biệt stub, fake, spy và mock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-design-005
+    title: Viết fake nhỏ cho lưu trữ, đồng hồ và dịch vụ ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-design-006
+    title: Đánh giá khi nào cần sinh mock và quản lý mã mock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-design-007
+    title: Tách logic thuần khỏi tác dụng phụ để kiểm thử dễ hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-design-008
+    title: Quản lý fixture, testdata và dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-design-009
+    title: Áp dụng golden test và kiểm soát việc cập nhật kết quả chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: io-testing
+  title: Kiểm thử I/O
+  childs:
+  - slug: io-testing-001
+    title: Kiểm thử HTTP handler bằng httptest.NewRecorder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-testing-002
+    title: Dựng HTTP server kiểm thử bằng httptest.NewServer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-testing-003
+    title: Kiểm thử HTTP client, timeout và phản hồi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-testing-004
+    title: Kiểm thử mã hóa JSON và hợp đồng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-testing-005
+    title: Kiểm thử file, đường dẫn và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-testing-006
+    title: Kiểm thử biến môi trường với t.Setenv và giới hạn khi chạy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-testing-007
+    title: Kiểm thử CLI qua stdin, stdout, stderr và exit code
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-testing-008
+    title: Kiểm thử thao tác mạng với listener và cổng động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-testing-009
+    title: Cô lập đồng hồ, ngẫu nhiên và nguồn dữ liệu bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-testing
+  title: Kiểm thử tích hợp
+  childs:
+  - slug: integration-testing-001
+    title: Xác định ranh giới unit test, integration test và end-to-end test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-002
+    title: Phân tách test tích hợp bằng quy ước và build tags
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-003
+    title: Chuẩn bị database, message broker và dịch vụ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-004
+    title: Chạy dịch vụ kiểm thử bằng container khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-005
+    title: Tạo schema, migration và dữ liệu ban đầu cho test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-006
+    title: Cô lập dữ liệu giữa test bằng transaction hoặc namespace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-007
+    title: Chờ dịch vụ sẵn sàng bằng điều kiện có giới hạn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-008
+    title: Dọn tài nguyên khi test lỗi hoặc bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-009
+    title: Kiểm thử hợp đồng giữa các module và dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-010
+    title: Đảm bảo có thể chạy test tích hợp lặp lại trên CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-testing
+  title: Kiểm thử đồng thời
+  childs:
+  - slug: concurrency-testing-001
+    title: Phát hiện data race bằng go test -race
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-002
+    title: Thiết kế test cho goroutine, channel và mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-003
+    title: Đồng bộ test bằng tín hiệu và điều kiện thay vì chờ thời gian cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-004
+    title: Sử dụng t.Parallel và hiểu vòng đời subtest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-005
+    title: Tránh chia sẻ dữ liệu có thể thay đổi giữa test song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-006
+    title: Kiểm thử context, hủy tác vụ và deadline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-007
+    title: Phát hiện deadlock, goroutine bị rò rỉ và thiếu cleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-008
+    title: Kiểm tra hành vi dưới nhiều lần chạy và mức song song khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-coverage
+  title: Coverage
+  childs:
+  - slug: test-coverage-001
+    title: Thu thập độ bao phủ bằng go test -cover
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-coverage-002
+    title: Tạo hồ sơ bằng -coverprofile và đọc bằng go tool cover
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-coverage-003
+    title: Phân tích độ bao phủ theo hàm và bằng báo cáo HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-coverage-004
+    title: Mở rộng phạm vi đo bằng -coverpkg
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-coverage-005
+    title: Lựa chọn chế độ coverage phù hợp với cách chạy test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-coverage-006
+    title: Nhận diện giới hạn của coverage theo câu lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-coverage-007
+    title: Kết hợp số liệu coverage với đánh giá chất lượng test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-coverage-008
+    title: Thu thập và hợp nhất coverage từ kiểm thử ứng dụng bằng go tool covdata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-coverage-009
+    title: Đặt ngưỡng coverage có ý nghĩa và theo dõi thay đổi trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fuzzing
+  title: Fuzzing
+  childs:
+  - slug: fuzzing-001
+    title: Lựa chọn mục tiêu fuzz phù hợp cho parser, codec và kiểm tra dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-002
+    title: Viết hàm FuzzXxx và thêm seed bằng f.Add
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-003
+    title: Thiết kế thuộc tính và bất biến cho fuzz target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-004
+    title: Chạy fuzz bằng -fuzz và giới hạn bằng -fuzztime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-005
+    title: Phân biệt seed corpus, fuzz cache và đầu vào gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-006
+    title: Tái hiện, thu nhỏ và phân tích đầu vào gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-007
+    title: Giữ lại regression test từ lỗi fuzzing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-008
+    title: Kiểm soát tài nguyên, trạng thái và khả năng tái hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-009
+    title: Xử lý panic, timeout và lỗi đồng thời trong fuzz target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-010
+    title: Phân chia lịch fuzzing cục bộ, trên CI và chạy định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fuzzing-011
+    title: Quản lý corpus trong thư mục testdata/fuzz
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: benchmarks
+  title: Benchmark
+  childs:
+  - slug: benchmarks-001
+    title: Viết hàm BenchmarkXxx và chọn API vòng lặp theo toolchain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-002
+    title: Chạy benchmark bằng -bench và tách khỏi unit test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-003
+    title: Thiết kế đầu vào và sub-benchmark theo kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-004
+    title: Tách chi phí thiết lập khỏi phần cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-005
+    title: Đo cấp phát với -benchmem và ReportAllocs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-006
+    title: Tránh tối ưu bỏ phép tính và sử dụng kết quả benchmark đúng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-007
+    title: Điều chỉnh -benchtime, -count và môi trường đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-008
+    title: Đo xử lý đồng thời bằng RunParallel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-009
+    title: So sánh kết quả nhiều lần chạy bằng benchstat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-010
+    title: Phân biệt microbenchmark và hiệu năng toàn hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benchmarks-011
+    title: Đặt ngưỡng cảnh báo hồi quy hiệu năng với sai số thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: profiling
+  title: Profiling
+  childs:
+  - slug: profiling-001
+    title: Thu CPU profile và memory profile từ test hoặc benchmark
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-002
+    title: Đọc profile bằng go tool pprof
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-003
+    title: Phân biệt cấp phát tích lũy và bộ nhớ còn được giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-004
+    title: Phân tích mutex profile và block profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-005
+    title: Thu execution trace và đọc bằng go tool trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-006
+    title: Liên hệ profile với kết quả benchmark trước khi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-007
+    title: Đánh giá tác động của race detector và instrumentation tới phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-008
+    title: Kiểm tra thay đổi hiệu năng sau tối ưu bằng cùng điều kiện đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: code-generation-and-documentation
+  title: Sinh mã và tài liệu
+  childs:
+  - slug: code-generation-and-documentation-001
+    title: Tổ chức chỉ thị go:generate và lệnh sinh mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-and-documentation-002
+    title: Cố định phiên bản và môi trường cho công cụ sinh mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-and-documentation-003
+    title: Xác định khi nào commit mã được sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-and-documentation-004
+    title: Phát hiện mã sinh chưa đồng bộ trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-and-documentation-005
+    title: Viết package comment và tài liệu cho API xuất ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-and-documentation-006
+    title: Tra cứu tài liệu bằng go doc và công cụ trình bày tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-and-documentation-007
+    title: Viết ExampleXxx và kiểm tra kết quả ví dụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-generation-and-documentation-008
+    title: Giữ hướng dẫn phát triển và lệnh chạy test đồng bộ với dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-automation
+  title: Tự động hóa cục bộ
+  childs:
+  - slug: local-automation-001
+    title: Tạo các lệnh thống nhất cho format, lint, test và build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-automation-002
+    title: Lựa chọn script, Makefile hoặc task runner theo môi trường nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-automation-003
+    title: Thiết kế lệnh kiểm tra nhanh và bộ kiểm tra đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-automation-004
+    title: Quản lý công cụ phát triển bằng cơ chế phù hợp với toolchain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-automation-005
+    title: Thiết lập pre-commit hook có thời gian chạy hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-automation-006
+    title: Đảm bảo script dùng được trên Windows, Linux và macOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-automation-007
+    title: Thiết lập môi trường phát triển từ một bản clone mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: continuous-integration
+  title: Tích hợp liên tục
+  childs:
+  - slug: continuous-integration-001
+    title: Thiết kế pipeline kiểm tra khi mở pull request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-002
+    title: Cài toolchain và xác minh môi trường chạy CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-003
+    title: Chạy go mod tidy và phát hiện thay đổi chưa commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-004
+    title: Tách bước định dạng, phân tích tĩnh, test và build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-005
+    title: Thiết kế ma trận phiên bản Go và hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-006
+    title: Chạy race test, fuzz seed và benchmark theo tần suất phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-007
+    title: Cache module và build theo điều kiện tái sử dụng đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-008
+    title: Cung cấp dịch vụ cho integration test trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-009
+    title: Thu log, báo cáo test, coverage và artifact khi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-010
+    title: Giới hạn timeout, hủy job thừa và quản lý tài nguyên runner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-011
+    title: Kiểm tra module độc lập trong monorepo và workspace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-security
+  title: Bảo mật phụ thuộc
+  childs:
+  - slug: dependency-security-001
+    title: Rà soát nguồn gốc và tình trạng bảo trì của phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-security-002
+    title: Quét lỗ hổng bằng govulncheck
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-security-003
+    title: Đánh giá khả năng mã có lỗ hổng được gọi trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-security-004
+    title: Lập quy trình cập nhật và xác nhận bản vá bằng kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-security-005
+    title: Kiểm soát công cụ sinh mã và script tải từ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-security-006
+    title: Giới hạn quyền của token và bí mật trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-security-007
+    title: Kiểm tra checksum, module cache và nguồn tải khi có dấu hiệu bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-security-008
+    title: Ghi nhận thành phần phụ thuộc và giấy phép phục vụ phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: library-releases
+  title: Phát hành thư viện
+  childs:
+  - slug: library-releases-001
+    title: Thiết kế API công khai và cam kết tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-releases-002
+    title: Chọn phiên bản theo semantic versioning
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-releases-003
+    title: Tạo tag cho module gốc và module trong thư mục con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-releases-004
+    title: Chuẩn bị module path cho major version mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-releases-005
+    title: Xác minh module có thể tải và dùng từ dự án bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-releases-006
+    title: Kiểm tra testdata, tài nguyên nhúng và file cần có khi phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-releases-007
+    title: Viết changelog và hướng dẫn nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-releases-008
+    title: Rút lại phiên bản lỗi bằng retract và công bố bản sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-releases-009
+    title: Tự động kiểm tra chất lượng trước khi tạo phiên bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-releases
+  title: Phát hành ứng dụng
+  childs:
+  - slug: application-releases-001
+    title: Đóng gói binary cho các hệ điều hành và kiến trúc mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-releases-002
+    title: Gắn phiên bản, commit và thời điểm build theo chính sách dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-releases-003
+    title: Lựa chọn binary dùng CGO và yêu cầu thư viện hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-releases-004
+    title: Xây dựng container nhiều giai đoạn cho ứng dụng Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-releases-005
+    title: Cấu hình chạy ứng dụng, chứng chỉ và tài nguyên cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-releases-006
+    title: Tạo checksum, chữ ký và thông tin nguồn gốc artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-releases-007
+    title: Xây pipeline phát hành từ tag với quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-releases-008
+    title: Kiểm thử artifact sau đóng gói và trước khi phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-releases-009
+    title: Lưu artifact, theo dõi phiên bản và chuẩn bị rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: troubleshooting
+  title: Chẩn đoán sự cố
+  childs:
+  - slug: troubleshooting-001
+    title: Phân tích lỗi không tìm thấy package và import path không khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-002
+    title: Xử lý module path sai, major version sai và tag không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-003
+    title: Tìm nguyên nhân khác biệt giữa workspace và module độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-004
+    title: Chẩn đoán lỗi go.sum thiếu mục và dependency resolution
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-005
+    title: Xử lý lỗi proxy, mạng, chứng chỉ và module riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-006
+    title: Tìm nguyên nhân test chỉ lỗi trên CI hoặc một hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-007
+    title: Điều tra flaky test, timeout và phụ thuộc trạng thái chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-008
+    title: Chẩn đoán cache cũ và tái hiện bằng môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-009
+    title: Phân tích build constraints, CGO và lỗi biên dịch chéo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-010
+    title: Tối giản ca tái hiện và thu thập log cần thiết khi báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

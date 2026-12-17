@@ -1,0 +1,3372 @@
+menu:
+- slug: html-foundations
+  title: Nền tảng HTML
+  childs:
+  - slug: html-foundations-001
+    title: Vai trò của HTML trong cấu trúc và ý nghĩa nội dung web
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-foundations-002
+    title: Quan hệ giữa HTML, CSS, JavaScript và trình duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-foundations-003
+    title: Tài liệu, phần tử, thẻ mở, thẻ đóng và nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-foundations-004
+    title: Thuộc tính, giá trị thuộc tính và cách viết cú pháp rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-foundations-005
+    title: Phân biệt mã nguồn tài liệu với DOM sau khi trình duyệt xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-foundations-006
+    title: Tạo tệp HTML, mở bằng trình duyệt và quan sát bằng công cụ phát triển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-foundations-007
+    title: HTML ngữ nghĩa, khả năng tiếp cận và khả năng hoạt động cơ bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-foundations-008
+    title: Tiêu chuẩn HTML, tính năng theo môi trường và kiểm tra hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: document-structure
+  title: Cấu trúc tài liệu
+  childs:
+  - slug: document-structure-001
+    title: DOCTYPE và chế độ hiển thị tiêu chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-002
+    title: Phần tử html, head, body và trách nhiệm từng phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-003
+    title: Khai báo ngôn ngữ tài liệu bằng lang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-004
+    title: Khai báo bộ ký tự và sử dụng UTF-8
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-005
+    title: Tiêu đề tài liệu bằng title và ý nghĩa khi có nhiều trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-006
+    title: Metadata viewport và nền tảng hiển thị trên thiết bị di động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-007
+    title: Viết bộ khung tài liệu tối thiểu có nội dung và điều hướng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-008
+    title: Phân biệt phần tử bắt buộc về ý nghĩa với các thẻ được phép lược bỏ trong cú pháp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: syntax-and-nesting
+  title: Cú pháp và lồng phần tử
+  childs:
+  - slug: syntax-and-nesting-001
+    title: Tên thẻ, thuộc tính và quy tắc phân biệt chữ hoa chữ thường theo ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-nesting-002
+    title: Thuộc tính boolean và ý nghĩa của việc có hoặc không có thuộc tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-nesting-003
+    title: Phần tử rỗng và cách viết không gây hiểu nhầm với cú pháp XML
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-nesting-004
+    title: Mã ký tự, ký tự đặc biệt và escape trong văn bản, thuộc tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-nesting-005
+    title: Khoảng trắng, xuống dòng và nội dung văn bản trong tài liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-nesting-006
+    title: Chú thích HTML và nội dung không được hiển thị trực tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-nesting-007
+    title: Mô hình nội dung, phần tử được phép lồng và các cấu trúc không hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-nesting-008
+    title: Phân biệt flow content và phrasing content qua trường hợp trình duyệt tự đóng thẻ p
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-nesting-009
+    title: Phân biệt cú pháp hợp lệ với cấu trúc có ý nghĩa đúng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-nesting-010
+    title: Tránh lồng liên kết, nút và các phần tử tương tác không phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: global-attributes
+  title: Thuộc tính toàn cục
+  childs:
+  - slug: global-attributes-001
+    title: id, tính duy nhất và liên kết tới vị trí trong tài liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-002
+    title: class và cách đặt nhóm phục vụ trình bày hoặc xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-003
+    title: lang, dir và ý nghĩa ngôn ngữ, chiều chữ ở từng vùng nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-004
+    title: Dùng translate để giữ nguyên mã sản phẩm và thuật ngữ trong đoạn văn được dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-005
+    title: data-* để gắn dữ liệu riêng với phần tử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-006
+    title: hidden, trạng thái ẩn và khác biệt với nội dung có thể tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-007
+    title: Cách trình duyệt hiện nội dung hidden=until-found khi tìm chữ hoặc đi theo liên kết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-008
+    title: inert và việc tạm loại một vùng khỏi tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-009
+    title: title và giới hạn khi dùng cho thông tin cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-010
+    title: tabindex, thứ tự focus và cách tránh giá trị dương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-011
+    title: contenteditable, spellcheck và các đặc điểm của vùng chỉnh sửa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-012
+    title: Gợi ý nhập văn bản bằng autocapitalize và autocorrect theo loại dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: global-attributes-013
+    title: Thuộc tính draggable và cách cung cấp thao tác thay thế cho kéo thả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metadata
+  title: Metadata
+  childs:
+  - slug: metadata-001
+    title: Mô tả trang bằng meta name và content
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-002
+    title: Tiêu đề, mô tả và cách tránh trùng thông tin giữa các trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-003
+    title: Liên kết biểu tượng và tài nguyên nhận diện trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-004
+    title: Canonical, alternate và mối quan hệ giữa các phiên bản URL
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-005
+    title: Khai báo nguồn tin RSS, Atom và phiên bản tài liệu thay thế bằng link
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-006
+    title: Metadata phục vụ chia sẻ liên kết và bản xem trước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-007
+    title: Khai báo JSON-LD bằng script có type application/ld+json và đối chiếu với nội dung hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-008
+    title: Gắn microdata vào nội dung bằng itemscope, itemtype và itemprop
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-009
+    title: Đọc quan hệ RDFa và đối chiếu cùng một thực thể trong microdata và JSON-LD
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-010
+    title: Thông tin tác giả, chủ đề và các metadata thực sự cần dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-011
+    title: Phần tử base, URL cơ sở và tác động lên toàn bộ liên kết tương đối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-012
+    title: Đối chiếu meta http-equiv và chỉ thị robots trong HTML với các trường tương ứng của HTTP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-013
+    title: Tránh đưa dữ liệu bí mật vào head hoặc các phần khác của HTML
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: page-semantics
+  title: Ngữ nghĩa trang
+  childs:
+  - slug: page-semantics-001
+    title: Chọn phần tử theo ý nghĩa thay vì hình thức mặc định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-semantics-002
+    title: header, footer và ngữ cảnh vùng nội dung bao quanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-semantics-003
+    title: main và vùng nội dung chính của trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-semantics-004
+    title: nav cho nhóm điều hướng quan trọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-semantics-005
+    title: Phân biệt vùng <search>, ô input type=search và danh sách kết quả trong main
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-semantics-006
+    title: article cho nội dung độc lập và có thể phân phối lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-semantics-007
+    title: section cho nhóm nội dung có chủ đề và tiêu đề
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-semantics-008
+    title: aside cho nội dung bổ trợ có liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-semantics-009
+    title: div, span và các trường hợp cần vùng chứa không mang thêm ý nghĩa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-semantics-010
+    title: Thiết kế landmark giúp người dùng di chuyển giữa các vùng trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: headings-and-text
+  title: Tiêu đề và văn bản
+  childs:
+  - slug: headings-and-text-001
+    title: Thứ bậc h1 đến h6 và cách phản ánh cấu trúc nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headings-and-text-002
+    title: Đoạn văn bằng p và tránh dùng xuống dòng để thay cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headings-and-text-003
+    title: strong, em và phân biệt mức độ quan trọng với sự nhấn mạnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headings-and-text-004
+    title: b, i, u và lựa chọn theo ý nghĩa của nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headings-and-text-005
+    title: br, wbr, hr và mục đích ngắt dòng, chuyển chủ đề
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headings-and-text-006
+    title: small, mark, s, del, ins và các sắc thái thông tin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headings-and-text-007
+    title: sub, sup và biểu diễn chỉ số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headings-and-text-008
+    title: Tạo cấu trúc nội dung dễ đọc khi không có CSS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headings-and-text-009
+    title: Tránh dựa vào kích thước chữ để thể hiện quan hệ giữa các phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: specialized-content
+  title: Nội dung chuyên biệt
+  childs:
+  - slug: specialized-content-001
+    title: blockquote, q và nguồn của nội dung trích dẫn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-content-002
+    title: cite và tên tác phẩm được nhắc tới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-content-003
+    title: code, pre, kbd, samp và biểu diễn mã hoặc thao tác máy tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-content-004
+    title: abbr và giải thích chữ viết tắt trong ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-content-005
+    title: time, thuộc tính datetime và giá trị có thể xử lý bằng máy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-content-006
+    title: data cho nội dung hiển thị gắn với giá trị máy đọc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-content-007
+    title: address và thông tin liên hệ phù hợp với ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-content-008
+    title: figure, figcaption và nội dung có chú thích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-content-009
+    title: ruby, bdi, bdo và nội dung có yêu cầu ngôn ngữ đặc biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lists
+  title: Danh sách
+  childs:
+  - slug: lists-001
+    title: ul cho nhóm mục không có thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-002
+    title: ol cho quy trình, xếp hạng và dữ liệu có thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-003
+    title: start, reversed và value khi thứ tự đánh số có ý nghĩa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-004
+    title: li và quy tắc lồng danh sách đúng cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-005
+    title: dl, dt, dd cho thuật ngữ, mô tả và cặp dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-006
+    title: Lựa chọn danh sách theo quan hệ giữa các mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-007
+    title: Danh sách điều hướng, danh sách kết quả và các mẫu sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-008
+    title: So sánh menu và ul khi nhóm các nút lệnh, phân biệt với thanh công cụ điều hướng bằng phím mũi tên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lists-009
+    title: Giữ ý nghĩa danh sách khi cách trình bày thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: links-and-urls
+  title: Liên kết và URL
+  childs:
+  - slug: links-and-urls-001
+    title: Phần tử a, thuộc tính href và nội dung liên kết có ý nghĩa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-urls-002
+    title: URL tuyệt đối, tương đối và tham chiếu tới thư mục cha
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-urls-003
+    title: Fragment identifier và điều hướng trong cùng tài liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-urls-004
+    title: Liên kết email, điện thoại và các giao thức phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-urls-005
+    title: target, mở ngữ cảnh mới và thông báo rõ hành vi cho người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-urls-006
+    title: rel và mô tả quan hệ, cách ly giữa các trang được mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-urls-007
+    title: download và các giới hạn phụ thuộc nguồn hoặc phản hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-urls-008
+    title: Phân biệt liên kết để di chuyển với button để thực hiện hành động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-urls-009
+    title: Trạng thái liên kết lỗi, URL thiếu và kiểm tra đường dẫn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: links-and-urls-010
+    title: Thiết kế văn bản liên kết dễ hiểu khi đọc tách khỏi đoạn xung quanh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: document-navigation
+  title: Điều hướng tài liệu
+  childs:
+  - slug: document-navigation-001
+    title: Điều hướng chính, điều hướng bổ sung và nhãn cho nhiều vùng nav
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-navigation-002
+    title: Skip link để đi thẳng tới nội dung chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-navigation-003
+    title: Breadcrumb và thể hiện trang hiện tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-navigation-004
+    title: Mục lục liên kết tới tiêu đề bằng id ổn định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-navigation-005
+    title: Điều hướng giữa các trang và giữ ngữ cảnh người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-navigation-006
+    title: Phân trang và liên kết tới nhóm kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-navigation-007
+    title: Nội dung có thể truy cập bằng bàn phím qua cấu trúc HTML tự nhiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-navigation-008
+    title: Kiểm tra điều hướng khi CSS hoặc JavaScript chưa tải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: images
+  title: Hình ảnh
+  childs:
+  - slug: images-001
+    title: img, src và lựa chọn định dạng ảnh theo mục đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-002
+    title: alt cho ảnh mang thông tin, ảnh chức năng và ảnh trang trí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-003
+    title: Viết văn bản thay thế theo thông tin cần truyền trong ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-004
+    title: width, height và việc dành chỗ trước khi ảnh tải xong
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-005
+    title: figure, figcaption và phân biệt chú thích với văn bản thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-006
+    title: Ảnh liên kết, ảnh có chữ và tránh tên truy cập lặp không cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-007
+    title: loading, decoding và cân nhắc ảnh xuất hiện đầu trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-008
+    title: Xử lý ảnh thiếu, URL lỗi và nội dung vẫn hiểu khi không có ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-009
+    title: Bản đồ ảnh, vùng tương tác và giới hạn về khả năng sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: responsive-images
+  title: Ảnh thích ứng
+  childs:
+  - slug: responsive-images-001
+    title: srcset và các biến thể ảnh theo mật độ điểm ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-images-002
+    title: Width descriptor, sizes và cách mô tả kích thước dự kiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-images-003
+    title: picture, source và lựa chọn nguồn theo điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-images-004
+    title: Art direction và thay đổi bố cục ảnh theo màn hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-images-005
+    title: Type hint để cung cấp nhiều định dạng có ảnh dự phòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-images-006
+    title: Vai trò của img bên trong picture
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-images-007
+    title: Kiểm tra nguồn ảnh thực tế được trình duyệt chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-images-008
+    title: Cân đối chất lượng, dung lượng và số biến thể tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: audio-and-video
+  title: Âm thanh và video
+  childs:
+  - slug: audio-and-video-001
+    title: audio, video và nội dung đa phương tiện trong tài liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-002
+    title: controls và các thao tác phát cơ bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-003
+    title: Nhiều phần tử source và lựa chọn định dạng được hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-004
+    title: poster, preload và quyết định tải trước theo ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-005
+    title: autoplay, muted, playsinline và các giới hạn của môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-006
+    title: track, kind, srclang, label và phụ đề văn bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-007
+    title: Phụ đề, bản chép lời và mô tả thông tin hình ảnh cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-008
+    title: Nội dung dự phòng và liên kết truy cập media theo cách khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-009
+    title: Xử lý lỗi tải, băng thông thấp và media không thể phát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-and-video-010
+    title: Tránh để nội dung quan trọng chỉ xuất hiện trong âm thanh hoặc video
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: embedded-content
+  title: Nội dung nhúng
+  childs:
+  - slug: embedded-content-001
+    title: iframe và mục đích nhúng một tài liệu khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-002
+    title: title cho iframe và mô tả nội dung được nhúng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-003
+    title: sandbox và giới hạn quyền của tài liệu nhúng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-004
+    title: allow, referrerpolicy và các quyền cần cân nhắc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-005
+    title: loading cho iframe và ảnh hưởng của nội dung ngoài trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-006
+    title: srcdoc, nguồn dữ liệu và giới hạn tin cậy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-007
+    title: object, embed và các trường hợp cần nội dung thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-008
+    title: SVG và MathML trong HTML ở mức cấu trúc tài liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-009
+    title: Canvas và cách cung cấp thông tin thay thế cho hình vẽ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-content-010
+    title: Thiết kế liên kết dự phòng khi dịch vụ nhúng không tải được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-tables
+  title: Bảng dữ liệu
+  childs:
+  - slug: data-tables-001
+    title: table để biểu diễn quan hệ dữ liệu theo hàng và cột
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-002
+    title: caption và mô tả mục đích của bảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-003
+    title: thead, tbody, tfoot và nhóm hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-004
+    title: tr, th, td và phân biệt ô tiêu đề với ô dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-005
+    title: scope cho tiêu đề hàng, cột và nhóm tương ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-006
+    title: headers, id và liên kết ô trong bảng phức tạp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-007
+    title: rowspan, colspan và ảnh hưởng đến cách hiểu cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-008
+    title: Đơn giản hóa bảng nhiều tầng và cung cấp giải thích cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-009
+    title: Giữ bảng có thể đọc khi màn hình nhỏ hoặc cách trình bày thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-tables-010
+    title: Tránh sử dụng bảng dữ liệu để dàn bố cục trang
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: form-basics
+  title: Nền tảng biểu mẫu
+  childs:
+  - slug: form-basics-001
+    title: form, action, method và vòng đời gửi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-basics-002
+    title: GET, POST và lựa chọn theo mục đích thao tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-basics-003
+    title: name, value và các dữ liệu được đưa vào nội dung gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-basics-004
+    title: Xác định trường nào được gửi khi có checkbox chưa chọn, trường bị vô hiệu hóa và nhiều nút submit
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-basics-005
+    title: label, for, id và tạo tên truy cập cho điều khiển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-basics-006
+    title: fieldset, legend và nhóm các lựa chọn có quan hệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-basics-007
+    title: Thuộc tính form để liên kết điều khiển bên ngoài phần tử form
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-basics-008
+    title: enctype và các định dạng gửi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-basics-009
+    title: Thiết kế biểu mẫu hoạt động cơ bản khi không có JavaScript
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-basics-010
+    title: Đảm bảo phía máy chủ xử lý và kiểm tra lại mọi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: form-controls
+  title: Điều khiển biểu mẫu
+  childs:
+  - slug: form-controls-001
+    title: input dạng text, search, email, url và tel
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-002
+    title: password và giới hạn của việc chỉ che ký tự hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-003
+    title: number, range và lựa chọn cho giá trị số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-004
+    title: Chọn kiểu nhập date, time, datetime-local, month và week cùng định dạng dữ liệu gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-005
+    title: checkbox, radio và quy tắc nhóm lựa chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-006
+    title: select, option, optgroup và lựa chọn một hoặc nhiều giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-007
+    title: Tùy biến select bằng selectedcontent và kiểm tra giá trị gửi ở chế độ mặc định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-008
+    title: textarea cho văn bản nhiều dòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-009
+    title: datalist, gợi ý nhập và giới hạn phụ thuộc trình duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-010
+    title: button, submit, reset và đặt type tường minh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-011
+    title: input hidden và dữ liệu không đáng tin chỉ vì không được hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-012
+    title: Chọn màu bằng input color và đối chiếu giá trị gửi với màu đang hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-controls-013
+    title: Dùng input image để gửi tọa độ và cung cấp tên truy cập cho nút bằng ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-entry
+  title: Thiết kế dữ liệu nhập
+  childs:
+  - slug: data-entry-001
+    title: Chọn điều khiển theo ý nghĩa dữ liệu thay vì chỉ theo bàn phím mong muốn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-002
+    title: autocomplete và các token mô tả thông tin người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-003
+    title: inputmode, enterkeyhint và hỗ trợ nhập trên thiết bị di động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-004
+    title: Placeholder và lý do cần nhãn tồn tại độc lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-005
+    title: required, minlength, maxlength và giới hạn cơ bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-006
+    title: min, max, step và dữ liệu dạng số hoặc thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-007
+    title: pattern và mô tả định dạng để người dùng hiểu trước khi nhập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-008
+    title: readonly, disabled và ảnh hưởng tới tương tác, gửi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-009
+    title: Ảnh hưởng của dirname và wrap đến chiều chữ và xuống dòng trong dữ liệu gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-010
+    title: Giá trị mặc định, trạng thái hiện tại và dữ liệu người dùng đã chỉnh sửa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-011
+    title: Thiết kế biểu mẫu nhiều bước với nhóm trường, tiến độ và focus giúp người dùng nhận biết bước hiện tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-012
+    title: Tái sử dụng dữ liệu đã nhập trong cùng quy trình theo WCAG 2.2 bằng điền sẵn hoặc cho chọn lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-entry-013
+    title: Phân tích ngoại lệ nhập lại dữ liệu khi việc nhập lại là thiết yếu, nhằm bảo mật hoặc dữ liệu cũ không còn hợp
+      lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: form-validation-and-submission
+  title: Xác thực và gửi biểu mẫu
+  childs:
+  - slug: form-validation-and-submission-001
+    title: Constraint validation và các điều kiện khiến điều khiển không hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-002
+    title: Thông báo yêu cầu, gợi ý và liên kết với aria-describedby
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-003
+    title: Hiển thị lỗi ở từng trường và phần tổng hợp lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-004
+    title: Thông báo trạng thái gửi, thành công và lỗi máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-005
+    title: novalidate, formnovalidate và trách nhiệm của cơ chế thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-006
+    title: Ghi đè cấu hình form bằng formaction, formmethod, formenctype và formtarget trên từng nút gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-007
+    title: Phím Enter, implicit submission và kiểm tra hành vi thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-008
+    title: Nhận biết nút gửi qua SubmitEvent.submitter khi nhấp nút hoặc nhấn Enter
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-009
+    title: So sánh requestSubmit() và submit() về xác thực dữ liệu và sự kiện submit
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-010
+    title: Giữ lại dữ liệu đã nhập khi gửi lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-011
+    title: Thiết kế xác thực dễ tiếp cận theo WCAG 2.2 với phương án thay thế cho yêu cầu ghi nhớ hoặc giải đố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-012
+    title: Hỗ trợ dán và trình quản lý mật khẩu bằng điều khiển HTML cùng autocomplete phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-013
+    title: Kiểm thử bàn phím qua các bước biểu mẫu, lỗi xác thực và quay lại bước trước mà không mất dữ liệu hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-014
+    title: Ngăn tác dụng phụ trùng bằng thiết kế phía máy chủ phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: form-validation-and-submission-015
+    title: Kiểm tra biểu mẫu với bàn phím, trình đọc màn hình và kết nối gián đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-form-outputs
+  title: Tệp và kết quả biểu mẫu
+  childs:
+  - slug: files-and-form-outputs-001
+    title: input file, multiple và lựa chọn tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-form-outputs-002
+    title: accept như gợi ý lựa chọn thay vì bảo đảm tính hợp lệ của tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-form-outputs-003
+    title: capture và khác biệt của môi trường thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-form-outputs-004
+    title: multipart/form-data và tên trường tải lên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-form-outputs-005
+    title: Thông tin kích thước, loại tệp và hướng dẫn trước khi tải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-form-outputs-006
+    title: Kiểm tra quyền, nội dung và giới hạn dung lượng ở phía máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-form-outputs-007
+    title: progress cho tiến độ và phân biệt trạng thái chưa biết tổng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-form-outputs-008
+    title: meter cho giá trị nằm trong một khoảng được biết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-form-outputs-009
+    title: output cho kết quả tính toán và quan hệ với các trường đầu vào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: declarative-interactions
+  title: Tương tác khai báo
+  childs:
+  - slug: declarative-interactions-001
+    title: details, summary và nội dung mở rộng thu gọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-002
+    title: Thiết kế summary có tên rõ ràng và thao tác bàn phím tự nhiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-003
+    title: dialog, trạng thái mở và các kiểu hiển thị hộp thoại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-004
+    title: Phân biệt hộp thoại modal với nội dung nổi không modal
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-005
+    title: Focus ban đầu, đóng hộp thoại và trả focus về nơi khởi phát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-006
+    title: Dùng closedby để xác định cách đóng dialog và giữ nút đóng dự phòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-007
+    title: Popover, phần tử điều khiển và nội dung được mở theo khai báo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-008
+    title: Phân biệt popover auto, manual và hint qua cách mở, đóng và chuyển focus
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-009
+    title: Hành vi đóng, phím Escape và tương tác ngoài vùng nổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-010
+    title: Điều khiển dialog và popover bằng command, commandfor và nút có type phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-011
+    title: Kiểm tra khả năng hỗ trợ và cung cấp nội dung dự phòng cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: declarative-interactions-012
+    title: Tránh giấu thông tin bắt buộc sau cơ chế tương tác không hoạt động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: templates-and-web-components
+  title: Template và cấu trúc tái sử dụng
+  childs:
+  - slug: templates-and-web-components-001
+    title: template và nội dung chưa được đưa vào cây hiển thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-web-components-002
+    title: Phân biệt template content với phần tử thông thường trong DOM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-web-components-003
+    title: slot và phân phối nội dung trong thành phần web
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-web-components-004
+    title: Shadow DOM và ranh giới giữa cây tài liệu với cây thành phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-web-components-005
+    title: Custom element, quy tắc đặt tên và markup có thể nâng cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-web-components-006
+    title: Declarative shadow DOM và điều kiện hỗ trợ của môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-web-components-007
+    title: Phân biệt sao chép và tuần tự hóa shadow root qua shadowrootclonable và shadowrootserializable
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-web-components-008
+    title: Nội dung dự phòng khi thành phần tùy biến chưa được đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-web-components-009
+    title: Kiểm tra tên truy cập, nhãn và thứ tự focus khi dùng shadowrootdelegatesfocus
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-web-components-010
+    title: Custom element tham gia biểu mẫu qua ElementInternals và phương án dùng điều khiển gốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility
+  title: Khả năng tiếp cận
+  childs:
+  - slug: accessibility-001
+    title: HTML ngữ nghĩa như nền tảng của cây khả năng tiếp cận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-002
+    title: Landmark, tiêu đề và tên truy cập hỗ trợ điều hướng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-003
+    title: Tên, vai trò, giá trị và trạng thái của phần tử tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-004
+    title: Thứ tự đọc, thứ tự DOM và thứ tự focus
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-005
+    title: Phân biệt nội dung bị ẩn với nội dung còn trong cây khả năng tiếp cận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-006
+    title: Văn bản thay thế cho ảnh và thông tin ngoài văn bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-007
+    title: Liên kết, nút và biểu mẫu có thể dùng bằng bàn phím
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-008
+    title: Tránh yêu cầu thao tác chỉ dựa vào chuột hoặc một đặc điểm cảm giác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-009
+    title: Kiểm tra cấu trúc trang bằng trình đọc màn hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-010
+    title: Khả năng tiếp cận của nội dung khi tài nguyên hoặc script bị lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: aria-in-html
+  title: ARIA trong HTML
+  childs:
+  - slug: aria-in-html-001
+    title: Ưu tiên phần tử HTML có ngữ nghĩa sẵn có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aria-in-html-002
+    title: role và giới hạn khi thay đổi ngữ nghĩa phần tử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aria-in-html-003
+    title: aria-label, aria-labelledby và cách tạo tên truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aria-in-html-004
+    title: aria-describedby và phân biệt tên với mô tả bổ sung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aria-in-html-005
+    title: aria-expanded, aria-selected, aria-checked và đồng bộ trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aria-in-html-006
+    title: aria-current cho vị trí hiện tại trong tập điều hướng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aria-in-html-007
+    title: Live region và thông báo thay đổi mà không gây gián đoạn quá mức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aria-in-html-008
+    title: aria-hidden và nguy cơ ẩn phần tử đang chứa focus
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aria-in-html-009
+    title: Giới hạn của ARIA khi hành vi bàn phím chưa được triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: aria-in-html-010
+    title: Kiểm tra quan hệ tham chiếu id và tránh nhãn truy cập trùng hoặc sai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: internationalization
+  title: Ngôn ngữ và quốc tế hóa
+  childs:
+  - slug: internationalization-001
+    title: Khai báo lang cho tài liệu và đoạn nội dung khác ngôn ngữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-002
+    title: dir, bdi, bdo và dữ liệu có chiều chữ hỗn hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-003
+    title: UTF-8, mã ký tự và tránh lỗi hiển thị văn bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-004
+    title: Ngày giờ, số và thông tin có cách diễn đạt khác theo địa phương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-005
+    title: Biểu mẫu tên người, địa chỉ và cấu trúc dữ liệu theo nhiều vùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-006
+    title: ruby và chú giải cách đọc khi ngôn ngữ yêu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-007
+    title: Liên kết giữa các phiên bản ngôn ngữ của cùng nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-008
+    title: Kiểm tra chuỗi dài, chữ không có khoảng trắng và nội dung dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: html-parsing
+  title: Phân tích tài liệu
+  childs:
+  - slug: html-parsing-001
+    title: Tải HTML theo luồng và cách parser xử lý dữ liệu nhận dần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-parsing-002
+    title: Tokenizer, tree builder và việc tạo cây DOM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-parsing-003
+    title: Chế độ phân tích theo vị trí và quy tắc sửa lỗi markup
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-parsing-004
+    title: Tự đóng hoặc bổ sung phần tử và khác biệt so với mã nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-parsing-005
+    title: Các trường hợp lồng p, bảng và phần tử tương tác gây DOM ngoài dự kiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-parsing-006
+    title: Character reference, raw text và các trạng thái phân tích đặc biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-parsing-007
+    title: Phân biệt parse tài liệu đầy đủ với parse HTML fragment
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-parsing-008
+    title: HTML parser so với XML parser và lý do không trộn giả định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-parsing-009
+    title: Dùng công cụ kiểm tra DOM để xác minh cấu trúc thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-parsing-010
+    title: Vì sao HTML do parser tự sửa có thể gây sai khác khi hydration
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dom-and-document-state
+  title: DOM và trạng thái tài liệu
+  childs:
+  - slug: dom-and-document-state-001
+    title: Document, Element, Text, Comment và quan hệ cha con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-and-document-state-002
+    title: DOM tree, thứ tự tài liệu và cách nội dung văn bản được biểu diễn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-and-document-state-003
+    title: Thuộc tính HTML và property của đối tượng DOM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-and-document-state-004
+    title: Thuộc tính boolean, trạng thái mặc định và trạng thái hiện tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-and-document-state-005
+    title: Giá trị hiện tại của input, checked và selected sau tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-and-document-state-006
+    title: Nội dung được script bổ sung và khác biệt với View Source
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-and-document-state-007
+    title: DOMContentLoaded, load và các mốc tải tài liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-and-document-state-008
+    title: Quan hệ giữa DOM, CSSOM, cây hiển thị và cây khả năng tiếp cận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dom-and-document-state-009
+    title: Theo dõi DOM động để giữ ngữ nghĩa, focus và dữ liệu nhập khi thay HTML fragment
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: styles-and-scripts
+  title: CSS và JavaScript trong HTML
+  childs:
+  - slug: styles-and-scripts-001
+    title: link stylesheet, style và cách gắn CSS với tài liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-002
+    title: script ngoài, script nội tuyến và thời điểm thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-003
+    title: Script cổ điển không async hoặc defer và ảnh hưởng tới parser
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-004
+    title: defer, thứ tự thực thi và mốc tài liệu được phân tích xong
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-005
+    title: async và việc không dựa vào thứ tự giữa các script độc lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-006
+    title: script type module, phạm vi mô-đun và tải các phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-007
+    title: Thứ tự khai báo import map và cách phân giải tên module bằng imports và scopes
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-008
+    title: Tương tác giữa stylesheet, script và thời điểm nội dung xuất hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-009
+    title: noscript và phạm vi sử dụng khi scripting bị tắt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-010
+    title: Phân biệt script bị tải lỗi với môi trường hoàn toàn tắt scripting
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: styles-and-scripts-011
+    title: Tránh để nội dung và thao tác cơ bản phụ thuộc hoàn toàn vào script
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-loading
+  title: Tải tài nguyên
+  childs:
+  - slug: resource-loading-001
+    title: Cách trình duyệt phát hiện URL tài nguyên trong markup
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-002
+    title: Thứ tự tải, mức ưu tiên và giới hạn không thể suy từ thứ tự HTML đơn thuần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-003
+    title: Preload và lựa chọn tài nguyên quan trọng thực sự cần sớm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-004
+    title: Modulepreload, preconnect và các gợi ý tải phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-005
+    title: Chọn prefetch hoặc prerender bằng Speculation Rules và đánh giá chi phí tải trước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-006
+    title: Lazy loading cho nội dung chưa cần ngay
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-007
+    title: Fetch priority và giới hạn của gợi ý ưu tiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-008
+    title: CORS, crossorigin và yêu cầu của các loại tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-009
+    title: Integrity và kiểm tra nội dung tài nguyên ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-010
+    title: Quan sát network waterfall, cache và thời gian chờ tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-011
+    title: Xác định lúc trình duyệt phát hiện ảnh chính và đo ảnh hưởng đến LCP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-loading-012
+    title: Giảm tải thừa do khai báo nguồn hoặc gợi ý tải không khớp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resilient-pages
+  title: Trang chịu lỗi
+  childs:
+  - slug: resilient-pages-001
+    title: Xây dựng nội dung cốt lõi có thể đọc từ HTML ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-pages-002
+    title: Progressive enhancement và thêm hành vi theo khả năng sẵn có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-pages-003
+    title: Liên kết thật, action thật và đường thao tác khi script chưa sẵn sàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-pages-004
+    title: Ảnh, font, media hoặc tài liệu nhúng lỗi mà nội dung vẫn hiểu được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-pages-005
+    title: Giữ ổn định vị trí nội dung trong lúc tài nguyên tải dần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-pages-006
+    title: Thông báo chờ, lỗi và cách thử lại mà người dùng có thể nhận biết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-pages-007
+    title: Không làm mất nội dung biểu mẫu sau khi kết nối gián đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-pages-008
+    title: Kiểm tra với mạng chậm, tài nguyên bị chặn và JavaScript lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-pages-009
+    title: Đánh giá trải nghiệm khi CSS không tải hoặc chỉ tải một phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilient-pages-010
+    title: Đảm bảo nội dung dự phòng không trở thành thông tin lỗi thời hoặc mâu thuẫn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: security-boundaries
+  title: Ranh giới bảo mật
+  childs:
+  - slug: security-boundaries-001
+    title: Phân biệt văn bản cần hiển thị với markup được phép phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-boundaries-002
+    title: Escape nội dung theo ngữ cảnh HTML thay vì ghép chuỗi không kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-boundaries-003
+    title: Sanitize nội dung rich text theo tập phần tử, thuộc tính cho phép
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-boundaries-004
+    title: Giới hạn URL và giao thức trong thuộc tính nhận dữ liệu ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-boundaries-005
+    title: Liên kết mở trang khác và các quan hệ bảo vệ ngữ cảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-boundaries-006
+    title: Sandbox iframe và cấp quyền tối thiểu cho nội dung nhúng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-boundaries-007
+    title: Giới hạn của hidden input, disabled và xác thực phía trình duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-boundaries-008
+    title: Referrer policy và dữ liệu có thể lộ qua URL
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-boundaries-009
+    title: Vai trò của CSP và security header bên ngoài phạm vi markup đơn thuần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: html-email
+  title: HTML email
+  childs:
+  - slug: html-email-001
+    title: Xác định tập HTML được hỗ trợ theo email client và giới hạn của script hoặc điều khiển tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-email-002
+    title: Tổ chức tiêu đề, đoạn văn và thứ tự đọc để email vẫn hiểu được khi cách hiển thị thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-email-003
+    title: Dùng bảng bố cục với role presentation khi cần tương thích và phân biệt với bảng dữ liệu có ngữ nghĩa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-email-004
+    title: Viết alt theo vai trò ảnh và giữ thông tin quan trọng bằng văn bản khi client chặn hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-email-005
+    title: Dùng URL tuyệt đối và nội dung liên kết rõ ràng cho hành động hoặc tài nguyên ngoài email
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-email-006
+    title: Chuẩn bị phiên bản văn bản thuần nhất quán với nội dung và liên kết của email HTML
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-email-007
+    title: Thực hành xây dựng email thông báo và kiểm tra trên client mục tiêu với ảnh bị chặn, bàn phím và trình đọc màn
+      hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: print-and-offline
+  title: In và đọc ngoại tuyến
+  childs:
+  - slug: print-and-offline-001
+    title: Giữ thứ tự đọc, chú thích, tiêu đề bảng và đích liên kết trong bản in
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-offline-002
+    title: Chuẩn bị nội dung thu gọn và giá trị biểu mẫu cho bản in
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-offline-003
+    title: Mở gói tài liệu ngoại tuyến và so sánh URL file với địa chỉ trên máy chủ cục bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-offline-004
+    title: Kiểm tra liên kết, điều hướng và tài nguyên của trang trợ giúp trong WebView hoặc kiosk
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: validation-and-debugging
+  title: Kiểm tra và gỡ lỗi
+  childs:
+  - slug: validation-and-debugging-001
+    title: Kiểm tra tính hợp lệ của HTML bằng validator phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-002
+    title: Phát hiện id trùng, thuộc tính sai và phần tử lồng không hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-003
+    title: Kiểm tra heading, landmark, label, alt và tên truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-004
+    title: So sánh mã nguồn với DOM sau sửa lỗi hoặc chạy script
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-005
+    title: Kiểm tra liên kết, đường dẫn tương đối và fragment không tồn tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-006
+    title: Kiểm tra biểu mẫu qua dữ liệu request thực tế được gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-007
+    title: Đối chiếu FormData(form, submitter) với các trường lặp và giá trị nút gửi trong Network
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-008
+    title: Kiểm tra bàn phím, focus và thứ tự đọc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-009
+    title: Sử dụng công cụ tự động cùng kiểm tra thủ công theo hành trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-010
+    title: Kiểm tra nhiều kích thước màn hình và trình duyệt mục tiêu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-and-debugging-011
+    title: Ghi lại lỗi tải tài nguyên và xác minh nội dung dự phòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: html-compatibility
+  title: Tương thích HTML
+  childs:
+  - slug: html-compatibility-001
+    title: Đánh giá tính năng HTML mới bằng hành vi thực tế và phương án dự phòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-compatibility-002
+    title: Nhận diện thẻ và thuộc tính trình bày lỗi thời để chọn cấu trúc ngữ nghĩa tương đương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: html-compatibility-003
+    title: Phân biệt HTML và XHTML qua MIME type, namespace và cách xử lý lỗi XML
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: page-projects
+  title: Mẫu trang và thực hành
+  childs:
+  - slug: page-projects-001
+    title: Xây dựng bài viết có metadata, mục lục và cấu trúc tiêu đề
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-002
+    title: Tạo trang giới thiệu với landmark, điều hướng và skip link
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-003
+    title: Trình bày bảng dữ liệu có tiêu đề hàng cột rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-004
+    title: Xây dựng biểu mẫu đăng ký có nhãn, hướng dẫn và thông báo lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-005
+    title: Tạo trang danh mục dùng danh sách, liên kết và ảnh thích ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-006
+    title: Xây dựng trang media có phụ đề, bản chép lời và nguồn dự phòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-007
+    title: Tạo trang nhiều ngôn ngữ có khai báo lang, dir phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-008
+    title: Thực hành sửa markup tạo DOM ngoài dự kiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-009
+    title: Thử truyền HTML theo từng đoạn và quan sát parser xử lý bảng, script và tài nguyên đến muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-010
+    title: Thử trang với mạng chậm và tài nguyên bị lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-011
+    title: Hoàn thiện tài liệu HTML qua validator và kiểm tra khả năng tiếp cận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: page-projects-012
+    title: Đồ án trang hội thảo đa ngôn ngữ có lịch, đăng ký và kiểm tra khi thiếu CSS hoặc JavaScript
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

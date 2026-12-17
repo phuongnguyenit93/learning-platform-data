@@ -1,0 +1,121 @@
+menu:
+  - title: "Phạm vi ứng dụng"
+    slug: app-scope
+    index: 0
+  - title: "Khởi tạo dự án"
+    slug: project-setup
+    index: 1
+  - title: "Kiến trúc tính năng"
+    slug: feature-architecture
+    index: 2
+  - title: "Giao diện"
+    slug: user-interface
+    index: 3
+  - title: "Giao diện thích ứng"
+    slug: adaptive-layouts
+    index: 4
+  - title: "Điều hướng"
+    slug: navigation
+    index: 5
+  - title: "Điều hướng với go_router"
+    slug: go-router
+    index: 6
+  - title: "Trạng thái dùng chung"
+    slug: shared-state
+    index: 7
+  - title: "Trạng thái với Riverpod"
+    slug: riverpod
+    index: 8
+  - title: "BLoC và Cubit"
+    slug: bloc-and-cubit
+    index: 9
+  - title: "Bất đồng bộ"
+    slug: asynchronous-operations
+    index: 10
+  - title: "API và kết nối"
+    slug: networking-and-apis
+    index: 11
+  - title: "Mô hình dữ liệu"
+    slug: data-models
+    index: 12
+  - title: "Lưu trữ cục bộ"
+    slug: local-storage
+    index: 13
+  - title: "Ngoại tuyến"
+    slug: offline-first-design
+    index: 14
+  - title: "Dữ liệu ngoại tuyến với Drift"
+    slug: offline-storage-with-drift
+    index: 15
+  - title: "Xác thực và quyền"
+    slug: authentication-and-authorization
+    index: 16
+  - title: "Firebase và Supabase"
+    slug: firebase-and-supabase
+    index: 17
+  - title: "Bảo mật"
+    slug: app-security
+    index: 18
+  - title: "Plugin"
+    slug: using-plugins
+    index: 19
+  - title: "Platform channel"
+    slug: platform-channels
+    index: 20
+  - title: "Phát triển plugin"
+    slug: plugin-development
+    index: 21
+  - title: "Tích hợp thiết bị"
+    slug: device-integration
+    index: 22
+  - title: "Vòng đời và nền"
+    slug: lifecycle-and-background-work
+    index: 23
+  - title: "Tệp và nội dung"
+    slug: files-and-content
+    index: 24
+  - title: "Thông báo"
+    slug: notifications
+    index: 25
+  - title: "Đa ngôn ngữ"
+    slug: localization
+    index: 26
+  - title: "Khả năng tiếp cận"
+    slug: accessibility
+    index: 27
+  - title: "Kiểm thử đơn vị"
+    slug: unit-testing
+    index: 28
+  - title: "Kiểm thử widget"
+    slug: widget-testing
+    index: 29
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 30
+  - title: "Hiệu năng"
+    slug: performance
+    index: 31
+  - title: "Build và cấu hình"
+    slug: build-configuration
+    index: 32
+  - title: "Phát hành Android"
+    slug: android-release
+    index: 33
+  - title: "Phát hành iOS"
+    slug: ios-release
+    index: 34
+  - title: "Phát hành web"
+    slug: web-deployment
+    index: 35
+  - title: "Phát hành desktop"
+    slug: desktop-distribution
+    index: 36
+  - title: "Tích hợp liên tục"
+    slug: continuous-integration
+    index: 37
+  - title: "Vận hành và bảo trì"
+    slug: operations-and-maintenance
+    index: 38
+  - title: "Dự án sổ tay đồng bộ"
+    slug: synced-notebook-project
+    index: 39

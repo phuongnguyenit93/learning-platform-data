@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Gắn chuyến theo ngày khai thác với phiên bản lịch, tàu bay thực tế và hành trình hành khách. Chuẩn hóa múi giờ, xử lý đổi tàu, chuyển hướng và hủy chuyến khi chọn mẫu số. So sánh phương án thời gian đệm theo số chuyến và lượt khách lỡ nối chuyến. Giới hạn ở khai thác lịch bay, không đi vào giá vé và bán chỗ."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "AIRLINE_OPERATIONS_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đánh giá độ tin cậy của lịch bay, trễ dây chuyền qua các vòng quay tàu bay và ảnh hưởng đến hành khách nối chuyến."
+  }
+}

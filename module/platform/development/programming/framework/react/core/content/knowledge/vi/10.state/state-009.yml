@@ -1,0 +1,3 @@
+menuLevel1: State
+menuLevel2: Tránh thay đổi state trực tiếp hoặc cập nhật vô điều kiện khi render
+status: ""

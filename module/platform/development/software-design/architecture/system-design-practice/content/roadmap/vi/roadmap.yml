@@ -1,0 +1,50 @@
+roadmap:
+  - id: khung-phan-tich-va-uoc-luong
+    title: "Khung phân tích và ước lượng tải"
+    purpose: "Chuẩn hóa quy trình giải bài toán thiết kế hệ thống từ yêu cầu đến con số tải ước lượng."
+    objectives:
+      - "Làm rõ yêu cầu chức năng, phi chức năng (SLA, độ trễ, tính nhất quán) và ranh giới phạm vi."
+      - "Tính toán QPS đọc/ghi, băng thông, dung lượng lưu trữ và kích thước bộ nhớ đệm ước lượng."
+      - "Xác định nút cổ chai sớm để định hướng thiết kế ngay từ bản phác thảo đầu tiên."
+  - id: thiet-ke-api-va-mo-hinh-du-lieu
+    title: "Thiết kế API và mô hình dữ liệu"
+    purpose: "Chuyển hóa bài toán nghiệp vụ thành hợp đồng giao tiếp và lược đồ lưu trữ phù hợp mẫu truy cập."
+    objectives:
+      - "Định nghĩa API hợp lý (REST, gRPC, WebSocket) cùng phân trang, idempotency và giới hạn tốc độ."
+      - "Lựa chọn mô hình dữ liệu quan hệ hay NoSQL dựa trên mẫu truy vấn, chỉ mục và khóa phân mảnh."
+      - "Xác định chiến lược cache, sao chép dữ liệu và dung hòa nhất quán theo đặc thù nghiệp vụ."
+  - id: bai-toan-rut-gon-url
+    title: "Thực hành thiết kế hệ thống rút gọn URL"
+    purpose: "Giải bài toán thiên về đọc lớn, sinh mã ngắn duy nhất và chuyển hướng độ trễ thấp."
+    objectives:
+      - "Thiết kế cơ chế sinh mã ngắn (base62, bộ đếm phân tán hoặc KGS) không trùng lặp ở quy mô lớn."
+      - "Tối ưu luồng chuyển hướng đọc nhiều bằng bộ nhớ đệm, CDN và mã trạng thái HTTP phù hợp."
+      - "Bổ sung thống kê lượt truy cập, hết hạn liên kết và phòng tránh lạm dụng tài nguyên."
+  - id: bai-toan-nhan-tin-thoi-gian-thuc
+    title: "Thực hành thiết kế hệ thống nhắn tin"
+    purpose: "Thiết kế luồng giao tiếp hai chiều độ trễ thấp, đảm bảo thứ tự và đồng bộ nhiều thiết bị."
+    objectives:
+      - "Tổ chức kết nối bền vững qua WebSocket hoặc gateway và ánh xạ trạng thái trực tuyến."
+      - "Đảm bảo thứ tự tin nhắn, lưu trữ bền vững, xác nhận đã nhận và đồng bộ khi ngoại tuyến."
+      - "Xử lý chat nhóm lớn và tách biệt đường truyền nội dung đa phương tiện."
+  - id: bai-toan-bang-tin-fanout
+    title: "Thực hành thiết kế hệ thống bảng tin"
+    purpose: "Xử lý bài toán phân phối bài đăng và cân bằng giữa fan-out khi ghi với fan-out khi đọc."
+    objectives:
+      - "So sánh chi phí và độ trễ của fan-out-on-write, fan-out-on-read và mô hình lai cho người nổi tiếng."
+      - "Thiết kế lưu trữ dòng thời gian, sắp xếp nội dung và phân trang con trỏ (cursor pagination)."
+      - "Giảm tải ghi đột biến thông qua hàng đợi bất đồng bộ và lưu trữ phân tầng."
+  - id: bai-toan-goi-xe-dinh-vi
+    title: "Thực hành thiết kế hệ thống gọi xe"
+    purpose: "Phối hợp dữ liệu vị trí cập nhật liên tục, ghép chuyến và giao dịch trạng thái nhất quán."
+    objectives:
+      - "Lập chỉ mục không gian (Geohash, Quadtree hoặc H3) để tìm tài xế lân cận theo thời gian thực."
+      - "Thiết kế luồng cập nhật vị trí tần suất cao tách khỏi dữ liệu giao dịch chuyến đi."
+      - "Đảm bảo khóa ghép chuyến không trùng lặp và xử lý lỗi khi tài xế hoặc hành khách hủy."
+  - id: bao-ve-va-dieu-chinh-kien-truc
+    title: "Bảo vệ và điều chỉnh kiến trúc theo quy mô"
+    purpose: "Lập luận đánh đổi, phản biện lựa chọn kỹ thuật và thích ứng khi chi phí hoặc tải thay đổi."
+    objectives:
+      - "Trình bày lý do chọn thành phần kèm phương án thay thế và rủi ro chấp nhận được."
+      - "Điều chỉnh kiến trúc khi tăng đột biến 10x quy mô hoặc cần cắt giảm chi phí hạ tầng."
+      - "Xác định điểm lỗi đơn (SPOF), kế hoạch phục hồi và chỉ số quan sát để vận hành bền vững."

@@ -1,0 +1,115 @@
+menu:
+  - title: "Dòng chảy sản xuất"
+    slug: production-flow
+    index: 0
+  - title: "Sản phẩm và vật tư"
+    slug: products-and-materials
+    index: 1
+  - title: "Cấu trúc định mức"
+    slug: bill-of-materials
+    index: 2
+  - title: "Phiên bản kỹ thuật"
+    slug: engineering-revisions
+    index: 3
+  - title: "Quy trình công nghệ"
+    slug: manufacturing-routings
+    index: 4
+  - title: "Nguồn lực phân xưởng"
+    slug: shop-floor-resources
+    index: 5
+  - title: "Kế hoạch sản xuất"
+    slug: production-planning
+    index: 6
+  - title: "Nhu cầu vật tư"
+    slug: material-requirements
+    index: 7
+  - title: "Năng lực và điểm nghẽn"
+    slug: capacity-and-bottlenecks
+    index: 8
+  - title: "Lịch phân xưởng"
+    slug: shop-floor-scheduling
+    index: 9
+  - title: "Vòng đời lệnh"
+    slug: production-order-lifecycle
+    index: 10
+  - title: "Điều kiện khởi công"
+    slug: production-readiness
+    index: 11
+  - title: "Cấp phát vật tư"
+    slug: material-issuance
+    index: 12
+  - title: "Tiêu hao và hoàn trả"
+    slug: material-consumption-and-returns
+    index: 13
+  - title: "Vật tư thay thế"
+    slug: material-substitution
+    index: 14
+  - title: "Nhật ký công đoạn"
+    slug: operation-logs
+    index: 15
+  - title: "Dở dang và chuyển bước"
+    slug: work-in-progress-and-transfers
+    index: 16
+  - title: "Sản xuất theo mẻ"
+    slug: batch-production
+    index: 17
+  - title: "Lắp ráp và số sê-ri"
+    slug: assembly-and-serial-tracking
+    index: 18
+  - title: "Ca máy và dừng chuyền"
+    slug: machine-shifts-and-line-stoppages
+    index: 19
+  - title: "Kiểm tra chất lượng"
+    slug: quality-inspection
+    index: 20
+  - title: "Kiểm soát quá trình"
+    slug: process-control
+    index: 21
+  - title: "Hàng không phù hợp"
+    slug: nonconforming-products
+    index: 22
+  - title: "Làm lại và sửa chữa"
+    slug: rework-and-repair
+    index: 23
+  - title: "Hao hụt và phế liệu"
+    slug: production-loss-and-scrap
+    index: 24
+  - title: "Gia công ngoài"
+    slug: subcontracted-production
+    index: 25
+  - title: "Đóng gói và nhập kho"
+    slug: packing-and-finished-goods-receipt
+    index: 26
+  - title: "Truy xuất nguồn gốc"
+    slug: lot-traceability
+    index: 27
+  - title: "Khoanh vùng và thu hồi"
+    slug: containment-and-recalls
+    index: 28
+  - title: "Đối soát sản lượng"
+    slug: production-output-reconciliation
+    index: 29
+  - title: "Chi phí và đóng lệnh"
+    slug: costing-and-order-closure
+    index: 30
+  - title: "Trao đổi với MES"
+    slug: mes-data-exchange
+    index: 31
+  - title: "Chất lượng dữ liệu"
+    slug: manufacturing-data-quality
+    index: 32
+  - title: "Quyền và bằng chứng"
+    slug: shop-floor-access-and-evidence
+    index: 33
+  - title: "Chỉ số phân xưởng"
+    slug: shop-floor-metrics
+    index: 34
+  - title: "Điều độ ngoại lệ"
+    slug: production-schedule-exceptions
+    index: 35
+  - title: "Nghiệm thu phân xưởng"
+    slug: shop-floor-acceptance-testing
+    index: 36
+  - title: "Thực hành xuyên suốt"
+    slug: production-lot-case-study
+    index: 37

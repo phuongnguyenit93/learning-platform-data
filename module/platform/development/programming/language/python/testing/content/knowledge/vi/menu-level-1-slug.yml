@@ -1,0 +1,100 @@
+menu:
+  - title: "Tư duy kiểm thử"
+    slug: testing-mindset
+    index: 0
+  - title: "Tổ chức dự án"
+    slug: test-project-setup
+    index: 1
+  - title: "pytest cơ bản"
+    slug: pytest-fundamentals
+    index: 2
+  - title: "Assertion và chẩn đoán"
+    slug: assertions-and-diagnostics
+    index: 3
+  - title: "Tham số và marker"
+    slug: parametrization-and-markers
+    index: 4
+  - title: "Thiết kế fixture"
+    slug: fixture-design
+    index: 5
+  - title: "Vòng đời fixture"
+    slug: fixture-lifecycle
+    index: 6
+  - title: "unittest"
+    slug: unittest
+    index: 7
+  - title: "Test double"
+    slug: test-doubles
+    index: 8
+  - title: "Mock và patch"
+    slug: mocking-and-patching
+    index: 9
+  - title: "Dữ liệu kiểm thử"
+    slug: test-data
+    index: 10
+  - title: "Thời gian và ngẫu nhiên"
+    slug: time-and-randomness
+    index: 11
+  - title: "Tệp và CLI"
+    slug: files-and-cli
+    index: 12
+  - title: "Hypothesis cơ bản"
+    slug: hypothesis-fundamentals
+    index: 13
+  - title: "Hypothesis nâng cao"
+    slug: advanced-hypothesis
+    index: 14
+  - title: "pytest-asyncio"
+    slug: pytest-asyncio
+    index: 15
+  - title: "AnyIO và đồng thời"
+    slug: anyio-and-concurrency
+    index: 16
+  - title: "Cơ sở dữ liệu"
+    slug: database-testing
+    index: 17
+  - title: "Testcontainers"
+    slug: testcontainers
+    index: 18
+  - title: "HTTP và dịch vụ"
+    slug: http-and-service-testing
+    index: 19
+  - title: "Hợp đồng dịch vụ"
+    slug: service-contract-testing
+    index: 20
+  - title: "Playwright với pytest"
+    slug: playwright-with-pytest
+    index: 21
+  - title: "Locator và tương tác"
+    slug: playwright-locators-and-interactions
+    index: 22
+  - title: "Trạng thái và mạng"
+    slug: playwright-state-and-network
+    index: 23
+  - title: "Trace và chẩn đoán"
+    slug: playwright-tracing-and-diagnostics
+    index: 24
+  - title: "Selenium WebDriver"
+    slug: selenium-webdriver
+    index: 25
+  - title: "Selenium nâng cao"
+    slug: advanced-selenium
+    index: 26
+  - title: "Chạy song song"
+    slug: parallel-test-execution
+    index: 27
+  - title: "Coverage"
+    slug: code-coverage
+    index: 28
+  - title: "Chất lượng bộ test"
+    slug: test-suite-quality
+    index: 29
+  - title: "Flaky test"
+    slug: flaky-tests
+    index: 30
+  - title: "CI kiểm thử"
+    slug: test-ci-pipelines
+    index: 31
+  - title: "Dự án tổng hợp"
+    slug: inventory-testing-project
+    index: 32

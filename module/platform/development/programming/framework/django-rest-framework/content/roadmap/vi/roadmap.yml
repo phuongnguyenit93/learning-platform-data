@@ -1,0 +1,57 @@
+roadmap:
+  - id: nhap-mon-api
+    title: "Nhập môn API"
+    purpose: "Nắm vai trò của DRF và luồng xử lý một yêu cầu API."
+    objectives:
+      - "Khởi tạo API JSON và dùng browsable API để khám phá endpoint."
+      - "Theo dõi Request, Response và mã trạng thái HTTP."
+      - "Xác định hợp đồng dữ liệu và ranh giới trách nhiệm của DRF."
+  - id: serializer-va-du-lieu
+    title: "Serializer và dữ liệu"
+    purpose: "Thiết kế biểu diễn dữ liệu và kiểm tra đầu vào rõ ràng."
+    objectives:
+      - "Dùng Serializer và ModelSerializer cho dữ liệu đọc, tạo và cập nhật."
+      - "Kiểm tra trường, quy tắc liên trường và quan hệ có giới hạn truy cập."
+      - "Xử lý nested writes và lỗi validation trong giao dịch nhất quán."
+  - id: view-va-dinh-tuyen
+    title: "View và định tuyến"
+    purpose: "Chọn mức trừu tượng phù hợp để xây dựng endpoint dễ bảo trì."
+    objectives:
+      - "Triển khai APIView, generic view và các hook lưu dữ liệu."
+      - "Kết hợp ViewSet, router và action cho hành vi nghiệp vụ."
+      - "Giữ nhất quán phương thức HTTP, URL và phản hồi lỗi."
+  - id: xac-thuc-va-phan-quyen
+    title: "Xác thực và phân quyền"
+    purpose: "Bảo vệ tài nguyên theo người dùng, đối tượng và tenant."
+    objectives:
+      - "Chọn session hoặc token, xử lý CSRF và đối chiếu phạm vi ủy quyền OAuth 2.0 với quyền truy cập."
+      - "Phối hợp quyền cấp view, quyền đối tượng và queryset đã giới hạn."
+      - "Ngăn rò rỉ dữ liệu giữa tenant trong danh sách, quan hệ và thao tác ghi."
+  - id: truy-van-va-truyen-du-lieu
+    title: "Truy vấn và truyền dữ liệu"
+    purpose: "Cung cấp danh sách và tệp có giới hạn tài nguyên rõ ràng."
+    objectives:
+      - "Thiết kế lọc, tìm kiếm, sắp xếp và phân trang ổn định."
+      - "Tối ưu truy vấn và serializer để tránh N+1."
+      - "Kiểm soát upload, kích thước phản hồi và quyền tải tệp xuất theo yêu cầu."
+  - id: hop-dong-va-phien-ban
+    title: "Hợp đồng và phiên bản"
+    purpose: "Duy trì API có tài liệu chính xác và thay đổi tương thích."
+    objectives:
+      - "Mô tả request, response, lỗi và xác thực bằng OpenAPI."
+      - "Sinh schema bằng drf-spectacular và kiểm tra sai lệch hợp đồng."
+      - "Kiểm thử với client phiên bản trước và lập kế hoạch ngừng hỗ trợ endpoint."
+  - id: kiem-thu-va-do-luong
+    title: "Kiểm thử và đo lường"
+    purpose: "Chứng minh hành vi API bằng kiểm thử và số đo hiệu năng."
+    objectives:
+      - "Dùng APIRequestFactory và APIClient đúng phạm vi kiểm thử."
+      - "Kiểm thử validation, phân quyền, cách ly tenant và hợp đồng phản hồi."
+      - "Đo số truy vấn, thời gian phản hồi và hành vi khi tải tăng."
+  - id: trien-khai-api-don-hang
+    title: "Triển khai API đơn hàng"
+    purpose: "Hoàn thiện API đơn hàng sẵn sàng vận hành có kiểm soát."
+    objectives:
+      - "Xây dựng luồng tạo đơn, cập nhật trạng thái và upload chứng từ có test."
+      - "Áp dụng throttle theo người dùng với cache dùng chung và giới hạn ở hạ tầng."
+      - "Triển khai, giám sát lỗi và kiểm tra khả năng khôi phục dịch vụ."

@@ -1,0 +1,22 @@
+references:
+- title: 'Microsoft Learn: APIs overview'
+  url: https://learn.microsoft.com/en-us/aspnet/core/fundamentals/apis
+  description: Giới thiệu Minimal APIs và API dùng controller, cùng các hướng dẫn xây dựng endpoint HTTP.
+- title: Microsoft Learn — Web API controllers
+  url: https://learn.microsoft.com/en-us/aspnet/core/web-api/
+  description: Quy ước ApiController, nguồn binding và phản hồi khi dữ liệu không hợp lệ.
+- title: Microsoft Learn — Generate OpenAPI documents
+  url: https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/aspnetcore-openapi
+  description: Cấu hình sinh và tùy biến hợp đồng OpenAPI trong ASP.NET Core.
+- title: Microsoft Learn — ASP.NET Core 10 release notes
+  url: https://learn.microsoft.com/en-us/aspnet/core/release-notes/aspnetcore-10.0?view=aspnetcore-10.0
+  description: Kiểm tra đầu vào cho Minimal APIs và những thay đổi ảnh hưởng đến API.
+- title: 'Microsoft Learn: Overview of ASP.NET Core SignalR'
+  url: https://learn.microsoft.com/en-us/aspnet/core/signalr/introduction
+  description: Giải thích hub, kết nối, truyền thông điệp và các lựa chọn mở rộng chức năng thời gian thực.
+- title: Microsoft Learn — gRPC on .NET
+  url: https://learn.microsoft.com/en-us/aspnet/core/grpc/
+  description: Hợp đồng dịch vụ, loại lời gọi và tích hợp gRPC trong .NET.
+- title: Microsoft Learn — Integration tests in ASP.NET Core
+  url: https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests
+  description: Dùng WebApplicationFactory, máy chủ thử nghiệm và HttpClient để kiểm tra hợp đồng phản hồi.

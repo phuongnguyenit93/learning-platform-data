@@ -1,0 +1,3933 @@
+menu:
+- slug: application-planning
+  title: Định hướng ứng dụng
+  childs:
+  - slug: application-planning-001
+    title: 'Các dạng ứng dụng Python: công cụ dòng lệnh, thư viện nội bộ, dịch vụ web và tiến trình nền'
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-002
+    title: Xác định người dùng, đầu vào đầu ra và cách phân phối ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-003
+    title: Chuyển yêu cầu nghiệp vụ thành trường hợp sử dụng và tiêu chí nghiệm thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-004
+    title: Phân biệt mã thử nghiệm, script tự động hóa và ứng dụng có vòng đời vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-005
+    title: Lựa chọn thư viện hoặc framework theo yêu cầu tích hợp và triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-006
+    title: Xác định ràng buộc về phiên bản Python, hệ điều hành và tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-007
+    title: Lập kế hoạch phát triển từ bản chạy tối thiểu đến bản có thể phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-planning-008
+    title: Lựa chọn CLI, GUI desktop, giao diện dữ liệu hoặc dịch vụ web theo cách tương tác và môi trường phân phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-structure
+  title: Cấu trúc dự án
+  childs:
+  - slug: project-structure-001
+    title: Tổ chức package, module, thư mục kiểm thử và tài liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-002
+    title: So sánh cấu trúc src với cấu trúc package đặt trực tiếp ở thư mục gốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-003
+    title: Vai trò của pyproject.toml và các tệp cấu hình dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-004
+    title: Điểm vào ứng dụng, hàm main và mẫu kiểm tra __name__
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-005
+    title: Tổ chức import, tránh phụ thuộc vòng và tác dụng phụ khi import
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-006
+    title: Tách mã ứng dụng, cấu hình môi trường, dữ liệu mẫu và tệp sinh ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-007
+    title: Quy ước đặt tên và ranh giới giữa package công khai với mã nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-structure-008
+    title: Xây dựng lệnh phát triển nhất quán cho chạy, kiểm thử, kiểm tra và đóng gói
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-environments
+  title: Môi trường Python
+  childs:
+  - slug: python-environments-001
+    title: Chọn và kiểm tra trình thông dịch, phiên bản Python và kiến trúc hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environments-002
+    title: Tạo, kích hoạt, tái tạo và loại bỏ môi trường ảo với venv
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environments-003
+    title: Phân biệt Python toàn hệ thống, môi trường ảo và môi trường của công cụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environments-004
+    title: Cài đặt và chạy công cụ bằng đúng trình thông dịch với python -m
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environments-005
+    title: Quản lý nhiều phiên bản Python và tính tương thích giữa môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environments-006
+    title: Tách môi trường phát triển, kiểm thử, staging và production
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environments-007
+    title: Nhận diện lỗi PATH, quyền truy cập và cài nhầm package vào môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-environments-008
+    title: Ghi lại điều kiện môi trường để người khác có thể tái tạo dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-management
+  title: Quản lý phụ thuộc
+  childs:
+  - slug: dependency-management-001
+    title: Phân biệt phụ thuộc trực tiếp, gián tiếp, tùy chọn và phụ thuộc phát triển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-002
+    title: Khai báo phụ thuộc, giới hạn phiên bản và environment marker
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-003
+    title: Cài đặt package với pip, extras và chế độ editable
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-004
+    title: Requirements, constraints và vai trò khác nhau trong việc cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-005
+    title: Giải quyết xung đột phiên bản và đọc thông tin cây phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-006
+    title: Khóa phiên bản và tái lập môi trường bằng công cụ quản lý phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-007
+    title: Tổ chức nhóm phụ thuộc và quy trình làm việc với Poetry, uv hoặc pip-tools
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-008
+    title: Kho package công khai, kho riêng và xác thực khi tải phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-009
+    title: Cập nhật, kiểm tra tính tương thích và đánh giá rủi ro của phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-management-010
+    title: Kiểm soát nguồn package, hash và dữ liệu nhạy cảm trong cấu hình công cụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-configuration
+  title: Cấu hình ứng dụng
+  childs:
+  - slug: application-configuration-001
+    title: Phân loại cấu hình theo môi trường và tách cấu hình khỏi mã nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-002
+    title: Đọc biến môi trường, tệp cấu hình và đối số dòng lệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-003
+    title: Thứ tự ưu tiên giữa giá trị mặc định và các nguồn cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-004
+    title: Phân tích kiểu, kiểm tra hợp lệ và báo lỗi cấu hình khi khởi động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-005
+    title: Thiết kế đối tượng settings và truyền cấu hình vào các thành phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-006
+    title: Sử dụng tệp .env trong phát triển và quản lý tệp mẫu cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-007
+    title: Quản lý secret, tránh ghi vào Git và hạn chế xuất hiện trong log
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-configuration-008
+    title: Thay đổi cấu hình, cờ tính năng và hành vi khi thiếu giá trị bắt buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-architecture
+  title: Kiến trúc ứng dụng
+  childs:
+  - slug: application-architecture-001
+    title: Tách giao diện, nghiệp vụ, truy cập dữ liệu và tích hợp bên ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-002
+    title: Thiết kế lớp dịch vụ và trường hợp sử dụng độc lập với framework
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-003
+    title: Áp dụng dependency injection qua hàm, constructor và cơ chế của framework
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-004
+    title: Định nghĩa interface bằng protocol hoặc lớp cơ sở theo nhu cầu thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-005
+    title: Tổ chức repository, adapter và ranh giới giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-006
+    title: Quản lý tài nguyên bằng context manager và vòng đời ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-007
+    title: Thiết kế ngoại lệ nghiệp vụ và chuyển thành kết quả phù hợp ở lớp giao diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-architecture-008
+    title: Lựa chọn kiến trúc vừa đủ và kiểm soát độ phức tạp khi dự án mở rộng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-modeling-and-validation
+  title: Mô hình và xác thực dữ liệu
+  childs:
+  - slug: data-modeling-and-validation-001
+    title: Phân biệt mô hình miền, mô hình lưu trữ và dữ liệu trao đổi qua API
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-and-validation-002
+    title: Biểu diễn dữ liệu bằng dataclass, TypedDict và mô hình xác thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-and-validation-003
+    title: Kiểm tra đầu vào bằng Pydantic hoặc thư viện phù hợp với framework
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-and-validation-004
+    title: Phân biệt trường bắt buộc, giá trị mặc định, null và trường không được gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-and-validation-005
+    title: Ràng buộc dữ liệu, xác thực liên trường và chuyển đổi kiểu có kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-and-validation-006
+    title: Tuần tự hóa số thập phân, UUID, enum, ngày giờ và cấu trúc lồng nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-and-validation-007
+    title: Chuẩn hóa lỗi dữ liệu thành thông báo phù hợp cho CLI hoặc HTTP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-modeling-and-validation-008
+    title: Quản lý thay đổi schema và duy trì tương thích với dữ liệu cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: command-line-applications
+  title: Ứng dụng dòng lệnh
+  childs:
+  - slug: command-line-applications-001
+    title: Thiết kế lệnh, lệnh con, đối số vị trí và tùy chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-002
+    title: Xây dựng bộ phân tích với argparse và thông báo trợ giúp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-003
+    title: Tổ chức ứng dụng CLI bằng Click hoặc Typer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-004
+    title: Kiểm tra đối số, kiểu dữ liệu và tổ hợp tùy chọn không hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-005
+    title: Đọc stdin, ghi stdout, stderr và kết hợp với pipeline
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-006
+    title: Quy định mã thoát và chuyển lỗi nghiệp vụ thành kết quả của tiến trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-007
+    title: Hiển thị tiến độ, xác nhận và chế độ không tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-008
+    title: Hỗ trợ mức độ chi tiết, định dạng đầu ra và khả năng dùng trong tự động hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-009
+    title: Tạo console entry point và chạy ứng dụng bằng python -m
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-applications-010
+    title: Xử lý ngắt từ người dùng và dọn dẹp tài nguyên trước khi thoát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-system-integration
+  title: Tệp và tích hợp hệ thống
+  childs:
+  - slug: files-and-system-integration-001
+    title: Quản lý đường dẫn đa nền tảng bằng pathlib
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-system-integration-002
+    title: Đọc ghi văn bản, dữ liệu nhị phân, encoding và ký tự xuống dòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-system-integration-003
+    title: Xử lý JSON, CSV và tệp cấu hình có cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-system-integration-004
+    title: Đọc ghi dữ liệu lớn theo luồng và kiểm soát bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-system-integration-005
+    title: Tệp tạm, thư mục làm việc và ghi tệp theo cách giảm nguy cơ hỏng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-system-integration-006
+    title: Làm việc với quyền truy cập, đường dẫn không tồn tại và lỗi hệ thống tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-system-integration-007
+    title: Gọi tiến trình con bằng subprocess, truyền đối số và thu thập kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-system-integration-008
+    title: Quản lý timeout, mã thoát và đầu ra của tiến trình con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-system-integration-009
+    title: Tránh chèn lệnh shell và xử lý an toàn đường dẫn từ đầu vào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: desktop-gui
+  title: GUI desktop
+  childs:
+  - slug: desktop-gui-001
+    title: Lựa chọn Tkinter hoặc PySide6 theo yêu cầu giao diện, nền tảng và vòng lặp sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-002
+    title: Tạo giao diện Tkinter với Tk, ttk widget và bố cục grid hoặc pack trong từng container
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-003
+    title: Đồng bộ dữ liệu Tkinter qua biến và callback, hẹn tác vụ bằng after và hủy bằng after_cancel khi đóng cửa sổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-004
+    title: Tổ chức QApplication, QMainWindow, quan hệ cha con và signal slot trong PySide6
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-005
+    title: Hiển thị và xác thực dữ liệu Qt bằng model và view với cập nhật trạng thái có kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-006
+    title: Chuyển việc dài của Tkinter sang worker và nhận kết quả qua hàng đợi trên luồng GUI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-007
+    title: Dùng QObject và QThread để báo tiến độ, hủy tác vụ và dừng ứng dụng Qt đúng vòng đời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-008
+    title: Chẩn đoán cửa sổ treo, TclError, đối tượng Qt bị hủy và callback đến sau khi cửa sổ đóng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-009
+    title: Kiểm thử callback, tác vụ nền và đóng cửa sổ bằng adapter giả, vòng lặp Tk có giới hạn hoặc pytest-qt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-010
+    title: Đóng gói GUI bằng PyInstaller với Tcl/Tk hoặc Qt plugin, tài nguyên kèm theo và smoke test trên máy sạch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-gui-011
+    title: Thực hành phát hành ứng dụng Tkinter hoặc PySide6 có nhập liệu, tác vụ có thể hủy và bộ kiểm thử hồi quy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-applications
+  title: Giao diện dữ liệu
+  childs:
+  - slug: data-applications-001
+    title: Lựa chọn Streamlit hoặc Gradio và tái sử dụng lớp nghiệp vụ độc lập với giao diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-002
+    title: Tổ chức widget, form, callback và st.session_state theo cơ chế chạy lại của Streamlit
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-003
+    title: Phân biệt cache dữ liệu với cache tài nguyên Streamlit và thiết kế khóa tách dữ liệu người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-004
+    title: Xử lý tệp tải lên, kiểm tra đầu vào và hiển thị kết quả hoặc lỗi trong Streamlit
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-005
+    title: Dùng AppTest kiểm tra tương tác, trạng thái phiên và tác dụng phụ bị lặp khi script chạy lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-006
+    title: Xây dựng Interface hoặc Blocks trong Gradio với hợp đồng component đầu vào đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-007
+    title: Phối hợp sự kiện, trạng thái phiên, hàng đợi và giới hạn đồng thời trong Gradio
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-008
+    title: Xử lý lỗi callback, tác vụ bị hủy và kết quả không khớp component Gradio
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-009
+    title: Kiểm soát tệp tạm, đường dẫn được phục vụ và quyền truy cập của ứng dụng Gradio
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-010
+    title: Triển khai giao diện dữ liệu với secret, giới hạn tài nguyên và kiểm thử cách ly nhiều phiên qua client hoặc trình
+      duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-applications-011
+    title: Thực hành xây dựng giao diện Streamlit hoặc Gradio có gửi công việc, theo dõi trạng thái và kiểm thử lỗi dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-for-web-apps
+  title: HTTP cho ứng dụng web
+  childs:
+  - slug: http-for-web-apps-001
+    title: Mô hình request response và vòng đời xử lý một yêu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-for-web-apps-002
+    title: Phương thức HTTP, mã trạng thái và ngữ nghĩa của tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-for-web-apps-003
+    title: Header, query parameter, path parameter và nội dung yêu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-for-web-apps-004
+    title: Content-Type, Accept và thương lượng định dạng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-for-web-apps-005
+    title: Cookie, session và tính không trạng thái của HTTP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-for-web-apps-006
+    title: JSON, form, multipart và tải lên tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-for-web-apps-007
+    title: Chuyển hướng, bộ nhớ đệm HTTP và yêu cầu có điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-for-web-apps-008
+    title: TLS, reverse proxy và thông tin yêu cầu được chuyển tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: web-framework-selection
+  title: Lựa chọn framework web
+  childs:
+  - slug: web-framework-selection-001
+    title: Chọn một nhánh Flask, Django hoặc FastAPI theo yêu cầu ứng dụng, kinh nghiệm nhóm và môi trường triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-002
+    title: So sánh các nhánh trên cùng tính năng quản lý công việc có xác thực, quyền sở hữu, lưu dữ liệu và API
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-003
+    title: Tổ chức application factory, Blueprint, application context và request context trong nhánh Flask
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-004
+    title: Ghép template, static file và session vào luồng request response có bảo vệ biểu mẫu Flask
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-005
+    title: Tích hợp cấu hình, extension, cơ sở dữ liệu và hook dọn tài nguyên khi Flask gặp lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-006
+    title: Tổ chức project, app, settings, URL, view và template trong nhánh Django
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-007
+    title: Ghép Django ORM, Form, ModelForm và admin với người dùng, session cùng quyền sở hữu tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-008
+    title: Kết nối middleware, signal, management command và Django REST Framework với nghiệp vụ Django
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-009
+    title: Ghép APIRouter, tham số yêu cầu, Pydantic và response model vào hợp đồng OpenAPI của FastAPI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-010
+    title: Quản lý dependency, lifespan, endpoint đồng bộ hoặc bất đồng bộ, middleware và lỗi trả về trong FastAPI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-011
+    title: Kiểm chứng tải tệp, streaming hoặc WebSocket với giới hạn tài nguyên và vòng đời kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-framework-selection-012
+    title: Nghiệm thu nhánh đã chọn bằng kiểm thử HTTP, quyền truy cập, dữ liệu và lệnh chạy WSGI hoặc ASGI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-design
+  title: Thiết kế API
+  childs:
+  - slug: api-design-001
+    title: Thiết kế tài nguyên, URL và thao tác theo ngữ nghĩa REST
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-002
+    title: Chuẩn hóa request, response và cấu trúc lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-003
+    title: Thiết kế phân trang, lọc, sắp xếp và truy vấn danh sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-004
+    title: Quản lý phiên bản API và thay đổi hợp đồng tương thích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-005
+    title: Idempotency và xử lý yêu cầu được gửi lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-006
+    title: Kiểm soát đồng thời cập nhật và tránh ghi đè dữ liệu ngoài ý muốn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-007
+    title: Tải lên, tải xuống và truyền dữ liệu lớn qua API
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-008
+    title: Mô tả API bằng OpenAPI, ví dụ dữ liệu và quy ước lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-design-009
+    title: Thiết kế webhook, xác minh nguồn gửi và xử lý sự kiện trùng lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: external-api-integration
+  title: Tích hợp API bên ngoài
+  childs:
+  - slug: external-api-integration-001
+    title: Chọn Requests hoặc HTTPX, chế độ đồng bộ hoặc bất đồng bộ và ranh giới adapter cho dịch vụ ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-api-integration-002
+    title: Quản lý session, connection pool, vòng đời client và việc đóng response hoặc luồng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-api-integration-003
+    title: Gửi tham số, JSON, biểu mẫu, header và thông tin xác thực theo hợp đồng tích hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-api-integration-004
+    title: Phân loại lỗi kết nối, timeout, mã HTTP và lỗi dữ liệu thành kết quả ứng dụng có thể xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-api-integration-005
+    title: Đặt timeout kết nối, đọc, ghi, chờ pool và deadline toàn thao tác theo ngân sách thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-api-integration-006
+    title: Retry có giới hạn với backoff, Retry-After và khóa idempotency cho thao tác có thể thử lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-api-integration-007
+    title: Đặt circuit breaker tại adapter dịch vụ ngoài, chọn lỗi được tính và kiểm chứng trạng thái đóng, mở, thăm dò phục
+      hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-api-integration-008
+    title: Phân biệt mở mạch với retry, phối hợp ngân sách thử lại cùng deadline để tránh khuếch đại lưu lượng khi dịch vụ
+      ngoài lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-api-integration-009
+    title: Tích hợp phân trang, rate limit, giới hạn đồng thời và truyền tải theo luồng với đầu ra từng phần có kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: external-api-integration-010
+    title: Kiểm thử hợp đồng adapter bằng máy chủ mẫu hoặc bản ghi được phép, gồm timeout, dữ liệu sai và loại bỏ secret khỏi
+      log
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-storage
+  title: Lưu trữ đối tượng
+  childs:
+  - slug: object-storage-001
+    title: Tích hợp SDK lưu trữ đối tượng trong bucket và luồng tải lên, tải xuống được cấp quyền với thông tin truy cập theo
+      môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-storage-002
+    title: Ánh xạ khóa đối tượng với bản ghi ứng dụng và kiểm tra metadata, quyền sở hữu, dung lượng, loại tệp cùng checksum
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-storage-003
+    title: Tải tệp theo luồng hoặc multipart với timeout, giới hạn bộ nhớ và hủy phần tải dở khi thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-storage-004
+    title: Cấp URL ký có thời hạn cho thao tác được phép và loại bỏ chữ ký, token cùng dữ liệu nhạy cảm khỏi log
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-storage-005
+    title: Phối hợp lưu đối tượng với giao dịch cơ sở dữ liệu bằng trạng thái xử lý, thao tác idempotent và dọn đối tượng
+      mồ côi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-storage-006
+    title: Kiểm thử upload, download, hết quyền, timeout và phục hồi bằng môi trường lưu trữ thử nghiệm được cấp quyền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: java-and-spring-integration
+  title: Tích hợp Java và Spring
+  childs:
+  - slug: java-and-spring-integration-001
+    title: Xác định ranh giới giữa ứng dụng Python và dịch vụ Java hoặc Spring, lựa chọn HTTP JSON hay gRPC theo hợp đồng
+      sẵn có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: java-and-spring-integration-002
+    title: Đọc OpenAPI của dịch vụ Spring, tạo hoặc viết HTTP client Python và đối chiếu request, response cùng mã lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: java-and-spring-integration-003
+    title: Thống nhất biểu diễn JSON giữa Python và Java cho Decimal hoặc BigDecimal, múi giờ, null và trường bị bỏ qua
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: java-and-spring-integration-004
+    title: Quản lý tệp .proto dùng chung, sinh mã Python client bằng grpcio-tools và giữ phiên bản hợp đồng tương thích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: java-and-spring-integration-005
+    title: Gọi dịch vụ gRPC Java từ Python bằng stub, quản lý channel, TLS, metadata xác thực và vòng đời client
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: java-and-spring-integration-006
+    title: Đặt timeout HTTP và deadline gRPC theo ngân sách thời gian của luồng xử lý qua Python và Spring
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: java-and-spring-integration-007
+    title: Ánh xạ lỗi HTTP và gRPC, giới hạn retry và dùng khóa idempotency để tránh lặp tác động nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: java-and-spring-integration-008
+    title: Truyền trace context và request ID giữa Python với Spring để đối chiếu log, độ trễ và lỗi tích hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: java-and-spring-integration-009
+    title: Kiểm thử hợp đồng Python và Spring với dữ liệu Decimal, múi giờ, null, thay đổi schema và tình huống timeout
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: web-data-and-browser-automation
+  title: Dữ liệu web và trình duyệt
+  childs:
+  - slug: web-data-and-browser-automation-001
+    title: Chọn API chính thức, HTML tĩnh hoặc Playwright theo đầu vào, độ ổn định và chi phí tích hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-data-and-browser-automation-002
+    title: Xác định nguồn được phép, điều khoản, robots policy, tài khoản và phạm vi truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-data-and-browser-automation-003
+    title: Định nghĩa hợp đồng bản ghi, trường bắt buộc, URL nguồn, thời điểm lấy và quy tắc lưu dữ liệu nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-data-and-browser-automation-004
+    title: Kiểm chứng bộ trích xuất dùng BeautifulSoup hoặc lxml với XPath bằng HTML mẫu, phân trang và checkpoint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-data-and-browser-automation-005
+    title: Kiểm chứng luồng Playwright bằng hành trình mẫu, locator, điều kiện chờ và browser context được cô lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-data-and-browser-automation-006
+    title: Tích hợp dữ liệu thu thập với timeout, giới hạn dung lượng, rate limit, hủy công việc và kết quả từng phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-data-and-browser-automation-007
+    title: Kiểm tra bản ghi trùng, thiếu trường, kết quả rỗng và thay đổi cấu trúc trên nguồn mẫu được phép
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-data-and-browser-automation-008
+    title: Bàn giao lệnh chạy, dữ liệu mẫu, báo cáo chất lượng và trace hoặc ảnh lỗi đã lọc dữ liệu nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-data-and-browser-automation-009
+    title: Đóng phiên trình duyệt khi hủy và dừng ở đăng nhập ngoài quyền, CAPTCHA hoặc cơ chế chặn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: database-connections
+  title: Kết nối cơ sở dữ liệu
+  childs:
+  - slug: database-connections-001
+    title: Lựa chọn cơ sở dữ liệu quan hệ hoặc phi quan hệ theo mô hình truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-connections-002
+    title: Thiết lập kết nối và cấu hình thông tin truy cập an toàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-connections-003
+    title: Sử dụng SQLite cho ứng dụng phù hợp và nhận diện giới hạn vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-connections-004
+    title: Tích hợp PostgreSQL hoặc hệ quản trị quan hệ khác qua driver
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-connections-005
+    title: Truy vấn có tham số và phòng tránh SQL injection
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-connections-006
+    title: Quản lý connection pool, timeout và giới hạn số kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-connections-007
+    title: Vòng đời connection, cursor và dọn dẹp khi có lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-connections-008
+    title: Thiết kế khóa, quan hệ, ràng buộc và chỉ mục cho truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-connections-009
+    title: Phân biệt driver đồng bộ với bất đồng bộ và yêu cầu của ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-layer-integration
+  title: Tích hợp lớp dữ liệu
+  childs:
+  - slug: data-layer-integration-001
+    title: Chọn SQL trực tiếp, query builder hoặc ORM theo trường hợp sử dụng và phạm vi bảo trì
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-integration-002
+    title: Kết nối adapter Django ORM hoặc SQLAlchemy với mô hình, quan hệ và truy vấn của ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-integration-003
+    title: Gắn connection, Session hoặc AsyncSession với đơn vị công việc và vòng đời request, CLI hoặc worker
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-integration-004
+    title: Dùng repository để tách model lưu trữ, schema API và đối tượng nghiệp vụ khi cần thay thế hạ tầng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-integration-005
+    title: Kiểm chứng truy vấn của luồng ứng dụng bằng số lần truy vấn, phân trang, tải quan hệ và phát hiện N+1
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-integration-006
+    title: Kiểm thử adapter dữ liệu với cơ sở dữ liệu thực, ràng buộc, rollback và dọn tài nguyên khi thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transactions-and-migrations
+  title: Giao dịch và migration
+  childs:
+  - slug: transactions-and-migrations-001
+    title: Đặt ranh giới commit và rollback cho một thao tác nghiệp vụ qua CLI, API hoặc worker
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-migrations-002
+    title: Kiểm chứng tính nhất quán khi nhiều yêu cầu cập nhật cùng dữ liệu với mức cô lập đã chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-migrations-003
+    title: Xử lý xung đột cập nhật và deadlock trong luồng ứng dụng bằng khóa hoặc kiểm tra phiên bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-migrations-004
+    title: Phối hợp nhiều thay đổi qua unit of work và kiểm chứng rollback khi một bước thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-migrations-005
+    title: Tích hợp lệnh migration Alembic hoặc Django vào quy trình khởi tạo và phát hành ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-migrations-006
+    title: Thử migration trên dữ liệu mẫu, kiểm tra schema và chặn phát hành khi không áp dụng được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-migrations-007
+    title: Lập kế hoạch backfill và thay đổi schema tương thích với các phiên bản ứng dụng đang chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-migrations-008
+    title: Thực hành phục hồi sau migration lỗi và xác định trường hợp downgrade không khôi phục được dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-migrations-009
+    title: Giữ nhất quán dữ liệu với sự kiện hoặc tác vụ ngoài khi giao dịch rollback hay công việc chạy lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-and-authorization
+  title: Xác thực và phân quyền
+  childs:
+  - slug: authentication-and-authorization-001
+    title: Lập ma trận quyền nghiệp vụ theo vai trò, hành động, quyền sở hữu và trạng thái tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-002
+    title: Đăng ký, đăng nhập, đăng xuất và quản lý trạng thái người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-003
+    title: Lưu mật khẩu bằng cơ chế băm dành cho mật khẩu và quy trình đặt lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-004
+    title: Cookie session, token và tiêu chí lựa chọn theo kiểu ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-005
+    title: Xác minh token, thời hạn hiệu lực và quản lý khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-006
+    title: Tích hợp OAuth 2.0 hoặc OpenID Connect theo vai trò của ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-007
+    title: Phân quyền theo vai trò, quyền cụ thể và quyền sở hữu tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-008
+    title: Kiểm tra quyền ở lớp xử lý nghiệp vụ và lớp truy cập tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-009
+    title: Kiểm thử các trường hợp không đăng nhập, thiếu quyền và truy cập chéo người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-security
+  title: Bảo mật ứng dụng
+  childs:
+  - slug: application-security-001
+    title: Xác thực đầu vào và kiểm soát dữ liệu tại ranh giới tin cậy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-002
+    title: Phòng tránh SQL injection, chèn lệnh và chèn nội dung template
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-003
+    title: XSS, CSRF và cấu hình cookie cho ứng dụng web
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-004
+    title: CORS, host được phép và cấu hình proxy tin cậy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-005
+    title: Kiểm soát tải lên tệp, đường dẫn và dung lượng yêu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-006
+    title: SSRF và giới hạn truy cập mạng khi ứng dụng nhận URL đầu vào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-007
+    title: Giới hạn tốc độ, tài nguyên và các thao tác tốn chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-008
+    title: Giữ bí mật cấu hình và loại bỏ thông tin nhạy cảm khỏi lỗi, log
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-009
+    title: Kiểm tra phụ thuộc và xử lý lỗ hổng trong vòng đời phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-security-010
+    title: Ngăn giải tuần tự hóa dữ liệu không tin cậy bằng cơ chế nguy hiểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-and-async
+  title: Đồng thời và bất đồng bộ
+  childs:
+  - slug: concurrency-and-async-001
+    title: Phân biệt công việc bị giới hạn bởi I/O và bởi CPU
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-async-002
+    title: Lựa chọn asyncio, thread hoặc process theo tính chất công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-async-003
+    title: Event loop, coroutine, task và phối hợp bằng await
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-async-004
+    title: Đồng bộ tài nguyên dùng chung và tránh race condition
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-async-005
+    title: Giới hạn số tác vụ đồng thời và điều tiết luồng công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-async-006
+    title: Timeout, cancellation và dọn dẹp khi tác vụ bị hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-async-007
+    title: Đưa thao tác chặn ra khỏi event loop đúng cách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-async-008
+    title: Quản lý context, connection và session giữa các tác vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-async-009
+    title: Thu thập lỗi khi chạy nhiều tác vụ và xử lý kết quả từng phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-async-010
+    title: Khác biệt về tạo process, chia sẻ dữ liệu và tương thích hệ điều hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: background-task-integration
+  title: Tích hợp tác vụ nền
+  childs:
+  - slug: background-task-integration-001
+    title: Chọn xử lý trong request, sau response hoặc worker độc lập theo độ bền công việc và tiêu chí hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-integration-002
+    title: Kết nối producer, broker, Celery worker và kho kết quả qua adapter ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-integration-003
+    title: Truyền mã công việc, trace context và payload có phiên bản qua hàng đợi bằng dữ liệu tuần tự hóa được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-integration-004
+    title: Kiểm chứng tính nhất quán giữa commit dữ liệu, phát công việc và trạng thái nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-integration-005
+    title: Kiểm chứng idempotency, retry và thời hạn xử lý với công việc giao trùng hoặc thất bại từng phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-integration-006
+    title: Hiển thị tiến độ, hủy và phục hồi công việc bị kẹt qua CLI hoặc API
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-integration-007
+    title: Giới hạn đồng thời, phân hàng đợi và đặt lịch tránh chồng lấn theo sức chứa của cơ sở dữ liệu cùng dịch vụ ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-task-integration-008
+    title: Nghiệm thu chuỗi công việc với worker thực qua tình huống dừng giữa chừng, chạy lại, giao trùng và phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: caching-and-state
+  title: Bộ nhớ đệm và trạng thái
+  childs:
+  - slug: caching-and-state-001
+    title: Phân biệt bộ nhớ đệm cục bộ, dùng chung và bộ nhớ đệm HTTP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-state-002
+    title: Tích hợp Redis cho dữ liệu tạm, cache và nhu cầu phối hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-state-003
+    title: Thiết kế cache key, namespace và thời gian hết hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-state-004
+    title: Cache-aside, làm mới và vô hiệu hóa khi dữ liệu thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-state-005
+    title: Xử lý cache miss, cache stampede và dữ liệu quá hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-state-006
+    title: Tuần tự hóa dữ liệu cache và quản lý thay đổi cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-state-007
+    title: Lưu session dùng chung khi ứng dụng có nhiều worker
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: caching-and-state-008
+    title: Đánh giá tính nhất quán và hành vi khi hệ thống cache không khả dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: wsgi-and-asgi
+  title: WSGI và ASGI
+  childs:
+  - slug: wsgi-and-asgi-001
+    title: Vai trò của giao thức ứng dụng giữa framework và máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-and-asgi-002
+    title: Mô hình request response của WSGI và giới hạn đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-and-asgi-003
+    title: Mô hình scope, receive, send và vòng đời kết nối của ASGI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-and-asgi-004
+    title: Phân biệt HTTP, WebSocket và sự kiện lifespan trong ASGI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-and-asgi-005
+    title: Chọn máy chủ WSGI như Gunicorn hoặc Waitress theo môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-and-asgi-006
+    title: Chạy ứng dụng ASGI với Uvicorn, Hypercorn hoặc Daphne
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-and-asgi-007
+    title: Cấu hình import path, application factory, host và port
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-and-asgi-008
+    title: Lựa chọn worker, thread và mô hình đồng thời theo giao thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-and-asgi-009
+    title: Phân biệt máy chủ phát triển, chế độ reload và cấu hình production
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wsgi-and-asgi-010
+    title: Hiểu giới hạn khi bọc hoặc chuyển tiếp ứng dụng giữa WSGI và ASGI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: server-lifecycle
+  title: Vòng đời máy chủ
+  childs:
+  - slug: server-lifecycle-001
+    title: Khởi tạo tài nguyên dùng chung trước khi tiếp nhận lưu lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-lifecycle-002
+    title: Đóng connection pool, client và worker khi ứng dụng dừng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-lifecycle-003
+    title: Graceful shutdown, thời hạn dừng và yêu cầu đang xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-lifecycle-004
+    title: Quản lý process, signal và tự khởi động lại khi có sự cố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-lifecycle-005
+    title: Cấu hình timeout, keep-alive và giới hạn kích thước request
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-lifecycle-006
+    title: Reverse proxy, TLS termination và header chuyển tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-lifecycle-007
+    title: Health check, readiness và liveness theo tình trạng thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-lifecycle-008
+    title: Phục vụ static file, media file và tệp tải xuống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-lifecycle-009
+    title: Tránh lặp tác vụ khởi tạo hoặc lịch chạy khi có nhiều worker
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-testing
+  title: Kiểm thử ứng dụng
+  childs:
+  - slug: application-testing-001
+    title: Lập bản đồ tiêu chí nghiệm thu sang kiểm thử lõi nghiệp vụ, adapter, hợp đồng và luồng xuyên thành phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-002
+    title: Kiểm chứng hành vi công khai của lõi nghiệp vụ bằng trường hợp thành công, lỗi, biên và hồi quy khi tái cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-003
+    title: Tổ chức pytest với fixture, tham số hóa, mock và event loop phù hợp cho các adapter của ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-004
+    title: Kiểm thử CLI qua đối số, stdin, stdout, stderr, mã thoát và chế độ không tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-005
+    title: Dùng test client của framework đã chọn để nghiệm thu hợp đồng HTTP, xác thực, phân quyền và truy cập chéo người
+      dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-006
+    title: Kiểm thử giao dịch, ràng buộc và migration trên cơ sở dữ liệu được cô lập với dữ liệu kiểm thử xác định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-007
+    title: Kiểm thử adapter API ngoài bằng máy chủ mẫu hoặc dịch vụ thử nghiệm, gồm sai schema, timeout và giới hạn truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-008
+    title: Kiểm chứng lifespan ASGI, timeout, cancellation và việc đóng client, connection cùng task khi thành công hoặc thất
+      bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-009
+    title: Chạy worker thực để kiểm chứng retry, xử lý trùng, lịch hết hạn và phục hồi sau lỗi thay vì chỉ dựa vào chế độ
+      chạy trực tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-010
+    title: Kiểm thử cạnh tranh cập nhật, rò rỉ task và trạng thái dùng chung bằng tải đồng thời có kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-011
+    title: Kiểm thử luồng nghiệp vụ xuyên CLI hoặc API, cơ sở dữ liệu và worker với dữ liệu, thời gian cùng trạng thái được
+      kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-testing-012
+    title: Đối chiếu coverage với tiêu chí nghiệm thu và chạy kiểm thử artifact trong môi trường sạch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: code-quality
+  title: Chất lượng mã
+  childs:
+  - slug: code-quality-001
+    title: Cố định phiên bản công cụ và đồng bộ cấu hình pyproject.toml giữa máy phát triển, pre-commit và CI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-002
+    title: Chạy ruff check . và ruff check --fix . với quy tắc lint, import và bước xem diff
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-003
+    title: Chạy ruff format . và ruff format --check . với quy tắc loại trừ mã sinh tự động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-004
+    title: Chạy black . và black --check . khi chọn Black làm formatter
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-005
+    title: Chọn một formatter sau khi đối chiếu Black và Ruff về diff, cú pháp đích, chiều dài dòng và cấu hình lint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-006
+    title: Dùng type hint cho lõi nghiệp vụ, giao diện công khai và dữ liệu trao đổi giữa adapter
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-007
+    title: Kiểm tra kiểu bằng mypy hoặc Pyright và xử lý sai khác giữa kiểu khai báo với dữ liệu runtime
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-008
+    title: Cấu hình .pre-commit-config.yaml và chạy pre-commit run --all-files cho Ruff cùng formatter đã chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-009
+    title: Chạy Ruff, formatter đã chọn và kiểm tra kiểu trong CI với chế độ báo lỗi khi mã chưa đạt chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-quality-010
+    title: Đánh giá thay đổi qua code review, kiểm thử hành vi và tiêu chí có thể bảo trì trước khi tái cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logging-and-observability
+  title: Log và quan sát
+  childs:
+  - slug: logging-and-observability-001
+    title: Cấu hình logging, cấp độ log và đích ghi phù hợp môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-002
+    title: Log có cấu trúc, ngữ cảnh nghiệp vụ, request ID và correlation ID để liên kết sự kiện giữa các thành phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-003
+    title: Ghi nhận ngoại lệ và bảo toàn ngữ cảnh thay vì nuốt lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-004
+    title: Đo số request, độ trễ, lỗi, truy vấn, hàng đợi, worker và tài nguyên hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-005
+    title: Tích hợp OpenTelemetry SDK và instrumentation HTTP, HTTP client, worker cùng cơ sở dữ liệu theo vòng đời ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-006
+    title: Thực hành trace xuyên HTTP đến producer, hàng đợi, worker và truy vấn cơ sở dữ liệu bằng truyền, trích xuất và
+      khôi phục trace context
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-007
+    title: Tạo span nghiệp vụ tại ranh giới xử lý, đặt tên ổn định và bổ sung thuộc tính, sự kiện lỗi cùng liên kết log với
+      trace
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-008
+    title: Chọn sampling theo ngân sách quan sát và kiểm tra tính liên tục của trace qua request, công việc nền cùng các dịch
+      vụ liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-009
+    title: Kiểm thử che secret, payload và thuộc tính nhạy cảm trước khi ghi log hoặc xuất span
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-010
+    title: Mô phỏng collector không khả dụng để kiểm tra hàng đợi exporter giới hạn và ứng dụng vẫn phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-011
+    title: Kiểm chứng flush, timeout và dọn tài nguyên OpenTelemetry khi ứng dụng dừng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-012
+    title: Kiểm chứng trace đầu cuối bằng dữ liệu mẫu, gồm span thiếu context, job thử lại, lỗi cơ sở dữ liệu và độ trễ từng
+      chặng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-013
+    title: Xây dựng dashboard, cảnh báo, giới hạn dung lượng và thời gian lưu theo tiêu chí sức khỏe dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-performance
+  title: Hiệu năng ứng dụng
+  childs:
+  - slug: application-performance-001
+    title: Đặt mục tiêu và đo hiệu năng trước khi tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-performance-002
+    title: Profiling CPU, bộ nhớ và điểm nghẽn I/O
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-performance-003
+    title: Tối ưu truy vấn, chỉ mục và số lần gọi cơ sở dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-performance-004
+    title: Giảm số lần gọi API và sử dụng connection pool hiệu quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-performance-005
+    title: Đọc ghi theo luồng, xử lý hàng loạt và giới hạn bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-performance-006
+    title: Lựa chọn cache và tránh giữ dữ liệu quá lớn trong process
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-performance-007
+    title: Load test, số kết nối đồng thời và đánh giá điểm bão hòa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-performance-008
+    title: Điều chỉnh worker, thread và giới hạn tài nguyên theo số liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-performance-009
+    title: Phát hiện rò rỉ tài nguyên và theo dõi biến động hiệu năng qua các bản phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: packaging-and-verification
+  title: Đóng gói và kiểm chứng
+  childs:
+  - slug: packaging-and-verification-001
+    title: Chọn wheel, source distribution hoặc gói ứng dụng theo cách cài đặt và phân phối đã thống nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-verification-002
+    title: Đồng bộ phiên bản ứng dụng, requires-python, phụ thuộc runtime, console script và changelog trước khi build
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-verification-003
+    title: Tạo artifact trong môi trường tách biệt bằng backend đã chọn và kiểm tra nội dung cùng dữ liệu tài nguyên đi kèm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-verification-004
+    title: Kiểm chứng truy cập package data bằng importlib.resources khi ứng dụng được cài từ artifact
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-verification-005
+    title: Cài artifact trong môi trường sạch, chạy CLI hoặc khởi động dịch vụ và kiểm tra phụ thuộc runtime thay cho dựa
+      vào cài editable
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-verification-006
+    title: Chạy smoke test trên phiên bản Python cùng nền tảng được hỗ trợ và lưu kết quả gắn với đúng artifact
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packaging-and-verification-007
+    title: Xác minh quyền xuất bản và token cho kho thử nghiệm, công khai hoặc nội bộ trước phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-distribution
+  title: Phân phối ứng dụng
+  childs:
+  - slug: application-distribution-001
+    title: Phân phối CLI qua package và môi trường cài đặt công cụ biệt lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-distribution-002
+    title: Tạo ứng dụng zip bằng zipapp và hiểu điều kiện chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-distribution-003
+    title: Đóng gói thực thi bằng PyInstaller và xử lý tài nguyên kèm theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-distribution-004
+    title: Build riêng theo hệ điều hành, kiến trúc và phụ thuộc nhị phân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-distribution-005
+    title: Quản lý thư mục cấu hình, dữ liệu người dùng và quyền ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-distribution-006
+    title: Thiết kế quy trình cài đặt, nâng cấp và gỡ bỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-distribution-007
+    title: Kiểm tra ứng dụng trên máy không có môi trường phát triển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-distribution-008
+    title: Lựa chọn giữa package Python, tệp thực thi, container và dịch vụ được triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: containerization
+  title: Container hóa
+  childs:
+  - slug: containerization-001
+    title: Xây dựng image ứng dụng Python và lựa chọn base image
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containerization-002
+    title: Tách bước build với runtime và giảm thành phần không cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containerization-003
+    title: Cài đặt phụ thuộc từ dữ liệu khóa và tận dụng cache build
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containerization-004
+    title: Chạy bằng người dùng phù hợp và giới hạn quyền của container
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containerization-005
+    title: Truyền cấu hình, secret và xử lý dữ liệu bền vững
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containerization-006
+    title: Định nghĩa lệnh khởi động và chuyển tiếp signal tới tiến trình ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containerization-007
+    title: Kết nối ứng dụng với cơ sở dữ liệu, cache và worker trong môi trường nhiều dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containerization-008
+    title: Health check, log qua luồng chuẩn và giới hạn tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: containerization-009
+    title: Kiểm tra image, gắn phiên bản và quản lý artifact trong registry
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: continuous-integration
+  title: Tích hợp liên tục
+  childs:
+  - slug: continuous-integration-001
+    title: Tạo pipeline kiểm tra mã, kiểu, kiểm thử và build
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-002
+    title: Ma trận kiểm thử theo phiên bản Python và hệ điều hành được hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-003
+    title: Cài đặt phụ thuộc tái lập và quản lý cache trong CI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-004
+    title: Cung cấp cơ sở dữ liệu, broker và dịch vụ phụ trợ cho integration test
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-005
+    title: Quản lý secret và phân quyền tối thiểu cho workflow
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-006
+    title: Lưu báo cáo kiểm thử, coverage và artifact phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-007
+    title: Kiểm tra package đã build thay vì chỉ kiểm tra thư mục mã nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-008
+    title: Thiết lập điều kiện hợp nhất và điều kiện tạo bản phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-009
+    title: Tách bước build artifact với bước triển khai để giữ cùng một bản đã kiểm tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment-and-releases
+  title: Triển khai và phát hành
+  childs:
+  - slug: deployment-and-releases-001
+    title: Lựa chọn máy chủ, nền tảng ứng dụng hoặc hạ tầng container
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-002
+    title: Chuẩn bị cấu hình production, tên miền và HTTPS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-003
+    title: Triển khai ứng dụng web cùng WSGI hoặc ASGI server phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-004
+    title: Triển khai worker và lịch chạy tách khỏi tiến trình phục vụ HTTP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-005
+    title: Phối hợp phát hành mã, migration và thay đổi cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-006
+    title: Smoke test, kiểm tra readiness và xác nhận sau triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-007
+    title: Rolling update, blue-green hoặc canary theo năng lực hạ tầng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-008
+    title: Quay lui bản ứng dụng và xử lý dữ liệu đã thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-009
+    title: Quản lý môi trường staging và duy trì tương đồng với production
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-releases-010
+    title: Theo dõi chỉ số và lỗi trong giai đoạn đầu của bản phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-and-maintenance
+  title: Vận hành và bảo trì
+  childs:
+  - slug: operations-and-maintenance-001
+    title: Giám sát tiến trình web, worker, hàng đợi và dịch vụ phụ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-002
+    title: Sao lưu cơ sở dữ liệu, dữ liệu tệp và kiểm thử phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-003
+    title: Xử lý sự cố từ triệu chứng, log, metric và thay đổi gần nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-004
+    title: Chạy lệnh quản trị an toàn và ghi nhận tác động lên dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-005
+    title: Cập nhật phụ thuộc, vá lỗi và kiểm tra tương thích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-006
+    title: Luân chuyển secret, chứng chỉ và thông tin truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-007
+    title: Quản lý dung lượng, dữ liệu tạm và vòng đời dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-008
+    title: Xây dựng runbook, quy trình xử lý sự cố và kế hoạch duy trì ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-project-modernization
+  title: Hiện đại hóa dự án Python
+  childs:
+  - slug: python-project-modernization-001
+    title: Kiểm kê phiên bản Python, framework, phụ thuộc và luồng nghiệp vụ cần giữ nguyên trong dự án hiện có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-project-modernization-002
+    title: Chọn phiên bản đích còn được hỗ trợ dựa trên yêu cầu vận hành và khả năng tương thích của thư viện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-project-modernization-003
+    title: Đọc release notes, hướng dẫn migration và thay đổi không tương thích của Python cùng framework trước khi lập kế
+      hoạch nâng cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-project-modernization-004
+    title: Đồng bộ requires-python, Ruff target-version, cấu hình formatter, bộ kiểm tra kiểu và ma trận CI với cú pháp Python
+      đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-project-modernization-005
+    title: Thực hành nâng cú pháp bằng quy tắc UP của Ruff hoặc pyupgrade, xem diff từng nhóm và chạy kiểm thử hành vi để
+      phát hiện thay đổi runtime
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-project-modernization-006
+    title: Cập nhật phụ thuộc theo từng nhóm, tái tạo môi trường và xử lý xung đột trong tệp khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-project-modernization-007
+    title: Chuyển mã cũ sang API được hỗ trợ bằng thay đổi nhỏ, giữ kiểm thử hồi quy cho hành vi công khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-project-modernization-008
+    title: Bật và phân loại cảnh báo deprecation trong kiểm thử, sửa nguyên nhân và giới hạn ngoại lệ có thời hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-project-modernization-009
+    title: Kiểm chứng bản build mới trong môi trường sạch bằng kiểm thử hồi quy, smoke test và so sánh đầu ra với bản cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-project-modernization-010
+    title: Thử nghiệm rollout theo giai đoạn, theo dõi lỗi và thực hành rollback artifact cùng cấu hình khi vượt ngưỡng dừng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: handover-documentation
+  title: Tài liệu bàn giao
+  childs:
+  - slug: handover-documentation-001
+    title: Viết README với yêu cầu môi trường và lệnh chạy tối thiểu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-documentation-002
+    title: Tài liệu cấu hình, biến môi trường và dịch vụ phụ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-documentation-003
+    title: Tài liệu CLI, ví dụ API và các tình huống lỗi thường gặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-documentation-004
+    title: Ghi lại quyết định kiến trúc và hợp đồng giữa các thành phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-documentation-005
+    title: Tài liệu kiểm thử, đóng gói, triển khai và phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-documentation-006
+    title: Bàn giao phiên bản, artifact, pipeline, người phụ trách vận hành và tiêu chí xác nhận ứng dụng chạy được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-documentation-007
+    title: Chọn bài luyện SDK HTTP, CLI SQLite, chẩn đoán sự cố hoặc quản lý công việc desktop theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-documentation-008
+    title: Hoàn thành đồ án tổng hợp để kết thúc lộ trình đầy đủ và nghiệm thu năng lực phát hành ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-sdk-project
+  title: Dự án SDK HTTP
+  childs:
+  - slug: http-sdk-project-001
+    title: Xác định hợp đồng của SDK HTTP tái sử dụng với API có kiểu, lỗi công khai và bộ ví dụ chạy được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-sdk-project-002
+    title: Xây dựng client đồng bộ và bất đồng bộ dùng chung mô hình dữ liệu, quản lý pool bằng context manager và đóng tài
+      nguyên đúng vòng đời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-sdk-project-003
+    title: Cung cấp phân trang, giới hạn kết quả, timeout từng chặng và deadline toàn thao tác với hành vi hủy rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-sdk-project-004
+    title: Bổ sung xác thực, retry theo hợp đồng và log đã che token, header cùng dữ liệu nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-sdk-project-005
+    title: Viết contract test với máy chủ mẫu cho cả hai client, gồm phân trang, dữ liệu sai, rate limit, timeout và đóng
+      pool
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-sdk-project-006
+    title: Đóng gói SDK thành wheel có type hint, cài trong môi trường sạch và chạy chương trình tiêu thụ mẫu ở chế độ đồng
+      bộ lẫn bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-sdk-project-007
+    title: Nghiệm thu bằng bộ kiểm thử hợp đồng, báo cáo kiểm tra kiểu, bằng chứng log đã lọc và hướng dẫn sử dụng phiên bản
+      phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sqlite-cli-project
+  title: Dự án CLI SQLite
+  childs:
+  - slug: sqlite-cli-project-001
+    title: Xây dựng công cụ theo dõi công việc cá nhân bằng CLI và SQLite với lệnh thêm, sửa, hoàn thành, liệt kê cùng lọc
+      dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlite-cli-project-002
+    title: Tách lõi nghiệp vụ có kiểu khỏi adapter CLI và SQLite, quy định mã thoát cùng đầu ra phù hợp tự động hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlite-cli-project-003
+    title: Đặt giao dịch cho thao tác nhiều thay đổi và chứng minh rollback khi một bước thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlite-cli-project-004
+    title: Nhập, xuất CSV hoặc JSON với xác thực dữ liệu, xử lý bản ghi trùng và quy tắc nhập lỗi có thể kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlite-cli-project-005
+    title: Quản lý migration có phiên bản và kiểm thử nâng dữ liệu từ bản cũ trên cơ sở dữ liệu tạm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlite-cli-project-006
+    title: Thực hiện sao lưu và phục hồi SQLite bằng quy trình nhất quán, đối chiếu dữ liệu sau khi khôi phục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlite-cli-project-007
+    title: Nghiệm thu bằng kiểm thử tích hợp CLI với SQLite thật qua giao dịch, nhập xuất, nâng cấp cấu trúc dữ liệu, sao
+      lưu và phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlite-cli-project-008
+    title: Bàn giao artifact cài sạch, dữ liệu mẫu, kịch bản nâng cấp và hướng dẫn phục hồi dữ liệu cá nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operational-troubleshooting
+  title: Chẩn đoán sự cố vận hành
+  childs:
+  - slug: operational-troubleshooting-001
+    title: Dựng ứng dụng mẫu và tải lặp có kiểm soát để tái hiện từng sự cố, lưu cấu hình cùng số liệu trước khi sửa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-troubleshooting-002
+    title: Điều tra rò rỉ bộ nhớ bằng snapshot, xu hướng tài nguyên và bằng chứng đối tượng bị giữ qua nhiều đợt tải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-troubleshooting-003
+    title: Điều tra event loop bị chặn bằng độ trễ tác vụ, trace và vị trí thao tác đồng bộ trong endpoint bất đồng bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-troubleshooting-004
+    title: Điều tra cạn connection pool bằng thời gian chờ, số connection đang dùng và đường đi thiếu giải phóng tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-troubleshooting-005
+    title: Đề xuất và áp dụng sửa lỗi dựa trên bằng chứng, so sánh cùng tải trước sau với ngưỡng bộ nhớ, độ trễ và tài nguyên
+      đã định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-troubleshooting-006
+    title: Thêm kiểm thử hồi quy phát hiện lại từng lỗi và kiểm tra timeout, cancellation cùng việc dọn dẹp sau thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-troubleshooting-007
+    title: Bàn giao hồ sơ sự cố, bằng chứng nguyên nhân, diff sửa lỗi, báo cáo hồi quy và runbook chẩn đoán hoặc phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: desktop-task-manager-project
+  title: Dự án quản lý công việc desktop
+  childs:
+  - slug: desktop-task-manager-project-001
+    title: Chốt yêu cầu và tiêu chí nghiệm thu ứng dụng quản lý công việc desktop
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-task-manager-project-002
+    title: Tách mô hình, trạng thái và điều phối GUI, dùng lại lõi có kiểu trong Tkinter hoặc PySide6 đã học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-task-manager-project-003
+    title: Thiết kế luồng sự kiện, cập nhật mô hình và phản hồi lỗi qua lớp điều phối giao diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-task-manager-project-004
+    title: Chạy nhập xuất bằng worker nền và chuyển kết quả về luồng GUI để cập nhật an toàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-task-manager-project-005
+    title: Hiển thị tiến độ, hủy tác vụ an toàn và dọn worker khi đóng cửa sổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-task-manager-project-006
+    title: Lưu dữ liệu cục bộ với giao dịch, migration và kiểm chứng dữ liệu khi mở lại ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-task-manager-project-007
+    title: Kiểm chứng khả năng tiếp cận qua bàn phím, thứ tự lấy nét, nhãn và tỷ lệ màn hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-task-manager-project-008
+    title: Kiểm thử lỗi lưu dữ liệu, thao tác trùng và thông điệp đến sau khi hủy hoặc đóng cửa sổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-task-manager-project-009
+    title: Đóng gói ứng dụng kèm tài nguyên bằng quy trình đã học và smoke test trên máy sạch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-task-manager-project-010
+    title: Nghiệm thu thêm, sửa, hoàn thành, lọc công việc, độ đáp ứng khi chạy nền và sao lưu phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-capstone
+  title: Đồ án ứng dụng tổng hợp
+  childs:
+  - slug: application-capstone-001
+    title: Chốt yêu cầu, trường hợp sử dụng và tiêu chí nghiệm thu đầu cuối cho ứng dụng quản lý công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-002
+    title: Xác lập hợp đồng CLI, HTTP API, dữ liệu và công việc nền với phiên bản, lỗi cùng idempotency
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-003
+    title: Ghi quyết định kiến trúc về ranh giới thư viện miền, lớp ứng dụng, adapter và dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-004
+    title: Chọn phiên bản Python, máy chủ WSGI hoặc ASGI và mô hình đồng thời theo tải cùng tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-005
+    title: Lập mô hình đe dọa theo tài sản, ranh giới tin cậy, dữ liệu nhạy cảm và ma trận quyền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-006
+    title: Đặt ngưỡng độ trễ, thông lượng, tỷ lệ lỗi, bộ nhớ, thời gian phục hồi và mất dữ liệu cho phép
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-007
+    title: Tích hợp thư viện miền có kiểu với CLI và API của nhánh Flask, Django hoặc FastAPI đã chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-008
+    title: Kiểm chứng adapter dữ liệu, quyền sở hữu, giao dịch và migration trên dữ liệu phiên bản cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-009
+    title: Nghiệm thu việc nền bền vững qua trạng thái, retry, idempotency và phục hồi worker bị dừng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-010
+    title: Kiểm chứng adapter API ngoài hoặc lưu trữ đối tượng với quyền tối thiểu, timeout, deadline và retry
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-011
+    title: Giới hạn tác vụ bất đồng bộ, pool và hàng đợi, kiểm thử thao tác chặn, hủy và dọn tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-012
+    title: Kiểm chứng cấu hình theo môi trường, bảo vệ secret và health check theo trạng thái phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-013
+    title: Quan sát HTTP đến worker và cơ sở dữ liệu qua log, metric cùng OpenTelemetry trace
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-014
+    title: Đối chiếu kiểm thử đơn vị và hợp đồng của lõi, CLI, API cùng adapter với tiêu chí nghiệm thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-015
+    title: Chạy kiểm thử đồng thời và mô phỏng lỗi với worker thực để kiểm chứng tính đúng và dọn dẹp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-016
+    title: Rà soát bảo mật theo mô hình đe dọa, ma trận quyền, đầu vào, secret và phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-017
+    title: Đo độ trễ, thông lượng, điểm bão hòa và xu hướng bộ nhớ theo cùng tải để nghiệm thu hiệu năng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-018
+    title: Tạo wheel và container cùng phiên bản, kiểm chứng cài sạch và smoke test đúng artifact
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-019
+    title: Dùng CI/CD kiểm tra mã, kiểu, bộ kiểm thử và artifact trước khi triển khai cùng bản đã duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-020
+    title: Diễn tập phát hành, migration và rollback trên staging, xác nhận readiness, CLI, API và worker
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-021
+    title: Diễn tập khôi phục dữ liệu và worker, đối chiếu tính đúng, thời gian phục hồi và mất dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-022
+    title: Nghiệm thu từng yêu cầu bằng kiểm thử, rà soát bảo mật, số đo hiệu năng và diễn tập phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-023
+    title: Bàn giao mã, artifact, hợp đồng, cấu hình, pipeline và runbook cho người tiếp nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-capstone-024
+    title: Tổng kết quyết định kiến trúc, kết quả nghiệm thu và giới hạn cần xử lý sau phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

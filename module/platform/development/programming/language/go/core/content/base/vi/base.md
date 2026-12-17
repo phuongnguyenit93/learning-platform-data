@@ -1,0 +1,7 @@
+# Nền tảng ngôn ngữ Go
+
+Module này dành cho người mới học Go hoặc đã biết một ngôn ngữ lập trình và muốn hiểu cách viết chương trình Go rõ ràng, có thể kiểm thử. Bạn sẽ đi từ bộ công cụ, module và package đến kiểu dữ liệu, luồng điều khiển, chuỗi, các tập hợp, hàm, con trỏ, struct và phương thức, sau đó tiếp cận interface, xử lý lỗi, generic và iterator.
+
+Tư duy nền tảng là hiểu giá trị được sao chép hay chia sẻ dữ liệu, hành vi nào thuộc tập phương thức của một kiểu và hợp đồng nào cần được biểu diễn bằng interface. Qua các bài thực hành nhỏ, bạn có thể chọn cấu trúc dữ liệu phù hợp, tách hành vi thành hàm, thiết kế interface gọn, trả về lỗi có ngữ cảnh và dùng bộ công cụ để định dạng, biên dịch, kiểm thử chương trình. Generic giúp dùng chung thuật toán có ràng buộc kiểu, còn iterator giúp mô tả cách sinh và duyệt một dãy giá trị.
+
+Hãy kiểm tra phiên bản ngôn ngữ của dự án trước khi chọn tính năng. Go hỗ trợ hàm và kiểu generic từ phiên bản 1.18 và hỗ trợ `range` trên hàm iterator từ phiên bản 1.23 theo [đặc tả Go](https://go.dev/ref/spec). Từ Go 1.27, phương thức được phép khai báo tham số kiểu riêng. Phương thức trong interface vẫn không được khai báo tham số kiểu riêng, và phương thức generic không thể triển khai phương thức interface. Giới hạn này được nêu trong [ghi chú phát hành Go 1.27](https://go.dev/doc/go1.27). Hiểu các mốc phiên bản giúp bạn đọc tài liệu và áp dụng đúng tính năng trong môi trường đang sử dụng.

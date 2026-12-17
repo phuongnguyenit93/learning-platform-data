@@ -1,0 +1,82 @@
+menu:
+  - title: "Nền tảng WPF"
+    slug: wpf-fundamentals
+    index: 0
+  - title: "XAML và code-behind"
+    slug: xaml-and-code-behind
+    index: 1
+  - title: "Cây phần tử"
+    slug: element-trees
+    index: 2
+  - title: "Bố cục giao diện"
+    slug: interface-layout
+    index: 3
+  - title: "Điều khiển và nhập liệu"
+    slug: controls-and-input
+    index: 4
+  - title: "Dependency properties"
+    slug: dependency-properties
+    index: 5
+  - title: "Routed events"
+    slug: routed-events
+    index: 6
+  - title: "Tài nguyên và style"
+    slug: resources-and-styles
+    index: 7
+  - title: "Template và điều khiển"
+    slug: templates-and-custom-controls
+    index: 8
+  - title: "Data binding"
+    slug: data-binding
+    index: 9
+  - title: "CollectionView"
+    slug: collection-views
+    index: 10
+  - title: "Kiểm tra dữ liệu"
+    slug: data-validation
+    index: 11
+  - title: "DataGrid"
+    slug: datagrid
+    index: 12
+  - title: "Command và MVVM"
+    slug: commands-and-mvvm
+    index: 13
+  - title: "Điều hướng"
+    slug: navigation
+    index: 14
+  - title: "Dispatcher và luồng UI"
+    slug: dispatcher-and-ui-thread
+    index: 15
+  - title: "Tác vụ bất đồng bộ"
+    slug: asynchronous-tasks
+    index: 16
+  - title: "Hủy tải và kết quả cũ"
+    slug: cancellation-and-stale-results
+    index: 17
+  - title: "Trợ năng và bàn phím"
+    slug: accessibility-and-keyboard
+    index: 18
+  - title: "Đồ họa và animation"
+    slug: graphics-and-animation
+    index: 19
+  - title: "DPI và đa màn hình"
+    slug: dpi-and-multiple-monitors
+    index: 20
+  - title: "Hiệu năng giao diện"
+    slug: ui-performance
+    index: 21
+  - title: "Chẩn đoán ứng dụng"
+    slug: application-diagnostics
+    index: 22
+  - title: "Kiểm thử và UI Automation"
+    slug: testing-and-ui-automation
+    index: 23
+  - title: "Tích hợp Windows"
+    slug: windows-integration
+    index: 24
+  - title: "Cài đặt và nâng cấp"
+    slug: installation-and-upgrades
+    index: 25
+  - title: "Dự án tra cứu đơn hàng"
+    slug: order-lookup-project
+    index: 26

@@ -1,0 +1,109 @@
+menu:
+  - title: "Tổng quan thư viện chuẩn"
+    slug: library-overview
+    index: 0
+  - title: "Yêu cầu kiểu dữ liệu"
+    slug: type-requirements
+    index: 1
+  - title: "Lựa chọn container"
+    slug: container-selection
+    index: 2
+  - title: "Vector"
+    slug: vector
+    index: 3
+  - title: "Array và góc nhìn bộ nhớ"
+    slug: array-span
+    index: 4
+  - title: "Deque"
+    slug: deque
+    index: 5
+  - title: "Danh sách liên kết"
+    slug: linked-lists
+    index: 6
+  - title: "Container có thứ tự"
+    slug: ordered-containers
+    index: 7
+  - title: "Container băm"
+    slug: unordered-containers
+    index: 8
+  - title: "Bộ điều hợp container"
+    slug: container-adapters
+    index: 9
+  - title: "Iterator"
+    slug: iterators
+    index: 10
+  - title: "Hiệu lực và vòng đời"
+    slug: invalidation
+    index: 11
+  - title: "Thuật toán nền tảng"
+    slug: basic-algorithms
+    index: 12
+  - title: "Tìm kiếm và so sánh"
+    slug: search-comparison
+    index: 13
+  - title: "Sắp xếp và chọn lọc"
+    slug: sorting-selection
+    index: 14
+  - title: "Biến đổi dãy"
+    slug: sequence-transforms
+    index: 15
+  - title: "Thuật toán số"
+    slug: numeric-algorithms
+    index: 16
+  - title: "Ranges"
+    slug: ranges
+    index: 17
+  - title: "Views và pipeline"
+    slug: views-pipelines
+    index: 18
+  - title: "Callable và tiện ích hàm"
+    slug: function-utilities
+    index: 19
+  - title: "Chuỗi"
+    slug: strings
+    index: 20
+  - title: "Phân tích và định dạng"
+    slug: parsing-formatting
+    index: 21
+  - title: "Biểu thức chính quy"
+    slug: regex
+    index: 22
+  - title: "Con trỏ thông minh"
+    slug: smart-pointers
+    index: 23
+  - title: "Kiểu giá trị tiện ích"
+    slug: value-wrappers
+    index: 24
+  - title: "Cấp phát và tài nguyên nhớ"
+    slug: allocators
+    index: 25
+  - title: "Thời gian với chrono"
+    slug: chrono
+    index: 26
+  - title: "Luồng vào ra"
+    slug: streams
+    index: 27
+  - title: "Luồng chuỗi và tệp"
+    slug: file-streams
+    index: 28
+  - title: "Hệ thống tệp"
+    slug: filesystem
+    index: 29
+  - title: "Lỗi và bảo đảm ngoại lệ"
+    slug: error-handling
+    index: 30
+  - title: "Số ngẫu nhiên"
+    slug: random-numbers
+    index: 31
+  - title: "Tiện ích số và biểu diễn"
+    slug: numeric-utilities
+    index: 32
+  - title: "Chi phí và tối ưu"
+    slug: performance
+    index: 33
+  - title: "Kiểm thử và chẩn đoán"
+    slug: testing-diagnostics
+    index: 34
+  - title: "Dự án thực hành"
+    slug: projects
+    index: 35

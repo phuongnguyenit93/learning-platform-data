@@ -1,0 +1,3 @@
+menuLevel1: Chuyển văn bản thành số
+menuLevel2: Chuyển số qua intmax_t và uintmax_t bằng strtoimax, strtoumax
+status: ""

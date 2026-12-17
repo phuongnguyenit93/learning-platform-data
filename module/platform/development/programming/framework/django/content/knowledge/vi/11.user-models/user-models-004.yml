@@ -1,0 +1,3 @@
+menuLevel1: Mô hình người dùng
+menuLevel2: Tham chiếu người dùng bằng settings.AUTH_USER_MODEL trong model và get_user_model trong mã chạy
+status: ""

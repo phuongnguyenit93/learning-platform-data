@@ -1,0 +1,3 @@
+menuLevel1: Vòng đời Promise
+menuLevel2: Theo dấu Promise.resolve khi nhận thenable và Promise.reject khi lý do từ chối cũng là Promise
+status: ""

@@ -1,0 +1,61 @@
+roadmap:
+- id: luong-va-vong-doi
+  title: Luồng và vòng đời
+  purpose: Tổ chức công việc đồng thời với điểm bắt đầu và kết thúc rõ ràng.
+  objectives:
+  - Phân biệt tính đồng thời, tính song song và luồng hệ điều hành.
+  - Tạo luồng, chờ bằng join và xử lý kết quả hoặc panic.
+  - Chọn scoped thread khi công việc cần mượn dữ liệu từ phạm vi bên ngoài.
+- id: send-sync-chia-se
+  title: Send, Sync và chia sẻ
+  purpose: Xác định dữ liệu được phép chuyển hoặc tham chiếu giữa các luồng.
+  objectives:
+  - Phân biệt Send cho chuyển quyền sở hữu với Sync cho chia sẻ tham chiếu.
+  - Giải thích điều kiện của dữ liệu bên trong khi dùng Arc.
+  - Nhận diện giới hạn của Rc và RefCell trong chương trình nhiều luồng.
+- id: khoa-va-kenh
+  title: Khóa và kênh
+  purpose: Phối hợp truy cập trạng thái và truyền dữ liệu giữa các đơn vị công việc.
+  objectives:
+  - Dùng Mutex và phạm vi guard để bảo vệ bất biến của trạng thái chung.
+  - Chọn chia sẻ trạng thái bằng khóa hoặc truyền thông điệp qua kênh.
+  - Quản lý quyền sở hữu thông điệp, đóng kênh và lỗi gửi nhận.
+  - Nhận diện tranh chấp khóa và tình huống có thể gây deadlock.
+- id: future-va-executor
+  title: Future và executor
+  purpose: Hiểu cách phép tính bất đồng bộ được thúc đẩy tới kết quả.
+  objectives:
+  - Giải thích poll, Pending, Ready và vai trò của Waker.
+  - Phân biệt tạo Future, await Future và giao Future cho executor.
+  - Nhận diện mã blocking hoặc xử lý CPU kéo dài làm chậm tiến độ của tác vụ khác.
+- id: pin-va-unpin
+  title: Pin và Unpin
+  purpose: Hiểu hợp đồng địa chỉ bộ nhớ của các giá trị nhạy với việc di chuyển.
+  objectives:
+  - Phân biệt di chuyển con trỏ với di chuyển giá trị được trỏ tới.
+  - Giải thích vai trò Pin và Unpin trong chữ ký poll của Future.
+  - Dùng cách pin an toàn khi phối hợp future cần giữ nguyên vị trí.
+- id: tokio-va-tac-vu
+  title: Tokio và tác vụ
+  purpose: Vận hành công việc bất đồng bộ trên runtime với cách chờ phù hợp.
+  objectives:
+  - Chạy tác vụ trên Tokio và thu thập kết quả qua JoinHandle.
+  - Hiểu yêu cầu Send và 'static khi dùng tokio::spawn.
+  - Chọn khóa đồng bộ hoặc khóa async theo phạm vi giữ khóa qua await.
+  - Tách công việc blocking bằng spawn_blocking và hiểu giới hạn dừng tác vụ đã chạy.
+- id: huy-tac-vu
+  title: Hủy tác vụ
+  purpose: Thiết kế đường dừng có chủ đích cho công việc chưa hoàn tất.
+  objectives:
+  - Phân biệt bỏ JoinHandle, gọi abort và gửi yêu cầu hủy hợp tác.
+  - Dùng CancellationToken của tokio-util để tác vụ xử lý yêu cầu dừng.
+  - Đánh giá cancellation safety khi future bị bỏ giữa chừng trong select.
+  - Xác định cách giữ nhất quán dữ liệu và giải phóng tài nguyên khi dừng.
+- id: gioi-han-tai-shutdown
+  title: Giới hạn tải và dừng
+  purpose: Giữ tài nguyên trong ngân sách khi tải tăng hoặc ứng dụng kết thúc.
+  objectives:
+  - Giới hạn hàng đợi bằng bounded channel và truyền áp lực ngược tới nơi tạo việc.
+  - Cấp permit trước khi tạo tác vụ để giới hạn số công việc đang được nhận xử lý.
+  - Đặt ngân sách đồng thời, bộ nhớ và thời gian chờ cho pipeline.
+  - Ngừng nhận việc, báo dừng và chờ tác vụ hoàn tất theo thời hạn.

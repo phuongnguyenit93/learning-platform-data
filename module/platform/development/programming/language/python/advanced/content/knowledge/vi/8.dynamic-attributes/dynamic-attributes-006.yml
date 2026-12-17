@@ -1,0 +1,3 @@
+menuLevel1: Thuộc tính động
+menuLevel2: __slots__, hạn chế thuộc tính động và khả năng có __dict__ ở lớp con
+status: ""

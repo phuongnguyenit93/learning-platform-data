@@ -1,0 +1,71 @@
+roadmap:
+  - id: kien-truc-theo-tinh-nang
+    title: "Kiến trúc theo tính năng"
+    purpose: "Tổ chức ứng dụng Angular để từng tính năng có trách nhiệm và ranh giới rõ ràng."
+    objectives:
+      - "Phân chia thư mục, component và service theo luồng nghiệp vụ."
+      - "Sử dụng dependency injection và tách phần dùng chung có chủ đích."
+      - "Quản lý trạng thái giao diện và dữ liệu bất đồng bộ nhất quán."
+  - id: router-va-phan-quyen
+    title: "Router và phân quyền"
+    purpose: "Kết nối các tính năng bằng điều hướng phù hợp với trạng thái và quyền người dùng."
+    objectives:
+      - "Thiết kế route lồng nhau, tham số, điều hướng và tải tính năng khi cần."
+      - "Kết nối trạng thái đăng nhập với guards và quyền hiển thị thao tác."
+      - "Phối hợp kiểm tra quyền ở API với kiểm soát điều hướng phía trình duyệt."
+      - "Xử lý hết phiên, truy cập bị từ chối và rời trang có dữ liệu chưa lưu."
+  - id: httpclient-va-du-lieu
+    title: "HttpClient và dữ liệu"
+    purpose: "Tích hợp API với trạng thái tải, xử lý lỗi và dữ liệu được kiểm tra rõ ràng."
+    objectives:
+      - "Tích hợp client Angular sinh từ OpenAPI và dùng HttpClient để truy vấn, cập nhật dữ liệu."
+      - "Kiểm tra cấu trúc dữ liệu nhận về và ánh xạ sang mô hình ứng dụng."
+      - "Điều khiển interceptor bằng HttpContextToken và chọn XHR khi cần báo tiến độ tải lên."
+      - "Thể hiện trạng thái đang tải, rỗng, thành công và lỗi có thể xử lý."
+  - id: bieu-mau-va-kiem-tra
+    title: "Biểu mẫu và kiểm tra"
+    purpose: "Thu thập dữ liệu đúng quy tắc nghiệp vụ và phản hồi lỗi dễ hiểu."
+    objectives:
+      - "Xây dựng biểu mẫu có kiểu và điều khiển riêng cho Signal Forms bằng FormValueControl."
+      - "Áp dụng quy tắc kiểm tra từng trường, nhiều trường và kiểm tra bất đồng bộ."
+      - "Khôi phục bản nháp nhiều bước, xử lý xung đột phiên bản và ngăn gửi lặp."
+      - "Hiển thị lỗi từ API và phối hợp kiểm tra dữ liệu phía máy chủ."
+  - id: angular-material-va-cdk
+    title: "Angular Material và CDK"
+    purpose: "Tạo giao diện nhất quán với các tương tác hỗ trợ khả năng tiếp cận."
+    objectives:
+      - "Tích hợp theme, biểu mẫu, bảng dữ liệu và hộp thoại của Angular Material."
+      - "Vận dụng CDK để quản lý focus và tương tác bàn phím cho thành phần tùy chỉnh."
+      - "Kiểm tra bố cục thích ứng, nhãn truy cập và thông báo trạng thái."
+      - "Thử animate.enter, animate.leave và chuyển trang khi người dùng yêu cầu giảm chuyển động."
+  - id: ho-tro-nhieu-ngon-ngu
+    title: "Hỗ trợ nhiều ngôn ngữ"
+    purpose: "Chuẩn bị nội dung và cách hiển thị dữ liệu cho nhiều ngôn ngữ, khu vực."
+    objectives:
+      - "Đánh dấu chuỗi bằng i18n hoặc $localize và tạo tệp bản dịch bằng ng extract-i18n."
+      - "Định dạng ngày giờ, số, tiền tệ và nội dung số nhiều theo locale."
+      - "Kiểm tra thông báo lỗi, nội dung động và bố cục ở từng ngôn ngữ."
+  - id: kiem-thu-nghiep-vu
+    title: "Kiểm thử nghiệp vụ"
+    purpose: "Xác minh các tính năng phối hợp đúng trong quy trình sử dụng thực tế."
+    objectives:
+      - "Dùng Vitest, HttpTestingController và RouterTestingHarness để kiểm tra service, API và điều hướng."
+      - "Dùng component harness khi phù hợp để tương tác ổn định với giao diện."
+      - "Dùng Playwright kiểm thử gửi biểu mẫu, điều hướng sau khi lưu và trường hợp thiếu quyền."
+      - "Bao phủ nhiều locale và duy trì kiểm tra hồi quy trong pipeline."
+  - id: trien-khai-va-van-hanh
+    title: "Triển khai và vận hành"
+    purpose: "Phân phối ứng dụng đã kiểm chứng và duy trì khả năng xử lý sự cố."
+    objectives:
+      - "Chọn cấu hình bản dựng và cách phục vụ ứng dụng phù hợp."
+      - "Cấu hình môi trường, đường dẫn gốc và truy cập trực tiếp tới route."
+      - "Tự động hóa build, kiểm thử và triển khai theo phiên bản."
+      - "Xác minh sau triển khai, theo dõi lỗi và chuẩn bị khôi phục phiên bản."
+  - id: du-an-dang-ky-khoa-hoc
+    title: "Dự án đăng ký khóa học"
+    purpose: "Hoàn thiện luồng đăng ký với API Express và kiểm chứng khả năng phục hồi của ứng dụng Angular."
+    objectives:
+      - "Khôi phục truy vấn từ URL và dùng Signals để giữ kết quả đúng khi phản hồi đến sai thứ tự."
+      - "Lưu nháp trong IndexedDB khi mất mạng và xử lý thông báo cập nhật từ SwUpdate trước khi tải lại."
+      - "Đồng bộ trạng thái xét duyệt qua SSE và loại sự kiện trùng khi kết nối lại."
+      - "Chạy kiểm thử hồi quy trong CI và kiểm tra luồng đăng ký sau triển khai."

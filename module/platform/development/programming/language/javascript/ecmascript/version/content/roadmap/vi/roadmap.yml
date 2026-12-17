@@ -1,0 +1,65 @@
+roadmap:
+  - id: es1-den-es5-1
+    title: "ES1 đến ES5.1"
+    purpose: "Nhận diện các mốc 1997–2011 và những thay đổi còn ảnh hưởng tới mã cũ."
+    objectives:
+      - "Đối chiếu ES1 năm 1997, ES2 năm 1998 và ES3 năm 1999."
+      - "Xác định bổ sung của ES5 năm 2009 và hiệu chỉnh ES5.1 năm 2011."
+      - "So sánh mã trước và sau strict mode, JSON và các API đối tượng của ES5."
+
+  - id: es2015-cu-phap
+    title: "Cú pháp ES2015"
+    purpose: "Đánh giá thay đổi khi chuyển mã ES5 sang cú pháp ES6, tức ES2015."
+    objectives:
+      - "So sánh var với let, const và các khác biệt về phạm vi khi chuyển đổi."
+      - "Đối chiếu hàm thường với arrow function cùng ảnh hưởng tới this."
+      - "Thực hành chuyển đổi với template literal, destructuring, rest và spread."
+
+  - id: es2015-co-che
+    title: "Cơ chế ES2015"
+    purpose: "Đối chiếu những khả năng mới của ES2015 với cách triển khai trước đó."
+    objectives:
+      - "So sánh tổ chức mã bằng mô-đun, class và các mẫu mã ES5."
+      - "Đánh giá Promise, iterator và generator qua ví dụ trước và sau."
+      - "Xác định trường hợp dùng Symbol, Map, Set, Proxy hoặc Reflect thay cách làm cũ."
+
+  - id: es2016-den-es2019
+    title: "ES2016–ES2019"
+    purpose: "Theo dõi các bổ sung của từng phiên bản từ năm 2016 đến năm 2019."
+    objectives:
+      - "Đối chiếu toán tử lũy thừa của ES2016 và async/await của ES2017."
+      - "So sánh cách xử lý dữ liệu với object rest/spread và async iteration của ES2018."
+      - "Kiểm chứng flat, flatMap, fromEntries và các thay đổi hành vi của ES2019."
+
+  - id: es2020-den-es2022
+    title: "ES2020–ES2022"
+    purpose: "Đánh giá các thay đổi về dữ liệu thiếu, bất đồng bộ, lớp và mô-đun theo từng năm."
+    objectives:
+      - "Đối chiếu optional chaining, nullish coalescing, BigInt và dynamic import của ES2020."
+      - "Thực hành Promise.any, logical assignment và replaceAll của ES2021."
+      - "Kiểm chứng class fields, top-level await và Error.cause của ES2022."
+
+  - id: es2023-den-es2025
+    title: "ES2023–ES2025"
+    purpose: "Áp dụng những API mới theo đúng phiên bản và điều kiện hỗ trợ."
+    objectives:
+      - "So sánh các thao tác mảng tạo bản sao của ES2023 với cách sửa tại chỗ."
+      - "Thực hành groupBy, Promise.withResolvers và bộ đệm co giãn của ES2024."
+      - "Đối chiếu iterator helpers, phép toán Set, import attributes và RegExp.escape của ES2025."
+
+  - id: es2026
+    title: "ES2026"
+    purpose: "Đối chiếu tính năng của ECMA-262 ấn bản 17, công bố tháng 6/2026."
+    objectives:
+      - "So sánh cách cộng số với Math.sumPrecise và nối nguồn bằng Iterator.concat."
+      - "Thực hành Array.fromAsync, Error.isError và các API Map, WeakMap mới."
+      - "Kiểm chứng API base64, hexadecimal của Uint8Array và bổ sung xử lý JSON."
+
+  - id: chuyen-doi-va-esnext
+    title: "Chuyển đổi và ESNext"
+    purpose: "Lựa chọn thay đổi theo môi trường đích và giữ đúng hành vi mong muốn."
+    objectives:
+      - "Lập bảng tên tính năng, năm chuẩn hóa và mức hỗ trợ đã kiểm chứng."
+      - "So sánh đầu ra trước và sau với dữ liệu biên, lỗi và tác dụng phụ."
+      - "Phân biệt tính năng thuộc bản đã công bố với ESNext, kể cả mục đã hoàn tất chờ ấn bản sau."
+      - "Quyết định dùng trực tiếp, chuyển đổi cú pháp hoặc bổ sung polyfill theo từng tính năng."

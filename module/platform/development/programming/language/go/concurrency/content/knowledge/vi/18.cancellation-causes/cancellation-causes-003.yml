@@ -1,0 +1,3 @@
+menuLevel1: Nguyên nhân hủy
+menuLevel2: Ghi nguyên nhân nghiệp vụ bằng context.WithCancelCause
+status: ""

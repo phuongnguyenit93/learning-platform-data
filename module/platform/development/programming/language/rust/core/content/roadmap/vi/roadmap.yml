@@ -1,0 +1,57 @@
+roadmap:
+- id: toolchain-cargo-edition
+  title: Toolchain và Edition 2024
+  purpose: Thiết lập môi trường và hiểu các mốc tương thích của dự án Rust.
+  objectives:
+  - Cài toolchain stable bằng rustup và kiểm tra phiên bản rustc.
+  - Tạo, chạy và kiểm tra dự án bằng Cargo.
+  - Phân biệt edition trong Cargo.toml, phiên bản compiler và MSRV của package.
+- id: kieu-du-lieu-luong-dieu-khien
+  title: Kiểu dữ liệu và điều khiển
+  purpose: Diễn đạt tính toán bằng kiểu dữ liệu, hàm và biểu thức Rust.
+  objectives:
+  - Sử dụng biến, tính khả biến, kiểu vô hướng, tuple và array.
+  - Viết hàm với tham số, kiểu trả về và biểu thức.
+  - Áp dụng rẽ nhánh, vòng lặp và phân chia mã bằng module.
+- id: quyen-so-huu-vay-muon
+  title: Quyền sở hữu và vay mượn
+  purpose: Theo dõi dữ liệu để sử dụng bộ nhớ đúng quy tắc của Rust.
+  objectives:
+  - Giải thích ownership, move, Copy và thời điểm giải phóng giá trị.
+  - Chọn cách truyền quyền sở hữu, mượn chia sẻ hoặc mượn độc quyền.
+  - Đọc chẩn đoán borrow checker và sửa xung đột vay mượn.
+- id: slice-lifetime
+  title: Slice và lifetime
+  purpose: Thiết kế giao diện dùng tham chiếu với thời gian hợp lệ rõ ràng.
+  objectives:
+  - Phân biệt String với &str và dùng slice để mượn vùng dữ liệu.
+  - Nhận diện tham chiếu có nguy cơ sống lâu hơn dữ liệu được mượn.
+  - Áp dụng quy tắc suy lược và khai báo quan hệ lifetime khi cần.
+- id: mo-hinh-hoa-trang-thai
+  title: Mô hình hóa trạng thái
+  purpose: Biểu diễn dữ liệu và các trạng thái hợp lệ bằng hệ thống kiểu.
+  objectives:
+  - Định nghĩa struct, phương thức và enum có dữ liệu đi kèm.
+  - Dùng enum và Option để biểu diễn lựa chọn hoặc giá trị vắng mặt.
+  - Xử lý đầy đủ các biến thể bằng match và dùng if let khi phù hợp.
+- id: generic-trait
+  title: Generic và trait
+  purpose: Tái sử dụng logic với ràng buộc hành vi rõ ràng.
+  objectives:
+  - Viết hàm và kiểu dữ liệu generic đơn giản.
+  - Định nghĩa, triển khai trait và giới hạn kiểu bằng trait bound.
+  - Lựa chọn kiểu cụ thể hoặc generic theo nhu cầu của giao diện.
+- id: collection-iterator
+  title: Collection và iterator
+  purpose: Lưu trữ và biến đổi tập dữ liệu theo nhu cầu truy cập.
+  objectives:
+  - Chọn Vec, String hoặc HashMap theo dạng dữ liệu và cách truy cập.
+  - Phân biệt duyệt bằng tham chiếu với duyệt tiêu thụ collection.
+  - Kết hợp iterator để lọc, ánh xạ và thu thập kết quả.
+- id: xu-ly-loi
+  title: Xử lý lỗi
+  purpose: Biểu diễn thất bại và xây dựng luồng xử lý lỗi có chủ đích.
+  objectives:
+  - Dùng Result cho thao tác có thể thất bại và phân biệt với Option.
+  - Xử lý hoặc lan truyền lỗi bằng match và toán tử ?.
+  - Chọn trả lỗi hay panic theo tình huống, cân nhắc unwrap và expect.

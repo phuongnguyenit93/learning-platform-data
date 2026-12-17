@@ -1,0 +1,57 @@
+roadmap:
+  - id: pham-vi-va-can-cu
+    title: "Thủ tục và căn cứ"
+    purpose: "Xác định đúng thủ tục, thẩm quyền và phiên bản quy định áp dụng cho hồ sơ."
+    objectives:
+      - "Phân biệt thủ tục công bố với quy trình xử lý nội bộ."
+      - "Gắn yêu cầu hồ sơ với địa bàn và thời điểm hiệu lực."
+      - "Nhận diện cơ quan tiếp nhận, giải quyết và phối hợp."
+  - id: chu-the-va-ho-so
+    title: "Chủ thể và hồ sơ"
+    purpose: "Làm rõ ai thực hiện yêu cầu và bộ giấy tờ nào chứng minh điều kiện giải quyết."
+    objectives:
+      - "Tách người nộp, đối tượng được giải quyết và người được ủy quyền."
+      - "Mô tả thành phần hồ sơ, biểu mẫu và giá trị của từng bản giấy tờ."
+      - "Xác định điều kiện tái sử dụng dữ liệu đã có."
+  - id: nop-va-tiep-nhan
+    title: "Nộp và tiếp nhận"
+    purpose: "Theo dõi hồ sơ qua các kênh nộp đến khi có quyết định tiếp nhận rõ ràng."
+    objectives:
+      - "Phân biệt gửi hồ sơ thành công với tiếp nhận để giải quyết."
+      - "Đối chiếu mã hồ sơ và phiếu tiếp nhận khi nghi ngờ nộp trùng."
+      - "Làm rõ hướng dẫn hoàn thiện và từ chối tiếp nhận có căn cứ."
+  - id: tham-dinh-va-lien-thong
+    title: "Thẩm định và liên thông"
+    purpose: "Phân tích trách nhiệm xử lý và bằng chứng bàn giao giữa các cơ quan."
+    objectives:
+      - "Theo dõi phân công, thẩm định, xác minh và xin ý kiến."
+      - "Phân biệt bổ sung hồ sơ với trao đổi nội bộ."
+      - "Kiểm chứng luồng liên thông qua lịch sử luân chuyển."
+  - id: thoi-han-va-ngoai-le
+    title: "Thời hạn và ngoại lệ"
+    purpose: "Giải thích ngày hẹn và các thay đổi tiến độ từ quy tắc của thủ tục cụ thể."
+    objectives:
+      - "Xác định mốc bắt đầu, lịch tính hạn và văn bản áp dụng."
+      - "Phân tích tác động của bổ sung, rút hồ sơ và chuyển thẩm quyền."
+      - "Đối chiếu giấy hẹn với lịch sử xử lý để nhận diện quá hạn."
+  - id: phe-duyet-va-nghia-vu-tai-chinh
+    title: "Phê duyệt và thu phí"
+    purpose: "Kết nối kết luận chuyên môn, quyết định hành chính và nghĩa vụ tài chính."
+    objectives:
+      - "Làm rõ điều kiện trình ký, phê duyệt và không chấp thuận."
+      - "Phân biệt phí, lệ phí và chi phí dịch vụ theo căn cứ cụ thể."
+      - "Đối soát thanh toán, miễn giảm và hoàn trả bằng chứng từ."
+  - id: tra-ket-qua-va-phan-anh
+    title: "Kết quả và phản ánh"
+    purpose: "Khép kín việc trả kết quả, lưu trữ và giải trình trải nghiệm của người dân."
+    objectives:
+      - "Kiểm chứng người nhận và bằng chứng giao kết quả."
+      - "Phân biệt phản ánh kiến nghị với yêu cầu giải quyết khiếu nại."
+      - "Bảo vệ dữ liệu khi tra cứu, chia sẻ và lưu hồ sơ."
+  - id: nghiem-thu-nghiep-vu
+    title: "Nghiệm thu nghiệp vụ"
+    purpose: "Dùng một bộ hồ sơ xuyên suốt để kiểm chứng quy tắc và số liệu vận hành."
+    objectives:
+      - "Dựng tình huống có hồ sơ trùng, bổ sung, liên thông và rút hồ sơ."
+      - "Đối chiếu phiếu tiếp nhận, giấy hẹn, chứng từ và lịch sử luân chuyển."
+      - "Giải thích chênh lệch số hồ sơ, thời hạn và kết quả xử lý."

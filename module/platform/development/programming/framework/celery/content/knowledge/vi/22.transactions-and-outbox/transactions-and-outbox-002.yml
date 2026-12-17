@@ -1,0 +1,3 @@
+menuLevel1: Giao dịch và outbox
+menuLevel2: Gửi task sau commit và loại bỏ callback khi rollback
+status: ""

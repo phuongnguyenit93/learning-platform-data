@@ -1,0 +1,50 @@
+roadmap:
+  - id: ngu-canh-thuc-thi-va-pham-vi
+    title: "Ngữ cảnh thực thi và phạm vi từ vựng"
+    purpose: "Hiểu cách động cơ JavaScript thiết lập ngữ cảnh thực thi, ngăn xếp lời gọi và chuỗi phạm vi."
+    objectives:
+      - "Phân biệt Global Execution Context, Function Execution Context và Call Stack."
+      - "Giải thích môi trường từ vựng (Lexical Environment) và chuỗi phạm vi (Scope Chain)."
+      - "Phân tích hiện tượng hoisting và vùng chết tạm thời (TDZ) với var, let và const."
+  - id: closure-va-dong-goi-trang-thai
+    title: "Closure và đóng gói trạng thái"
+    purpose: "Nắm vững cơ chế giữ tham chiếu tới môi trường từ vựng ngoài của closure để thiết kế hàm an toàn."
+    objectives:
+      - "Giải thích cách closure bảo toàn biến tự do sau khi hàm bao ngoài đã kết thúc."
+      - "Ứng dụng closure vào module hóa, đóng gói trạng thái riêng tư và factory function."
+      - "Nhận diện và khắc phục lỗi phổ biến của closure trong vòng lặp và trình xử lý sự kiện."
+  - id: co-che-xac-dinh-this
+    title: "Cơ chế xác định giá trị this"
+    purpose: "Dự đoán giá trị của this theo cách gọi hàm, kể cả khi this là undefined, null hoặc một giá trị nguyên thủy khác."
+    objectives:
+      - "Đối chiếu lời gọi độc lập, gọi phương thức, call, apply, bind và new với cách arrow function lấy this từ phạm vi ngoài."
+      - "Sử dụng call, apply và bind để kiểm soát ngữ cảnh thực thi khi truyền phương thức."
+      - "Xử lý hiện tượng mất ngữ cảnh this trong callback và bất đồng bộ."
+  - id: prototype-va-thuoc-tinh-doi-tuong
+    title: "Prototype và thuộc tính đối tượng"
+    purpose: "Hiểu mô hình kế thừa nguyên mẫu và cấu trúc mô tả chi tiết của thuộc tính đối tượng."
+    objectives:
+      - "Truy vết chuỗi nguyên mẫu (Prototype Chain) thông qua [[Prototype]] và Object.getPrototypeOf."
+      - "Cấu hình bộ mô tả thuộc tính (writable, enumerable, configurable) và accessor get/set."
+      - "Phân biệt bản chất cú pháp class hiện đại với cơ chế kế thừa qua prototype."
+  - id: co-che-lap-va-generator
+    title: "Cơ chế lặp tùy biến và Generator"
+    purpose: "Thiết kế đối tượng có thể duyệt và luồng sinh giá trị theo yêu cầu bằng giao thức lặp chuẩn."
+    objectives:
+      - "Triển khai giao thức Iterable và Iterator thông qua Symbol.iterator."
+      - "Viết hàm Generator với function* và yield để tạm dừng và nối tiếp thực thi."
+      - "Áp dụng đánh giá lười (lazy evaluation) cho chuỗi dữ liệu lớn hoặc vô hạn."
+  - id: metaprogramming-proxy-reflect
+    title: "Metaprogramming với Proxy và Reflect"
+    purpose: "Can thiệp và tùy biến hành vi cơ bản của đối tượng một cách nhất quán bằng Proxy và Reflect."
+    objectives:
+      - "Xây dựng các bẫy (traps) như get, set, has, deleteProperty và apply trên Proxy."
+      - "Sử dụng Reflect để chuyển tiếp thao tác mặc định và bảo toàn giá trị receiver."
+      - "Áp dụng Proxy vào kiểm định dữ liệu, theo dõi thay đổi trạng thái và lớp bọc ảo."
+  - id: chan-doan-tham-chieu-va-ro-ri-bo-nho
+    title: "Chẩn đoán tham chiếu và rò rỉ bộ nhớ"
+    purpose: "Kiểm soát vòng đời bộ nhớ, phân biệt tham chiếu mạnh yếu và xử lý nguyên nhân gây rò rỉ bộ nhớ."
+    objectives:
+      - "Giải thích nguyên lý thu gom rác đánh dấu và quét (mark-and-sweep) theo khả năng chạm tới."
+      - "Sử dụng WeakMap, WeakSet và WeakRef để gắn dữ liệu phụ trợ không cản trở thu gom rác."
+      - "Phát hiện và khắc phục rò rỉ bộ nhớ từ biến toàn cục, closure, timer và tham chiếu DOM."

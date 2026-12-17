@@ -1,0 +1,97 @@
+menu:
+  - title: "Quyết định vận hành"
+    slug: operational-decisions
+    index: 0
+  - title: "Dữ liệu an toàn"
+    slug: privacy-safe-data
+    index: 1
+  - title: "Đơn vị và liên kết"
+    slug: units-and-record-linkage
+    index: 2
+  - title: "Sự kiện và thời điểm"
+    slug: events-and-timestamps
+    index: 3
+  - title: "Phiên bản lịch hẹn"
+    slug: appointment-versions
+    index: 4
+  - title: "Hủy và không đến"
+    slug: cancellations-and-no-shows
+    index: 5
+  - title: "Đồng hồ chờ khám"
+    slug: waiting-time-clocks
+    index: 6
+  - title: "Luồng lượt đến"
+    slug: patient-visit-flow
+    index: 7
+  - title: "Công suất lịch hẹn"
+    slug: appointment-capacity
+    index: 8
+  - title: "Năng lực theo ca"
+    slug: shift-capacity
+    index: 9
+  - title: "Hàng chờ theo giờ"
+    slug: hourly-queues
+    index: 10
+  - title: "Dự báo lượng đến"
+    slug: arrival-forecasting
+    index: 11
+  - title: "Mô phỏng lịch phục vụ"
+    slug: service-schedule-simulation
+    index: 12
+  - title: "Đợt lưu viện"
+    slug: inpatient-stays
+    index: 13
+  - title: "Chuyển khoa và giường"
+    slug: ward-and-bed-transfers
+    index: 14
+  - title: "Giường sẵn sàng phục vụ"
+    slug: available-bed-capacity
+    index: 15
+  - title: "Giờ giường sử dụng"
+    slug: occupied-bed-hours
+    index: 16
+  - title: "Cân đối tồn khoa"
+    slug: ward-census-reconciliation
+    index: 17
+  - title: "Mức sử dụng công suất"
+    slug: capacity-utilization
+    index: 18
+  - title: "Quay vòng và làm sạch"
+    slug: bed-turnaround-and-cleaning
+    index: 19
+  - title: "Thời gian lưu"
+    slug: length-of-stay
+    index: 20
+  - title: "Tiếp nhận và bàn giao"
+    slug: admission-and-discharge-flow
+    index: 21
+  - title: "Nguồn lực dùng chung"
+    slug: shared-resources
+    index: 22
+  - title: "Liên kết các khoa"
+    slug: interdepartmental-flow
+    index: 23
+  - title: "So sánh khoa và ca"
+    slug: ward-and-shift-comparisons
+    index: 24
+  - title: "Đánh giá thay đổi"
+    slug: operational-change-evaluation
+    index: 25
+  - title: "Kịch bản năng lực"
+    slug: capacity-scenarios
+    index: 26
+  - title: "Điều hành dữ liệu"
+    slug: operational-reporting
+    index: 27
+  - title: "Tình huống đối soát"
+    slug: reconciliation-cases
+    index: 28
+  - title: "Dự án lịch hẹn"
+    slug: appointment-project
+    index: 29
+  - title: "Dự án giờ giường"
+    slug: bed-hours-project
+    index: 30
+  - title: "Dự án phối hợp"
+    slug: interdepartmental-capacity-project
+    index: 31

@@ -1,0 +1,103 @@
+menu:
+  - title: "Tổng quan"
+    slug: aspnet-core-overview
+    index: 0
+  - title: "Môi trường phát triển"
+    slug: development-environment
+    index: 1
+  - title: "Cấu trúc dự án"
+    slug: project-structure
+    index: 2
+  - title: "Khởi động ứng dụng"
+    slug: application-startup
+    index: 3
+  - title: "Vòng đời HTTP"
+    slug: http-lifecycle
+    index: 4
+  - title: "Kestrel và hosting"
+    slug: kestrel-and-hosting
+    index: 5
+  - title: "Cấu hình ứng dụng"
+    slug: application-configuration
+    index: 6
+  - title: "Môi trường và bí mật"
+    slug: environments-and-secrets
+    index: 7
+  - title: "Dependency Injection"
+    slug: dependency-injection
+    index: 8
+  - title: "Vòng đời dịch vụ"
+    slug: service-lifetimes
+    index: 9
+  - title: "Middleware"
+    slug: request-middleware
+    index: 10
+  - title: "Routing"
+    slug: endpoint-routing
+    index: 11
+  - title: "Hợp đồng HTTP"
+    slug: http-contracts
+    index: 12
+  - title: "Minimal APIs"
+    slug: minimal-apis
+    index: 13
+  - title: "MVC và controllers"
+    slug: mvc-and-controllers
+    index: 14
+  - title: "Razor và giao diện"
+    slug: razor-and-ui
+    index: 15
+  - title: "Binding và validation"
+    slug: model-binding-and-validation
+    index: 16
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 17
+  - title: "Xác thực"
+    slug: authentication
+    index: 18
+  - title: "Phân quyền"
+    slug: authorization
+    index: 19
+  - title: "Bảo mật ứng dụng"
+    slug: application-security
+    index: 20
+  - title: "Tệp và trạng thái"
+    slug: files-and-state
+    index: 21
+  - title: "Truy cập dữ liệu"
+    slug: data-access
+    index: 22
+  - title: "Gọi dịch vụ ngoài"
+    slug: outbound-http
+    index: 23
+  - title: "Tác vụ nền"
+    slug: background-tasks
+    index: 24
+  - title: "Hiệu năng và cache"
+    slug: performance-and-caching
+    index: 25
+  - title: "Logging"
+    slug: application-logging
+    index: 26
+  - title: "Quan sát ứng dụng"
+    slug: application-observability
+    index: 27
+  - title: "Kiểm thử"
+    slug: application-testing
+    index: 28
+  - title: "Build và publish"
+    slug: build-and-publish
+    index: 29
+  - title: "Triển khai IIS"
+    slug: iis-deployment
+    index: 30
+  - title: "Triển khai Linux"
+    slug: linux-deployment
+    index: 31
+  - title: "Triển khai container"
+    slug: container-deployment
+    index: 32
+  - title: "Thực hành tổng hợp"
+    slug: integrated-practice
+    index: 33

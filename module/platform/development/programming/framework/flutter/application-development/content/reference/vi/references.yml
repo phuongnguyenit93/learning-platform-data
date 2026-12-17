@@ -1,0 +1,61 @@
+references:
+- title: Flutter — Guide to app architecture
+  url: https://docs.flutter.dev/app-architecture/guide
+  description: Hướng dẫn phân chia giao diện, view model, repository và service để tổ chức ứng dụng dễ kiểm thử, bảo trì.
+- title: Flutter — Navigation and routing
+  url: https://docs.flutter.dev/ui/navigation
+  description: Giải thích Navigator, Router, deep link, giải pháp routing khai báo và lịch sử điều hướng trên web.
+- title: Flutter — Networking
+  url: https://docs.flutter.dev/data-and-backend/networking
+  description: Tài liệu kết nối HTTP đa nền tảng, cấu hình mạng theo hệ điều hành và các ví dụ giao tiếp dữ liệu.
+- title: Flutter — Offline-first support
+  url: https://docs.flutter.dev/app-architecture/design-patterns/offline-first
+  description: Hướng dẫn kết hợp dữ liệu cục bộ và từ xa qua repository, lựa chọn quy tắc đọc, ghi và đồng bộ.
+- title: Flutter — Using packages
+  url: https://docs.flutter.dev/packages-and-plugins/using-packages
+  description: Tài liệu lựa chọn package, plugin theo nền tảng, khai báo phụ thuộc và quản lý phiên bản cùng lockfile.
+- title: Flutter — Write platform-specific code with platform channels
+  url: https://docs.flutter.dev/platform-integration/platform-channels
+  description: Giải thích giao tiếp Dart với mã native qua channel, kiểu dữ liệu, luồng thực thi và khác biệt khi tích hợp web.
+- title: Flutter — Testing Flutter apps
+  url: https://docs.flutter.dev/testing/overview
+  description: Tổng quan unit test, widget test, integration test, cách thay thế phụ thuộc và tự động hóa kiểm thử.
+- title: Flutter — Performance best practices
+  url: https://docs.flutter.dev/perf/best-practices
+  description: Hướng dẫn nhận diện chi phí dựng giao diện, layout, vẽ và sử dụng DevTools để kiểm tra hiệu năng.
+- title: Flutter — Deployment
+  url: https://docs.flutter.dev/deployment
+  description: Danh mục hướng dẫn tạo và phát hành ứng dụng Android, iOS, web, Windows, macOS, Linux cùng tự động hóa phân phối.
+- title: "Flutter — go_router"
+  url: "https://pub.dev/packages/go_router"
+  description: "Khai báo tuyến theo URL, xử lý chuyển hướng và tổ chức nhiều nhánh điều hướng."
+- title: "Riverpod — Testing your providers"
+  url: "https://riverpod.dev/docs/how_to/testing"
+  description: "Kiểm thử độc lập trạng thái bằng container, thay phụ thuộc và quản lý vòng đời khi chạy test."
+- title: "Bloc — Bloc concepts"
+  url: "https://bloclibrary.dev/bloc-concepts/"
+  description: "Đối chiếu cách Cubit phát trạng thái với cách Bloc tiếp nhận và xử lý sự kiện."
+- title: "Bloc — bloc_test"
+  url: "https://pub.dev/packages/bloc_test"
+  description: "Viết ca kiểm thử xác nhận trình tự trạng thái và phát hiện thay đổi ngoài dự kiến."
+- title: "Dio — HTTP client for Dart"
+  url: "https://pub.dev/packages/dio"
+  description: "Cấu hình client, interceptor, giới hạn thời gian chờ và hủy yêu cầu."
+- title: "Freezed — Immutable data classes"
+  url: "https://pub.dev/packages/freezed"
+  description: "Tạo mô hình dữ liệu bất biến và các biến thể kết quả nghiệp vụ."
+- title: "Dart — json_serializable"
+  url: "https://pub.dev/packages/json_serializable"
+  description: "Tạo mã ánh xạ JSON và cấu hình cách đọc trường dữ liệu."
+- title: "Drift — Migrations"
+  url: "https://drift.simonbinder.eu/migrations/"
+  description: "Tổ chức thay đổi schema và kiểm tra dữ liệu khi nâng cấp cơ sở dữ liệu cục bộ."
+- title: "Firebase — Add Firebase to your Flutter app"
+  url: "https://firebase.google.com/docs/flutter/setup"
+  description: "Cấu hình ứng dụng thử với FlutterFire và khởi tạo dịch vụ theo nền tảng."
+- title: "Supabase — Use Supabase with Flutter"
+  url: "https://supabase.com/docs/guides/getting-started/quickstarts/flutter"
+  description: "Kết nối Flutter với dự án Supabase và truy vấn bảng có phân quyền."
+- title: "Dart — JavaScript interoperability"
+  url: "https://dart.dev/interop/js-interop"
+  description: "Định nghĩa kiểu và hàm giao tiếp giữa Dart và API JavaScript trên trình duyệt."

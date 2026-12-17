@@ -1,0 +1,3 @@
+menuLevel1: unique_ptr
+menuLevel2: Chuyển unique_ptr của lớp dẫn xuất sang lớp cơ sở an toàn
+status: ""

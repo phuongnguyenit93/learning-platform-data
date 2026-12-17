@@ -1,0 +1,3 @@
+menuLevel1: Proxy cho thuộc tính
+menuLevel2: Tránh biến đổi ngoài ý muốn khi getter, setter hoặc trap tự truy cập proxy
+status: ""

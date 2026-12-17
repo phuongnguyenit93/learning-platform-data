@@ -1,0 +1,50 @@
+roadmap:
+  - id: phien-ban-va-tien-do
+    title: "Phiên bản và tiến độ"
+    purpose: "Xác định điểm bắt đầu hành trình của mỗi người chơi."
+    objectives:
+      - "Ghép lần mở khóa với phiên bản màn."
+      - "Phân biệt chơi lại với lượt bắt đầu mới."
+  - id: do-kho-va-bo-do
+    title: "Độ khó và bỏ dở"
+    purpose: "Tìm màn làm gián đoạn tiến độ."
+    objectives:
+      - "So tỷ lệ qua ngay, từng qua và qua theo lượt."
+      - "Xét người chưa có đủ thời gian chơi lại."
+  - id: dong-tai-nguyen
+    title: "Dòng tài nguyên"
+    purpose: "Kiểm tra nguồn phát và cách tiêu vật phẩm."
+    objectives:
+      - "Phân biệt tạo mới với chuyển giữa người chơi."
+      - "Đối chiếu biến động với số dư đầu và cuối."
+  - id: can-bang-kinh-te
+    title: "Cân bằng kinh tế"
+    purpose: "Xác định nhóm tích lũy hoặc thiếu vật phẩm bất thường."
+    objectives:
+      - "So tốc độ kiếm và tiêu theo mốc tiến độ."
+      - "Đánh giá sức mua khi thay đổi giá vật phẩm."
+  - id: mua-su-kien
+    title: "Mùa sự kiện"
+    purpose: "Đo ảnh hưởng của điều chỉnh thưởng qua thời gian."
+    objectives:
+      - "So sánh nhóm cùng tiến độ trước sự kiện."
+      - "Kiểm tra tồn dư và hành vi sau khi kết thúc."
+  - id: sql-luot-va-giao-dich
+    title: "Đối soát bằng SQL"
+    purpose: "Nối lượt chơi với quyền thưởng và sổ vàng theo đúng thời điểm ghi nhận."
+    objectives:
+      - "Loại sự kiện gửi lại sau khi lọc mốc chốt và giữ các lượt chưa có kết quả."
+      - "Tổng hợp yêu cầu và bút toán theo từng quyền trước khi nối để tránh nhân số tiền."
+      - "Tách giao dịch đến muộn khỏi khoản điều chỉnh đã được duyệt."
+  - id: bao-cao-nhieu-man
+    title: "Báo cáo nhiều màn"
+    purpose: "Dùng Power BI kiểm chứng kết quả khi đổi bộ lọc và thời điểm chốt."
+    objectives:
+      - "Đối chiếu số người riêng biệt, số lượt và số người đã mở khóa ở từng màn."
+      - "Truy từ tổng vàng tới tài khoản, lượt chơi và mã giao dịch tạo ra chênh lệch."
+  - id: quyet-dinh-tu-du-lieu
+    title: "Đề xuất điều chỉnh"
+    purpose: "Chuyển kết quả phân tích thành một quyết định có thể kiểm chứng."
+    objectives:
+      - "Nêu giới hạn khi so sánh phiên bản giữa người thử lần đầu và người chơi lại."
+      - "Đề xuất điều kiện thử tiếp, tạm dừng hoặc hoàn tác rồi chọn mốc đo lại."

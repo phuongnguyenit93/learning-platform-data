@@ -1,0 +1,60 @@
+roadmap:
+  - id: to-chuc-du-an
+    title: "Tổ chức dự án"
+    purpose: "Xây dựng cấu trúc mã nguồn và quy trình công cụ nhất quán."
+    objectives:
+      - "Phân biệt package, module, đường dẫn import và chương trình thực thi."
+      - "Tổ chức mã thư viện, lệnh và package internal theo phạm vi sử dụng."
+      - "Sử dụng go build, go fmt, go vet và chọn toolchain phù hợp."
+  - id: phu-thuoc-va-workspace
+    title: "Phụ thuộc và workspace"
+    purpose: "Quản lý phiên bản phụ thuộc và phát triển nhiều module có kiểm soát."
+    objectives:
+      - "Giải thích vai trò go.mod, go.sum và lựa chọn phiên bản phụ thuộc."
+      - "Thêm, cập nhật và làm sạch phụ thuộc bằng go get và go mod tidy."
+      - "Dùng go.work để phối hợp nhiều module đang phát triển."
+      - "Kiểm tra từng module độc lập để phát hiện phụ thuộc vào workspace cục bộ."
+  - id: kiem-thu-don-vi
+    title: "Kiểm thử đơn vị"
+    purpose: "Xác nhận hành vi của package bằng các kiểm thử dễ đọc và lặp lại."
+    objectives:
+      - "Viết Test, Example và ca kiểm thử dạng bảng trong file _test.go."
+      - "Tổ chức subtest và chọn kiểm thử theo tên bằng go test."
+      - "Cô lập dữ liệu kiểm thử và thu hồi tài nguyên sau mỗi ca."
+      - "Hiểu kết quả, bộ nhớ đệm và cách chạy lại kiểm thử."
+  - id: kiem-thu-tich-hop-va-dong-thoi
+    title: "Tích hợp và đồng thời"
+    purpose: "Kiểm tra tương tác giữa thành phần và hành vi có goroutine."
+    objectives:
+      - "Thiết kế kiểm thử tích hợp với phụ thuộc và vòng đời tài nguyên rõ ràng."
+      - "Dùng đồng bộ rõ ràng để giảm kiểm thử phụ thuộc thời gian chờ."
+      - "Chạy race detector và đọc báo cáo tranh chấp dữ liệu."
+      - "Dùng testing/synctest theo API chính thức từ Go 1.25 và hiểu giới hạn môi trường cô lập."
+  - id: fuzzing-va-do-bao-phu
+    title: "Fuzzing và độ bao phủ"
+    purpose: "Khám phá đầu vào biên và tìm khoảng trống trong kiểm thử."
+    objectives:
+      - "Xây dựng fuzz target với tập đầu vào khởi đầu và thuộc tính cần giữ."
+      - "Lưu đầu vào gây lỗi thành ca hồi quy có thể tái hiện."
+      - "Đọc báo cáo coverage và bổ sung ca kiểm thử theo rủi ro hành vi."
+  - id: benchmark-va-hieu-nang
+    title: "Benchmark và hiệu năng"
+    purpose: "Đo chi phí thực thi để đánh giá thay đổi bằng dữ liệu."
+    objectives:
+      - "Viết benchmark với B.Loop từ Go 1.24 hoặc vòng lặp b.N phù hợp phiên bản."
+      - "Tách phần chuẩn bị khỏi phép đo và theo dõi cấp phát bộ nhớ."
+      - "Lặp lại phép đo trong điều kiện tương đương để so sánh thay đổi."
+  - id: tich-hop-lien-tuc
+    title: "Tích hợp liên tục"
+    purpose: "Tự động kiểm tra chất lượng trên môi trường xây dựng xác định."
+    objectives:
+      - "Thiết lập pipeline định dạng, phân tích tĩnh, biên dịch và kiểm thử."
+      - "Chọn ma trận phiên bản Go và nền tảng theo phạm vi hỗ trợ."
+      - "Quản lý cache phụ thuộc, báo cáo kiểm thử và sản phẩm xây dựng trong CI."
+  - id: phat-hanh-va-tuong-thich
+    title: "Phát hành và tương thích"
+    purpose: "Đưa phiên bản module hoặc chương trình đến người sử dụng một cách nhất quán."
+    objectives:
+      - "Chọn phiên bản ngữ nghĩa, thẻ phát hành và đường dẫn major version đúng quy tắc."
+      - "Phân biệt công bố module với phân phối chương trình đã biên dịch."
+      - "Xác minh kiểm thử và cách sử dụng từ môi trường sạch trước khi phát hành."

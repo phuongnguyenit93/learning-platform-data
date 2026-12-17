@@ -1,0 +1,2440 @@
+menu:
+- slug: wpf-fundamentals
+  title: Nền tảng WPF
+  childs:
+  - slug: wpf-fundamentals-001
+    title: Kiến trúc WPF và mô hình ứng dụng Windows desktop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wpf-fundamentals-002
+    title: Thiết lập dự án WPF với .NET SDK và công cụ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wpf-fundamentals-003
+    title: Cấu trúc dự án WPF và quy trình biên dịch XAML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wpf-fundamentals-004
+    title: Vai trò của Application, Window và UserControl trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wpf-fundamentals-005
+    title: Vòng đời ứng dụng WPF từ Startup đến Exit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wpf-fundamentals-006
+    title: Quản lý cửa sổ chính và ShutdownMode trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wpf-fundamentals-007
+    title: Vòng đời Window và thứ tự các sự kiện khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wpf-fundamentals-008
+    title: Cấu hình ứng dụng WPF theo môi trường chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wpf-fundamentals-009
+    title: Tách lớp giao diện, nghiệp vụ và truy cập dữ liệu trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: xaml-and-code-behind
+  title: XAML và code-behind
+  childs:
+  - slug: xaml-and-code-behind-001
+    title: Cú pháp XAML và ánh xạ đối tượng .NET trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xaml-and-code-behind-002
+    title: Khai báo namespace XML và kiểu CLR trong XAML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xaml-and-code-behind-003
+    title: Gán thuộc tính bằng attribute syntax và property element syntax
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xaml-and-code-behind-004
+    title: Content property và cách lồng phần tử trong XAML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xaml-and-code-behind-005
+    title: Liên kết XAML với code-behind bằng x:Class và lớp partial
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xaml-and-code-behind-006
+    title: Đặt tên phần tử bằng x:Name và truy cập từ code-behind
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xaml-and-code-behind-007
+    title: Markup extension và cách WPF cung cấp giá trị trong XAML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xaml-and-code-behind-008
+    title: Sử dụng x:Static, x:Type và giá trị null trong XAML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xaml-and-code-behind-009
+    title: Chuyển đổi kiểu và khai báo đối tượng phức hợp trong XAML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xaml-and-code-behind-010
+    title: Tổ chức code-behind cho hành vi gắn với vòng đời View
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: element-trees
+  title: Cây phần tử
+  childs:
+  - slug: element-trees-001
+    title: Cây logic và cây hiển thị trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-trees-002
+    title: Quan hệ cha con và quyền sở hữu phần tử giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-trees-003
+    title: Duyệt cây logic bằng LogicalTreeHelper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-trees-004
+    title: Duyệt cây hiển thị bằng VisualTreeHelper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-trees-005
+    title: Namescope và phạm vi tìm phần tử bằng FindName
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-trees-006
+    title: Tìm phần tử được tạo từ ControlTemplate và DataTemplate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-trees-007
+    title: DataContext và sự kế thừa giá trị qua cây phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-trees-008
+    title: Ranh giới cây của Popup, ContextMenu và cửa sổ riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: element-trees-009
+    title: Loaded, Unloaded và việc gắn lại View vào cây giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interface-layout
+  title: Bố cục giao diện
+  childs:
+  - slug: interface-layout-001
+    title: Hai lượt Measure và Arrange trong hệ thống layout WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-layout-002
+    title: Phân chia hàng cột bằng Grid và GridLength
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-layout-003
+    title: Dùng StackPanel, DockPanel và WrapPanel cho bố cục WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-layout-004
+    title: Định vị phần tử bằng Canvas trong các vùng vẽ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-layout-005
+    title: Kích thước tự động, kích thước tối thiểu và kích thước tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-layout-006
+    title: Margin, Padding và căn chỉnh phần tử WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-layout-007
+    title: ScrollViewer và giới hạn vùng cuộn trong bố cục lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-layout-008
+    title: Chia vùng làm việc và lưu tỷ lệ bằng GridSplitter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-layout-009
+    title: Chia sẻ kích thước cột bằng SharedSizeGroup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-layout-010
+    title: Thiết kế bố cục thích ứng khi cửa sổ thay đổi kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: controls-and-input
+  title: Điều khiển và nhập liệu
+  childs:
+  - slug: controls-and-input-001
+    title: Mô hình nội dung của ContentControl và HeaderedContentControl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-input-002
+    title: Nhập và định dạng văn bản bằng TextBox và RichTextBox
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-input-003
+    title: Lựa chọn giá trị bằng CheckBox, RadioButton và ToggleButton
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-input-004
+    title: Chọn mục bằng ComboBox, ListBox và ListView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-input-005
+    title: Trình bày dữ liệu phân cấp bằng TreeView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-input-006
+    title: Nhập ngày tháng và giá trị số trong biểu mẫu WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-input-007
+    title: Xây dựng Menu, ToolBar và ContextMenu cho cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-input-008
+    title: Hướng dẫn thao tác bằng ToolTip và Popup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-input-009
+    title: Xử lý trạng thái rỗng, đang tải và lỗi trong vùng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controls-and-input-010
+    title: Thiết kế UserControl có giao diện cấu hình rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-properties
+  title: Dependency properties
+  childs:
+  - slug: dependency-properties-001
+    title: Hệ thống dependency property và cách WPF lưu giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-properties-002
+    title: Đăng ký dependency property cho điều khiển tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-properties-003
+    title: Thứ tự ưu tiên các nguồn giá trị của dependency property
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-properties-004
+    title: Property metadata và cách ghi đè metadata ở lớp dẫn xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-properties-005
+    title: ValidateValueCallback và CoerceValueCallback trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-properties-006
+    title: PropertyChangedCallback và cập nhật hành vi điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-properties-007
+    title: Attached property và cách mở rộng hành vi cho phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-properties-008
+    title: Dependency property chỉ đọc và bảo vệ trạng thái nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-properties-009
+    title: Kế thừa giá trị dependency property và tùy chọn metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: routed-events
+  title: Routed events
+  childs:
+  - slug: routed-events-001
+    title: Cơ chế routed event và đường truyền sự kiện trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routed-events-002
+    title: Sự kiện bubbling, tunneling và direct trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routed-events-003
+    title: Phối hợp Preview event và sự kiện nhập liệu tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routed-events-004
+    title: Phân biệt Source và OriginalSource trong RoutedEventArgs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routed-events-005
+    title: Thuộc tính Handled và đăng ký nhận sự kiện đã xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routed-events-006
+    title: Đăng ký và phát routed event cho điều khiển tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routed-events-007
+    title: Class handler và thứ tự xử lý routed event
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routed-events-008
+    title: Xử lý chuột, bàn phím và thao tác cảm ứng trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: routed-events-009
+    title: Gỡ đăng ký sự kiện theo vòng đời phần tử giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resources-and-styles
+  title: Tài nguyên và style
+  childs:
+  - slug: resources-and-styles-001
+    title: Khai báo và tra cứu tài nguyên trong ResourceDictionary
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-styles-002
+    title: Phạm vi tài nguyên ở phần tử, cửa sổ và Application
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-styles-003
+    title: StaticResource và DynamicResource trong giao diện WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-styles-004
+    title: Tổ chức MergedDictionaries và thứ tự ghi đè tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-styles-005
+    title: Tham chiếu tài nguyên nhúng bằng pack URI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-styles-006
+    title: Style có khóa và implicit style cho điều khiển WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-styles-007
+    title: Kế thừa Style bằng BasedOn và quản lý giá trị Setter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-styles-008
+    title: Property trigger và MultiTrigger trong Style
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-styles-009
+    title: DataTrigger và MultiDataTrigger cho trạng thái dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-styles-010
+    title: Chuyển theme khi chạy bằng bộ tài nguyên dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: templates-and-custom-controls
+  title: Template và điều khiển
+  childs:
+  - slug: templates-and-custom-controls-001
+    title: ControlTemplate và cấu trúc hiển thị của điều khiển WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-custom-controls-002
+    title: Truyền thuộc tính vào ControlTemplate bằng TemplateBinding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-custom-controls-003
+    title: Vai trò của ContentPresenter và ItemsPresenter trong template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-custom-controls-004
+    title: DataTemplate và cách WPF chọn giao diện theo kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-custom-controls-005
+    title: Chọn DataTemplate bằng DataTemplateSelector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-custom-controls-006
+    title: HierarchicalDataTemplate cho dữ liệu dạng cây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-custom-controls-007
+    title: ItemContainerStyle và kiểu dáng phần tử trong ItemsControl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-custom-controls-008
+    title: VisualStateManager và chuyển trạng thái điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-custom-controls-009
+    title: Xây dựng custom control với DefaultStyleKey và Generic.xaml
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: templates-and-custom-controls-010
+    title: Quy ước template part và xử lý OnApplyTemplate an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-binding
+  title: Data binding
+  childs:
+  - slug: data-binding-001
+    title: Cấu trúc Binding và cách xác định nguồn dữ liệu trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-002
+    title: DataContext và phạm vi binding trong View
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-003
+    title: Binding Path cho thuộc tính lồng nhau và indexer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-004
+    title: Chọn Binding Mode và UpdateSourceTrigger theo thao tác nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-005
+    title: Thông báo thay đổi thuộc tính bằng INotifyPropertyChanged
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-006
+    title: Binding giữa các phần tử bằng ElementName
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-007
+    title: Binding theo RelativeSource và quan hệ tổ tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-008
+    title: Chuyển đổi giá trị bằng IValueConverter và IMultiValueConverter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-009
+    title: MultiBinding và PriorityBinding trong giao diện WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-010
+    title: Định dạng dữ liệu bằng StringFormat, TargetNullValue và FallbackValue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-binding-011
+    title: Binding với đối tượng nằm ngoài cây kế thừa DataContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collection-views
+  title: CollectionView
+  childs:
+  - slug: collection-views-001
+    title: ObservableCollection và thông báo thay đổi tập hợp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-views-002
+    title: ICollectionView và lớp hiển thị dữ liệu của WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-views-003
+    title: Tạo các góc nhìn độc lập bằng CollectionViewSource
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-views-004
+    title: Sắp xếp dữ liệu bằng SortDescription và bộ so sánh tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-views-005
+    title: Lọc dữ liệu bằng Filter và làm mới CollectionView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-views-006
+    title: Nhóm dữ liệu bằng PropertyGroupDescription
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-views-007
+    title: CurrentItem và đồng bộ mục hiện tại giữa các điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-views-008
+    title: Gộp thay đổi bằng DeferRefresh trong CollectionView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-views-009
+    title: Live sorting, live filtering và live grouping trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collection-views-010
+    title: Giữ lựa chọn và vị trí hiện tại khi dữ liệu được cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-validation
+  title: Kiểm tra dữ liệu
+  childs:
+  - slug: data-validation-001
+    title: Luồng kiểm tra dữ liệu từ binding đến ViewModel trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-002
+    title: Xây dựng ValidationRule cho giá trị nhập liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-003
+    title: Báo lỗi thuộc tính bằng IDataErrorInfo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-004
+    title: Kiểm tra dữ liệu bất đồng bộ bằng INotifyDataErrorInfo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-005
+    title: Hiển thị lỗi bằng Validation.ErrorTemplate và adorner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-006
+    title: Kiểm tra điều kiện liên quan nhiều trường với BindingGroup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-007
+    title: Phân biệt lỗi chuyển đổi kiểu và lỗi quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-008
+    title: Tổng hợp lỗi biểu mẫu và điều khiển khả năng lưu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-009
+    title: Đưa tiêu điểm đến trường lỗi và diễn đạt lỗi dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: datagrid
+  title: DataGrid
+  childs:
+  - slug: datagrid-001
+    title: Khai báo ItemsSource và cột dữ liệu cho DataGrid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datagrid-002
+    title: Định dạng cột bằng DataGridTextColumn và DataGridCheckBoxColumn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datagrid-003
+    title: Tùy biến ô hiển thị và ô chỉnh sửa bằng DataGridTemplateColumn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datagrid-004
+    title: Vòng đời chỉnh sửa ô và hàng trong DataGrid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datagrid-005
+    title: Commit và hủy sửa hàng bằng IEditableObject
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datagrid-006
+    title: Hiển thị lỗi xác thực ở ô và hàng DataGrid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datagrid-007
+    title: Lựa chọn một hàng, nhiều hàng và các ô dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datagrid-008
+    title: Sắp xếp, lọc và nhóm DataGrid qua CollectionView
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datagrid-009
+    title: RowDetails, cột cố định và thao tác sao chép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: datagrid-010
+    title: Ảo hóa hàng cột và tái sử dụng container trong DataGrid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: commands-and-mvvm
+  title: Command và MVVM
+  childs:
+  - slug: commands-and-mvvm-001
+    title: Phân chia Model, View và ViewModel trong ứng dụng WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-002
+    title: Thiết kế ViewModel với trạng thái hiển thị và thuộc tính tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-003
+    title: ICommand và cách liên kết hành động từ View
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-004
+    title: Xây dựng RelayCommand và truyền CommandParameter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-005
+    title: Trạng thái CanExecute và cơ chế cập nhật nút lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-006
+    title: RoutedCommand, CommandBinding và CommandTarget trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-007
+    title: KeyBinding và MouseBinding cho thao tác có thể gọi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-008
+    title: Dùng CommunityToolkit.Mvvm để triển khai ViewModel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-009
+    title: Tách dịch vụ dữ liệu và hộp thoại khỏi ViewModel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-010
+    title: Đăng ký dependency injection và quản lý vòng đời dịch vụ WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commands-and-mvvm-011
+    title: Dữ liệu thiết kế và ViewModel phục vụ XAML Designer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: navigation
+  title: Điều hướng
+  childs:
+  - slug: navigation-001
+    title: Chọn mô hình điều hướng theo cửa sổ, trang và vùng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-002
+    title: Điều hướng Page bằng Frame và NavigationService
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-003
+    title: Quản lý lịch sử điều hướng và vòng đời Page
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-004
+    title: Chuyển ViewModel trong ContentControl bằng DataTemplate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-005
+    title: Truyền tham số và trả kết quả giữa các màn hình WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-006
+    title: Mở hộp thoại với Owner, ShowDialog và DialogResult
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-007
+    title: Gọi hộp thoại từ ViewModel qua dịch vụ giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-008
+    title: Xác nhận dữ liệu chưa lưu khi rời màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-009
+    title: Quản lý nhiều cửa sổ và khôi phục trạng thái điều hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dispatcher-and-ui-thread
+  title: Dispatcher và luồng UI
+  childs:
+  - slug: dispatcher-and-ui-thread-001
+    title: Thread affinity và quyền truy cập DispatcherObject
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatcher-and-ui-thread-002
+    title: Luồng STA và vòng lặp thông điệp của ứng dụng WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatcher-and-ui-thread-003
+    title: Kiểm tra quyền truy cập UI bằng CheckAccess và VerifyAccess
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatcher-and-ui-thread-004
+    title: Đưa công việc về luồng UI bằng Dispatcher.InvokeAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatcher-and-ui-thread-005
+    title: DispatcherPriority và ảnh hưởng đến nhập liệu, layout và render
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatcher-and-ui-thread-006
+    title: Chia nhỏ công việc UI để cửa sổ tiếp tục phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatcher-and-ui-thread-007
+    title: Deadlock khi chặn tác vụ bằng Wait hoặc Result trên luồng UI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatcher-and-ui-thread-008
+    title: DispatcherTimer và cập nhật giao diện theo nhịp thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dispatcher-and-ui-thread-009
+    title: Đồng bộ truy cập collection giữa luồng nền và binding WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asynchronous-tasks
+  title: Tác vụ bất đồng bộ
+  childs:
+  - slug: asynchronous-tasks-001
+    title: Async và await trong luồng xử lý giao diện WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-tasks-002
+    title: SynchronizationContext và việc tiếp tục sau await trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-tasks-003
+    title: Gọi API và đọc tệp bất đồng bộ từ ứng dụng WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-tasks-004
+    title: Dùng Task.Run cho công việc tính toán tốn CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-tasks-005
+    title: Tổ chức async command và trạng thái đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-tasks-006
+    title: Báo tiến độ lên giao diện bằng IProgress và Progress
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-tasks-007
+    title: Quản lý ngoại lệ từ tác vụ và async event handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-tasks-008
+    title: Chạy nhiều tác vụ độc lập và tổng hợp kết quả bằng Task.WhenAll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-tasks-009
+    title: Áp dụng ConfigureAwait trong lớp dịch vụ của ứng dụng WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-tasks-010
+    title: Gắn vòng đời tác vụ với ViewModel và màn hình sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cancellation-and-stale-results
+  title: Hủy tải và kết quả cũ
+  childs:
+  - slug: cancellation-and-stale-results-001
+    title: Thiết kế luồng tải dữ liệu hỗ trợ CancellationToken
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-stale-results-002
+    title: Quản lý vòng đời CancellationTokenSource cho mỗi lượt tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-stale-results-003
+    title: Truyền yêu cầu hủy xuyên suốt dịch vụ và thao tác I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-stale-results-004
+    title: Xây dựng lệnh hủy và phản hồi trạng thái hủy trên giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-stale-results-005
+    title: Debounce ô tìm kiếm và hủy lượt tải khi truy vấn đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-stale-results-006
+    title: Bỏ qua kết quả cũ bằng mã phiên tải dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-stale-results-007
+    title: Kiểm tra lượt tải hiện hành trước khi cập nhật UI qua Dispatcher
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-stale-results-008
+    title: Phân biệt người dùng hủy, hết thời gian chờ và lỗi tải dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-stale-results-009
+    title: Hủy tác vụ khi đóng cửa sổ hoặc rời màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellation-and-stale-results-010
+    title: Bảo vệ trạng thái tải khi các lượt yêu cầu kết thúc khác thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility-and-keyboard
+  title: Trợ năng và bàn phím
+  childs:
+  - slug: accessibility-and-keyboard-001
+    title: Thiết kế hành trình sử dụng WPF hoàn toàn bằng bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-keyboard-002
+    title: TabIndex và KeyboardNavigation cho thứ tự di chuyển hợp lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-keyboard-003
+    title: Keyboard focus, logical focus và focus scope trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-keyboard-004
+    title: Access key, Label.Target và phím tắt dễ khám phá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-keyboard-005
+    title: Duy trì focus khi mở hộp thoại và thay nội dung màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-keyboard-006
+    title: Cung cấp tên và mô tả bằng AutomationProperties
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-keyboard-007
+    title: Ngữ nghĩa trợ năng cho danh sách, biểu mẫu và bảng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-keyboard-008
+    title: Thông báo thay đổi trạng thái cho trình đọc màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-keyboard-009
+    title: Hỗ trợ high contrast và nhận biết trạng thái ngoài màu sắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-keyboard-010
+    title: Kiểm tra giao diện WPF bằng Narrator và công cụ trợ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: graphics-and-animation
+  title: Đồ họa và animation
+  childs:
+  - slug: graphics-and-animation-001
+    title: Brush và cách tô màu giao diện WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphics-and-animation-002
+    title: Vẽ hình bằng Shape, Geometry và Path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphics-and-animation-003
+    title: RenderTransform và LayoutTransform trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphics-and-animation-004
+    title: Tải ảnh, giải mã kích thước phù hợp và giải phóng tài nguyên ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphics-and-animation-005
+    title: Vẽ số lượng lớn đối tượng bằng DrawingVisual
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphics-and-animation-006
+    title: Freezable và chia sẻ tài nguyên đồ họa đã Freeze
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphics-and-animation-007
+    title: Tạo animation theo thời gian với Storyboard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphics-and-animation-008
+    title: Điều khiển animation clock và giá trị thuộc tính sau animation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphics-and-animation-009
+    title: Giảm chuyển động và giới hạn chi phí animation trên giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dpi-and-multiple-monitors
+  title: DPI và đa màn hình
+  childs:
+  - slug: dpi-and-multiple-monitors-001
+    title: Đơn vị độc lập thiết bị và tỷ lệ pixel trong WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dpi-and-multiple-monitors-002
+    title: Cấu hình DPI awareness cho ứng dụng WPF trên Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dpi-and-multiple-monitors-003
+    title: Ứng phó thay đổi DPI khi chuyển cửa sổ giữa các màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dpi-and-multiple-monitors-004
+    title: UseLayoutRounding và SnapsToDevicePixels cho nét hiển thị rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dpi-and-multiple-monitors-005
+    title: Chuẩn bị ảnh và biểu tượng cho nhiều mức tỷ lệ hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dpi-and-multiple-monitors-006
+    title: Quy đổi tọa độ WPF, tọa độ màn hình và tọa độ Win32
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dpi-and-multiple-monitors-007
+    title: Lưu vị trí cửa sổ và khôi phục trong vùng màn hình khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dpi-and-multiple-monitors-008
+    title: Bố cục văn bản khi đổi cỡ chữ, ngôn ngữ và hướng đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dpi-and-multiple-monitors-009
+    title: Kiểm tra giao diện trên nhiều độ phân giải và mức scale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ui-performance
+  title: Hiệu năng giao diện
+  childs:
+  - slug: ui-performance-001
+    title: Đặt mục tiêu đo thời gian mở màn hình và độ trễ thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-performance-002
+    title: Phân biệt UI virtualization và phân trang dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-performance-003
+    title: Cấu hình VirtualizingStackPanel và container recycling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-performance-004
+    title: Giữ virtualization khi nhóm dữ liệu và lồng vùng cuộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-performance-005
+    title: Giảm số lần layout và cập nhật thuộc tính không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-performance-006
+    title: Giảm chi phí binding, converter và thông báo thay đổi hàng loạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-performance-007
+    title: Tải dữ liệu theo trang và cập nhật từng phần trên giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-performance-008
+    title: Đánh giá chi phí render của hiệu ứng, độ trong suốt và BitmapCache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-performance-009
+    title: Tìm rò rỉ bộ nhớ từ event handler, timer và tham chiếu View
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ui-performance-010
+    title: Sử dụng WeakEventManager trong đăng ký sự kiện phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-diagnostics
+  title: Chẩn đoán ứng dụng
+  childs:
+  - slug: application-diagnostics-001
+    title: Phân tích lỗi binding bằng Output và PresentationTraceSources
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-diagnostics-002
+    title: Kiểm tra phần tử đang chạy bằng Live Visual Tree
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-diagnostics-003
+    title: Đọc giá trị dependency property và nguồn giá trị khi gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-diagnostics-004
+    title: Chẩn đoán lỗi tài nguyên, template và XAML lúc khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-diagnostics-005
+    title: Lần theo ngoại lệ bằng debugger và call stack WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-diagnostics-006
+    title: Xử lý DispatcherUnhandledException và ghi nhận lỗi nghiêm trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-diagnostics-007
+    title: Ghi log có cấu trúc theo thao tác và lượt tải dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-diagnostics-008
+    title: Thu thập crash dump và thông tin môi trường Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-diagnostics-009
+    title: Dùng profiler và trace để tìm nguyên nhân UI ngừng phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-and-ui-automation
+  title: Kiểm thử và UI Automation
+  childs:
+  - slug: testing-and-ui-automation-001
+    title: Kiểm thử ViewModel với dịch vụ giả và dữ liệu xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-ui-automation-002
+    title: Kiểm thử command, CanExecute và quy tắc validation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-ui-automation-003
+    title: Kiểm thử luồng tải chồng nhau bằng tác vụ điều khiển được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-ui-automation-004
+    title: Thiết lập kiểm thử WPF trên luồng STA có Dispatcher
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-ui-automation-005
+    title: Automation tree và các control pattern của UI Automation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-ui-automation-006
+    title: Đặt AutomationId ổn định để nhận diện điều khiển WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-ui-automation-007
+    title: Xây dựng AutomationPeer cho điều khiển tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-ui-automation-008
+    title: Tự động thao tác biểu mẫu và DataGrid bằng UI Automation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-ui-automation-009
+    title: Chờ trạng thái giao diện trong kiểm thử bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-ui-automation-010
+    title: Chạy kiểm thử giao diện trên phiên desktop Windows trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: windows-integration
+  title: Tích hợp Windows
+  childs:
+  - slug: windows-integration-001
+    title: Mở hộp thoại chọn tệp và thư mục có cửa sổ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-integration-002
+    title: Trao đổi dữ liệu với Windows Clipboard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-integration-003
+    title: Kéo thả tệp và dữ liệu giữa WPF với ứng dụng Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-integration-004
+    title: In và xem trước tài liệu bằng PrintDialog và DocumentPaginator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-integration-005
+    title: Lưu tùy chọn người dùng vào thư mục dữ liệu ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-integration-006
+    title: Bản địa hóa chuỗi giao diện và định dạng theo CultureInfo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-integration-007
+    title: Mở tệp và liên kết ngoài bằng Windows Shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-integration-008
+    title: Tích hợp Win32 qua HwndSource và HwndHost
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: windows-integration-009
+    title: Nhúng điều khiển WinForms bằng WindowsFormsHost và xử lý airspace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: installation-and-upgrades
+  title: Cài đặt và nâng cấp
+  childs:
+  - slug: installation-and-upgrades-001
+    title: Chọn cách phát hành WPF theo môi trường Windows đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installation-and-upgrades-002
+    title: Publish ứng dụng WPF dạng framework-dependent và self-contained
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installation-and-upgrades-003
+    title: Đánh giá single-file, trimming và các giới hạn với WPF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installation-and-upgrades-004
+    title: Đóng gói WPF bằng MSIX và khai báo định danh ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installation-and-upgrades-005
+    title: Phát hành và cập nhật ứng dụng WPF bằng ClickOnce
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installation-and-upgrades-006
+    title: Ký số ứng dụng và quản lý chứng thư khi phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installation-and-upgrades-007
+    title: Cài đặt .NET Desktop Runtime và kiểm tra kiến trúc máy đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installation-and-upgrades-008
+    title: Quản lý phiên bản và tương thích dữ liệu người dùng khi nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installation-and-upgrades-009
+    title: Thiết kế phục hồi khi cập nhật lỗi và gỡ cài đặt ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installation-and-upgrades-010
+    title: Kiểm tra cài mới, nâng cấp và vận hành với tài khoản người dùng chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-lookup-project
+  title: Dự án tra cứu đơn hàng
+  childs:
+  - slug: order-lookup-project-001
+    title: Xác định hành trình tra cứu đơn hàng và tiêu chí phản hồi giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-002
+    title: Thiết kế mô hình đơn hàng, hợp đồng dịch vụ và ViewModel tra cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-003
+    title: Dựng màn hình bộ lọc, danh sách và chi tiết đơn hàng bằng XAML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-004
+    title: Liên kết bộ lọc và kiểm tra điều kiện tra cứu đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-005
+    title: Hiển thị đơn hàng bằng DataGrid và quản lý lựa chọn hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-006
+    title: Gọi dịch vụ tra cứu bất đồng bộ và cập nhật UI qua Dispatcher
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-007
+    title: Hủy tra cứu đơn hàng và loại bỏ kết quả của yêu cầu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-008
+    title: Xử lý trạng thái tải, dữ liệu rỗng, lỗi kết nối và thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-009
+    title: Hoàn thiện phím tắt, trợ năng và hiển thị trên nhiều mức DPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-010
+    title: Kiểm thử tranh chấp kết quả và tự động hóa hành trình tra cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lookup-project-011
+    title: Đóng gói bản Windows và diễn tập nâng cấp ứng dụng tra cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

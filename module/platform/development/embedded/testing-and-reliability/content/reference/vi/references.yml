@@ -1,0 +1,31 @@
+references:
+- title: Zephyr — Test Runner (Twister)
+  url: https://docs.zephyrproject.org/latest/develop/twister/index.html
+  description: Điều phối build và test, lựa chọn nền tảng, harness, hardware map, fixture và báo cáo kết quả.
+- title: Zephyr — Test Framework (Ztest)
+  url: https://docs.zephyrproject.org/latest/develop/test/ztest.html
+  description: Tạo test suite, assertion, fixture và kiểm thử logic hoặc tích hợp trong Zephyr.
+- title: Zephyr — Native simulator (native_sim)
+  url: https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html
+  description: Chạy ứng dụng Zephyr trên host, hỗ trợ gỡ lỗi và nêu giới hạn của môi trường không mô phỏng một phần cứng cụ thể.
+- title: Zephyr — Building, Flashing and Debugging
+  url: https://docs.zephyrproject.org/latest/develop/west/build-flash-debug.html
+  description: Dùng west để build, nạp firmware, kết nối debugger và chọn runner phù hợp với bo mạch.
+- title: Zephyr — Core Dump
+  url: https://docs.zephyrproject.org/latest/services/debugging/coredump.html
+  description: Thu thập thanh ghi và bộ nhớ khi lỗi nghiêm trọng để phân tích ngoại tuyến với đúng file ELF.
+- title: Zephyr — Executing Time Functions
+  url: https://docs.zephyrproject.org/latest/kernel/timing_functions/index.html
+  description: Đo thời gian thực thi bằng bộ đếm và quy đổi chu kỳ theo cấu hình kiến trúc, SoC hoặc bo mạch.
+- title: Zephyr — Thread analyzer
+  url: https://docs.zephyrproject.org/latest/services/debugging/thread-analyzer.html
+  description: Quan sát mức sử dụng stack và thống kê chạy của thread để đánh giá ngân sách tài nguyên.
+- title: Zephyr — Task Watchdog
+  url: https://docs.zephyrproject.org/latest/services/task_wdt/index.html
+  description: Giám sát nhiều tác vụ bằng watchdog và cấu hình watchdog phần cứng làm cơ chế dự phòng.
+- title: Zephyr — Non-Volatile Storage (NVS)
+  url: https://docs.zephyrproject.org/latest/services/storage/nvs/nvs.html
+  description: Ví dụ về thứ tự ghi metadata, kiểm tra dữ liệu và hao mòn flash khi thiết kế lưu trữ bền vững.
+- title: MCUboot — Bootloader design
+  url: https://docs.mcuboot.com/design.html
+  description: Thiết kế image, kiểm tra khi khởi động, cập nhật thử và cơ chế xác nhận hoặc quay về bản cũ theo chế độ bootloader.

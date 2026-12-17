@@ -1,0 +1,94 @@
+menu:
+  - title: "Chạy và kiểm chứng mẫu"
+    slug: running-and-testing-recipes
+    index: 0
+  - title: "Mảng"
+    slug: arrays
+    index: 1
+  - title: "Đối tượng"
+    slug: objects
+    index: 2
+  - title: "Văn bản"
+    slug: text
+    index: 3
+  - title: "Số và tiền tệ"
+    slug: numbers-and-money
+    index: 4
+  - title: "Ngày giờ"
+    slug: dates-and-times
+    index: 5
+  - title: "Lịch và đếm ngược"
+    slug: calendars-and-countdowns
+    index: 6
+  - title: "Hàm tiện ích"
+    slug: utility-functions
+    index: 7
+  - title: "Pipeline dữ liệu"
+    slug: data-pipelines
+    index: 8
+  - title: "CSV và JSON"
+    slug: csv-and-json
+    index: 9
+  - title: "URL và điều hướng"
+    slug: urls-and-navigation
+    index: 10
+  - title: "Điều phối Promise"
+    slug: promise-coordination
+    index: 11
+  - title: "Lịch chạy tác vụ"
+    slug: task-scheduling
+    index: 12
+  - title: "Client API"
+    slug: api-clients
+    index: 13
+  - title: "Phiên và hàng đợi"
+    slug: sessions-and-queues
+    index: 14
+  - title: "Sự kiện và trạng thái"
+    slug: events-and-state
+    index: 15
+  - title: "Lưu trữ cục bộ"
+    slug: local-storage
+    index: 16
+  - title: "Ngoại tuyến"
+    slug: offline-data
+    index: 17
+  - title: "Bảng dữ liệu"
+    slug: data-tables
+    index: 18
+  - title: "Danh sách cuộn"
+    slug: scrolling-lists
+    index: 19
+  - title: "Kéo thả"
+    slug: drag-and-drop
+    index: 20
+  - title: "Biểu mẫu"
+    slug: forms
+    index: 21
+  - title: "OTP và định dạng đầu vào"
+    slug: otp-and-input-formatting
+    index: 22
+  - title: "Gợi ý tìm kiếm"
+    slug: search-suggestions
+    index: 23
+  - title: "Điều khiển giao diện"
+    slug: ui-controls
+    index: 24
+  - title: "Tiện ích trình duyệt"
+    slug: browser-utilities
+    index: 25
+  - title: "Tệp và xem trước"
+    slug: files-and-previews
+    index: 26
+  - title: "Dữ liệu nhị phân"
+    slug: binary-data
+    index: 27
+  - title: "Worker"
+    slug: workers
+    index: 28
+  - title: "Kết nối thời gian thực"
+    slug: realtime-connections
+    index: 29
+  - title: "Canvas tương tác"
+    slug: interactive-canvas
+    index: 30

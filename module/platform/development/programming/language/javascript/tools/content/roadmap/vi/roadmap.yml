@@ -1,0 +1,64 @@
+roadmap:
+  - id: du-an-va-phu-thuoc
+    title: "Dự án và phụ thuộc"
+    purpose: "Thiết lập dự án có thể cài đặt và chạy nhất quán trên các máy."
+    objectives:
+      - "Tổ chức package.json, scripts và các nhóm phụ thuộc."
+      - "Lựa chọn npm, pnpm hoặc Yarn theo cách phân giải và quản lý dự án."
+      - "Cố định phiên bản công cụ, lưu lockfile và kiểm tra cài đặt sạch."
+
+  - id: chat-luong-ma
+    title: "Chất lượng mã"
+    purpose: "Phát hiện lỗi sớm và thống nhất cách trình bày mã."
+    objectives:
+      - "Cấu hình ESLint phù hợp với mã nguồn và môi trường chạy."
+      - "Phối hợp Prettier với linter để tránh quy tắc xung đột."
+      - "Áp dụng JSDoc và kiểm tra JavaScript tĩnh khi dự án cần."
+
+  - id: tu-dong-hoa-kiem-thu
+    title: "Tự động hóa kiểm thử"
+    purpose: "Đưa kiểm thử vào vòng phản hồi hằng ngày và quy trình tự động."
+    objectives:
+      - "Lựa chọn và cấu hình Vitest hoặc Jest cho dự án."
+      - "Kiểm thử hàm, tác vụ bất đồng bộ và phụ thuộc được mô phỏng."
+      - "Tách chế độ theo dõi khi phát triển khỏi lần chạy trên CI."
+
+  - id: bien-dich-va-dong-goi
+    title: "Biên dịch và đóng gói"
+    purpose: "Hiểu đường đi từ mã nguồn đến các tệp ứng dụng có thể triển khai."
+    objectives:
+      - "Phân biệt máy chủ phát triển, bundler và công cụ chuyển đổi cú pháp."
+      - "Kiểm tra plugin và bản dựng khi chuyển sang Vite 8 với Rolldown và Oxc, rồi so sánh với các lựa chọn đóng gói khác."
+      - "Sử dụng Babel hoặc SWC khi cần chuyển đổi mã theo môi trường đích."
+
+  - id: tuong-thich-va-toi-uu
+    title: "Tương thích và tối ưu"
+    purpose: "Kiểm chứng khả năng chạy và chi phí của bản dựng thực tế."
+    objectives:
+      - "Xác định môi trường đích và phân biệt chuyển đổi cú pháp với polyfill."
+      - "Phân tích tree shaking, tác dụng phụ và chia mã bằng dynamic import."
+      - "Đo kích thước đầu ra, đọc source map và kiểm tra cấu hình môi trường."
+
+  - id: dong-goi-thu-vien
+    title: "Đóng gói thư viện"
+    purpose: "Tạo gói có giao diện công khai rõ ràng và dùng được trong môi trường đã cam kết."
+    objectives:
+      - "Thiết kế entry point, exports và định dạng ESM hoặc CommonJS phù hợp."
+      - "Quản lý mã dùng chung cho trình duyệt và Node.js cùng peer dependency."
+      - "Kiểm tra nội dung gói và thử cài vào dự án tiêu thụ độc lập."
+
+  - id: to-chuc-monorepo
+    title: "Tổ chức monorepo"
+    purpose: "Phối hợp nhiều gói mà vẫn giữ ranh giới và thứ tự công việc rõ ràng."
+    objectives:
+      - "Khai báo workspace và quản lý phụ thuộc giữa các gói nội bộ."
+      - "Chia sẻ cấu hình lint, kiểm thử và build theo nhu cầu từng gói."
+      - "Chạy tác vụ theo đồ thị phụ thuộc và kiểm chứng cơ chế cache."
+
+  - id: ci-va-phat-hanh
+    title: "CI và phát hành"
+    purpose: "Tạo quy trình kiểm chứng lặp lại được trước mỗi lần phát hành."
+    objectives:
+      - "Chạy cài đặt sạch, lint, kiểm thử và build trong CI."
+      - "Kiểm tra gói phát hành, phiên bản và khả năng sử dụng bản dựng."
+      - "Bảo vệ thông tin xác thực và kiểm chứng thay đổi khi nâng cấp công cụ."

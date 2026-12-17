@@ -1,0 +1,38 @@
+roadmap:
+  - id: moc-goc-va-ket-thuc
+    title: "Mốc gốc và kết thúc"
+    purpose: "Xác định đúng thời gian được quan sát của từng đối tượng."
+    objectives:
+      - "Chọn thời điểm bắt đầu và biến cố quan tâm."
+      - "Phân biệt kiểm duyệt, tham gia muộn và sự kiện thật."
+  - id: tap-con-nguy-co
+    title: "Tập còn nguy cơ"
+    purpose: "Tái dựng nhóm có thể gặp biến cố tại mỗi mốc."
+    objectives:
+      - "Cập nhật số tham gia, có biến cố và rời theo dõi."
+      - "Đối chiếu số còn nguy cơ trước từng biến cố."
+  - id: duong-song-con
+    title: "Đường sống còn"
+    purpose: "Ước lượng xác suất chưa gặp biến cố theo thời gian."
+    objectives:
+      - "Tính Kaplan–Meier và đọc khoảng bất định."
+      - "So nhóm ở mốc chung khi chưa ước lượng được trung vị."
+  - id: yeu-to-thay-doi
+    title: "Yếu tố thay đổi"
+    purpose: "Đánh giá mối liên hệ giữa đặc điểm và thời gian đến biến cố."
+    objectives:
+      - "Chia khoảng theo dõi theo lịch sử đặc điểm."
+      - "Kiểm tra giả định tỷ lệ nguy cơ."
+  - id: bien-co-canh-tranh
+    title: "Biến cố cạnh tranh"
+    purpose: "Đo xác suất của từng nguyên nhân kết thúc."
+    objectives:
+      - "Phân biệt nguy cơ theo nguyên nhân với xác suất tích lũy."
+      - "Xem xét sai lệch khi coi biến cố khác là mất theo dõi."
+      - "Đối chiếu dự báo Fine–Gray với ước lượng Aalen–Johansen."
+  - id: do-nhay-va-ung-dung
+    title: "Độ nhạy và ứng dụng"
+    purpose: "Kiểm tra kết luận trong hai bối cảnh khác nhau."
+    objectives:
+      - "So diễn biến nghỉ việc với nhiều hình thức rời tổ chức."
+      - "Đánh giá thời gian đến hỏng khi lịch bảo trì thay đổi."

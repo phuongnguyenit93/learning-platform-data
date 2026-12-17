@@ -1,0 +1,36 @@
+roadmap:
+- id: build
+  title: Từ mã nguồn đến chương trình
+  purpose: Làm chủ chu trình biên dịch và chạy.
+  objectives:
+  - Chọn chuẩn và bật cảnh báo.
+  - Đọc mã thoát và phân loại lỗi.
+  - Biên dịch và liên kết hai tệp nguồn rồi sửa một lỗi thiếu định nghĩa.
+- id: logic
+  title: Kiểu và luồng xử lý
+  purpose: Viết hàm có đầu vào, kết quả và điều kiện dừng rõ ràng.
+  objectives:
+  - Kiểm tra chuyển kiểu số.
+  - Thử các trường hợp biên của vòng lặp.
+  - Phát hiện giá trị ngoài miền trước khi thu hẹp kiểu số.
+- id: records
+  title: Mảng và bản ghi
+  purpose: Biểu diễn dữ liệu có độ dài và thời gian sống xác định.
+  objectives:
+  - Truyền vùng đệm kèm dung lượng.
+  - Mô hình hóa bản ghi bằng struct và enum.
+  - Xác định lúc con trỏ vào mảng không còn hợp lệ.
+- id: resources
+  title: Bộ nhớ và tệp
+  purpose: Quản lý tài nguyên trên mọi đường thoát.
+  objectives:
+  - Mở rộng danh sách động khi đọc tệp.
+  - Phân biệt lỗi nhập với hết dữ liệu.
+  - Giữ lại dữ liệu cũ khi lần tăng sức chứa tiếp theo thất bại.
+- id: project
+  title: Ứng dụng dòng lệnh
+  purpose: Đóng gói công cụ thống kê nhiều tệp nguồn.
+  objectives:
+  - Kiểm tra mã thoát khi tệp không đọc được hoặc số tiền vượt miền.
+  - Đối chiếu bản build C17 và C23.
+  - Báo đúng số dòng sai và đối chiếu tổng chi theo nhóm với dữ liệu mẫu.

@@ -1,0 +1,3 @@
+menuLevel1: Kết xuất với RDG
+menuLevel2: Chuyển dữ liệu cần vẽ từ game thread sang render thread mà vẫn giữ đúng vòng đời tài nguyên
+status: ""

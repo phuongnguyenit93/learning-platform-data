@@ -1,0 +1,31 @@
+roadmap:
+  - id: khach-va-tai-khoan
+    title: "Khách và tài khoản"
+    purpose: "Quy số dư về đúng đối tượng phân tích."
+    objectives:
+      - "Theo dõi vai trò chủ tài khoản theo ngày."
+      - "Kiểm tra tổng tiền khi có tài khoản chung."
+  - id: so-du-va-dong-von
+    title: "Số dư và dòng vốn"
+    purpose: "Giải thích thay đổi nguồn tiền theo ngày."
+    objectives:
+      - "Đối chiếu số dư bình quân và số cuối kỳ."
+      - "Tách giao dịch nội bộ khỏi dòng tiền bên ngoài."
+  - id: co-cau-tien-gui
+    title: "Cơ cấu tiền gửi"
+    purpose: "Xác định nguồn biến động của danh mục huy động."
+    objectives:
+      - "So sánh kỳ hạn và kênh nhận tiền."
+      - "Đo tỷ trọng của nhóm khách có số dư lớn."
+  - id: dao-han-va-tai-tuc
+    title: "Đáo hạn và tái tục"
+    purpose: "Theo dấu tiền gốc qua nhiều sản phẩm."
+    objectives:
+      - "Ghép khoản tách nhỏ và tái tục một phần."
+      - "So sánh tỷ lệ theo số khách và số tiền."
+  - id: hieu-qua-giu-von
+    title: "Hiệu quả giữ vốn"
+    purpose: "Đánh giá mức ổn định của nguồn vốn theo kênh."
+    objectives:
+      - "Đo phần còn lại sau các mốc thời gian khác nhau."
+      - "Cân đối tăng trưởng ròng với chi phí duy trì vốn."

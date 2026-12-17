@@ -1,0 +1,55 @@
+roadmap:
+- id: mo-hinh-phan-ung
+  title: Mô hình phản ứng
+  purpose: Phân biệt trạng thái hiện tại, sự kiện và tác dụng phụ trong ứng dụng Angular.
+  objectives:
+  - Mô tả luồng dữ liệu từ sự kiện đến trạng thái và giao diện.
+  - Xác định nguồn dữ liệu gốc, giá trị suy ra và phạm vi sở hữu trạng thái.
+  - Lựa chọn Signals hoặc Observable theo nhu cầu đọc trạng thái và xử lý sự kiện theo thời gian.
+- id: trang-thai-voi-signals
+  title: Trạng thái với Signals
+  purpose: Tổ chức trạng thái đồng bộ và giá trị suy ra bằng cơ chế theo dõi phụ thuộc.
+  objectives:
+  - Tạo và cập nhật signal, cung cấp giao diện chỉ đọc cho nơi sử dụng.
+  - Dùng computed để biểu diễn giá trị suy ra và hiểu phụ thuộc được theo dõi.
+  - Dùng linkedSignal để giữ hoặc thay thế lựa chọn khi danh sách nguồn thay đổi.
+  - Dùng effect cho tác dụng phụ phù hợp và đọc Signals trong template.
+- id: luong-du-lieu-rxjs
+  title: Luồng dữ liệu RxJS
+  purpose: Biểu diễn và kết hợp dữ liệu, sự kiện bằng các phép biến đổi Observable.
+  objectives:
+  - Phân biệt Observable, observer, subscription, Subject và hành vi nguồn dữ liệu.
+  - Dùng pipeline để ánh xạ, lọc và kết hợp các luồng dữ liệu.
+  - Giải thích thời điểm phát giá trị, lỗi, hoàn tất và chia sẻ subscription.
+- id: bat-dong-bo-va-huy-yeu-cau
+  title: Bất đồng bộ và hủy yêu cầu
+  purpose: Điều phối thao tác bất đồng bộ để kết quả phù hợp với ý định mới nhất của người dùng.
+  objectives:
+  - Kết hợp nhập liệu, debounce và loại bỏ giá trị lặp khi tìm kiếm.
+  - Chọn switchMap, concatMap, mergeMap hoặc exhaustMap theo yêu cầu đồng thời.
+  - Biểu diễn trạng thái tải, thành công và lỗi mà vẫn giữ luồng sự kiện hoạt động.
+  - Phân biệt hủy yêu cầu phía client với hoàn tác thao tác đã xử lý trên server.
+- id: tich-hop-va-vong-doi
+  title: Tích hợp và vòng đời
+  purpose: Kết nối Signals với RxJS và quản lý tài nguyên theo thời gian sống của nơi sử dụng.
+  objectives:
+  - Dùng toSignal và toObservable với giá trị ban đầu và thời điểm cập nhật phù hợp.
+  - Chọn AsyncPipe, toSignal hoặc takeUntilDestroyed để quản lý đăng ký.
+  - Kiểm soát đăng ký lặp, tác dụng phụ và dọn dẹp khi component hoặc phạm vi cung cấp bị hủy.
+  - Chọn resource, httpResource hoặc rxResource cho thao tác đọc và kiểm tra khi tham số đổi.
+- id: quan-ly-trang-thai-ngrx
+  title: Quản lý trạng thái NgRx
+  purpose: Chuẩn hóa cập nhật trạng thái khi nhu cầu phối hợp và truy vết tăng lên.
+  objectives:
+  - Xây dựng SignalStore với trạng thái, giá trị suy ra và phương thức cập nhật.
+  - Giải thích actions, reducers, selectors và Effects trong NgRx Store.
+  - Tách tác dụng phụ bất đồng bộ khỏi phép chuyển đổi trạng thái.
+  - Lựa chọn trạng thái cục bộ, service, SignalStore hoặc Store theo phạm vi và độ phức tạp.
+- id: kiem-thu-va-truy-vet
+  title: Kiểm thử và truy vết
+  purpose: Kiểm chứng giá trị, thời điểm và các chuyển đổi trạng thái trước những chuỗi sự kiện khác nhau.
+  objectives:
+  - Kiểm thử cập nhật Signals, giá trị suy ra, reducers và selectors.
+  - Dùng thời gian ảo và marble testing cho các luồng RxJS phù hợp.
+  - Kiểm tra hủy lượt tải, thử lại sau lỗi và xử lý các phản hồi đến sai thứ tự.
+  - Thay thế phụ thuộc bên ngoài và truy vết sự kiện để tái hiện lỗi trạng thái.

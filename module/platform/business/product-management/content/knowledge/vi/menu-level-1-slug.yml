@@ -1,0 +1,124 @@
+menu:
+  - title: "Tổng quan sản phẩm"
+    slug: product-fundamentals
+    index: 0
+  - title: "Vai trò Product Manager"
+    slug: product-manager-role
+    index: 1
+  - title: "Tư duy sản phẩm"
+    slug: product-thinking
+    index: 2
+  - title: "Thị trường và đối thủ"
+    slug: market-and-competitor-analysis
+    index: 3
+  - title: "Phân khúc khách hàng"
+    slug: customer-segmentation
+    index: 4
+  - title: "Nghiên cứu người dùng"
+    slug: user-research
+    index: 5
+  - title: "Hành trình người dùng"
+    slug: user-journeys
+    index: 6
+  - title: "Xác định vấn đề"
+    slug: problem-framing
+    index: 7
+  - title: "Khám phá cơ hội"
+    slug: opportunity-discovery
+    index: 8
+  - title: "Tầm nhìn và chiến lược"
+    slug: vision-and-strategy
+    index: 9
+  - title: "Giá trị và định vị"
+    slug: value-proposition-and-positioning
+    index: 10
+  - title: "Mô hình kinh doanh"
+    slug: business-models
+    index: 11
+  - title: "Giá và đóng gói"
+    slug: pricing-and-packaging
+    index: 12
+  - title: "Giả thuyết sản phẩm"
+    slug: product-hypotheses
+    index: 13
+  - title: "Thử nghiệm khám phá"
+    slug: discovery-experiments
+    index: 14
+  - title: "Thiết kế giải pháp"
+    slug: solution-design
+    index: 15
+  - title: "MVP và độ phù hợp"
+    slug: mvp-and-product-market-fit
+    index: 16
+  - title: "Ưu tiên sản phẩm"
+    slug: product-prioritization
+    index: 17
+  - title: "Mục tiêu và OKR"
+    slug: goals-and-okrs
+    index: 18
+  - title: "Lộ trình sản phẩm"
+    slug: product-roadmaps
+    index: 19
+  - title: "Đặc tả và backlog"
+    slug: requirements-and-backlog
+    index: 20
+  - title: "Phối hợp phát triển"
+    slug: development-collaboration
+    index: 21
+  - title: "Chất lượng và rủi ro"
+    slug: quality-and-risk
+    index: 22
+  - title: "Ra mắt sản phẩm"
+    slug: product-launch
+    index: 23
+  - title: "Đo lường sản phẩm"
+    slug: product-metrics
+    index: 24
+  - title: "Phân tích hành vi"
+    slug: behavioral-analytics
+    index: 25
+  - title: "Thử nghiệm A/B"
+    slug: ab-testing
+    index: 26
+  - title: "Tăng trưởng sản phẩm"
+    slug: product-growth
+    index: 27
+  - title: "Giữ chân người dùng"
+    slug: user-retention
+    index: 28
+  - title: "Phản hồi khách hàng"
+    slug: customer-feedback
+    index: 29
+  - title: "Vòng đời sản phẩm"
+    slug: product-lifecycle
+    index: 30
+  - title: "Sản phẩm đặc thù"
+    slug: product-types
+    index: 31
+  - title: "Các bên liên quan"
+    slug: stakeholder-management
+    index: 32
+  - title: "Vận hành sản phẩm"
+    slug: product-operations
+    index: 33
+  - title: "Công cụ quản lý sản phẩm"
+    slug: product-management-tools
+    index: 34
+  - title: "Biểu mẫu sản phẩm"
+    slug: product-templates
+    index: 35
+  - title: "AI hỗ trợ Product Manager"
+    slug: ai-for-product-managers
+    index: 36
+  - title: "Năng lực Product Manager"
+    slug: product-manager-skills
+    index: 37
+  - title: "Quyết định ra mắt"
+    slug: launch-decisions
+    index: 38
+  - title: "Tình huống theo sản phẩm"
+    slug: product-case-studies
+    index: 39
+  - title: "Thực hành tổng hợp"
+    slug: product-management-capstone
+    index: 40

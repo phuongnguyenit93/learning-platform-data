@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ bất động sản. Phân biệt bất động sản, tin đăng, phiếu giữ chỗ, khoản cọc và hợp đồng mua bán hoặc cho thuê. Kiểm chứng hai nhân viên cùng giữ một căn, hết hạn cọc, thay đổi tiến độ thanh toán, bàn giao thiếu hạng mục và trùng thời gian thuê. Dùng điều khoản hợp đồng giả lập và nêu rõ phạm vi áp dụng của từng chính sách."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_REAL_ESTATE"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích nghiệp vụ kinh doanh và quản lý bất động sản từ danh mục dự án, căn và diện tích cho thuê đến giữ chỗ, đặt cọc, ký hợp đồng, thu tiền theo đợt, bàn giao và gia hạn."
+  }
+}

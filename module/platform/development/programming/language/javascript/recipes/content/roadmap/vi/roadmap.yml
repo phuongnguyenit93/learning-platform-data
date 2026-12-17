@@ -1,0 +1,57 @@
+roadmap:
+  - id: su-dung-va-kiem-chung-mau
+    title: "Sử dụng và kiểm chứng mẫu"
+    purpose: "Chọn mẫu theo bài toán và xác định hành vi cần giữ khi tái sử dụng."
+    objectives:
+      - "Mô tả đầu vào, đầu ra, môi trường chạy và tác động phụ của mỗi mẫu."
+      - "Chạy ví dụ với kết quả kỳ vọng và kiểm tra dữ liệu rỗng, thiếu hoặc sai dạng."
+      - "Tách phần xử lý thuần khỏi thao tác giao diện, mạng và lưu trữ."
+  - id: du-lieu-van-ban-va-ngay-gio
+    title: "Dữ liệu, văn bản và ngày giờ"
+    purpose: "Biến dữ liệu thô thành kết quả phù hợp để tính toán và hiển thị."
+    objectives:
+      - "Lọc, loại trùng, gom nhóm, sắp xếp và tổng hợp mảng hoặc đối tượng."
+      - "Chuẩn hóa văn bản và định dạng số, tiền tệ theo ngôn ngữ."
+      - "Xử lý ngày không hợp lệ, đơn vị timestamp và múi giờ khi đổi hoặc hiển thị ngày giờ."
+  - id: ham-tien-ich-tai-su-dung
+    title: "Hàm tiện ích tái sử dụng"
+    purpose: "Đóng gói các thao tác lặp lại thành hàm nhỏ có hợp đồng rõ ràng."
+    objectives:
+      - "Kết hợp các hàm biến đổi mà không làm đổi dữ liệu nguồn ngoài ý muốn."
+      - "Áp dụng debounce hoặc throttle với cách hủy công việc và kiểm chứng số lần gọi."
+      - "Thiết kế memoization với khóa cache, thời hạn và giới hạn bộ nhớ phù hợp."
+  - id: dieu-phoi-bat-dong-bo
+    title: "Điều phối bất đồng bộ"
+    purpose: "Kiểm soát thứ tự, mức song song và vòng đời của các công việc."
+    objectives:
+      - "Chọn chạy tuần tự, gom kết quả hoặc giới hạn số công việc đồng thời."
+      - "Xử lý lỗi từng phần, timeout và hủy tác vụ bằng tín hiệu."
+      - "Thử lại có giới hạn và xác định thao tác nào có thể lặp an toàn."
+  - id: tich-hop-api
+    title: "Tích hợp API"
+    purpose: "Xây dựng mẫu gọi API với trạng thái và kết quả dễ kiểm tra."
+    objectives:
+      - "Tạo URL, query và request rồi kiểm tra HTTP status cùng nội dung phản hồi."
+      - "Tổ chức phân trang, trạng thái tải và lỗi cho dữ liệu nhận từ API."
+      - "Hủy yêu cầu cũ và ngăn phản hồi đến muộn ghi đè kết quả mới."
+  - id: dom-bieu-mau-va-tien-ich-trinh-duyet
+    title: "DOM và biểu mẫu"
+    purpose: "Ghép các mẫu xử lý dữ liệu với tương tác trên trang web."
+    objectives:
+      - "Dựng danh sách, lọc tìm kiếm và xử lý sự kiện bằng JavaScript thuần."
+      - "Thu thập giá trị biểu mẫu, kiểm tra hợp lệ và hiển thị lỗi tại trường liên quan."
+      - "Kết hợp tiện ích URL hoặc clipboard với kiểm tra hỗ trợ và dọn listener khi kết thúc."
+  - id: luu-tru-va-ngoai-tuyen
+    title: "Lưu trữ và ngoại tuyến"
+    purpose: "Giữ dữ liệu và tài nguyên cần thiết khi tải lại trang hoặc mất mạng."
+    objectives:
+      - "Lưu tùy chọn hoặc bản nháp bằng Web Storage với cách xử lý dữ liệu cũ và lỗi ghi."
+      - "Dùng IndexedDB cho dữ liệu có cấu trúc và theo dõi kết quả transaction."
+      - "Chọn chiến lược cache bằng service worker và kiểm chứng khi ngắt mạng hoặc đổi phiên bản."
+  - id: tep-va-nhap-xuat
+    title: "Tệp và nhập xuất"
+    purpose: "Tiếp nhận, xem trước và xuất dữ liệu thành tệp trong trình duyệt."
+    objectives:
+      - "Đọc tệp người dùng chọn và kiểm tra kích thước, định dạng cùng lỗi phân tích."
+      - "Tạo tệp JSON hoặc CSV và kiểm tra dữ liệu sau một vòng xuất rồi nhập."
+      - "Quản lý Blob, object URL và giải phóng tài nguyên khi không còn sử dụng."

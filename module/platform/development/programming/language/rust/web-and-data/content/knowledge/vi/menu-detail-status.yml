@@ -1,0 +1,3787 @@
+menu:
+- slug: connections-to-tasks
+  title: Từ kết nối đến tác vụ
+  childs:
+  - slug: connections-to-tasks-001
+    title: Theo dấu yêu cầu tạo tác vụ từ client đến dữ liệu lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-to-tasks-002
+    title: Phân biệt kết nối mạng với một lượt xử lý nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-to-tasks-003
+    title: Xác định điểm tiếp nhận và điểm hoàn tất tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-to-tasks-004
+    title: Chọn giao thức theo cách client nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-to-tasks-005
+    title: Thiết lập dịch vụ mẫu chỉ dùng loopback và dữ liệu giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-to-tasks-006
+    title: Vẽ ranh giới giữa giao thức, nghiệp vụ và lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synchronous-sockets
+  title: Socket đồng bộ
+  childs:
+  - slug: synchronous-sockets-001
+    title: Phân giải tên và thử các SocketAddr trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-sockets-002
+    title: Biểu diễn địa chỉ IPv4 và IPv6 cùng cổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-sockets-003
+    title: Mở TcpListener và xử lý lỗi bind
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-sockets-004
+    title: Chấp nhận TcpStream và xác định bên sở hữu kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-sockets-005
+    title: Đặt thời hạn đọc và ghi cho socket đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-sockets-006
+    title: Phân biệt WouldBlock với kết nối đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-sockets-007
+    title: Chuyển socket sang chế độ không chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-sockets-008
+    title: Half-close và ý nghĩa của kết thúc luồng đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronous-sockets-009
+    title: Kiểm thử socket qua loopback với cổng do hệ điều hành chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tcp-message-framing
+  title: Thông điệp trên TCP
+  childs:
+  - slug: tcp-message-framing-001
+    title: Chứng minh một lần ghi không tương ứng một lần đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tcp-message-framing-002
+    title: Ghép thông điệp theo dòng và xử lý dòng chưa đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tcp-message-framing-003
+    title: Thiết kế tiền tố độ dài cho thông điệp nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tcp-message-framing-004
+    title: Giới hạn kích thước frame trước khi cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tcp-message-framing-005
+    title: Giữ phần byte còn dư cho thông điệp kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tcp-message-framing-006
+    title: Phát hiện EOF giữa header hoặc payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tcp-message-framing-007
+    title: Ghi đủ thông điệp khi socket chỉ nhận một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tcp-message-framing-008
+    title: Thực hành chia nhỏ dữ liệu gửi và đối chiếu frame được ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: udp-datagrams
+  title: Datagram UDP
+  childs:
+  - slug: udp-datagrams-001
+    title: Bind UdpSocket và chọn đích gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: udp-datagrams-002
+    title: Bảo toàn ranh giới datagram khi nhận dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: udp-datagrams-003
+    title: Hiểu giới hạn quan sát khi datagram vượt buffer nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: udp-datagrams-004
+    title: Thiết kế định danh cho phản hồi có thể đến khác thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: udp-datagrams-005
+    title: Đặt giới hạn chờ khi datagram không có phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: udp-datagrams-006
+    title: Kiểm thử UDP với dữ liệu thiếu hoặc lặp trên máy cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tokio-network-io
+  title: I/O mạng với Tokio
+  childs:
+  - slug: tokio-network-io-001
+    title: Mở tokio::net::TcpListener trong runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-network-io-002
+    title: Đọc và ghi bằng AsyncRead cùng AsyncWrite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-network-io-003
+    title: Tách nửa đọc và nửa ghi theo vòng đời kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-network-io-004
+    title: Chọn split mượn hoặc owned split cho các task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-network-io-005
+    title: Đệm dữ liệu qua nhiều lần await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-network-io-006
+    title: Dùng LinesCodec cho giao thức theo dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-network-io-007
+    title: Dùng LengthDelimitedCodec cho frame có tiền tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-network-io-008
+    title: Đặt giới hạn frame trong codec
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-network-io-009
+    title: Kiểm tra hành vi khi future đọc frame bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: connection-lifecycle
+  title: Vòng đời kết nối
+  childs:
+  - slug: connection-lifecycle-001
+    title: Tạo task cho kết nối và theo dõi kết quả của nó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-lifecycle-002
+    title: Giới hạn số kết nối trước khi nhận thêm công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-lifecycle-003
+    title: Đóng đầu ghi sau khi gửi hết phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-lifecycle-004
+    title: Hủy vòng đọc mà vẫn thu hồi trạng thái phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-lifecycle-005
+    title: Ngừng Accept khi dịch vụ nhận tín hiệu dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-lifecycle-006
+    title: Drain các kết nối trong hạn chót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-lifecycle-007
+    title: Kiểm chứng không còn task kết nối sau ca client ngắt giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-semantics
+  title: Ngữ nghĩa HTTP
+  childs:
+  - slug: http-semantics-001
+    title: Đọc method, URI, header và body trong một yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-semantics-002
+    title: Phân biệt thành công truyền tải với thành công nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-semantics-003
+    title: Chọn mã phản hồi cho tạo mới hoặc tiếp nhận bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-semantics-004
+    title: Phân biệt phương thức an toàn với phương thức lũy đẳng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-semantics-005
+    title: Biểu diễn kiểu nội dung và thương lượng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-semantics-006
+    title: Thiết kế phản hồi khi tài nguyên không tồn tại hoặc xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-semantics-007
+    title: Phân biệt timeout client với việc server đã ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reqwest-http-requests
+  title: Gửi yêu cầu với reqwest
+  childs:
+  - slug: reqwest-http-requests-001
+    title: Tái sử dụng reqwest::Client để dùng pool kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reqwest-http-requests-002
+    title: Cấu hình ClientBuilder theo môi trường thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reqwest-http-requests-003
+    title: Tạo query mà không nối chuỗi URL thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reqwest-http-requests-004
+    title: Đặt header và dữ liệu xác thực trên request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reqwest-http-requests-005
+    title: Gửi kiểu Rust thành JSON bằng Serde
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reqwest-http-requests-006
+    title: Giải mã response vào kiểu có hợp đồng rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reqwest-http-requests-007
+    title: Kiểm tra status trước khi diễn giải body
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reqwest-http-requests-008
+    title: Dùng error_for_status mà vẫn giữ bằng chứng lỗi cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reqwest-http-requests-009
+    title: Phân biệt lỗi kết nối, timeout và lỗi giải mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reqwest-http-requests-010
+    title: Kiểm tra chính sách redirect theo đích được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: client-bodies-and-timeouts
+  title: Body và thời hạn client
+  childs:
+  - slug: client-bodies-and-timeouts-001
+    title: Đọc response theo luồng thay vì gom toàn bộ vào bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-bodies-and-timeouts-002
+    title: Áp giới hạn tổng byte khi nhận body
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-bodies-and-timeouts-003
+    title: Xử lý luồng phản hồi bị cắt giữa bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-bodies-and-timeouts-004
+    title: Phân bổ timeout kết nối và thời gian cho toàn request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-bodies-and-timeouts-005
+    title: Dùng deadline chung cho nhiều lời gọi reqwest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-bodies-and-timeouts-006
+    title: Hủy đọc body và kiểm tra vòng đời kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-bodies-and-timeouts-007
+    title: Chỉ gửi lại request khi có thể tạo lại body
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-bodies-and-timeouts-008
+    title: Xác minh chứng chỉ cùng tên máy chủ trên HTTPS thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: client-bodies-and-timeouts-009
+    title: Kiểm thử reqwest với server cục bộ trả chậm hoặc trả thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-domain-model
+  title: Mô hình tác vụ
+  childs:
+  - slug: task-domain-model-001
+    title: Biểu diễn định danh tác vụ bằng kiểu riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-domain-model-002
+    title: Mô hình hóa trạng thái tác vụ bằng enum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-domain-model-003
+    title: Liệt kê các chuyển trạng thái được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-domain-model-004
+    title: Ngăn tạo đối tượng miền chưa thỏa điều kiện bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-domain-model-005
+    title: Tách dữ liệu tạo tác vụ khỏi dữ liệu đã được lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-domain-model-006
+    title: Quy định quyền sở hữu nội dung và kết quả tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-domain-model-007
+    title: Kiểm thử bảng chuyển trạng thái trước khi viết handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: serde-contracts
+  title: Hợp đồng Serde
+  childs:
+  - slug: serde-contracts-001
+    title: Tách kiểu request và response khỏi bản ghi cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-contracts-002
+    title: Suy ra Serialize và Deserialize cho dữ liệu API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-contracts-003
+    title: Đặt tên trường JSON ổn định bằng thuộc tính Serde
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-contracts-004
+    title: Phân biệt trường vắng, null và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-contracts-005
+    title: Biểu diễn thao tác cập nhật cần ba trạng thái dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-contracts-006
+    title: Chọn cách gắn nhãn enum trên đường truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-contracts-007
+    title: Quản lý trường mới khi client và server lệch phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-contracts-008
+    title: Giới hạn định dạng số cùng thời gian trong hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-contracts-009
+    title: Tự chuyển đổi giữa dữ liệu truyền và kiểu miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serde-contracts-010
+    title: Kiểm thử tương thích bằng các mẫu JSON đã cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: input-validation
+  title: Kiểm tra đầu vào
+  childs:
+  - slug: input-validation-001
+    title: Xác định nguồn dữ liệu ngoài ranh giới tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-002
+    title: Tách lỗi cú pháp khỏi lỗi điều kiện nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-003
+    title: Kiểm tra độ dài trước khi tạo dữ liệu miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-004
+    title: Kiểm tra phép cộng và nhân kích thước có thể tràn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-005
+    title: Tổng hợp lỗi theo trường để client sửa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-006
+    title: Không dùng dữ liệu chưa kiểm tra để chọn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-007
+    title: Viết ca hồi quy cho dữ liệu mẫu thiếu hoặc sai định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: axum-routing
+  title: Router Axum
+  childs:
+  - slug: axum-routing-001
+    title: Khởi tạo Axum và chạy listener cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: axum-routing-002
+    title: Gắn method vào route của tài nguyên tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: axum-routing-003
+    title: Chọn cấu trúc route lồng nhau theo miền nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: axum-routing-004
+    title: Phân biệt route không tồn tại với method không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: axum-routing-005
+    title: Đọc quy tắc ghép path khi dùng nest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: axum-routing-006
+    title: Quản lý fallback ở đúng phạm vi router
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: axum-routing-007
+    title: Viết handler mỏng gọi dịch vụ ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: axum-routing-008
+    title: Kiểm thử route bằng ServiceExt mà chưa mở cổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: request-extractors
+  title: Extractor
+  childs:
+  - slug: request-extractors-001
+    title: Lấy định danh từ Path và xử lý chuyển đổi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-002
+    title: Đọc bộ lọc từ Query với giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-003
+    title: Giải mã body bằng Json và xác định lúc body bị tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-004
+    title: Chọn FromRequestParts hoặc FromRequest cho extractor riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-005
+    title: Đặt extractor tiêu thụ body sau các extractor đọc phần đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-006
+    title: Đọc header theo hợp đồng của endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-007
+    title: Phân biệt dữ liệu tùy chọn với dữ liệu không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-008
+    title: Giữ hoặc chuyển đổi rejection của extractor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-009
+    title: Viết extractor xác thực trả về danh tính đã kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-010
+    title: Đưa kiểm tra đầu vào dùng chung vào extractor vừa đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-extractors-011
+    title: Kiểm thử rejection mà không chạy nghiệp vụ ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-and-architecture
+  title: State và kiến trúc
+  childs:
+  - slug: state-and-architecture-001
+    title: Chia sẻ AppState bằng quyền sở hữu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-architecture-002
+    title: Thiết kế AppState thỏa Clone, Send và Sync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-architecture-003
+    title: Phân biệt State toàn ứng dụng với Extension theo request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-architecture-004
+    title: Lấy một phần state bằng FromRef
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-architecture-005
+    title: Đặt pool cùng client dùng lại vào state
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-architecture-006
+    title: Tách dịch vụ nghiệp vụ khỏi kiểu HTTP của Axum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-architecture-007
+    title: Định nghĩa ranh giới repository theo nhu cầu sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-architecture-008
+    title: Không giữ lock guard qua thao tác mạng hoặc truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-architecture-009
+    title: Khởi tạo tài nguyên theo thứ tự và thu hồi khi khởi động lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-responses-and-errors
+  title: Phản hồi và lỗi API
+  childs:
+  - slug: api-responses-and-errors-001
+    title: Chuyển kết quả miền thành response bằng IntoResponse
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-responses-and-errors-002
+    title: Thiết kế envelope lỗi có mã ổn định cho client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-responses-and-errors-003
+    title: Ánh xạ dữ liệu không hợp lệ sang phản hồi có thể sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-responses-and-errors-004
+    title: Phân biệt không tìm thấy với không được quyền xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-responses-and-errors-005
+    title: Ánh xạ xung đột phiên bản và lỗi ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-responses-and-errors-006
+    title: Giữ nguyên nhân nội bộ mà không công khai chi tiết nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-responses-and-errors-007
+    title: Đính mã tương quan vào phản hồi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-responses-and-errors-008
+    title: Kiểm thử status, header và body của từng nhóm lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-pagination
+  title: Phân trang tác vụ
+  childs:
+  - slug: task-pagination-001
+    title: Chọn thứ tự toàn phần trước khi phân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-pagination-002
+    title: Tạo cursor từ khóa sắp xếp ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-pagination-003
+    title: Kết hợp bộ lọc với cursor mà không làm lệch tập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-pagination-004
+    title: Đặt giới hạn số bản ghi mỗi trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-pagination-005
+    title: Xử lý cursor hết hiệu lực hoặc không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-pagination-006
+    title: Đánh giá kết quả khi dữ liệu thay đổi giữa hai trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-pagination-007
+    title: Kiểm thử ranh giới trang bằng tập tác vụ có giá trị trùng khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tower-and-middleware
+  title: Tower và middleware
+  childs:
+  - slug: tower-and-middleware-001
+    title: Hiểu Service qua thao tác poll_ready và call
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-002
+    title: Dùng Layer để bọc dịch vụ theo trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-003
+    title: Theo dấu request và response qua thứ tự các layer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-004
+    title: Đặt middleware ở phạm vi router hoặc route
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-005
+    title: Viết middleware request bằng from_fn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-006
+    title: Truyền state vào middleware bằng from_fn_with_state
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-007
+    title: Thêm mã request trước khi ghi trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-008
+    title: Đặt giới hạn body trước bước giải mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-009
+    title: Giới hạn thời gian thực thi Service bằng timeout layer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-010
+    title: Chuyển lỗi Tower thành HTTP bằng HandleErrorLayer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-011
+    title: Kết hợp giới hạn đồng thời với load shedding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-012
+    title: Hiểu buffer Tower thay đổi nơi hình thành backpressure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tower-and-middleware-013
+    title: Kiểm thử lớp lỗi khi dịch vụ chưa sẵn sàng nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: relational-storage
+  title: Lưu trữ quan hệ
+  childs:
+  - slug: relational-storage-001
+    title: Chọn PostgreSQL hoặc SQLite theo điều kiện triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relational-storage-002
+    title: Thiết kế bảng tác vụ cùng dữ liệu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relational-storage-003
+    title: Chọn kiểu cột cho định danh, trạng thái và thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relational-storage-004
+    title: Biểu diễn cột có thể NULL trong Rust
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relational-storage-005
+    title: Đặt uniqueness và khóa ngoại để giữ bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relational-storage-006
+    title: Gắn tham số thay cho nội suy giá trị vào SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: relational-storage-007
+    title: Quy định ánh xạ lỗi driver sang lỗi repository
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: connection-pools
+  title: Pool kết nối
+  childs:
+  - slug: connection-pools-001
+    title: Tạo URL kết nối mà không ghi bí mật vào log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-pools-002
+    title: Thiết lập pool SQLx và kiểm tra kết nối ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-pools-003
+    title: Phân biệt thời gian chờ lấy kết nối với thời gian chạy query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-pools-004
+    title: Chọn số kết nối tối đa theo ngân sách cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-pools-005
+    title: Đặt thời gian sống và thời gian rỗi của kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-pools-006
+    title: Giữ transaction ngắn để trả kết nối về pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-pools-007
+    title: Hiểu SQLite trong bộ nhớ khi có nhiều kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-pools-008
+    title: Chẩn đoán pool cạn bằng số việc đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connection-pools-009
+    title: Đóng pool và chờ tài nguyên khi dịch vụ dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sqlx-queries
+  title: Truy vấn SQLx
+  childs:
+  - slug: sqlx-queries-001
+    title: Chạy SQL động bằng sqlx::query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-002
+    title: Bind giá trị theo cú pháp placeholder của driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-003
+    title: Ánh xạ hàng bằng query_as và FromRow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-004
+    title: Lấy giá trị đơn bằng query_scalar
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-005
+    title: Phân biệt fetch_one với fetch_optional
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-006
+    title: Chọn fetch_all khi kết quả có giới hạn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-007
+    title: Duyệt tập kết quả lớn theo stream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-008
+    title: Kết thúc stream sớm và trả kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-009
+    title: Giữ lỗi giải mã cột khác với bản ghi không tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-010
+    title: Tạo truy vấn bộ lọc bằng QueryBuilder có bind
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-011
+    title: Chọn tên cột sắp xếp từ tập được phép thay vì bind định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sqlx-queries-012
+    title: Kiểm thử ánh xạ kiểu với dữ liệu NULL và giá trị biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compile-time-checked-queries
+  title: Query kiểm tra khi build
+  childs:
+  - slug: compile-time-checked-queries-001
+    title: Phân biệt query! với truy vấn chỉ kiểm tra lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-checked-queries-002
+    title: Cung cấp schema đúng cho macro SQLx
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-checked-queries-003
+    title: Hiểu suy luận kiểu và tính nullable của cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-checked-queries-004
+    title: Dùng query_as! với kiểu kết quả dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-checked-queries-005
+    title: Tạo metadata offline bằng cargo sqlx prepare
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-checked-queries-006
+    title: Kiểm tra metadata sau khi schema hoặc query thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-checked-queries-007
+    title: Build offline trong CI mà không cấp quyền cơ sở dữ liệu sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-checked-queries-008
+    title: Nhận diện phạm vi mà kiểm tra query không bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transaction-boundaries
+  title: Ranh giới giao dịch
+  childs:
+  - slug: transaction-boundaries-001
+    title: Chọn đơn vị công việc cần commit nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-boundaries-002
+    title: Bắt đầu transaction từ pool SQLx
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-boundaries-003
+    title: Truyền transaction qua các thao tác repository
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-boundaries-004
+    title: Không để thao tác liên quan chạy ngoài transaction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-boundaries-005
+    title: Commit sau khi mọi điều kiện nghiệp vụ được kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-boundaries-006
+    title: Rollback tường minh trên đường lỗi cần quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-boundaries-007
+    title: Hiểu rollback khi transaction bị drop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-boundaries-008
+    title: Hủy future đang xử lý và xác minh trạng thái đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-boundaries-009
+    title: Xử lý lỗi commit khi client không biết kết quả cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: isolation-and-contention
+  title: Isolation và tranh chấp
+  childs:
+  - slug: isolation-and-contention-001
+    title: Dự đoán dữ liệu quan sát được theo mức cô lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: isolation-and-contention-002
+    title: Phân biệt bảo đảm của PostgreSQL với SQLite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: isolation-and-contention-003
+    title: Tái hiện lost update bằng hai yêu cầu có phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: isolation-and-contention-004
+    title: Chặn cập nhật cũ bằng cột phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: isolation-and-contention-005
+    title: Đọc số hàng bị cập nhật để phát hiện xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: isolation-and-contention-006
+    title: Chọn khóa hàng khi cần tuần tự hóa thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: isolation-and-contention-007
+    title: Nhận diện deadlock và xung đột serialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: isolation-and-contention-008
+    title: Thử lại toàn transaction sau lỗi tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: isolation-and-contention-009
+    title: Giới hạn số lần thử mà không lặp tác dụng phụ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: isolation-and-contention-010
+    title: Kiểm thử tính đúng đắn bằng trạng thái cuối thay vì thứ tự chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: database-migrations
+  title: Migration
+  childs:
+  - slug: database-migrations-001
+    title: Đặt phiên bản và quy tắc bất biến cho migration đã áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-002
+    title: Nhúng migration SQLx vào chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-003
+    title: Kiểm tra trạng thái schema trước khi phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-004
+    title: Khởi tạo cơ sở dữ liệu mới từ lịch sử migration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-005
+    title: Nâng cấp dữ liệu đang có bằng thay đổi mở rộng trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-006
+    title: Backfill theo lô với khả năng tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-007
+    title: Chuyển ứng dụng sang trường mới trước khi xóa trường cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-008
+    title: Phối hợp nhiều replica cùng thời điểm nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-009
+    title: Phân biệt rollback schema với phục hồi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-010
+    title: Kiểm thử cả đường cài mới và nâng cấp từ snapshot mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-migrations-011
+    title: Xác minh hành vi ứng dụng cũ trong giai đoạn schema chuyển tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diesel
+  title: Diesel
+  childs:
+  - slug: diesel-001
+    title: Sinh schema Rust từ cơ sở dữ liệu cho Diesel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diesel-002
+    title: Đọc table! và quan hệ kiểu giữa cột với bảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diesel-003
+    title: Chọn trường bằng Selectable và ánh xạ Queryable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diesel-004
+    title: Tách Insertable khỏi mô hình dữ liệu đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diesel-005
+    title: Biểu diễn cập nhật bằng AsChangeset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diesel-006
+    title: Ghép điều kiện lọc trong hệ kiểu Diesel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diesel-007
+    title: Đọc join và tải association theo nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diesel-008
+    title: Quản lý vòng đời connection của Diesel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diesel-009
+    title: Đặt transaction trong closure và truyền lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diesel-010
+    title: Chọn SQLx hoặc Diesel dựa trên hợp đồng truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: blocking-boundaries
+  title: Ranh giới blocking
+  childs:
+  - slug: blocking-boundaries-001
+    title: Nhận diện thao tác Diesel đồng bộ trong handler async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blocking-boundaries-002
+    title: Đưa truy vấn chặn sang spawn_blocking
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blocking-boundaries-003
+    title: Chuyển connection cùng dữ liệu sở hữu qua ranh giới task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blocking-boundaries-004
+    title: Giới hạn số công việc chặn đang đợi thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blocking-boundaries-005
+    title: Hiểu timeout async không dừng ngay truy vấn chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blocking-boundaries-006
+    title: Đóng dịch vụ khi còn thao tác blocking đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blocking-boundaries-007
+    title: Đo ảnh hưởng truy vấn đồng bộ lên độ trễ runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: storage-testing
+  title: Kiểm thử lưu trữ
+  childs:
+  - slug: storage-testing-001
+    title: Tạo cơ sở dữ liệu riêng cho mỗi phạm vi kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-testing-002
+    title: Chạy migration thật trước khi nạp fixture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-testing-003
+    title: Chọn PostgreSQL thật cho các bảo đảm riêng của PostgreSQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-testing-004
+    title: Không suy diễn kết quả SQLite thành hành vi của hệ quản trị khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-testing-005
+    title: Cô lập định danh và dữ liệu khi test chạy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-testing-006
+    title: Tạo lỗi giữa transaction rồi xác minh rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-testing-007
+    title: Điều phối hai connection để tái hiện tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-testing-008
+    title: Kiểm thử thiếu kết nối cùng acquisition timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-testing-009
+    title: Khởi động lại kho dữ liệu thử và xác minh dữ liệu bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-testing-010
+    title: Dọn tài nguyên ngay cả khi setup hoặc assertion thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: persistent-task-api
+  title: API tác vụ có lưu trữ
+  childs:
+  - slug: persistent-task-api-001
+    title: Chốt bảng ca tạo, chuyển trạng thái và tra cứu tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-002
+    title: Dựng lát cắt Axum đến SQLx trên SQLite mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-003
+    title: Kiểm tra JSON hợp lệ trước khi mở transaction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-004
+    title: Thực hiện cập nhật có điều kiện theo phiên bản tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-005
+    title: Xác minh lỗi nghiệp vụ không để lại bản ghi dở dang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-006
+    title: Đối chiếu các trang lọc với tập dữ liệu có đáp án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-007
+    title: Kiểm thử Router qua oneshot và đối chiếu response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-008
+    title: Chạy ca HTTP thật qua listener trên cổng tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-009
+    title: Lặp yêu cầu cập nhật để quan sát hợp đồng lũy đẳng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-010
+    title: Khởi động lại dịch vụ rồi đọc tác vụ đã tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-011
+    title: Gắn trace request và health check vào bản mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: persistent-task-api-012
+    title: Đóng gói bằng chứng status, dữ liệu lưu và kết quả hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: real-time-streaming
+  title: Streaming thời gian thực
+  childs:
+  - slug: real-time-streaming-001
+    title: Trả response streaming mà không giữ toàn bộ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-streaming-002
+    title: Duy trì backpressure từ client về nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-streaming-003
+    title: Định dạng SSE cho tiến độ tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-streaming-004
+    title: Chọn mã sự kiện để client SSE kết nối lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-streaming-005
+    title: Nâng cấp WebSocket và tạo vòng đọc thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-streaming-006
+    title: Tổ chức một bên ghi cho mỗi kết nối WebSocket
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-streaming-007
+    title: Giới hạn hàng đợi khi client nhận chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-streaming-008
+    title: Xác định vòng đời phiên khi client ngắt kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-streaming-009
+    title: Dừng các kết nối sống lâu ngoài vòng đời request thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-streaming-010
+    title: Kiểm thử client chậm bằng luồng sự kiện mẫu có thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: grpc-with-tonic-and-prost
+  title: gRPC với Tonic và Prost
+  childs:
+  - slug: grpc-with-tonic-and-prost-001
+    title: Định nghĩa message tác vụ trong Protobuf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-002
+    title: Khai báo service và phương thức RPC trong tệp .proto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-003
+    title: Sinh kiểu message cùng mã client và server từ .proto bằng tonic-prost-build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-004
+    title: Biểu diễn message bằng kiểu Rust và mã hóa với Prost
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-005
+    title: Triển khai service và đăng ký server gRPC bằng Tonic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-006
+    title: Tái sử dụng kết nối client gRPC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-007
+    title: Triển khai unary RPC cho đọc hoặc cập nhật tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-008
+    title: Trả tiến độ tác vụ bằng server streaming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-009
+    title: Tiếp nhận stream có giới hạn bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-010
+    title: Truyền deadline và phản hồi khi lời gọi gRPC bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-011
+    title: Ánh xạ lỗi miền sang tonic::Status
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-012
+    title: Giữ tương thích số trường khi thay đổi hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-with-tonic-and-prost-013
+    title: Kiểm thử gRPC thật trên listener loopback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-budgets
+  title: Ngân sách thời gian
+  childs:
+  - slug: time-budgets-001
+    title: Chia deadline yêu cầu cho truy vấn và lời gọi phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-budgets-002
+    title: Truyền thời gian còn lại thay vì đặt lại timeout mỗi chặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-budgets-003
+    title: Phân biệt hết hạn với tín hiệu hủy chủ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-budgets-004
+    title: Ngừng tạo công việc mới khi ngân sách đã hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-budgets-005
+    title: Kiểm tra đường thu hồi khi client rời đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-budgets-006
+    title: Phân loại lỗi có thể thử lại theo thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-budgets-007
+    title: Backoff tăng dần và jitter trong khoảng kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-budgets-008
+    title: Giới hạn tổng thời gian cùng tổng số lần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-budgets-009
+    title: Kiểm thử chuỗi phụ thuộc chậm bằng đồng hồ và server mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: idempotency
+  title: Lũy đẳng
+  childs:
+  - slug: idempotency-001
+    title: Phân biệt lặp request với lặp tác dụng nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-002
+    title: Thiết kế phạm vi idempotency key theo người gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-003
+    title: Gắn key với nội dung request để phát hiện dùng lại sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-004
+    title: Lưu trạng thái đang xử lý cùng kết quả cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-005
+    title: Dùng ràng buộc duy nhất để tranh chấp cùng key có kết quả xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-006
+    title: Trả lại kết quả cũ cho request đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-007
+    title: Giải quyết request đang chạy khi client gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-008
+    title: Đặt thời hạn lưu key theo hợp đồng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-009
+    title: Khôi phục khi response mất sau commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-010
+    title: Kiểm thử hai client gửi cùng key và đếm tác dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-process-caching
+  title: Cache trong tiến trình
+  childs:
+  - slug: in-process-caching-001
+    title: Chọn dữ liệu được phép đọc từ cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-process-caching-002
+    title: Giới hạn số phần tử và chi phí bộ nhớ của cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-process-caching-003
+    title: Quy định TTL cho dữ liệu có thể thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-process-caching-004
+    title: Ngăn giữ lock trong lúc tải dữ liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-process-caching-005
+    title: Gộp lần tải cùng khóa khi cache vừa hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-process-caching-006
+    title: Kiểm chứng dữ liệu cũ được phục vụ trong phạm vi cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: redis
+  title: Redis
+  childs:
+  - slug: redis-001
+    title: Tạo Redis client với vòng đời kết nối phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-002
+    title: Đặt timeout cho thao tác Redis
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-003
+    title: Thiết kế key gắn môi trường cùng phiên bản dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-004
+    title: Đọc cache-aside và cập nhật sau khi tải từ kho gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-005
+    title: Vô hiệu hóa cache sau transaction thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-006
+    title: Phân biệt pipeline với nhóm thao tác nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-007
+    title: Quy định hành vi khi Redis lỗi hoặc hết khả năng kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-008
+    title: Tránh để cache quyết định bất biến cần giữ ở cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: redis-009
+    title: Kiểm thử dữ liệu cũ và khả năng quay về nguồn thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: durable-jobs
+  title: Job bền vững
+  childs:
+  - slug: durable-jobs-001
+    title: Thiết kế bản ghi job và trạng thái xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-002
+    title: Lập lịch lần chạy sớm nhất bằng dữ liệu lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-003
+    title: Nhận quyền xử lý job trong một thao tác có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-004
+    title: Đặt lease và gia hạn theo tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-005
+    title: Ngăn worker cũ ghi đè kết quả sau khi mất quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-006
+    title: Giới hạn số job đang chạy trên mỗi worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-007
+    title: Lưu kết quả lũy đẳng theo định danh công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-008
+    title: Đặt ngân sách thử lại và thời gian chạy kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-009
+    title: Tách job hết lần thử khỏi hàng đợi sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-010
+    title: Khôi phục job có lease hết hạn sau crash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: durable-jobs-011
+    title: Drain worker và quyết định số phận công việc chưa xong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transactional-outbox
+  title: Transactional outbox
+  childs:
+  - slug: transactional-outbox-001
+    title: Tái hiện khoảng trống giữa commit dữ liệu và gửi sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactional-outbox-002
+    title: Ghi bản ghi outbox trong cùng transaction nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactional-outbox-003
+    title: Chọn định danh cùng phiên bản schema của sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactional-outbox-004
+    title: Nhận và công bố lô sự kiện với quyền sở hữu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactional-outbox-005
+    title: Đánh dấu đã gửi sau xác nhận phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactional-outbox-006
+    title: Giải thích vì sao outbox vẫn có thể gửi trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactional-outbox-007
+    title: Làm consumer lũy đẳng bằng dữ liệu đã xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactional-outbox-008
+    title: Giữ thứ tự trong phạm vi tài nguyên cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactional-outbox-009
+    title: Xử lý sự kiện lỗi mà không chặn toàn bộ outbox
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactional-outbox-010
+    title: Kiểm thử crash ở từng mốc gửi và đánh dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-limits
+  title: Giới hạn tài nguyên
+  childs:
+  - slug: resource-limits-001
+    title: Đặt kích thước body theo loại endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-limits-002
+    title: Giới hạn độ sâu giải mã với dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-limits-003
+    title: Chặn dữ liệu giải nén vượt ngân sách cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-limits-004
+    title: Ràng buộc đường dẫn trong thư mục dữ liệu của dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-limits-005
+    title: Đánh giá symlink khi mở tệp do ứng dụng quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-limits-006
+    title: Truyền đối số trực tiếp khi chạy công cụ phụ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-limits-007
+    title: Giới hạn tổng task chứ không chỉ dung lượng channel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-limits-008
+    title: Phân biệt giới hạn đồng thời với tốc độ tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-limits-009
+    title: Từ chối tải mới trước khi tài nguyên dùng chung cạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-limits-010
+    title: Kiểm thử quá tải có kiểm soát và xác minh phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: identity-and-secrets
+  title: Danh tính và bí mật
+  childs:
+  - slug: identity-and-secrets-001
+    title: Tách xác thực danh tính khỏi quyết định quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-secrets-002
+    title: Kiểm tra quyền trên từng tài nguyên tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-secrets-003
+    title: Ngăn client chọn danh tính thay cho phiên đã xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-secrets-004
+    title: Nạp bí mật từ cấu hình ngoài mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-secrets-005
+    title: Che bí mật trong Debug và thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-secrets-006
+    title: Cấp quyền tối thiểu cho tài khoản cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-secrets-007
+    title: Xoay credential mà không làm sai trạng thái công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-secrets-008
+    title: Kiểm thử truy cập được phép và bị từ chối bằng tài khoản mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transport-security
+  title: Bảo vệ truyền tải
+  childs:
+  - slug: transport-security-001
+    title: Cấu hình TLS server bằng rustls
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-security-002
+    title: Kiểm tra chuỗi tin cậy khi reqwest gọi HTTPS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-security-003
+    title: Xác minh tên máy chủ thay vì bỏ kiểm tra chứng chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-security-004
+    title: Phân phối chứng chỉ cho môi trường thử nghiệm cô lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-security-005
+    title: Dùng nguồn ngẫu nhiên phù hợp để tạo token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-security-006
+    title: Chọn thư viện mật mã thay cho tự xây thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-security-007
+    title: Kiểm soát dữ liệu nhạy cảm trong log cùng trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transport-security-008
+    title: Xác minh thay chứng chỉ bằng ca kết nối mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-and-build-security
+  title: Phụ thuộc và build
+  childs:
+  - slug: dependency-and-build-security-001
+    title: Rà soát bảo trì cùng giấy phép của crate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-and-build-security-002
+    title: Đọc phụ thuộc bắc cầu trong Cargo.lock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-and-build-security-003
+    title: Kiểm tra RustSec advisory bằng cargo audit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-and-build-security-004
+    title: Đặt chính sách nguồn và giấy phép bằng cargo deny
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-and-build-security-005
+    title: Đánh giá quyền thực thi của build script cùng procedural macro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-and-build-security-006
+    title: Giới hạn token truy cập registry theo nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-and-build-security-007
+    title: Build với lockfile cố định trong môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-and-build-security-008
+    title: Gắn nguồn gốc artifact với mã nguồn và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-and-build-security-009
+    title: Phân loại advisory trước khi chọn bản nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-and-build-security-010
+    title: Kiểm chứng bản vá bằng bộ hồi quy của dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-observability
+  title: Quan sát dịch vụ
+  childs:
+  - slug: service-observability-001
+    title: Tạo span tracing cho một yêu cầu tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-observability-002
+    title: Truyền định danh request qua HTTP, RPC và job
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-observability-003
+    title: Ghi lỗi một lần tại ranh giới xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-observability-004
+    title: Phân biệt độ trễ request với thời gian hoàn tất job
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-observability-005
+    title: Đo số yêu cầu đang chạy cùng số việc chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-observability-006
+    title: Quan sát thời gian lấy connection và truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-observability-007
+    title: Theo dõi lease hết hạn cùng số lần thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-observability-008
+    title: Giới hạn tổ hợp label của chỉ số đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-observability-009
+    title: Đối chiếu log và trạng thái lưu để xác định mốc lỗi đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-observability-010
+    title: Thu bằng chứng có đủ ngữ cảnh mà không lộ bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: startup-and-operations
+  title: Khởi động và vận hành
+  childs:
+  - slug: startup-and-operations-001
+    title: Kiểm tra cấu hình trước khi tạo tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-operations-002
+    title: Chỉ nhận yêu cầu sau khi migration và phụ thuộc sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-operations-003
+    title: Phân biệt kiểm tra còn sống với sẵn sàng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-operations-004
+    title: Cô lập panic để giới hạn ảnh hưởng tới công việc khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-operations-005
+    title: Chọn hành vi suy giảm khi phụ thuộc không bắt buộc bị lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-operations-006
+    title: Dừng router nhận việc trước khi drain worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-operations-007
+    title: Đặt hạn chót chung cho quá trình shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-operations-008
+    title: Đóng stream, pool cùng telemetry theo thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-operations-009
+    title: Xác minh trạng thái sau khởi động lại từ dữ liệu lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-operations-010
+    title: Viết runbook cho lỗi pool, job kẹt và migration thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-import-project
+  title: Dự án nhập dữ liệu
+  childs:
+  - slug: data-import-project-001
+    title: Chốt định dạng tệp mẫu và kết quả nhập cần đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-002
+    title: Chia workspace theo hợp đồng giữa miền, API và worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-003
+    title: Viết CLI client gửi yêu cầu nhập rồi theo dõi job
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-004
+    title: Nhận tệp qua Axum với giới hạn byte rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-005
+    title: Lưu yêu cầu và trạng thái xử lý vào PostgreSQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-006
+    title: Đọc tệp theo luồng với nhóm Tokio worker hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-007
+    title: Ghi tiến độ theo quyền sở hữu job đang có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-008
+    title: Tiếp tục xử lý sau restart mà không nhân đôi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-009
+    title: Đặt retry cho từng nhóm lỗi giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-010
+    title: Công bố kết quả qua outbox và đối chiếu consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-011
+    title: Kiểm thử đường đầy đủ bằng HTTP và cơ sở dữ liệu thật cô lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-012
+    title: Gây lỗi có kiểm soát sau commit rồi xác minh phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-013
+    title: Chạy tải mẫu và đối chiếu bộ nhớ cùng độ trễ đuôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-014
+    title: Rà soát quyền, bí mật và giới hạn tài nguyên trước đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-015
+    title: Tạo container cùng pipeline phát hành có artifact xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-import-project-016
+    title: Diễn tập runbook và ghi lại bằng chứng trước sau phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

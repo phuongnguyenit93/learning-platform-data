@@ -1,0 +1,3264 @@
+menu:
+- slug: app-scope
+  title: Phạm vi ứng dụng
+  childs:
+  - slug: app-scope-001
+    title: Phân tích mục tiêu, người dùng và hành trình nghiệp vụ của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-scope-002
+    title: Xác định nền tảng di động, web và máy tính cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-scope-003
+    title: Lập ma trận tính năng, thiết bị và khả năng hỗ trợ theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-scope-004
+    title: Phân biệt phần nghiệp vụ dùng chung và trải nghiệm đặc thù nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-scope-005
+    title: Xác định yêu cầu về kết nối, ngoại tuyến và dữ liệu cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-scope-006
+    title: Xác định yêu cầu hiệu năng, bảo mật và khả năng tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-scope-007
+    title: Chuyển yêu cầu thành tính năng và tiêu chí chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-scope-008
+    title: Ưu tiên phát triển theo rủi ro tích hợp và giá trị sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-setup
+  title: Khởi tạo dự án
+  childs:
+  - slug: project-setup-001
+    title: Thiết lập Flutter SDK, Dart và bộ công cụ cho các nền tảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-002
+    title: Kiểm tra môi trường bằng công cụ chẩn đoán và thiết bị thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-003
+    title: Khởi tạo dự án và lựa chọn nền tảng được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-004
+    title: Tổ chức package, tài nguyên, phông chữ và cấu hình ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-005
+    title: Thiết lập kiểm tra mã, định dạng và quy ước phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-006
+    title: Quản lý phụ thuộc, tệp khóa và tương thích SDK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-007
+    title: Cấu hình môi trường phát triển, kiểm thử và sử dụng chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-008
+    title: Phân biệt hot reload, hot restart và khởi động ứng dụng hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-009
+    title: Chuẩn bị lệnh phát triển, kiểm thử và build có thể tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feature-architecture
+  title: Kiến trúc tính năng
+  childs:
+  - slug: feature-architecture-001
+    title: Tổ chức mã nguồn theo tính năng và miền nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-architecture-002
+    title: Phân tách giao diện, trạng thái, nghiệp vụ và truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-architecture-003
+    title: Thiết kế repository và nguồn dữ liệu từ xa, cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-architecture-004
+    title: Sử dụng mô hình miền độc lập với widget và thư viện lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-architecture-005
+    title: Thiết kế dependency injection và phạm vi tồn tại của phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-architecture-006
+    title: Đóng gói khả năng nền tảng qua các giao diện trừu tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-architecture-007
+    title: Tổ chức package dùng chung và kiểm soát phụ thuộc giữa tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-architecture-008
+    title: Chuẩn hóa kết quả, lỗi và ánh xạ giữa các lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feature-architecture-009
+    title: Ghi nhận quyết định kiến trúc và hướng dẫn mở rộng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: user-interface
+  title: Giao diện
+  childs:
+  - slug: user-interface-001
+    title: Thiết kế cây widget theo trách nhiệm và khả năng tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-interface-002
+    title: Lựa chọn widget có trạng thái và không trạng thái theo vòng đời dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-interface-003
+    title: Xây dựng bố cục theo constraints và xử lý nội dung vượt kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-interface-004
+    title: Tổ chức danh sách, lưới, vùng cuộn và nội dung tải dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-interface-005
+    title: Thiết lập theme, typography và hệ thống thành phần giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-interface-006
+    title: Xây dựng biểu mẫu, quản lý focus và kiểm tra dữ liệu nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-interface-007
+    title: Thiết kế trạng thái tải, rỗng, lỗi và phản hồi thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-interface-008
+    title: Sử dụng animation và chuyển cảnh theo mục tiêu trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: user-interface-009
+    title: Quản lý controller, listener và giải phóng tài nguyên widget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: adaptive-layouts
+  title: Giao diện thích ứng
+  childs:
+  - slug: adaptive-layouts-001
+    title: Thiết kế bố cục theo không gian sẵn có thay vì tên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layouts-002
+    title: Thích ứng điều hướng giữa thanh dưới, thanh bên và nhiều khung nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layouts-003
+    title: Xử lý xoay màn hình, vùng an toàn và bàn phím ảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layouts-004
+    title: Hỗ trợ chuột, bàn phím, cảm ứng và các thao tác con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layouts-005
+    title: Thiết kế cửa sổ thay đổi kích thước và mật độ thông tin trên máy tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layouts-006
+    title: Lựa chọn hành vi Material, Cupertino và quy ước của nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layouts-007
+    title: Quản lý menu ngữ cảnh, phím tắt và thao tác kéo thả khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adaptive-layouts-008
+    title: Kiểm tra bố cục với màn hình nhỏ, màn hình lớn và tỉ lệ hiển thị khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: navigation
+  title: Điều hướng
+  childs:
+  - slug: navigation-001
+    title: Thiết kế sơ đồ màn hình và cấu trúc điều hướng theo tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-002
+    title: Phân biệt điều hướng ngăn xếp và điều hướng khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-003
+    title: Lựa chọn giải pháp Router phù hợp URL và điều hướng đa nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-004
+    title: Truyền tham số, kết quả và định danh dữ liệu giữa các màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-005
+    title: Tổ chức điều hướng lồng nhau và nhiều nhánh giữ trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-006
+    title: Tích hợp deep link, app link và đường dẫn mở trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-007
+    title: Đồng bộ URL, lịch sử trình duyệt và nút quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-008
+    title: Điều phối chuyển hướng theo xác thực, quyền và tình trạng khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-009
+    title: Xử lý route không tồn tại, tham số sai và lỗi tải dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: navigation-010
+    title: Khôi phục màn hình và cảnh báo dữ liệu chưa lưu khi rời trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: go-router
+  title: Điều hướng với go_router
+  childs:
+  - slug: go-router-001
+    title: Khai báo đường dẫn danh sách và chi tiết ghi chú với tham số định danh có kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-router-002
+    title: Giữ bộ lọc tìm kiếm trong URL và khôi phục đúng kết quả sau khi tải lại trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-router-003
+    title: Chuyển người chưa đăng nhập qua màn xác thực rồi trở lại đúng ghi chú được phép đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-router-004
+    title: Tổ chức các nhánh bằng StatefulShellRoute và kiểm tra lịch sử quay lại của từng tab
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-router-005
+    title: Phân biệt bản ghi đã xóa, bản ghi ngoài phạm vi và URL không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-router-006
+    title: Kiểm thử khởi chạy lạnh từ liên kết rồi nhận lại cùng đường dẫn khi ứng dụng đang mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-state
+  title: Trạng thái dùng chung
+  childs:
+  - slug: shared-state-001
+    title: Phân loại trạng thái widget, tính năng, phiên người dùng và dữ liệu máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-002
+    title: Lựa chọn giải pháp quản lý trạng thái theo quy mô và yêu cầu kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-003
+    title: Tổ chức trạng thái bất biến và các sự kiện thay đổi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-004
+    title: Chia sẻ dữ liệu giữa màn hình mà không tạo phụ thuộc chặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-005
+    title: Thiết kế trạng thái tải, làm mới, thành công và thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-006
+    title: Xây dựng giá trị dẫn xuất và giới hạn phạm vi widget cần dựng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-007
+    title: Quản lý vòng đời, khởi tạo và hủy trạng thái theo tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-008
+    title: Đồng bộ bộ nhớ đệm và hủy hiệu lực sau khi cập nhật dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-009
+    title: Lưu, khôi phục và làm sạch trạng thái khi đổi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: riverpod
+  title: Trạng thái với Riverpod
+  childs:
+  - slug: riverpod-001
+    title: Tách nguồn dữ liệu và trạng thái màn hình bằng ProviderScope và provider theo tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: riverpod-002
+    title: Dùng ref.watch để dựng danh sách và ref.read để gửi lệnh sửa ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: riverpod-003
+    title: Tổ chức tìm kiếm theo từ khóa với FutureProvider và kiểm tra hai phản hồi về ngược thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: riverpod-004
+    title: Quản lý thao tác lưu và lỗi có thể thử lại bằng AsyncNotifier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: riverpod-005
+    title: Hủy tác vụ khi provider không còn được dùng và xóa dữ liệu cũ khi đổi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: riverpod-006
+    title: Thay repository bằng bản giả qua overrides và kiểm thử độc lập bằng ProviderContainer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bloc-and-cubit
+  title: BLoC và Cubit
+  childs:
+  - slug: bloc-and-cubit-001
+    title: Dùng Cubit quản lý bộ lọc và biểu diễn các trạng thái tải, rỗng, có dữ liệu và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bloc-and-cubit-002
+    title: Chuyển tìm kiếm thành sự kiện Bloc và giữ kết quả của yêu cầu mới nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bloc-and-cubit-003
+    title: So sánh xử lý tuần tự khi lưu với việc bỏ qua kết quả cũ khi tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bloc-and-cubit-004
+    title: Tách phần dựng giao diện bằng BlocBuilder khỏi thông báo một lần bằng BlocListener
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bloc-and-cubit-005
+    title: Dùng BlocObserver theo dõi chuyển trạng thái mà không ghi nội dung ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bloc-and-cubit-006
+    title: Kiểm tra chuỗi trạng thái bằng bloc_test và so sánh với bản Riverpod trên cùng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asynchronous-operations
+  title: Bất đồng bộ
+  childs:
+  - slug: asynchronous-operations-001
+    title: Điều phối Future, async và await trong luồng nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-operations-002
+    title: Xử lý luồng sự kiện bằng Stream và quản lý subscription
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-operations-003
+    title: Kết hợp tác vụ tuần tự, song song và phụ thuộc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-operations-004
+    title: Xử lý timeout, hủy tác vụ và kết quả đã hết hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-operations-005
+    title: Ngăn cập nhật giao diện sau khi widget đã bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-operations-006
+    title: Kiểm soát thao tác lặp bằng debounce, throttle và khóa gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-operations-007
+    title: Chuyển tính toán nặng sang isolate khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-operations-008
+    title: Truyền dữ liệu giữa isolate và xử lý giới hạn tài nguyên nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-operations-009
+    title: Chuẩn hóa xử lý lỗi bất đồng bộ và tránh tác vụ không được theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: networking-and-apis
+  title: API và kết nối
+  childs:
+  - slug: networking-and-apis-001
+    title: Thiết kế lớp HTTP client và cấu hình điểm kết nối theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-002
+    title: Gửi yêu cầu REST với tham số, header và nội dung có kiểu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-003
+    title: Quản lý xác thực, interceptor và mã truy vết yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-004
+    title: Phân loại lỗi mạng, lỗi máy chủ và lỗi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-005
+    title: Áp dụng timeout, retry và backoff theo tính lặp an toàn của thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-006
+    title: Hủy yêu cầu không còn cần thiết và tránh phản hồi ghi đè dữ liệu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-007
+    title: Xử lý phân trang, tải tăng dần và làm mới danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-008
+    title: Tích hợp WebSocket hoặc luồng dữ liệu thời gian thực khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-009
+    title: Theo dõi trạng thái kết nối và phân biệt với khả năng gọi máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-010
+    title: Xử lý khác biệt mạng, chứng chỉ và chính sách truy cập theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-011
+    title: Cấu hình Dio với thời hạn chờ, interceptor và CancelToken theo vòng đời màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-and-apis-012
+    title: Cho ba yêu cầu cùng hết phiên chờ một lần làm mới rồi kiểm tra yêu cầu nào được gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-models
+  title: Mô hình dữ liệu
+  childs:
+  - slug: data-models-001
+    title: Định nghĩa DTO, mô hình miền và mô hình trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-002
+    title: Tuần tự hóa và giải tuần tự hóa JSON với null safety
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-003
+    title: Kiểm tra dữ liệu phản hồi và xử lý trường thiếu hoặc sai kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-004
+    title: Ánh xạ enum, mã trạng thái và giá trị chưa được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-005
+    title: Chuẩn hóa ngày giờ, múi giờ, tiền tệ và đơn vị đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-006
+    title: Quản lý định danh cục bộ, định danh máy chủ và quan hệ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-007
+    title: Áp dụng sinh mã khi phù hợp và quản lý đầu ra được tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-008
+    title: Duy trì tương thích khi API và mô hình dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-009
+    title: Dùng json_serializable và build_runner tạo bộ chuyển đổi cho API ghi chú có trường tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-010
+    title: Mô hình hóa kết quả lưu thành công, xung đột hoặc chờ mạng bằng Freezed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-models-011
+    title: Kiểm thử dữ liệu JSON cũ, giá trị enum mới và thời điểm có độ lệch múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-storage
+  title: Lưu trữ cục bộ
+  childs:
+  - slug: local-storage-001
+    title: Lựa chọn lưu khóa giá trị, tệp hoặc cơ sở dữ liệu theo loại dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-002
+    title: Tổ chức repository cục bộ và giao diện truy cập thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-003
+    title: Thiết kế bảng, chỉ mục và truy vấn theo nhu cầu ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-004
+    title: Quản lý giao dịch, ràng buộc và tính nhất quán dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-005
+    title: Nâng cấp schema và kiểm tra migration giữa các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-006
+    title: Phân biệt cache có thể xóa với dữ liệu cần bảo toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-007
+    title: Lưu dữ liệu nhạy cảm bằng cơ chế phù hợp nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-008
+    title: Quản lý dung lượng, thời hạn lưu và dọn dữ liệu không còn cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-storage-009
+    title: Xử lý khác biệt lưu trữ trên di động, trình duyệt và máy tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-first-design
+  title: Ngoại tuyến
+  childs:
+  - slug: offline-first-design-001
+    title: Thiết kế trải nghiệm offline-first và xác định nguồn dữ liệu chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-first-design-002
+    title: Hiển thị dữ liệu cục bộ và làm mới từ máy chủ có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-first-design-003
+    title: Ghi nhận thay đổi ngoại tuyến bằng hàng đợi đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-first-design-004
+    title: Thiết kế thao tác đồng bộ có tính lặp an toàn và tránh tạo trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-first-design-005
+    title: Đồng bộ tăng dần bằng phiên bản, dấu thời gian hoặc con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-first-design-006
+    title: Phát hiện xung đột và lựa chọn quy tắc hòa giải dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-first-design-007
+    title: Xử lý xóa, bản ghi phụ thuộc và thứ tự đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-first-design-008
+    title: Thử lại, khôi phục và theo dõi trạng thái đồng bộ từng thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-first-design-009
+    title: Thông báo dữ liệu chưa gửi, đã cũ hoặc cần người dùng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-first-design-010
+    title: Kiểm thử mất mạng, mạng chập chờn và chuyển tài khoản khi còn dữ liệu chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: offline-storage-with-drift
+  title: Dữ liệu ngoại tuyến với Drift
+  childs:
+  - slug: offline-storage-with-drift-001
+    title: Thiết kế bảng SQLite và khóa ghép tài khoản với mã ghi chú trong Drift
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-storage-with-drift-002
+    title: Theo dõi kết quả truy vấn bằng watch và thu hẹp phạm vi cập nhật danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-storage-with-drift-003
+    title: Ghi bản nháp và thao tác chờ gửi trong cùng giao dịch để khôi phục sau khi ứng dụng bị đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-storage-with-drift-004
+    title: Nâng cấp bảng từ phiên bản một lên phiên bản hai và kiểm thử migration trên dữ liệu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-storage-with-drift-005
+    title: Khôi phục lần lưu đã được máy chủ ghi nhận khi phản hồi bị mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-storage-with-drift-006
+    title: Giữ cả hai phiên bản khi máy chủ đã có bản sửa mới và người dùng chưa chọn cách hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: offline-storage-with-drift-007
+    title: Kiểm tra thao tác chờ còn lại khi đăng xuất và mở tài khoản khác có cùng mã ghi chú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-and-authorization
+  title: Xác thực và quyền
+  childs:
+  - slug: authentication-and-authorization-001
+    title: Thiết kế luồng đăng nhập, đăng xuất và khôi phục phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-002
+    title: Tích hợp nhà cung cấp danh tính theo nền tảng được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-003
+    title: Quản lý token, cookie hoặc phiên theo hợp đồng với máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-004
+    title: Xử lý hết hạn phiên và làm mới thông tin xác thực đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-005
+    title: Khôi phục màn hình đích sau đăng nhập hoặc liên kết mở ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-006
+    title: Mô hình hóa vai trò, quyền thao tác và phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-007
+    title: Điều khiển điều hướng và giao diện theo quyền người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-008
+    title: Thực thi quyền tại máy chủ và xử lý phản hồi bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-009
+    title: Xóa dữ liệu theo người dùng và xử lý phiên trên nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: firebase-and-supabase
+  title: Firebase và Supabase
+  childs:
+  - slug: firebase-and-supabase-001
+    title: Tạo hai cách triển khai cùng hợp đồng repository cho ghi chú cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firebase-and-supabase-002
+    title: Khởi tạo FlutterFire trên môi trường thử và theo dõi phiên bằng Firebase Authentication
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firebase-and-supabase-003
+    title: Đọc và ghi tài liệu Cloud Firestore theo người sở hữu rồi kiểm tra với Firebase Emulator Suite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firebase-and-supabase-004
+    title: Kiểm tra quy tắc truy cập Firestore bằng hai tài khoản có dữ liệu riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firebase-and-supabase-005
+    title: Kết nối Supabase Auth với bảng ghi chú và kiểm tra chính sách Row Level Security cho từng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firebase-and-supabase-006
+    title: Ngừng nhận cập nhật thời gian thực khi người dùng đổi phiên hoặc rời màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firebase-and-supabase-007
+    title: So sánh cách xử lý xung đột và chi phí đọc khi đổi backend trên cùng bộ ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: app-security
+  title: Bảo mật
+  childs:
+  - slug: app-security-001
+    title: Phân loại dữ liệu và xác định bề mặt tấn công theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-security-002
+    title: Ngăn đưa bí mật vào mã nguồn, cấu hình build và tài nguyên ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-security-003
+    title: Bảo vệ dữ liệu lưu cục bộ và thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-security-004
+    title: Kiểm soát liên kết bên ngoài, WebView và dữ liệu đầu vào không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-security-005
+    title: Áp dụng kết nối an toàn và đánh giá cơ chế kiểm tra chứng chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-security-006
+    title: Giảm dữ liệu nhạy cảm trong log, báo lỗi và phân tích hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-security-007
+    title: Quản lý quyền thiết bị theo nguyên tắc cần thiết và tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-security-008
+    title: Rà soát package, mã native và rủi ro phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: app-security-009
+    title: Xử lý dữ liệu cá nhân, sự đồng ý và yêu cầu xóa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: using-plugins
+  title: Plugin
+  childs:
+  - slug: using-plugins-001
+    title: Đánh giá plugin theo tính năng, nền tảng, chất lượng và giấy phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-plugins-002
+    title: Kiểm tra yêu cầu cấu hình Android, iOS, web và máy tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-plugins-003
+    title: Tích hợp plugin qua adapter để tách khỏi logic nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-plugins-004
+    title: Khởi tạo, quản lý vòng đời và giải phóng tài nguyên plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-plugins-005
+    title: Xử lý nền tảng không được hỗ trợ và cung cấp phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-plugins-006
+    title: Quản lý lỗi native và ánh xạ sang trạng thái ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-plugins-007
+    title: Kiểm soát phiên bản plugin và các phụ thuộc native liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-plugins-008
+    title: Thay thế plugin bằng mock hoặc fake khi kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: using-plugins-009
+    title: Đánh giá khi cần tự phát triển plugin thay vì dùng package sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: platform-channels
+  title: Platform channel
+  childs:
+  - slug: platform-channels-001
+    title: Thiết kế hợp đồng giao tiếp giữa Dart và mã native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-channels-002
+    title: Gọi hàm nền tảng bằng MethodChannel và xử lý kết quả bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-channels-003
+    title: Truyền chuỗi sự kiện native về Dart bằng EventChannel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-channels-004
+    title: Sử dụng BasicMessageChannel cho trao đổi thông điệp phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-channels-005
+    title: Chuẩn hóa kiểu dữ liệu, codec và định dạng lỗi truyền qua channel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-channels-006
+    title: Sinh giao diện có kiểu cho giao tiếp nền tảng khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-channels-007
+    title: Xử lý luồng thực thi, vòng đời engine và tài nguyên native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-channels-008
+    title: Tổ chức triển khai riêng cho từng nền tảng và hợp đồng dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-channels-009
+    title: Kiểm thử hợp đồng channel và chẩn đoán lỗi từ Dart đến native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: plugin-development
+  title: Phát triển plugin
+  childs:
+  - slug: plugin-development-001
+    title: Thiết kế federated plugin với package API dùng chung, platform interface và các package triển khai riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-002
+    title: Xây dựng platform interface có kiểu, khả năng hỗ trợ và quy tắc tương thích khi bổ sung phương thức hoặc sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-003
+    title: Cấu hình đăng ký plugin trong pubspec và lựa chọn implementation mặc định hoặc thay thế theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-004
+    title: Tách mã triển khai Android, iOS, web và desktop theo hợp đồng chung với lỗi rõ ràng cho tính năng chưa hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-005
+    title: Kiểm thử hợp đồng plugin bằng implementation giả và ứng dụng example chạy trên thiết bị đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-006
+    title: Đóng gói, lập phiên bản và công bố các package liên quan với ma trận phụ thuộc cùng kiểm tra build đa nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-007
+    title: Lựa chọn dart:ffi cho thư viện có C ABI và phân biệt với tích hợp API hệ điều hành qua platform channel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-008
+    title: Sinh binding bằng ffigen và kiểm tra chữ ký hàm, struct, kích thước kiểu cùng alignment theo ABI đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-009
+    title: Đóng gói và nạp thư viện native theo hệ điều hành, kiến trúc rồi chẩn đoán lỗi thiếu symbol hoặc lệch phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-010
+    title: Quản lý ownership và vòng đời bộ nhớ qua FFI bằng cặp cấp phát, giải phóng đúng allocator để tránh rò rỉ hoặc truy
+      cập sau giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-011
+    title: Điều phối callback native và tác vụ FFI dài với luồng, isolate và thời điểm hủy tài nguyên phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-012
+    title: Kiểm thử binding trên dữ liệu chuẩn, buffer biên và vòng lặp gọi để phát hiện lỗi ABI, bộ nhớ trong bản release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: plugin-development-013
+    title: Thực hành federated plugin thuê bao với API và luồng sự kiện thống nhất rồi cập nhật giao diện theo quyền đã xác
+      minh từ máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: device-integration
+  title: Tích hợp thiết bị
+  childs:
+  - slug: device-integration-001
+    title: Thiết kế luồng xin quyền và xử lý từ chối hoặc thu hồi quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-integration-002
+    title: Tích hợp camera, thư viện ảnh và lựa chọn nội dung đa phương tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-integration-003
+    title: Sử dụng vị trí và xử lý độ chính xác theo nhu cầu nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-integration-004
+    title: Tích hợp cảm biến, kết nối gần và thiết bị ngoại vi khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-integration-005
+    title: Sử dụng sinh trắc học trong giới hạn cơ chế xác thực của hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-integration-006
+    title: Tích hợp chia sẻ, clipboard và mở ứng dụng bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-integration-007
+    title: Xử lý thay đổi cấu hình thiết bị và tính năng phần cứng không khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-integration-008
+    title: Kiểm tra tính năng trên thiết bị thật và nhiều phiên bản hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-integration-009
+    title: Công bố mục đích sử dụng quyền và dữ liệu thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lifecycle-and-background-work
+  title: Vòng đời và nền
+  childs:
+  - slug: lifecycle-and-background-work-001
+    title: Theo dõi trạng thái mở, tạm dừng, tiếp tục và đóng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-background-work-002
+    title: Lưu trạng thái cần thiết khi hệ điều hành có thể kết thúc tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-background-work-003
+    title: Khôi phục dữ liệu và kiểm tra phiên khi ứng dụng quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-background-work-004
+    title: Lựa chọn tác vụ nền phù hợp giới hạn của từng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-background-work-005
+    title: Điều phối đồng bộ nền và tránh chạy trùng với tác vụ phía giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-background-work-006
+    title: Quản lý giới hạn pin, bộ nhớ và kết nối khi xử lý nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-background-work-007
+    title: Xử lý callback nền, khởi tạo phụ thuộc và truy cập dữ liệu an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lifecycle-and-background-work-008
+    title: Kiểm thử tiến trình bị hủy, tác vụ bị hoãn và khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-content
+  title: Tệp và nội dung
+  childs:
+  - slug: files-and-content-001
+    title: Quản lý thư mục tạm, tài liệu ứng dụng và vùng lưu do người dùng chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-content-002
+    title: Chọn, đọc, ghi và chia sẻ tệp theo quyền của nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-content-003
+    title: Tải lên, tải xuống và hiển thị tiến độ có thể hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-content-004
+    title: Xử lý kích thước lớn, tải tiếp và lỗi truyền tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-content-005
+    title: Tối ưu kích thước ảnh, bộ nhớ đệm và tài nguyên hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-content-006
+    title: Phát âm thanh, video và quản lý vòng đời trình phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-content-007
+    title: Kiểm tra kiểu tệp, giới hạn dung lượng và tên tệp không an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-content-008
+    title: Xử lý khác biệt tệp và URL đối tượng trong ứng dụng web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: notifications
+  title: Thông báo
+  childs:
+  - slug: notifications-001
+    title: Phân biệt thông báo cục bộ, thông báo đẩy và thông điệp trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-002
+    title: Đăng ký nhận, xin quyền và quản lý mã thiết bị theo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-003
+    title: Xử lý thông báo khi ứng dụng đang mở, chạy nền hoặc chưa khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-004
+    title: Điều hướng từ thông báo đến đúng ngữ cảnh và kiểm tra quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-005
+    title: Cấu hình kênh, mức ưu tiên và hành vi theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-006
+    title: Lập lịch thông báo cục bộ và xử lý múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-007
+    title: Tránh nội dung nhạy cảm và thông báo trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-008
+    title: Kiểm thử giao nhận, thay đổi token và thao tác tắt nhận thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-009
+    title: Ghi nhận lượt mở thông báo theo sự đồng ý và chống đếm đôi khi ứng dụng khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: notifications-010
+    title: Đối chiếu sự kiện mua trên giao diện với quyền thuê bao đã được xác nhận trước khi tính chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: localization
+  title: Đa ngôn ngữ
+  childs:
+  - slug: localization-001
+    title: Tổ chức tài nguyên dịch và cấu hình bản địa hóa Flutter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-002
+    title: Quản lý thông điệp có tham số, số nhiều và ngữ cảnh dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-003
+    title: Định dạng ngày giờ, số và tiền tệ theo locale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-004
+    title: Lựa chọn ngôn ngữ theo thiết bị và tùy chọn người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-005
+    title: Hỗ trợ văn bản từ phải sang trái và bố cục đổi hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-006
+    title: Kiểm tra phông chữ, bộ ký tự và độ dài bản dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-007
+    title: Bản địa hóa biểu mẫu, thông báo lỗi và nội dung hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-008
+    title: Quản lý ngôn ngữ dự phòng và kiểm thử thiếu bản dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility
+  title: Khả năng tiếp cận
+  childs:
+  - slug: accessibility-001
+    title: Bổ sung ngữ nghĩa và nhãn cho thành phần tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-002
+    title: Thiết kế thứ tự focus và điều hướng bằng bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-003
+    title: Hỗ trợ trình đọc màn hình trên các nền tảng mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-004
+    title: Kiểm tra cỡ chữ hệ thống và bố cục khi phóng to văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-005
+    title: Đảm bảo độ tương phản và tránh chỉ dùng màu để truyền thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-006
+    title: Thiết kế vùng chạm và phản hồi phù hợp người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-007
+    title: Thông báo lỗi biểu mẫu và thay đổi trạng thái dễ nhận biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-008
+    title: Kết hợp kiểm tra tự động với trải nghiệm sử dụng công nghệ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unit-testing
+  title: Kiểm thử đơn vị
+  childs:
+  - slug: unit-testing-001
+    title: Thiết kế chiến lược kiểm thử theo lớp kiến trúc và rủi ro nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-002
+    title: Kiểm thử quy tắc nghiệp vụ, chuyển trạng thái và giá trị dẫn xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-003
+    title: Kiểm thử repository với nguồn dữ liệu giả có thể kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-004
+    title: Kiểm thử ánh xạ JSON, giá trị thiếu và dữ liệu không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-005
+    title: Kiểm thử Future, Stream, timeout và logic thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-006
+    title: Kiểm thử cache, hàng đợi đồng bộ và giải quyết xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-007
+    title: Thay thế đồng hồ, kết nối và phụ thuộc thiết bị trong ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-008
+    title: Cô lập dữ liệu và dọn tài nguyên giữa các ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: widget-testing
+  title: Kiểm thử widget
+  childs:
+  - slug: widget-testing-001
+    title: Dựng widget trong môi trường theme, locale và phụ thuộc cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-002
+    title: Kiểm thử hiển thị theo trạng thái tải, dữ liệu, rỗng và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-003
+    title: Mô phỏng nhập liệu, nhấn nút, cuộn và tương tác biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-004
+    title: Kiểm thử điều hướng và kết quả trả về giữa các màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-005
+    title: Kiểm soát thời gian, animation và trạng thái bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-006
+    title: Kiểm thử bố cục thích ứng với kích thước và cỡ chữ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-007
+    title: Sử dụng golden test cho thành phần có nhu cầu kiểm tra hình ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-008
+    title: Kiểm tra semantics và các yêu cầu tiếp cận của widget
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: widget-testing-009
+    title: Sử dụng khóa ổn định và giảm phụ thuộc vào chi tiết triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-testing
+  title: Kiểm thử tích hợp
+  childs:
+  - slug: integration-testing-001
+    title: Xác định hành trình nghiệp vụ quan trọng và dữ liệu kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-002
+    title: Thiết lập kiểm thử đầu cuối trên thiết bị hoặc môi trường mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-003
+    title: Kiểm thử đăng nhập, phân quyền và hết hạn phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-004
+    title: Kiểm thử tạo, sửa, đồng bộ và xác nhận kết quả từ máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-005
+    title: Kiểm thử offline, mất mạng giữa chừng và kết nối lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-006
+    title: Kiểm thử plugin, platform channel và quyền thiết bị trên thiết bị thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-007
+    title: Kiểm thử deep link, thông báo và khôi phục ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-008
+    title: Lập ma trận nền tảng, hệ điều hành và cấu hình màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-009
+    title: Thu thập log, ảnh chụp và bằng chứng khi quy trình thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance
+  title: Hiệu năng
+  childs:
+  - slug: performance-001
+    title: Thiết lập mục tiêu thời gian khởi động, phản hồi và độ mượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-002
+    title: Đo hiệu năng bằng chế độ phù hợp và công cụ phân tích Flutter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-003
+    title: Phân tích thời gian dựng widget, bố cục và vẽ khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-004
+    title: Giảm phạm vi rebuild và tổ chức cây widget hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-005
+    title: Tối ưu danh sách lớn, ảnh và bộ nhớ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-006
+    title: Phát hiện rò rỉ bộ nhớ, controller và subscription không được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-007
+    title: Chuyển tác vụ tính toán nặng khỏi luồng giao diện khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-008
+    title: Tối ưu khởi động, kích thước gói và tải tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-009
+    title: Kiểm tra trên thiết bị yếu, mạng chậm và tải dữ liệu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-010
+    title: Đánh giá chi phí pin, tác vụ nền và khác biệt hiệu năng giữa nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: build-configuration
+  title: Build và cấu hình
+  childs:
+  - slug: build-configuration-001
+    title: Phân biệt cấu hình debug, profile và release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-configuration-002
+    title: Tổ chức môi trường, flavor và định danh ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-configuration-003
+    title: Quản lý điểm kết nối, cờ tính năng và cấu hình không chứa bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-configuration-004
+    title: Cấu hình biểu tượng, tên hiển thị và màn hình khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-configuration-005
+    title: Quản lý phiên bản, số build và thông tin bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-configuration-006
+    title: Thiết lập ký ứng dụng và bảo vệ thông tin ký ngoài mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-configuration-007
+    title: Xây dựng artifact có thể truy vết về mã nguồn và phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-configuration-008
+    title: Kiểm tra cấu hình riêng của từng nền tảng trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: android-release
+  title: Phát hành Android
+  childs:
+  - slug: android-release-001
+    title: Cấu hình package, mức hệ điều hành hỗ trợ và quyền ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-release-002
+    title: Quản lý cấu hình native và tương thích phụ thuộc Android
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-release-003
+    title: Thiết lập khóa ký và quy trình bảo vệ, phục hồi khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-release-004
+    title: Tạo gói phân phối và kiểm tra bản release trên thiết bị thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-release-005
+    title: Chuẩn bị thông tin ứng dụng, chính sách dữ liệu và tài nguyên cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-release-006
+    title: Phân phối bản nội bộ, thử nghiệm và phát hành theo giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-release-007
+    title: Kiểm tra nâng cấp từ phiên bản cũ và migration dữ liệu cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: android-release-008
+    title: Theo dõi lỗi sau phát hành và xử lý bản cập nhật khẩn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ios-release
+  title: Phát hành iOS
+  childs:
+  - slug: ios-release-001
+    title: Cấu hình bundle identifier, phiên bản hệ điều hành và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-release-002
+    title: Quản lý signing, certificate, provisioning và capability cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-release-003
+    title: Kiểm tra phụ thuộc native và cấu hình build cho iOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-release-004
+    title: Tạo bản archive và xác minh trên thiết bị thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-release-005
+    title: Phân phối bản thử nghiệm và thu thập phản hồi người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-release-006
+    title: Chuẩn bị thông tin cửa hàng, khai báo dữ liệu và quyền riêng tư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-release-007
+    title: Xử lý phản hồi xét duyệt và tổ chức phát hành theo kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ios-release-008
+    title: Kiểm tra nâng cấp, theo dõi lỗi và phát hành bản sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: web-deployment
+  title: Phát hành web
+  childs:
+  - slug: web-deployment-001
+    title: Đánh giá tính phù hợp của Flutter web với mục tiêu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-002
+    title: Kiểm tra plugin, thư viện và chức năng tương thích trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-003
+    title: Cấu hình URL, đường dẫn gốc và route tải trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-004
+    title: Xử lý CORS, xác thực và các giới hạn API trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-005
+    title: Tối ưu tải ban đầu, tài nguyên và trải nghiệm trên mạng chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-006
+    title: Cấu hình hosting, CDN, HTTPS và chính sách cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-007
+    title: Quản lý cache cũ và thông báo phiên bản ứng dụng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-008
+    title: Kiểm tra bàn phím, nhiều kích thước màn hình và trình duyệt mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-009
+    title: Đánh giá yêu cầu tìm kiếm, chia sẻ liên kết và nội dung công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-010
+    title: Khai báo cầu nối dart:js_interop để gọi chức năng chia sẻ của trình duyệt và xử lý khi không hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: web-deployment-011
+    title: Dùng import có điều kiện để cùng giao diện chia sẻ chạy được trên web và điện thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: desktop-distribution
+  title: Phát hành desktop
+  childs:
+  - slug: desktop-distribution-001
+    title: Xác định yêu cầu và bộ công cụ cho Windows, macOS và Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-distribution-002
+    title: Quản lý cửa sổ, menu, phím tắt và quy ước ứng dụng máy tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-distribution-003
+    title: Kiểm tra plugin, thư viện native và kiến trúc bộ xử lý cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-distribution-004
+    title: Tích hợp hệ thống tệp và quyền truy cập theo cơ chế của nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-distribution-005
+    title: Tạo gói cài đặt và lựa chọn kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-distribution-006
+    title: Thiết lập ký mã, chứng thực và yêu cầu phân phối phù hợp nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-distribution-007
+    title: Thiết kế cập nhật ứng dụng và xử lý migration dữ liệu người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-distribution-008
+    title: Kiểm thử cài đặt, nâng cấp, gỡ cài đặt và chạy trên máy sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: desktop-distribution-009
+    title: Quản lý chứng chỉ, phụ thuộc đóng gói và thông tin bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: continuous-integration
+  title: Tích hợp liên tục
+  childs:
+  - slug: continuous-integration-001
+    title: Thiết kế pipeline kiểm tra mã, kiểm thử và build đa nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-002
+    title: Chuẩn bị môi trường chạy phù hợp với từng hệ điều hành đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-003
+    title: Quản lý cache SDK, phụ thuộc và giới hạn tài nguyên build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-004
+    title: Lưu thông tin ký và bí mật triển khai trong kho bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-005
+    title: Tạo ma trận build theo nền tảng, môi trường và phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-006
+    title: Lưu artifact, kết quả kiểm thử và thông tin truy vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-007
+    title: Tự động phân phối bản thử nghiệm và kiểm tra trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: continuous-integration-008
+    title: Thiết lập cổng phát hành và quy trình xử lý pipeline thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-and-maintenance
+  title: Vận hành và bảo trì
+  childs:
+  - slug: operations-and-maintenance-001
+    title: Thu thập lỗi Dart, lỗi native và thông tin phiên bản ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-002
+    title: Theo dõi hiệu năng thực tế, lỗi API và trạng thái đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-003
+    title: Liên kết log ứng dụng với yêu cầu máy chủ mà không lộ dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-004
+    title: Phân tích hành vi sử dụng theo sự đồng ý và mục đích đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-005
+    title: Chẩn đoán sự cố theo nền tảng, thiết bị và phiên bản hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-006
+    title: Lập kế hoạch nâng cấp Flutter, Dart, plugin và bộ công cụ native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-007
+    title: Duy trì tương thích API với các phiên bản ứng dụng đang lưu hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-008
+    title: Tổ chức phản hồi, hỗ trợ người dùng và phát hành bản sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-009
+    title: Đánh giá loại bỏ tính năng, ngừng nền tảng và chuyển dữ liệu khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synced-notebook-project
+  title: Dự án sổ tay đồng bộ
+  childs:
+  - slug: synced-notebook-project-001
+    title: Chốt hợp đồng dữ liệu ghi chú và kết quả mong đợi cho bản điện thoại và bản web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synced-notebook-project-002
+    title: Mở ghi chú từ liên kết khi chưa đăng nhập rồi khôi phục đúng tài khoản và bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synced-notebook-project-003
+    title: Đối chiếu hai cách quản lý trạng thái khi người dùng gõ nhanh và thoát màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synced-notebook-project-004
+    title: Kiểm chứng hàng đợi ngoại tuyến qua mất phản hồi, khởi động lại và xung đột phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synced-notebook-project-005
+    title: Thử nâng cấp ứng dụng khi còn bản nháp chưa gửi và xác nhận không lộ dữ liệu giữa hai tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synced-notebook-project-006
+    title: Tự động chạy kiểm thử trên hai nền tảng và giữ bằng chứng cho lần phát hành thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synced-notebook-project-007
+    title: Trình bày hồ sơ dự án với sơ đồ phụ thuộc, số liệu hiệu năng và quyết định chọn thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

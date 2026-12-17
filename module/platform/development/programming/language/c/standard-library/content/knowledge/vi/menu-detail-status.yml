@@ -1,0 +1,2497 @@
+menu:
+- slug: library-contracts
+  title: Hợp đồng của thư viện
+  childs:
+  - slug: library-contracts-001
+    title: Đọc nguyên mẫu hàm cùng các điều kiện trước khi gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-contracts-002
+    title: Phân biệt kết quả hợp lệ, giá trị báo lỗi và hành vi không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-contracts-003
+    title: Xác định quyền đọc ghi và thời gian sống của đối số con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-contracts-004
+    title: Diễn giải kích thước, số phần tử và số byte trong tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-contracts-005
+    title: Nhận diện vùng nhớ chồng lấn và ràng buộc restrict
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-contracts-006
+    title: Xác định quyền sở hữu bộ nhớ trong kết quả trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-contracts-007
+    title: Nhận diện trạng thái dùng chung và giới hạn gọi đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-contracts-008
+    title: Kiểm tra các header được cung cấp trong môi trường hosted và freestanding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-contracts-009
+    title: Tra cứu một hàm theo phiên bản ISO C và tài liệu bản triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: headers-and-foundational-types
+  title: Header và kiểu nền tảng
+  childs:
+  - slug: headers-and-foundational-types-001
+    title: Chọn header theo nhóm chức năng của thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-foundational-types-002
+    title: Khai báo hàm qua header và tránh tự viết lại nguyên mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-foundational-types-003
+    title: Dùng size_t cho kích thước và ptrdiff_t cho hiệu con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-foundational-types-004
+    title: Phân biệt NULL, con trỏ null và byte có giá trị không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-foundational-types-005
+    title: Dùng offsetof và max_align_t theo hợp đồng của stddef.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-foundational-types-006
+    title: Đọc giới hạn kiểu nguyên trong limits.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-foundational-types-007
+    title: Đọc độ chính xác và miền biểu diễn trong float.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-foundational-types-008
+    title: Chọn kiểu nguyên độ rộng xác định và kiểu nguyên tối thiểu trong stdint.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-foundational-types-009
+    title: Dùng intmax_t, uintmax_t và intptr_t khi kiểu dữ liệu yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: headers-and-foundational-types-010
+    title: Nhận diện tính năng tùy chọn qua các macro của bản triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bytes-and-object-representation
+  title: Byte và biểu diễn đối tượng
+  childs:
+  - slug: bytes-and-object-representation-001
+    title: Phân biệt byte của C với octet và vai trò của CHAR_BIT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bytes-and-object-representation-002
+    title: Quan sát biểu diễn đối tượng qua unsigned char
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bytes-and-object-representation-003
+    title: Phân biệt biểu diễn giá trị với các byte đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bytes-and-object-representation-004
+    title: Giải thích vì sao biểu diễn số nguyên không quyết định định dạng tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bytes-and-object-representation-005
+    title: Phân biệt byte rỗng, ký tự kết thúc chuỗi và giá trị số không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bytes-and-object-representation-006
+    title: Kiểm tra số byte trước khi tính kích thước một vùng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bytes-and-object-representation-007
+    title: Xử lý byte cao khi char có dấu hoặc không dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bytes-and-object-representation-008
+    title: Thiết kế giao diện nhận con trỏ dữ liệu kèm độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-operations
+  title: Thao tác vùng nhớ
+  childs:
+  - slug: memory-operations-001
+    title: Sao chép các vùng không chồng lấn bằng memcpy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-operations-002
+    title: Di chuyển dữ liệu chồng lấn bằng memmove
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-operations-003
+    title: Điền từng byte bằng memset và giới hạn khi khởi tạo đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-operations-004
+    title: So sánh dãy byte bằng memcmp theo thứ tự byte không dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-operations-005
+    title: Tìm một byte trong vùng dữ liệu bằng memchr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-operations-006
+    title: Dùng memcpy thay cho ép con trỏ khi sao chép biểu diễn đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-operations-007
+    title: Kiểm tra biên vùng nguồn và vùng đích trước khi sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-operations-008
+    title: Xóa dữ liệu nhạy cảm bằng memset_explicit của C23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: null-terminated-strings
+  title: Chuỗi kết thúc bằng null
+  childs:
+  - slug: null-terminated-strings-001
+    title: Xác định sức chứa bộ đệm và độ dài của chuỗi C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: null-terminated-strings-002
+    title: Đo chuỗi bằng strlen khi đã bảo đảm ký tự kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: null-terminated-strings-003
+    title: So sánh chuỗi bằng strcmp và đọc đúng dấu của kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: null-terminated-strings-004
+    title: So sánh tiền tố bằng strncmp và xử lý khác biệt độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: null-terminated-strings-005
+    title: Tìm ký tự từ hai đầu bằng strchr và strrchr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: null-terminated-strings-006
+    title: Tìm chuỗi con bằng strstr và xử lý mẫu rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: null-terminated-strings-007
+    title: Sao chép và nối chuỗi với strcpy, strcat khi đủ sức chứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: null-terminated-strings-008
+    title: Đọc đúng hợp đồng đệm byte của strncpy và giới hạn của strncat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: null-terminated-strings-009
+    title: Quét tập ký tự bằng strspn, strcspn và strpbrk
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: null-terminated-strings-010
+    title: Tách token bằng strtok và quản lý phần chuỗi bị thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: character-classification
+  title: Phân loại ký tự
+  childs:
+  - slug: character-classification-001
+    title: Đưa đối số hợp lệ vào các hàm của ctype.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-classification-002
+    title: Phân loại chữ cái và chữ số bằng isalpha, isdigit, isalnum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-classification-003
+    title: Nhận diện khoảng trắng bằng isspace và ký tự trắng ngang bằng isblank
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-classification-004
+    title: Phân biệt ký tự điều khiển, dấu câu và ký tự in được bằng ctype.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-classification-005
+    title: Kiểm tra chữ số thập lục phân bằng isxdigit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-classification-006
+    title: Đổi chữ hoa và chữ thường bằng toupper, tolower
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-classification-007
+    title: Giới hạn của xử lý từng byte khi văn bản dùng Unicode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-classification-008
+    title: Xây dựng bộ quét token kết hợp phân loại ký tự và độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-allocation
+  title: Cấp phát bộ nhớ
+  childs:
+  - slug: memory-allocation-001
+    title: Yêu cầu vùng nhớ bằng malloc và kiểm tra kết quả trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocation-002
+    title: Hiểu bảo đảm điền byte không của calloc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocation-003
+    title: Phát hiện tràn trong phép nhân số phần tử với kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocation-004
+    title: Thay đổi sức chứa bằng realloc mà vẫn giữ được con trỏ cũ khi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocation-005
+    title: Xử lý yêu cầu cấp phát kích thước bằng không theo từng phiên bản chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocation-006
+    title: Giải phóng đúng đối tượng bằng free và tránh dùng lại con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocation-007
+    title: Chọn aligned_alloc khi dữ liệu cần căn chỉnh riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocation-008
+    title: Quản lý quyền sở hữu khi hàm tạo và trả về bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocation-009
+    title: Tăng bộ đệm động theo dung lượng và giữ nguyên bất biến chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocation-010
+    title: Thu hồi bộ đệm định dạng khi snprintf hoặc realloc thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-to-number-conversion
+  title: Chuyển văn bản thành số
+  childs:
+  - slug: text-to-number-conversion-001
+    title: Nhận diện giới hạn kiểm tra lỗi của atoi, atol và atof
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-to-number-conversion-002
+    title: Đọc số nguyên có dấu bằng strtol và strtoll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-to-number-conversion-003
+    title: Đọc số nguyên không dấu bằng strtoul và strtoull
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-to-number-conversion-004
+    title: Dùng endptr để phân biệt không có chữ số với phần đuôi chưa đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-to-number-conversion-005
+    title: Kết hợp errno và miền kiểu đích để phát hiện số ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-to-number-conversion-006
+    title: Chọn cơ số rõ ràng và xử lý các tiền tố của biểu diễn số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-to-number-conversion-007
+    title: Đọc số thực bằng strtof, strtod và strtold
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-to-number-conversion-008
+    title: Kiểm soát NaN, vô cực, tràn và dưới ngưỡng khi đọc số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-to-number-conversion-009
+    title: Chuyển số qua intmax_t và uintmax_t bằng strtoimax, strtoumax
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-to-number-conversion-010
+    title: Viết hàm đọc trọn một trường số và từ chối ký tự dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-formatting
+  title: Định dạng dữ liệu
+  childs:
+  - slug: data-formatting-001
+    title: Ghép chỉ thị chuyển đổi với đúng kiểu đối số của printf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-002
+    title: Kết hợp cờ, độ rộng và độ chính xác động bằng * trong printf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-003
+    title: In size_t, ptrdiff_t và các kiểu nguyên bằng định dạng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-004
+    title: Định dạng số thực bằng %f, %e, %g và dạng thập lục phân %a
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-005
+    title: In chuỗi và con trỏ với đúng hợp đồng của %s và %p
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-006
+    title: Giới hạn đầu ra bằng snprintf và phát hiện kết quả bị cắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-007
+    title: Cấp phát chuỗi bằng hai lượt gọi snprintf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-008
+    title: Đọc từng đối số bằng va_list và va_arg đúng kiểu sau phép nâng hạng đối số mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-009
+    title: Viết hàm định dạng biến đối số với va_start, va_copy và va_end
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-010
+    title: Giữ chuỗi định dạng tách khỏi dữ liệu đầu vào không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-formatting-011
+    title: Chọn độ chính xác để đọc lại số thực theo yêu cầu của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: formatted-input
+  title: Nhập dữ liệu có định dạng
+  childs:
+  - slug: formatted-input-001
+    title: Đọc cấu trúc chuỗi định dạng của scanf, fscanf và sscanf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatted-input-002
+    title: Phân biệt số phép gán thành công, lỗi khớp và EOF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatted-input-003
+    title: Ghép con trỏ đích với kiểu chuyển đổi và bộ điều chỉnh độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatted-input-004
+    title: Giới hạn độ rộng khi đọc chuỗi và tập ký tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatted-input-005
+    title: Điều khiển khoảng trắng, ký tự phân cách và phép gán bị bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatted-input-006
+    title: Nhận diện giới hạn của scanf khi giá trị số vượt miền biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatted-input-007
+    title: Dùng chỉ thị %n để theo dõi số ký tự đã tiêu thụ khi phân tích chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: formatted-input-008
+    title: Chọn giữa sscanf và bộ phân tích dựa trên strto cho dữ liệu có lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-reporting-and-diagnostics
+  title: Báo lỗi và chẩn đoán
+  childs:
+  - slug: error-reporting-and-diagnostics-001
+    title: Đọc giá trị báo lỗi riêng của từng nhóm hàm thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-reporting-and-diagnostics-002
+    title: Đặt và kiểm tra errno đúng thời điểm theo hợp đồng hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-reporting-and-diagnostics-003
+    title: Giữ lại errno trước khi thực hiện bước dọn dẹp hoặc ghi log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-reporting-and-diagnostics-004
+    title: Diễn giải EDOM, ERANGE và các mã lỗi mà bản triển khai cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-reporting-and-diagnostics-005
+    title: Đưa thông báo lỗi ra stderr bằng perror
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-reporting-and-diagnostics-006
+    title: Lấy mô tả lỗi bằng strerror và tôn trọng thời gian sống của kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-reporting-and-diagnostics-007
+    title: Truyền nguyên nhân lỗi qua nhiều tầng hàm mà không mất ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-reporting-and-diagnostics-008
+    title: Dùng assert cho bất biến và hiểu tác động của NDEBUG
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-reporting-and-diagnostics-009
+    title: Kiểm tra điều kiện biên dịch bằng static_assert theo phiên bản C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-reporting-and-diagnostics-010
+    title: Thiết kế kết quả hàm có trạng thái thành công, dữ liệu và nguyên nhân lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-stream-management
+  title: Quản lý luồng FILE
+  childs:
+  - slug: file-stream-management-001
+    title: Phân biệt luồng FILE, tên tệp và tài nguyên của hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-stream-management-002
+    title: Mở tệp với các chế độ đọc, ghi, nối và cập nhật của fopen
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-stream-management-003
+    title: Chọn chế độ văn bản hoặc nhị phân theo loại dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-stream-management-004
+    title: Đóng luồng bằng fclose và xử lý lỗi ghi xuất hiện muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-stream-management-005
+    title: Dùng stdin, stdout và stderr đúng vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-stream-management-006
+    title: Thiết lập bộ đệm bằng setvbuf trước khi thực hiện nhập xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-stream-management-007
+    title: Dùng fflush theo hợp đồng của luồng đầu ra và luồng cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-stream-management-008
+    title: Chuyển giữa đọc và ghi trên luồng cập nhật theo đúng trình tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-stream-management-009
+    title: Đổi tệp gắn với luồng bằng freopen và xử lý thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-stream-management-010
+    title: Tạo tệp tạm bằng tmpfile và nhận diện giới hạn của tmpnam
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-io
+  title: Đọc ghi văn bản
+  childs:
+  - slug: text-io-001
+    title: Đọc ký tự bằng fgetc và giữ nguyên khả năng phân biệt EOF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-io-002
+    title: Ghi ký tự và chuỗi bằng fputc, fputs và puts
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-io-003
+    title: Đọc từng dòng bằng fgets và phát hiện dòng chưa đọc hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-io-004
+    title: Tích lũy dòng dài trong bộ đệm động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-io-005
+    title: Nhận diện dòng cuối không xuống dòng sau nhiều lượt gọi fgets
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-io-006
+    title: Kiểm tra feof và ferror sau một lần đọc thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-io-007
+    title: Dùng clearerr khi xử lý lại luồng đang có chỉ báo EOF hoặc lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-io-008
+    title: Trả lại ký tự bằng ungetc trong phạm vi được bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-io-009
+    title: Ghi báo cáo bằng fprintf và kiểm tra số ký tự đã ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-io-010
+    title: Tách lớp đọc dòng khỏi lớp phân tích nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: binary-files-and-positioning
+  title: Tệp nhị phân và vị trí
+  childs:
+  - slug: binary-files-and-positioning-001
+    title: Đọc khối bằng fread và diễn giải số phần tử đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-files-and-positioning-002
+    title: Ghi khối bằng fwrite và xử lý số phần tử ghi được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-files-and-positioning-003
+    title: Chọn kích thước phần tử để giữ dữ liệu của khối đọc dở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-files-and-positioning-004
+    title: Mã hóa bản ghi độc lập với byte đệm và thứ tự byte của máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-files-and-positioning-005
+    title: Di chuyển vị trí bằng fseek và kiểm tra mã trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-files-and-positioning-006
+    title: Lấy và khôi phục vị trí bằng ftell, fgetpos, fsetpos
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-files-and-positioning-007
+    title: Tuân thủ giới hạn định vị trên luồng văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-files-and-positioning-008
+    title: Đưa luồng về đầu bằng rewind và hiểu thay đổi chỉ báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-files-and-positioning-009
+    title: Nhận diện giới hạn kích thước tệp khi vị trí dùng kiểu long
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-files-and-positioning-010
+    title: Đổi tên và xóa tệp bằng rename, remove theo bảo đảm của ISO C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: locales
+  title: Locale và quy tắc vùng
+  childs:
+  - slug: locales-001
+    title: Thiết lập và truy vấn locale bằng setlocale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locales-002
+    title: Chọn nhóm LC_CTYPE, LC_NUMERIC, LC_TIME và LC_COLLATE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locales-003
+    title: Đọc dấu thập phân và quy tắc nhóm chữ số qua localeconv
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locales-004
+    title: Theo dõi ảnh hưởng của locale lên đọc và in số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locales-005
+    title: So sánh chuỗi theo quy tắc vùng bằng strcoll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locales-006
+    title: Tạo khóa sắp xếp theo locale bằng strxfrm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locales-007
+    title: Quản lý thời gian sống của dữ liệu locale do thư viện trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locales-008
+    title: Nhận diện trạng thái locale dùng chung trong chương trình nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locales-009
+    title: Giữ định dạng trao đổi dữ liệu ổn định trước thay đổi locale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multibyte-text
+  title: Văn bản đa byte
+  childs:
+  - slug: multibyte-text-001
+    title: Phân biệt byte, ký tự đa byte, wchar_t và điểm mã Unicode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-002
+    title: Chọn đơn vị đếm phù hợp với MB_CUR_MAX và độ dài chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-003
+    title: Quản lý trạng thái chuyển đổi bằng mbstate_t
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-004
+    title: Giải mã tăng dần bằng mbrtowc và xử lý chuỗi byte chưa hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-005
+    title: Mã hóa ký tự rộng bằng wcrtomb và xử lý lỗi EILSEQ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-006
+    title: Chuyển chuỗi bằng mbsrtowcs, wcsrtombs với giới hạn bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-007
+    title: Làm việc với char16_t, char32_t và các hàm trong uchar.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-008
+    title: Phân loại và đổi hoa thường ký tự rộng bằng wctype.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-009
+    title: Thao tác chuỗi rộng bằng wcslen, wcscmp và wcsstr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-010
+    title: Định hướng luồng bằng fwide trước khi dùng fgetwc, fputwc và fgetws
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multibyte-text-011
+    title: Chọn giữa chuỗi byte và chuỗi rộng khi API không bảo đảm UTF-8
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sorting-and-searching
+  title: Sắp xếp và tìm kiếm
+  childs:
+  - slug: sorting-and-searching-001
+    title: Gọi qsort với số phần tử, kích thước và hàm so sánh phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-002
+    title: Viết hàm so sánh số nguyên mà không trừ gây tràn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-003
+    title: Sắp xếp mảng con trỏ chuỗi bằng strcmp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-004
+    title: Sắp xếp bản ghi theo nhiều trường với quy tắc nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-005
+    title: Xử lý NaN và các giá trị đặc biệt trong thứ tự số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-006
+    title: Dùng bsearch trên mảng đã được sắp theo cùng quy tắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-007
+    title: Đọc đúng kết quả khi bsearch gặp nhiều khóa bằng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-008
+    title: Bảo toàn thứ tự mong muốn khi qsort không bảo đảm tính ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-009
+    title: Tạo mảng chỉ mục để sắp xếp mà không di chuyển bản ghi gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integers-and-bits
+  title: Số nguyên và bit
+  childs:
+  - slug: integers-and-bits-001
+    title: Tính trị tuyệt đối bằng abs, labs, llabs trong miền biểu diễn hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-bits-002
+    title: Lấy thương và phần dư bằng div, ldiv, lldiv
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-bits-003
+    title: Dùng imaxabs và imaxdiv cho số nguyên có miền rộng nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-bits-004
+    title: In và đọc kiểu nguyên cố định với macro PRI và SCN của inttypes.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-bits-005
+    title: Kiểm tra giới hạn trước khi thu hẹp hoặc đổi dấu kiểu nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-bits-006
+    title: Dùng ckd_add, ckd_sub, ckd_mul của C23 để phát hiện tràn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-bits-007
+    title: Đếm bit một và bit không bằng các hàm của stdbit.h trong C23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-bits-008
+    title: Tìm lũy thừa hai kề cận bằng stdc_bit_floor và stdc_bit_ceil
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integers-and-bits-009
+    title: Nhận diện thứ tự byte bằng các macro của stdbit.h trong C23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: floating-point-math
+  title: Toán học số thực
+  childs:
+  - slug: floating-point-math-001
+    title: Chọn biến thể float, double, long double của hàm toán học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floating-point-math-002
+    title: Phân loại NaN, vô cực, số hữu hạn và dấu bằng macro math.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floating-point-math-003
+    title: Làm tròn bằng ceil, floor, trunc và round
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floating-point-math-004
+    title: Đổi kết quả làm tròn sang số nguyên bằng lround và llround
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floating-point-math-005
+    title: Tính căn, lũy thừa, hàm mũ và logarit trong miền xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floating-point-math-006
+    title: Tính lượng giác với đơn vị radian và xử lý điểm biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floating-point-math-007
+    title: Chọn fmod, remainder và remquo theo định nghĩa phần dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floating-point-math-008
+    title: Tách và ghép số bằng frexp, ldexp, scalbn, modf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floating-point-math-009
+    title: Tăng độ bền phép tính với hypot, fma, log1p và expm1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: floating-point-math-010
+    title: Đánh giá khoảng cách số bằng nextafter và tiêu chí sai số phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: complex-math-and-floating-point-env
+  title: Số phức và môi trường số thực
+  childs:
+  - slug: complex-math-and-floating-point-env-001
+    title: Đọc math_errhandling để chọn cách phát hiện lỗi toán học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complex-math-and-floating-point-env-002
+    title: Xóa và kiểm tra ngoại lệ số thực bằng feclearexcept, fetestexcept
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complex-math-and-floating-point-env-003
+    title: Đổi chế độ làm tròn bằng fegetround và fesetround
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complex-math-and-floating-point-env-004
+    title: Lưu và khôi phục môi trường bằng fegetenv, fesetenv
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complex-math-and-floating-point-env-005
+    title: Hiểu vai trò của FENV_ACCESS và tùy chọn biên dịch đối với phép tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complex-math-and-floating-point-env-006
+    title: Tạo số phức bằng I, CMPLX và các kiểu của complex.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complex-math-and-floating-point-env-007
+    title: Tách phần thực, phần ảo và lấy liên hợp bằng creal, cimag, conj
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complex-math-and-floating-point-env-008
+    title: Tính độ lớn và góc pha bằng cabs, carg
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complex-math-and-floating-point-env-009
+    title: Dùng csqrt, cexp, clog, cpow và nhận diện đường cắt nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complex-math-and-floating-point-env-010
+    title: Chọn hàm theo kiểu qua tgmath.h và kiểm soát kiểu biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pseudo-random-numbers
+  title: Sinh số giả ngẫu nhiên
+  childs:
+  - slug: pseudo-random-numbers-001
+    title: Đọc miền kết quả và bảo đảm tối thiểu của rand
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pseudo-random-numbers-002
+    title: Khởi tạo một chuỗi bằng srand và lựa chọn seed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pseudo-random-numbers-003
+    title: Tái lập dữ liệu thử bằng seed cố định trong cùng bản triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pseudo-random-numbers-004
+    title: Nhận diện sai lệch khi lấy phần dư để tạo một khoảng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pseudo-random-numbers-005
+    title: Lấy mẫu bằng phép loại bỏ để giảm sai lệch trong khoảng nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pseudo-random-numbers-006
+    title: Chuyển kết quả rand thành khoảng số thực với biên được xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pseudo-random-numbers-007
+    title: Quản lý trạng thái dùng chung của rand trong mã nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pseudo-random-numbers-008
+    title: Nhận diện giới hạn của rand đối với bảo mật và mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: date-time-and-duration
+  title: Ngày giờ và thời lượng
+  childs:
+  - slug: date-time-and-duration-001
+    title: Phân biệt thời gian lịch, thời gian CPU và thời gian trôi qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-002
+    title: Lấy thời gian lịch bằng time và kiểm tra khả năng biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-003
+    title: Tính chênh lệch thời gian lịch bằng difftime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-004
+    title: Đo thời gian CPU bằng clock và CLOCKS_PER_SEC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-005
+    title: Lấy thời điểm với timespec_get và kiểm tra cơ sở TIME_UTC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-006
+    title: Đọc các trường của struct tm và quy ước năm, tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-007
+    title: Chuyển thời gian bằng gmtime, localtime và quản lý vùng lưu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-008
+    title: Chuẩn hóa thời gian địa phương bằng mktime và xử lý giờ mùa hè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-009
+    title: Định dạng thời gian bằng strftime và xử lý bộ đệm thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-010
+    title: Đọc giới hạn của ctime, asctime và định dạng thời gian cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: date-time-and-duration-011
+    title: Nhận diện giới hạn múi giờ và đồng hồ đơn điệu trong ISO C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: environment-and-program-termination
+  title: Môi trường và kết thúc chương trình
+  childs:
+  - slug: environment-and-program-termination-001
+    title: Đọc biến môi trường qua getenv và quản lý chuỗi kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-program-termination-002
+    title: Phân tích tác dụng phụ và tính phụ thuộc môi trường của system
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-program-termination-003
+    title: Kết thúc bình thường bằng return từ main, exit và các mã trạng thái chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-program-termination-004
+    title: Đăng ký dọn dẹp bằng atexit và hiểu thứ tự gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-program-termination-005
+    title: Phân biệt quick_exit, at_quick_exit và _Exit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-program-termination-006
+    title: Dừng bất thường bằng abort và nhận diện tác động lên việc ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-program-termination-007
+    title: Đăng ký signal và giới hạn hàm được gọi trong bộ xử lý tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-program-termination-008
+    title: Dùng setjmp, longjmp theo các ràng buộc về biến cục bộ và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: atomics-and-threads
+  title: Nguyên tử và luồng
+  childs:
+  - slug: atomics-and-threads-001
+    title: Kiểm tra mức hỗ trợ nguyên tử và luồng của bản triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-threads-002
+    title: Khởi tạo và truy cập đối tượng nguyên tử qua stdatomic.h
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-threads-003
+    title: Đọc và cập nhật nguyên tử với atomic_load, atomic_store, atomic_fetch_add
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-threads-004
+    title: Chọn thứ tự bộ nhớ và hiểu giới hạn của atomic_is_lock_free
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-threads-005
+    title: Dùng atomic_flag và atomic_compare_exchange với hợp đồng cập nhật kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-threads-006
+    title: Tạo, chờ và kết thúc luồng bằng các hàm thrd
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-threads-007
+    title: Bảo vệ trạng thái thư viện dùng chung bằng mtx
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-threads-008
+    title: Chờ điều kiện bằng cnd và kiểm tra lại điều kiện sau khi thức dậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-threads-009
+    title: Khởi tạo một lần và lưu dữ liệu theo luồng bằng call_once, tss
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: c17-and-c23-portability
+  title: Tính di động C17 và C23
+  childs:
+  - slug: c17-and-c23-portability-001
+    title: Phân biệt API ISO C với POSIX và phần mở rộng của hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c17-and-c23-portability-002
+    title: Chọn mức chuẩn và kiểm tra __STDC_VERSION__ khi biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c17-and-c23-portability-003
+    title: Nhận diện thay đổi của bool và hỗ trợ căn chỉnh khi chuyển sang C23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c17-and-c23-portability-004
+    title: Dùng strdup, strndup trong C23 và cung cấp phương án cho C17
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c17-and-c23-portability-005
+    title: Giữ thông tin const khi gọi các hàm tổng quát theo kiểu của C23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c17-and-c23-portability-006
+    title: Kiểm tra khả năng cung cấp các header và hàm mới của C23
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c17-and-c23-portability-007
+    title: Nhận diện tính tùy chọn của các giao diện kiểm tra biên trong Annex K
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c17-and-c23-portability-008
+    title: Đánh giá khác biệt về đường dẫn, tên tệp, xuống dòng và locale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c17-and-c23-portability-009
+    title: Thiết kế lớp tương thích khi nền tảng thiếu tiện ích ngoài ISO C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-library-usage
+  title: Kiểm thử mã dùng thư viện
+  childs:
+  - slug: testing-library-usage-001
+    title: Lập bảng ca thử từ tiền điều kiện và hậu điều kiện của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-library-usage-002
+    title: Kiểm tra chuỗi rỗng, bộ đệm vừa đủ và bộ đệm thiếu một byte
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-library-usage-003
+    title: Kiểm tra dữ liệu chứa byte không và vùng nhớ chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-library-usage-004
+    title: Kiểm tra chuyển số với biên kiểu, ký tự dư và lỗi phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-library-usage-005
+    title: Giả lập thất bại cấp phát để kiểm tra các nhánh thu hồi tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-library-usage-006
+    title: Đưa tệp rỗng, dòng dài và bản ghi bị cắt vào kiểm thử nhập xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-library-usage-007
+    title: Kiểm thử kết quả số thực bằng thuộc tính và dung sai có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-library-usage-008
+    title: Kiểm tra tính nhất quán của hàm so sánh trước khi dùng qsort
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-library-usage-009
+    title: Chạy cùng dữ liệu dưới các locale và cấu hình kiểu char khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-library-usage-010
+    title: Kết hợp cảnh báo trình biên dịch và công cụ phát hiện lỗi bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: blockwise-measurement-reader-project
+  title: Dự án đọc đo đạc theo khối
+  childs:
+  - slug: blockwise-measurement-reader-project-001
+    title: Định nghĩa định dạng dòng đo và quy tắc ghi nhận dữ liệu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-002
+    title: Mở tệp nhị phân và chuẩn hóa xuống dòng khi đọc dữ liệu văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-003
+    title: Thiết kế bộ đọc fread giữ lại bản ghi nằm vắt qua hai khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-004
+    title: Tăng vùng tích lũy khi một bản ghi dài hơn khối đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-005
+    title: Tách trường và chuyển số bằng các hàm strto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-006
+    title: Phân biệt dòng lỗi định dạng, giá trị ngoài miền và dữ liệu bị cắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-007
+    title: Theo dõi số dòng và vị trí byte để báo lỗi có ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-008
+    title: Cập nhật thống kê tăng dần mà không giữ toàn bộ tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-009
+    title: Hoàn tất xử lý khi khối cuối kết thúc giữa một bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-010
+    title: Kiểm tra lỗi đọc, lỗi ghi và thu hồi toàn bộ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blockwise-measurement-reader-project-011
+    title: Đối chiếu kết quả với bộ dữ liệu có ranh giới khối được chọn trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: station-report-project
+  title: Dự án báo cáo theo trạm
+  childs:
+  - slug: station-report-project-001
+    title: Định nghĩa bản ghi trạm và chính sách tiếp nhận số đo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-002
+    title: Tạo bảng tổng hợp động theo mã trạm và quản lý quyền sở hữu chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-003
+    title: Tìm trạm bằng bsearch trên chỉ mục được sắp bằng qsort
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-004
+    title: Duy trì chỉ mục trạm có thứ tự khi bổ sung mã mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-005
+    title: Loại NaN và giá trị vô cực bằng isfinite trước khi cộng dồn số đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-006
+    title: Tính số mẫu hợp lệ, tổng, nhỏ nhất, lớn nhất và trung bình theo trạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-007
+    title: Tách thống kê dữ liệu thiếu, lỗi định dạng và số đo bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-008
+    title: Sắp xếp báo cáo theo mã trạm và theo chỉ tiêu thống kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-009
+    title: Tạo từng dòng báo cáo bằng hai lượt gọi snprintf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-010
+    title: Ghi báo cáo và nhật ký lỗi với kiểm tra đầy đủ kết quả nhập xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-011
+    title: Giữ định dạng số và thời gian nhất quán khi locale thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: station-report-project-012
+    title: Kiểm chứng toàn bộ báo cáo bằng bộ dữ liệu nhiều trạm có lỗi chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

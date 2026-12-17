@@ -1,0 +1,67 @@
+roadmap:
+  - id: chon-chuoi-cong-cu
+    title: "Chọn chuỗi công cụ"
+    purpose: "Chọn quy trình xử lý CSS phù hợp với dự án."
+    objectives:
+      - "Phân biệt biên dịch, biến đổi, đóng gói và kiểm tra CSS."
+      - "Đặt yêu cầu trình duyệt và giới hạn kích thước đầu ra."
+      - "Đối chiếu Baseline và Can I use với các phiên bản trình duyệt cần hỗ trợ."
+      - "Thiết lập lệnh phát triển và build có thể chạy lại."
+  - id: chan-doan-tren-trinh-duyet
+    title: "Chẩn đoán trên trình duyệt"
+    purpose: "Tìm nguyên nhân lỗi hiển thị trên trang và xác định tệp nguồn cần sửa."
+    objectives:
+      - "Dùng lớp phủ Grid và chế độ thiết bị trong DevTools để tìm cột làm tràn trang."
+      - "Đo tương phản bằng WebAIM Contrast Checker và xem chậm hiệu ứng trong bảng Animations."
+      - "Lần theo source map để đưa thay đổi thử trong Styles về đúng tệp nguồn."
+  - id: bien-dich-sass
+    title: "Biên dịch Sass"
+    purpose: "Tổ chức mã SCSS dùng lại được và kiểm soát CSS sinh ra."
+    objectives:
+      - "Tách Sass module và cấu hình giá trị dùng chung."
+      - "Dùng mixin hoặc hàm khi giúp giảm lặp mã."
+      - "Đối chiếu mã nguồn, source map và lượng CSS đầu ra."
+  - id: xu-ly-va-dong-goi
+    title: "Xử lý và đóng gói"
+    purpose: "Tích hợp các bước biến đổi CSS vào công cụ build."
+    objectives:
+      - "Chọn PostCSS hoặc Lightning CSS theo nhu cầu xử lý."
+      - "Cấu hình trình duyệt đích và thứ tự biến đổi."
+      - "Kiểm tra tài nguyên, source map và bản build đã tối ưu."
+  - id: co-lap-kieu-thanh-phan
+    title: "Cô lập kiểu thành phần"
+    purpose: "Dùng CSS Modules để quản lý phạm vi kiểu trong ứng dụng."
+    objectives:
+      - "Kết nối class cục bộ với thành phần qua bundler."
+      - "Kiểm soát composition và các kiểu toàn cục."
+      - "Kiểm tra xung đột kiểu và thứ tự stylesheet sau build."
+      - "Tái hiện các trạng thái của cùng một thẻ trong Storybook với dữ liệu và chủ đề khác nhau."
+  - id: nhanh-tailwind
+    title: "Nhánh Tailwind"
+    purpose: "Dựng giao diện và chủ đề bằng Tailwind CSS v4."
+    objectives:
+      - "Tích hợp Tailwind với quy trình build phù hợp."
+      - "Tạo giao diện thích ứng từ utility và biến chủ đề."
+      - "Kiểm tra nguồn phát hiện class và CSS thực sự được sinh."
+  - id: nhanh-bootstrap
+    title: "Nhánh Bootstrap"
+    purpose: "Dựng giao diện và tùy biến Bootstrap 5 theo nhu cầu."
+    objectives:
+      - "Kết hợp bố cục, thành phần và utility của Bootstrap."
+      - "Chọn tùy biến qua CSS custom property hoặc nguồn Sass."
+      - "Kiểm soát phần được nhập và xung đột với kiểu ứng dụng."
+  - id: kiem-tra-va-toi-uu
+    title: "Kiểm tra và tối ưu"
+    purpose: "Đưa chất lượng và kích thước CSS vào quy trình tự động."
+    objectives:
+      - "Cấu hình Stylelint phù hợp với cú pháp đang dùng."
+      - "Chạy lint và build trong quy trình kiểm tra tự động."
+      - "Đo kích thước CSS và kiểm tra giao diện trên trình duyệt đích."
+      - "So sánh Coverage qua nhiều thao tác và kiểm tra ảnh giao diện bằng Playwright trước khi loại CSS."
+  - id: nang-cap-co-kiem-chung
+    title: "Nâng cấp có kiểm chứng"
+    purpose: "Thay đổi công cụ theo từng bước với kết quả đối chiếu rõ ràng."
+    objectives:
+      - "Đọc hướng dẫn nâng cấp và xác định thay đổi ảnh hưởng dự án."
+      - "So sánh giao diện, cảnh báo và CSS trước sau nâng cấp."
+      - "Ghi lại quyết định lựa chọn và cách khôi phục khi cần."

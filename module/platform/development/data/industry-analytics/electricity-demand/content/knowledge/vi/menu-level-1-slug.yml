@@ -1,0 +1,88 @@
+menu:
+  - title: "Quyết định phụ tải"
+    slug: load-decisions
+    index: 0
+  - title: "Điểm đo và phạm vi"
+    slug: metering-points-and-scope
+    index: 1
+  - title: "Khoảng đo và đơn vị"
+    slug: measurement-intervals-and-units
+    index: 2
+  - title: "Căn chỉnh thời gian"
+    slug: time-alignment
+    index: 3
+  - title: "Phiên bản và chất lượng số đọc"
+    slug: reading-versions-and-quality
+    index: 4
+  - title: "Khoảng thiếu và bù dữ liệu"
+    slug: missing-intervals-and-imputation
+    index: 5
+  - title: "Đối soát điện năng"
+    slug: energy-reconciliation
+    index: 6
+  - title: "Tổng hợp phụ tải"
+    slug: load-aggregation
+    index: 7
+  - title: "Đỉnh đồng thời"
+    slug: coincident-peaks
+    index: 8
+  - title: "Dạng phụ tải ngày"
+    slug: daily-load-profiles
+    index: 9
+  - title: "Nền tải và tốc độ biến thiên"
+    slug: base-load-and-ramp-rates
+    index: 10
+  - title: "Lịch sử dụng và ngày nghỉ"
+    slug: usage-schedules-and-holidays
+    index: 11
+  - title: "Dữ liệu thời tiết"
+    slug: weather-data
+    index: 12
+  - title: "Độ nhạy nhiệt độ"
+    slug: temperature-sensitivity
+    index: 13
+  - title: "Hiệu chỉnh thời tiết"
+    slug: weather-normalization
+    index: 14
+  - title: "Cơ cấu khách hàng"
+    slug: customer-mix
+    index: 15
+  - title: "Phân nhóm điểm đo"
+    slug: metering-point-clustering
+    index: 16
+  - title: "Phụ tải ròng và tự dùng"
+    slug: net-load-and-self-consumption
+    index: 17
+  - title: "Nhu cầu có thể dịch chuyển"
+    slug: shiftable-demand
+    index: 18
+  - title: "Đường cơ sở sự kiện"
+    slug: event-baselines
+    index: 19
+  - title: "Giảm đỉnh và dịch chuyển"
+    slug: peak-reduction-and-load-shifting
+    index: 20
+  - title: "Tiêu thụ tăng bù"
+    slug: rebound-consumption
+    index: 21
+  - title: "Đánh giá chương trình phụ tải"
+    slug: demand-response-program-evaluation
+    index: 22
+  - title: "Dự báo tại giờ đỉnh"
+    slug: peak-demand-forecasting
+    index: 23
+  - title: "Kịch bản nhu cầu vùng"
+    slug: regional-demand-scenarios
+    index: 24
+  - title: "Điều hành và kiểm chứng"
+    slug: load-monitoring-and-validation
+    index: 25
+  - title: "Dự án khoảng đo và đỉnh"
+    slug: interval-and-peak-project
+    index: 26
+  - title: "Dự án đường cơ sở và tăng bù"
+    slug: baseline-and-rebound-project
+    index: 27
+  - title: "Dự án thời tiết và cơ cấu"
+    slug: weather-and-customer-mix-project
+    index: 28

@@ -1,0 +1,3 @@
+menuLevel1: Vòng đời tác vụ
+menuLevel2: Theo dõi TaskHandle_t và tránh sử dụng handle sau khi tác vụ bị xóa
+status: ""

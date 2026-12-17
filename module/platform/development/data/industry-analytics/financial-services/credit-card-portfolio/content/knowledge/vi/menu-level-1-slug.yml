@@ -1,0 +1,97 @@
+menu:
+  - title: "Quyết định danh mục"
+    slug: portfolio-decisions
+    index: 0
+  - title: "Tài khoản và thẻ"
+    slug: accounts-and-cards
+    index: 1
+  - title: "Bảng theo kỳ sao kê"
+    slug: statement-cycle-panel
+    index: 2
+  - title: "Đối chiếu dữ liệu"
+    slug: data-reconciliation
+    index: 3
+  - title: "Cầu nối dư nợ"
+    slug: balance-bridge
+    index: 4
+  - title: "Lịch sử hạn mức"
+    slug: credit-limit-history
+    index: 5
+  - title: "Mức sử dụng hạn mức"
+    slug: credit-utilization
+    index: 6
+  - title: "Lứa phát hành"
+    slug: issuance-cohorts
+    index: 7
+  - title: "Kích hoạt và mua đầu"
+    slug: activation-and-first-purchase
+    index: 8
+  - title: "Cơ cấu chi tiêu"
+    slug: spending-mix
+    index: 9
+  - title: "Duy trì hoạt động"
+    slug: activity-retention
+    index: 10
+  - title: "Nối thanh toán với kỳ"
+    slug: payment-cycle-linkage
+    index: 11
+  - title: "Nhóm hành vi trả nợ"
+    slug: repayment-behavior-groups
+    index: 12
+  - title: "Dịch chuyển thanh toán"
+    slug: repayment-transitions
+    index: 13
+  - title: "Dư nợ quay vòng"
+    slug: revolving-balances
+    index: 14
+  - title: "Trả góp và chuyển dư nợ"
+    slug: installments-and-balance-transfers
+    index: 15
+  - title: "Ứng tiền và tiền mặt"
+    slug: cash-advances
+    index: 16
+  - title: "Nối kết quả rủi ro"
+    slug: credit-risk-integration
+    index: 17
+  - title: "Lãi và hành vi trả"
+    slug: interest-and-repayment
+    index: 18
+  - title: "Phí và nguồn thu"
+    slug: fees-and-revenue
+    index: 19
+  - title: "Chi phí chương trình thưởng"
+    slug: rewards-program-costs
+    index: 20
+  - title: "Đánh giá ưu đãi"
+    slug: incentive-evaluation
+    index: 21
+  - title: "Đóng góp tài khoản"
+    slug: account-contribution
+    index: 22
+  - title: "Hiệu quả từng lứa"
+    slug: cohort-economics
+    index: 23
+  - title: "Thay đổi hạn mức"
+    slug: credit-limit-changes
+    index: 24
+  - title: "Phân khúc danh mục"
+    slug: portfolio-segmentation
+    index: 25
+  - title: "Kịch bản danh mục"
+    slug: portfolio-scenarios
+    index: 26
+  - title: "Giám sát danh mục"
+    slug: portfolio-monitoring
+    index: 27
+  - title: "Dự án hạn mức dùng chung"
+    slug: shared-limit-project
+    index: 28
+  - title: "Dự án chuyển nhóm thanh toán"
+    slug: repayment-transitions-project
+    index: 29
+  - title: "Dự án hiệu quả lứa phát hành"
+    slug: issuance-cohort-economics-project
+    index: 30
+  - title: "Dự án chương trình thưởng"
+    slug: rewards-program-project
+    index: 31

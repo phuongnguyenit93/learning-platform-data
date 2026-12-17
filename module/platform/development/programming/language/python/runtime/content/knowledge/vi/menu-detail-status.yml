@@ -1,0 +1,3064 @@
+menu:
+- slug: cpython-overview
+  title: Bản đồ CPython
+  childs:
+  - slug: cpython-overview-001
+    title: Phân biệt ngôn ngữ Python, trình thông dịch CPython và môi trường thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-overview-002
+    title: Đường đi từ mã nguồn đến kết quả thực thi trong CPython
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-overview-003
+    title: Vai trò của compiler, evaluator, object model và bộ quản lý bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-overview-004
+    title: Nhận diện phiên bản, nền tảng, kiến trúc và cấu hình build đang khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-overview-005
+    title: Phân biệt bảo đảm của ngôn ngữ với chi tiết triển khai có thể thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-overview-006
+    title: Khác biệt giữa CPython, các runtime thay thế và lớp mở rộng native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-overview-007
+    title: Xây dựng giả thuyết runtime từ biểu hiện về CPU, bộ nhớ và độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: runtime-inspection
+  title: Quan sát runtime
+  childs:
+  - slug: runtime-inspection-001
+    title: Khảo sát sys, platform, sysconfig và thông tin bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-inspection-002
+    title: Chạy chương trình qua script, mô-đun, REPL và nhúng trình thông dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-inspection-003
+    title: Tham số khởi động, biến môi trường và cờ ảnh hưởng đến thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-inspection-004
+    title: Sử dụng dis, ast, inspect và types để quan sát thành phần chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-inspection-005
+    title: Đọc tài liệu và mã nguồn đúng phiên bản CPython
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-inspection-006
+    title: Giới hạn của việc suy luận từ id, địa chỉ và số lần tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-inspection-007
+    title: Thiết lập môi trường thử nghiệm có thể tái tạo và ghi lại cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compilation-pipeline
+  title: Quy trình biên dịch
+  childs:
+  - slug: compilation-pipeline-001
+    title: Đọc mã nguồn, encoding và quá trình token hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compilation-pipeline-002
+    title: Phân tích cú pháp và tạo cây cú pháp trừu tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compilation-pipeline-003
+    title: Kiểm tra ngữ nghĩa và xây dựng bảng ký hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compilation-pipeline-004
+    title: Tạo code object và các thông tin cần cho thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compilation-pipeline-005
+    title: Biên dịch bằng compile với các chế độ exec, eval và single
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compilation-pipeline-006
+    title: Cờ biên dịch, future import và mức tối ưu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compilation-pipeline-007
+    title: Phân biệt lỗi cú pháp, lỗi trong giai đoạn biên dịch và lỗi khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compilation-pipeline-008
+    title: Giới hạn của constant folding và các biến đổi tối ưu theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ast-and-symbol-tables
+  title: AST và bảng ký hiệu
+  childs:
+  - slug: ast-and-symbol-tables-001
+    title: Khảo sát cấu trúc AST bằng ast.parse và ast.dump
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-and-symbol-tables-002
+    title: Liên hệ nút AST với biểu thức, câu lệnh và phạm vi định nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-and-symbol-tables-003
+    title: Phân loại tên local, global, free variable và cell variable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-and-symbol-tables-004
+    title: Vai trò của global, nonlocal và phạm vi lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-and-symbol-tables-005
+    title: Quan sát bảng ký hiệu bằng symtable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-and-symbol-tables-006
+    title: Comprehension, lớp và hàm trong cơ chế xác định phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-and-symbol-tables-007
+    title: Biến đổi AST, bảo toàn vị trí nguồn và biên dịch lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ast-and-symbol-tables-008
+    title: Giới hạn an toàn của exec, eval và việc thực thi mã được tạo động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: code-objects-and-bytecode
+  title: Code object và bytecode
+  childs:
+  - slug: code-objects-and-bytecode-001
+    title: Phân biệt function object với code object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-objects-and-bytecode-002
+    title: Các nhóm thông tin về hằng số, tên, biến cục bộ và closure trong code object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-objects-and-bytecode-003
+    title: Đọc bytecode bằng dis và liên hệ với mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-objects-and-bytecode-004
+    title: Hiểu lệnh nạp, lưu, gọi hàm, rẽ nhánh và thao tác ngăn xếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-objects-and-bytecode-005
+    title: Stack effect và cách kiểm tra luồng thực thi qua bytecode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-objects-and-bytecode-006
+    title: Bảng vị trí nguồn, số dòng và thông tin xử lý ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-objects-and-bytecode-007
+    title: Khác biệt bytecode giữa các phiên bản và lý do không dựa vào opcode cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-objects-and-bytecode-008
+    title: Giới hạn khi sửa bytecode hoặc dùng nó làm định dạng trao đổi lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-frames
+  title: Khung thực thi
+  childs:
+  - slug: execution-frames-001
+    title: Execution frame, trạng thái lời gọi và không gian biến cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-frames-002
+    title: Phân biệt khung thực thi nội bộ với frame object quan sát từ Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-frames-003
+    title: Ngăn xếp giá trị và quá trình đánh giá biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-frames-004
+    title: Tra cứu tên trong hàm, mô-đun, lớp và closure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-frames-005
+    title: Tạo lời gọi hàm, liên kết đối số và trả về kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-frames-006
+    title: Đệ quy, giới hạn độ sâu và mối quan hệ với ngăn xếp native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-frames-007
+    title: Ném ngoại lệ, tìm handler và tháo gỡ các khung thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-frames-008
+    title: Traceback và cách frame bị giữ lại làm kéo dài vòng đời dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interpreter-optimizations
+  title: Tối ưu hóa của interpreter
+  childs:
+  - slug: interpreter-optimizations-001
+    title: Chi phí phân phối lệnh và vòng lặp đánh giá bytecode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interpreter-optimizations-002
+    title: Chuyên biệt hóa lệnh theo kiểu dữ liệu và hành vi quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interpreter-optimizations-003
+    title: Inline cache, giai đoạn làm nóng và trường hợp mất chuyên biệt hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interpreter-optimizations-004
+    title: Các đường gọi hàm được tối ưu và cơ chế vectorcall
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interpreter-optimizations-005
+    title: Ảnh hưởng của thay đổi kiểu, monkey patching và truy cập động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interpreter-optimizations-006
+    title: Ảnh hưởng của tracing, profiling và instrumentation lên đường thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interpreter-optimizations-007
+    title: Các cấu hình JIT hoặc interpreter thử nghiệm và yêu cầu kiểm tra theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interpreter-optimizations-008
+    title: Phân biệt tối ưu nội bộ của interpreter với tối ưu thuật toán của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: imports-and-startup
+  title: Import và khởi động
+  childs:
+  - slug: imports-and-startup-001
+    title: Quá trình tìm module, tạo module và thực thi mã khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imports-and-startup-002
+    title: Vai trò của sys.modules và bộ nhớ đệm import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imports-and-startup-003
+    title: Module spec, finder, loader và cơ chế importlib
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imports-and-startup-004
+    title: Tệp pyc, thư mục __pycache__ và kiểm tra tính hợp lệ của cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imports-and-startup-005
+    title: Ảnh hưởng của import vòng và module mới khởi tạo một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imports-and-startup-006
+    title: Đo thời gian khởi động và chi phí import theo chuỗi phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imports-and-startup-007
+    title: Giảm tác dụng phụ khi import và cân nhắc import trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imports-and-startup-008
+    title: Khác biệt giữa khởi động lạnh, khởi động ấm và tiến trình chạy lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lazy-imports
+  title: Import trì hoãn
+  childs:
+  - slug: lazy-imports-001
+    title: Cú pháp lazy import và lazy from trong Python 3.15
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-imports-002
+    title: Giới hạn phạm vi mô-đun và vị trí được phép dùng lazy import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-imports-003
+    title: Thời điểm nạp mô-đun và phân giải tên được khai báo bằng lazy import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-imports-004
+    title: Xử lý ImportError và lỗi khởi tạo bị dời tới lần sử dụng đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-imports-005
+    title: Kiểm soát tác dụng phụ, đăng ký plugin và thứ tự khởi tạo khi import trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-imports-006
+    title: Hỗ trợ nhiều phiên bản bằng import trong hàm và tách mã dùng cú pháp lazy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-imports-007
+    title: Đo chi phí khởi động và độ trễ lần sử dụng đầu tiên của import trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lazy-imports-008
+    title: Kiểm chứng đường import eager dự phòng về kết quả, lỗi và tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-model
+  title: Mô hình đối tượng
+  childs:
+  - slug: object-model-001
+    title: Đối tượng Python, kiểu của đối tượng và phần thông tin quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-002
+    title: Phân biệt dữ liệu nội tuyến, dữ liệu tham chiếu và vùng nhớ phụ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-003
+    title: Type object, slot và việc điều phối các thao tác ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-004
+    title: Tra cứu thuộc tính, descriptor và thứ tự tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-005
+    title: Instance dictionary, __slots__ và đánh đổi về bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-006
+    title: Đối tượng bất biến, đối tượng khả biến và khả năng chia sẻ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-007
+    title: Danh tính, tính bằng nhau, hash và vòng đời khóa trong cấu trúc tra cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-008
+    title: Thay đổi bố trí đối tượng giữa bản build thường, debug và free-threaded
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: built-in-data-structures
+  title: Cấu trúc dữ liệu tích hợp
+  childs:
+  - slug: built-in-data-structures-001
+    title: Biểu diễn số nguyên, số thực và ảnh hưởng của kích thước giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: built-in-data-structures-002
+    title: Biểu diễn chuỗi Unicode và cách kích thước phụ thuộc nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: built-in-data-structures-003
+    title: List, vùng chứa phần tử và chiến lược cấp phát dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: built-in-data-structures-004
+    title: Tuple, tính bất biến và chi phí của các phần tử được tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: built-in-data-structures-005
+    title: Dict, bảng băm và ảnh hưởng của kiểu khóa, tải và lịch sử cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: built-in-data-structures-006
+    title: Set và chi phí kiểm tra tư cách thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: built-in-data-structures-007
+    title: Interning, cache đối tượng và giới hạn của việc dựa vào chi tiết tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: built-in-data-structures-008
+    title: So sánh chi phí tạo đối tượng, sao chép và tái sử dụng cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reference-counting
+  title: Đếm tham chiếu
+  childs:
+  - slug: reference-counting-001
+    title: Ý nghĩa của tham chiếu mạnh và vai trò của reference counting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-counting-002
+    title: Các thao tác tạo, giữ và loại bỏ tham chiếu trong mã Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-counting-003
+    title: Vì sao del loại bỏ liên kết tên thay vì trực tiếp hủy mọi đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-counting-004
+    title: Thu hồi đối tượng khi tham chiếu cuối cùng được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-counting-005
+    title: Chu trình tham chiếu và giới hạn của reference counting thuần túy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-counting-006
+    title: Quan sát bằng sys.getrefcount và ảnh hưởng của tham chiếu tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-counting-007
+    title: Đối tượng bất tử và các ngoại lệ khi diễn giải số đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reference-counting-008
+    title: Khác biệt cơ chế đếm tham chiếu theo cấu hình CPython
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-lifecycle
+  title: Vòng đời đối tượng
+  childs:
+  - slug: object-lifecycle-001
+    title: Tạo đối tượng, khởi tạo trạng thái và kết thúc vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifecycle-002
+    title: Tham chiếu được giữ bởi biến toàn cục, container, closure và cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifecycle-003
+    title: Liên kết giữa exception, traceback, frame và biến cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifecycle-004
+    title: Generator, coroutine và dữ liệu được giữ khi tạm dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifecycle-005
+    title: Giải phóng tài nguyên ngoài bộ nhớ bằng context manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifecycle-006
+    title: Finalizer, thứ tự hủy và hành vi khi interpreter kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifecycle-007
+    title: Tái sinh đối tượng trong finalizer và các tình huống khó dự đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-lifecycle-008
+    title: Thiết kế vòng đời rõ ràng thay vì dựa vào thời điểm thu gom
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-allocators
+  title: Bộ cấp phát bộ nhớ
+  childs:
+  - slug: memory-allocators-001
+    title: Các miền cấp phát raw, memory và object trong CPython
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocators-002
+    title: Vai trò của allocator hệ thống và bộ cấp phát đối tượng Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocators-003
+    title: Arena, pool, block và chiến lược dành cho đối tượng nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocators-004
+    title: Free list, tái sử dụng vùng nhớ và khác biệt theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocators-005
+    title: Phân mảnh nội bộ, phân mảnh bên ngoài và mức bộ nhớ giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocators-006
+    title: Vì sao giải phóng đối tượng không luôn làm RSS giảm ngay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocators-007
+    title: Cấu hình allocator, debug hook và các tùy chọn chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-allocators-008
+    title: Phân biệt bộ nhớ do Python quản lý với bộ nhớ do thư viện native cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cyclic-garbage-collection
+  title: Thu gom chu trình
+  childs:
+  - slug: cyclic-garbage-collection-001
+    title: Vai trò của cyclic garbage collector bên cạnh reference counting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cyclic-garbage-collection-002
+    title: Đối tượng được theo dõi và các cấu trúc có thể tạo chu trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cyclic-garbage-collection-003
+    title: Cơ chế phát hiện nhóm đối tượng không còn truy cập được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cyclic-garbage-collection-004
+    title: Thế hệ, ngưỡng thu gom và thay đổi chính sách theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cyclic-garbage-collection-005
+    title: Sử dụng gc.collect, gc.get_count, gc.get_stats và callback quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cyclic-garbage-collection-006
+    title: Khảo sát gc.get_objects, get_referrers, get_referents và các giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cyclic-garbage-collection-007
+    title: Tạm tắt GC, điều chỉnh ngưỡng và đánh giá tác động bằng đo đạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cyclic-garbage-collection-008
+    title: Đối tượng không thể thu gom, chế độ debug và tránh giữ dữ liệu chẩn đoán ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cyclic-garbage-collection-009
+    title: Đặc điểm hoạt động GC trong các cấu hình interpreter khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: weak-references-and-finalizers
+  title: Weak reference và finalizer
+  childs:
+  - slug: weak-references-and-finalizers-001
+    title: Tham chiếu yếu và sự khác nhau với tham chiếu mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-and-finalizers-002
+    title: Các kiểu hỗ trợ weak reference và yêu cầu khi dùng __slots__
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-and-finalizers-003
+    title: weakref.ref, callback và thời điểm đối tượng đích không còn tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-and-finalizers-004
+    title: WeakKeyDictionary, WeakValueDictionary và bộ nhớ đệm không giữ sống đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-and-finalizers-005
+    title: weakref.finalize và quản lý công việc dọn dẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-and-finalizers-006
+    title: Chu trình có __del__ và cách CPython xử lý theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-and-finalizers-007
+    title: Nguy cơ callback hoặc finalizer giữ lại chính đối tượng cần giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weak-references-and-finalizers-008
+    title: Lựa chọn context manager, đóng tường minh hoặc finalizer theo loại tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-measurement
+  title: Đo bộ nhớ
+  childs:
+  - slug: memory-measurement-001
+    title: Phân biệt kích thước đối tượng, tổng đồ thị tham chiếu và bộ nhớ tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-measurement-002
+    title: sys.getsizeof và lý do kết quả thường chỉ phản ánh kích thước nông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-measurement-003
+    title: RSS, bộ nhớ ảo, bộ nhớ riêng và ảnh hưởng của nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-measurement-004
+    title: Bắt đầu tracemalloc và theo dõi nguồn cấp phát Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-measurement-005
+    title: So sánh snapshot, nhóm thống kê và lọc vị trí cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-measurement-006
+    title: Đo mức sử dụng cao nhất và chi phí phụ của công cụ theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-measurement-007
+    title: Quan sát bộ nhớ native và những phần tracemalloc không bao phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-measurement-008
+    title: Kết hợp số lượng đối tượng, kích thước dữ liệu và chỉ số hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-growth-investigation
+  title: Điều tra tăng bộ nhớ
+  childs:
+  - slug: memory-growth-investigation-001
+    title: Phân biệt rò rỉ tham chiếu, cache tăng trưởng và phân mảnh allocator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-growth-investigation-002
+    title: Thiết kế tải lặp lại để quan sát trạng thái bộ nhớ ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-growth-investigation-003
+    title: Khoanh vùng vị trí tăng trưởng bằng snapshot trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-growth-investigation-004
+    title: Tìm đường giữ sống đối tượng qua container, frame và closure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-growth-investigation-005
+    title: Khảo sát đồ thị tham chiếu bằng gc hoặc công cụ như objgraph
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-growth-investigation-006
+    title: Phát hiện tài nguyên chưa đóng, task chưa kết thúc và iterator bị giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-growth-investigation-007
+    title: Tách tăng bộ nhớ Python khỏi tăng bộ nhớ trong thư viện native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-growth-investigation-008
+    title: Xác minh bản sửa bằng tải tương đương và thời gian theo dõi đủ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gil
+  title: GIL
+  childs:
+  - slug: gil-001
+    title: Vai trò của Global Interpreter Lock trong bản build có GIL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gil-002
+    title: Quan hệ giữa GIL, trạng thái luồng và việc thực thi mã Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gil-003
+    title: Điểm nhường thực thi và ảnh hưởng của switch interval
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gil-004
+    title: Thao tác I/O, lời gọi native và điều kiện giải phóng GIL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gil-005
+    title: Giới hạn chạy song song cho tác vụ nặng CPU trong mã Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gil-006
+    title: Vì sao có GIL vẫn cần đồng bộ dữ liệu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gil-007
+    title: Khác biệt giữa tính nguyên tử quan sát được và bảo đảm đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gil-008
+    title: Đo tranh chấp GIL và lựa chọn giải pháp theo dạng tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: free-threaded-cpython
+  title: Free-threaded CPython
+  childs:
+  - slug: free-threaded-cpython-001
+    title: Nhận diện bản build free-threaded và trạng thái GIL khi chương trình chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threaded-cpython-002
+    title: Khác biệt giữa tính đồng thời và khả năng chạy song song thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threaded-cpython-003
+    title: Thay đổi quản lý tham chiếu và bảo vệ cấu trúc nội bộ theo bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threaded-cpython-004
+    title: Khóa đối tượng, critical section và chi phí đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threaded-cpython-005
+    title: Kiểm tra tính an toàn luồng của mã Python, extension và thư viện phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threaded-cpython-006
+    title: Thay đổi kỳ vọng về thao tác trên container dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threaded-cpython-007
+    title: Đo mức mở rộng theo số luồng cùng chi phí bộ nhớ và độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threaded-cpython-008
+    title: Kiểm tra khả năng tương thích, fallback và giới hạn theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: threads-and-scheduling
+  title: Luồng và điều phối
+  childs:
+  - slug: threads-and-scheduling-001
+    title: Ánh xạ Python thread với luồng hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-scheduling-002
+    title: Thread state, interpreter state và dữ liệu cục bộ theo luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-scheduling-003
+    title: Lock, RLock, Condition, Semaphore và cơ chế chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-scheduling-004
+    title: Race condition, deadlock, starvation và tranh chấp tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-scheduling-005
+    title: Tổ chức thread pool và giới hạn số công việc đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-scheduling-006
+    title: Chi phí chuyển ngữ cảnh và tác động khi tạo quá nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-scheduling-007
+    title: Signal, luồng chính và giới hạn điều khiển việc dừng luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-and-scheduling-008
+    title: Đánh giá độ trễ, thông lượng và tính đúng đắn khi thay đổi số luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: processes-and-subinterpreters
+  title: Process và subinterpreter
+  childs:
+  - slug: processes-and-subinterpreters-001
+    title: Multiprocessing và cách tách biệt không gian địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-and-subinterpreters-002
+    title: Phương thức tạo process và khác biệt theo nền tảng, phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-and-subinterpreters-003
+    title: Chi phí khởi động, pickle và truyền dữ liệu giữa process
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-and-subinterpreters-004
+    title: Shared memory, copy-on-write và các điều kiện làm mất lợi ích chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-and-subinterpreters-005
+    title: Subinterpreter và phạm vi trạng thái được cô lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-and-subinterpreters-006
+    title: Tạo và thực thi mã trong interpreter cô lập bằng concurrent.interpreters từ Python 3.14
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-and-subinterpreters-007
+    title: Giao tiếp giữa các interpreter và xử lý lỗi bằng concurrent.interpreters
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-and-subinterpreters-008
+    title: GIL theo interpreter và điều kiện hỗ trợ của bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-and-subinterpreters-009
+    title: Giới hạn chia sẻ đối tượng, module native và trạng thái toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-and-subinterpreters-010
+    title: So sánh thread, process và subinterpreter bằng khối lượng công việc thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coroutines-and-event-loops
+  title: Coroutine và event loop
+  childs:
+  - slug: coroutines-and-event-loops-001
+    title: Generator, coroutine và trạng thái frame khi tạm dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-event-loops-002
+    title: Await, task và điều phối hợp tác thay vì chia thời gian cưỡng bức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-event-loops-003
+    title: Chi phí tạo task và chuỗi đối tượng được giữ trong tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-event-loops-004
+    title: Thao tác chặn và ảnh hưởng đến độ trễ toàn event loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-event-loops-005
+    title: Cancellation, timeout và dọn dẹp tài nguyên trong coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-event-loops-006
+    title: Context variable và lan truyền ngữ cảnh thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-event-loops-007
+    title: Đo event loop lag, số task chờ và chi phí lập lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-event-loops-008
+    title: Phối hợp asyncio với thread hoặc process cho từng loại tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-measurement-design
+  title: Thiết kế phép đo
+  childs:
+  - slug: performance-measurement-design-001
+    title: Chuyển vấn đề hiệu năng thành giả thuyết và chỉ số đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-design-002
+    title: Phân biệt wall time, CPU time, throughput và các phân vị độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-design-003
+    title: Tách thời gian khởi động, làm nóng và trạng thái chạy ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-design-004
+    title: Đo đoạn mã nhỏ bằng timeit và hiểu tác động của GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-design-005
+    title: Benchmark ổn định bằng pyperf hoặc quy trình tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-design-006
+    title: Kiểm soát dữ liệu đầu vào, tải nền, CPU và nguồn dao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-design-007
+    title: Lặp phép đo, phân tích phân bố và tránh kết luận từ một lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-design-008
+    title: Lưu phiên bản, cấu hình build và điều kiện để so sánh tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-design-009
+    title: Phân biệt microbenchmark với hiệu năng của toàn ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpu-profiling
+  title: Profiling CPU
+  childs:
+  - slug: cpu-profiling-001
+    title: Phân biệt profiling xác định với profiling lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profiling-002
+    title: Lấy mẫu stack bằng profiling.sampling từ Python 3.15 và giới hạn độ phân giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profiling-003
+    title: So sánh profiling.sampling với profiling.tracing về chi phí và loại dữ liệu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profiling-004
+    title: Thu thập call profile bằng cProfile và đọc báo cáo pstats
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profiling-005
+    title: Phân biệt thời gian riêng, thời gian tích lũy và số lần gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profiling-006
+    title: Khoanh vùng dòng mã bằng công cụ line profiling phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profiling-007
+    title: Quan sát tiến trình đang chạy bằng công cụ lấy mẫu như py-spy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profiling-008
+    title: Đọc call tree, flame graph và phần thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profiling-009
+    title: Nhận diện chi phí của chính profiler và sai lệch do instrumentation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profiling-010
+    title: Đối chiếu kết quả profile với benchmark sau khi thay đổi mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-and-native-profiling
+  title: Profiling hệ thống và native
+  childs:
+  - slug: system-and-native-profiling-001
+    title: Phân biệt thời gian chạy Python, mã native và chờ hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-and-native-profiling-002
+    title: Quan sát CPU, I/O, page fault và chuyển ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-and-native-profiling-003
+    title: Thu thập call stack native và liên hệ với lời gọi Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-and-native-profiling-004
+    title: Sử dụng công cụ hệ điều hành như perf theo nền tảng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-and-native-profiling-005
+    title: Khảo sát syscall và điểm chờ khi ứng dụng có nhiều I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-and-native-profiling-006
+    title: Theo dõi bộ nhớ native bằng profiler phù hợp như Memray
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-and-native-profiling-007
+    title: Symbol debug, stack unwinding và giới hạn của bản build tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-and-native-profiling-008
+    title: Kết hợp profile CPU, bộ nhớ và độ trễ để xác định nút thắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-optimization
+  title: Tối ưu mã Python
+  childs:
+  - slug: python-optimization-001
+    title: Ưu tiên thay đổi thuật toán và cấu trúc dữ liệu dựa trên bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-optimization-002
+    title: Giảm số đối tượng tạm, số lần gọi hàm và vòng lặp ở tầng Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-optimization-003
+    title: Sử dụng thao tác tích hợp và thư viện đã triển khai bằng native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-optimization-004
+    title: Đánh giá iterator, generator, materialization và xử lý theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-optimization-005
+    title: Tối ưu tra cứu, cache kết quả và kiểm soát vòng đời cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-optimization-006
+    title: Lựa chọn biểu diễn dữ liệu gọn và giảm chi phí tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-optimization-007
+    title: Đánh giá vector hóa và các giải pháp biên dịch trước khi viết extension
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-optimization-008
+    title: Xác minh tính đúng đắn, bộ nhớ và độ trễ sau mỗi thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: runtime-diagnostics
+  title: Chẩn đoán runtime
+  childs:
+  - slug: runtime-diagnostics-001
+    title: Thu thập traceback của các luồng bằng faulthandler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-diagnostics-002
+    title: Quan sát frame đang chạy và nhận diện luồng bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-diagnostics-003
+    title: Tracing, profiling hook và cơ chế theo dõi thực thi theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-diagnostics-004
+    title: RecursionError, MemoryError và cách thu thập ngữ cảnh hữu ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-diagnostics-005
+    title: Phân biệt deadlock Python, treo native và crash tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-diagnostics-006
+    title: Sử dụng bản build debug, cảnh báo phát triển và kiểm tra allocator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-diagnostics-007
+    title: Phân tích core dump hoặc crash dump với thông tin symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-diagnostics-008
+    title: Tạo ví dụ tái hiện tối thiểu mà vẫn bảo toàn điều kiện gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: c-api-fundamentals
+  title: Nền tảng C API
+  childs:
+  - slug: c-api-fundamentals-001
+    title: Vai trò của Python.h và ranh giới giữa mã C với đối tượng Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-api-fundamentals-002
+    title: Cấu trúc extension module và quá trình import module native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-api-fundamentals-003
+    title: Khai báo hàm có thể gọi từ Python và phân tích đối số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-api-fundamentals-004
+    title: Tạo giá trị trả về và chuyển đổi kiểu giữa Python với C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-api-fundamentals-005
+    title: Quy ước báo lỗi qua giá trị trả về và trạng thái ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-api-fundamentals-006
+    title: Module state, khởi tạo nhiều giai đoạn và tránh trạng thái toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-api-fundamentals-007
+    title: Khai báo kiểu mở rộng, slot và vòng đời instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-api-fundamentals-008
+    title: Phân biệt public API, limited API và chi tiết nội bộ không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: c-reference-ownership
+  title: Sở hữu tham chiếu trong C
+  childs:
+  - slug: c-reference-ownership-001
+    title: New reference, borrowed reference và stolen reference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-reference-ownership-002
+    title: Quy tắc Py_INCREF, Py_DECREF và chuyển giao quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-reference-ownership-003
+    title: Dọn dẹp trên mọi nhánh lỗi và tránh rò rỉ tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-reference-ownership-004
+    title: Py_CLEAR, thay thế tham chiếu và xử lý khả năng gọi lại vào Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-reference-ownership-005
+    title: Tuổi thọ borrowed reference khi container hoặc luồng khác thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-reference-ownership-006
+    title: Thứ tự giải phóng, đối tượng đã bị hủy và lỗi use-after-free
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-reference-ownership-007
+    title: Triển khai traverse, clear và tích hợp kiểu native với cyclic GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-reference-ownership-008
+    title: Kiểm thử rò rỉ tham chiếu qua nhiều chu kỳ gọi extension
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: native-data-exchange
+  title: Trao đổi dữ liệu native
+  childs:
+  - slug: native-data-exchange-001
+    title: Chuyển đổi số, chuỗi, bytes và container giữa Python với C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-data-exchange-002
+    title: Chi phí chuyển đổi, sao chép và đóng hộp giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-data-exchange-003
+    title: Buffer protocol, memoryview và vòng đời Py_buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-data-exchange-004
+    title: Đọc vùng nhớ liên tục hoặc có stride và kiểm tra điều kiện bố trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-data-exchange-005
+    title: Giải phóng buffer, giữ chủ sở hữu và tránh truy cập vùng nhớ hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-data-exchange-006
+    title: Thiết kế API xử lý theo lô để giảm số lần qua ranh giới Python native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-data-exchange-007
+    title: Tương tác với mảng số, alignment và kiểu dữ liệu của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-data-exchange-008
+    title: Đánh giá zero-copy cùng các ràng buộc về quyền ghi và tính đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: native-multithreading
+  title: Native và đa luồng
+  childs:
+  - slug: native-multithreading-001
+    title: Điều kiện gọi Python C API từ luồng native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-multithreading-002
+    title: Gắn trạng thái luồng và quản lý việc đi vào interpreter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-multithreading-003
+    title: Giải phóng GIL quanh vùng tính toán hoặc I/O không truy cập Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-multithreading-004
+    title: Khôi phục trạng thái trước khi tạo đối tượng hoặc gọi callback Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-multithreading-005
+    title: Đồng bộ dữ liệu native và tránh giả định GIL bảo vệ mọi thứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-multithreading-006
+    title: Thiết kế extension tương thích free-threading theo API được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-multithreading-007
+    title: Kiểm tra khả năng dùng extension với nhiều interpreter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-multithreading-008
+    title: Nguy cơ deadlock khi kết hợp khóa C, GIL và callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: c-and-cpp-integration
+  title: Tích hợp C và C++
+  childs:
+  - slug: c-and-cpp-integration-001
+    title: So sánh extension trực tiếp, ctypes, CFFI, Cython và pybind11
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-cpp-integration-002
+    title: Tách lõi tính toán native khỏi lớp chuyển đổi đối tượng Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-cpp-integration-003
+    title: Ánh xạ exception C++ thành ngoại lệ Python và ngăn lỗi vượt biên sai cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-cpp-integration-004
+    title: RAII, smart pointer và quản lý quyền sở hữu đối tượng được bọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-cpp-integration-005
+    title: Chính sách thời gian sống cho tham chiếu, con trỏ và đối tượng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-cpp-integration-006
+    title: Chuyển đổi container, chuỗi và mảng với chi phí có thể đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-cpp-integration-007
+    title: Callback từ C++ vào Python và yêu cầu về trạng thái luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-cpp-integration-008
+    title: Đánh giá chi phí build, bảo trì và khả năng di chuyển của từng cách tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: native-builds-and-compatibility
+  title: Build và tương thích native
+  childs:
+  - slug: native-builds-and-compatibility-001
+    title: Thiết lập compiler, header và công cụ build theo hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-builds-and-compatibility-002
+    title: Cấu hình extension trong hệ thống build của package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-builds-and-compatibility-003
+    title: Liên kết thư viện động, tìm thư viện và quản lý phụ thuộc runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-builds-and-compatibility-004
+    title: ABI của CPython, stable ABI và phạm vi của limited API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-builds-and-compatibility-005
+    title: Stable ABI cho build free-threaded từ Python 3.15 và ranh giới với ABI có GIL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-builds-and-compatibility-006
+    title: Wheel theo phiên bản Python, nền tảng, kiến trúc và cấu hình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-builds-and-compatibility-007
+    title: Phân biệt khả năng tương thích của extension thường với free-threaded build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-builds-and-compatibility-008
+    title: Tạo bản debug, bản tối ưu và giữ symbol phục vụ chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-builds-and-compatibility-009
+    title: Kiểm thử artifact trên môi trường sạch và ma trận nền tảng được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: extension-testing
+  title: Kiểm tra phần mở rộng
+  childs:
+  - slug: extension-testing-001
+    title: Kiểm thử kết quả native so với cách triển khai Python tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-testing-002
+    title: Kiểm tra đầu vào rỗng, kích thước lớn và điều kiện biên số học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-testing-003
+    title: Kiểm thử lỗi cấp phát, ngoại lệ và nhánh dọn dẹp tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-testing-004
+    title: Phát hiện lỗi bộ nhớ bằng sanitizer hoặc công cụ tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-testing-005
+    title: Sử dụng debugger native và công cụ hỗ trợ stack Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-testing-006
+    title: Kiểm tra rò rỉ bộ nhớ, reference counting và chu trình trong kiểu mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-testing-007
+    title: Kiểm thử gọi đồng thời, callback và nhiều interpreter khi có hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extension-testing-008
+    title: Đo tốc độ toàn luồng cùng chi phí chuyển đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: native-extension-decisions
+  title: Quyết định dùng native
+  childs:
+  - slug: native-extension-decisions-001
+    title: Xác nhận điểm nghẽn bằng profile thay vì chỉ dựa vào độ dài mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-extension-decisions-002
+    title: Ước tính phần thời gian có thể tăng tốc và giới hạn theo định luật Amdahl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-extension-decisions-003
+    title: So sánh tối ưu Python, thư viện sẵn có, vector hóa và biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-extension-decisions-004
+    title: Đánh giá kích thước dữ liệu và chi phí qua ranh giới Python native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-extension-decisions-005
+    title: Cân đối tốc độ, bộ nhớ, tính an toàn và độ phức tạp phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-extension-decisions-006
+    title: Đánh giá yêu cầu đa nền tảng, phiên bản Python và kỹ năng bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-extension-decisions-007
+    title: Thiết kế nguyên mẫu có benchmark đại diện và tiêu chí chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: native-extension-decisions-008
+    title: Giữ đường chạy tham chiếu, phương án fallback và kiểm tra hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: free-threading-lab
+  title: Thực hành free-threading
+  childs:
+  - slug: free-threading-lab-001
+    title: Chạy cùng bài toán trên CPython có GIL và bản free-threaded với GIL bật hoặc tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threading-lab-002
+    title: Kiểm tra độ sẵn sàng của extension và thư viện phụ thuộc cho free-threading
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threading-lab-003
+    title: Xác minh trạng thái GIL thực tế trước và sau khi nạp từng extension
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threading-lab-004
+    title: Kiểm kê trạng thái dùng chung trong mã Python, extension và callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threading-lab-005
+    title: Tái hiện race bằng tải có thể lặp lại và ghi nhận sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threading-lab-006
+    title: Thiết kế khóa, quyền sở hữu và truyền dữ liệu để đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threading-lab-007
+    title: Kiểm thử kết quả, điều kiện bất biến và lỗi trên ma trận bản dựng và số luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threading-lab-008
+    title: Đo thông lượng, độ trễ và bộ nhớ trên cùng tải sau khi kiểm thử đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: free-threading-lab-009
+    title: Lập báo cáo và đề xuất chuyển sang free-threading hoặc giữ cấu hình hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: optional-rust-lab
+  title: Thực hành Rust tùy chọn
+  childs:
+  - slug: optional-rust-lab-001
+    title: Chọn cùng lõi tính toán và dữ liệu đầu vào để đối chiếu Rust với Python thuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-rust-lab-002
+    title: Bọc hàm Rust bằng PyO3 để gọi từ Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-rust-lab-003
+    title: Chuyển đổi số, chuỗi và vùng đệm giữa Python với Rust
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-rust-lab-004
+    title: Ánh xạ lỗi Rust sang ngoại lệ Python và kiểm tra nhánh dọn dẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-rust-lab-005
+    title: Quản lý thời gian sống và quyền sở hữu khi PyO3 truy cập đối tượng Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-rust-lab-006
+    title: Build wheel bằng maturin và kiểm tra import sau khi cài trong môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-rust-lab-007
+    title: Đối chiếu kết quả và lỗi trên cùng mẫu thử với bản Python thuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-rust-lab-008
+    title: Đo riêng chi phí tính toán, chuyển đổi kiểu và toàn bộ lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-rust-lab-009
+    title: So sánh tốc độ và bộ nhớ với bản Python thuần theo kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: runtime-analysis-lab
+  title: Thực hành phân tích runtime
+  childs:
+  - slug: runtime-analysis-lab-001
+    title: Theo dấu một hàm từ AST, bảng ký hiệu đến bytecode và frame
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-analysis-lab-002
+    title: So sánh chi phí import, tạo hàm, gọi hàm và tạo đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-analysis-lab-003
+    title: Tạo chu trình tham chiếu và quan sát tương tác reference counting với GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-analysis-lab-004
+    title: Điều tra tăng bộ nhớ do cache, traceback hoặc task giữ tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-analysis-lab-005
+    title: So sánh tải CPU và I/O trên thread, process và cấu hình interpreter phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-analysis-lab-006
+    title: Khoanh vùng nút thắt bằng profile CPU kết hợp snapshot bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-analysis-lab-007
+    title: Xây dựng lõi C hoặc C++ nhỏ và đo chi phí tích hợp toàn luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-analysis-lab-008
+    title: Viết báo cáo thực nghiệm với cấu hình, dữ liệu, kết quả và giới hạn suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpython-and-pypy-lab
+  title: Thực hành CPython và PyPy
+  childs:
+  - slug: cpython-and-pypy-lab-001
+    title: Tạo môi trường CPython và PyPy với cùng mã nguồn, dữ liệu và bộ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-and-pypy-lab-002
+    title: Quan sát thời điểm finalizer chạy khi bỏ tham chiếu và tạo chu trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-and-pypy-lab-003
+    title: Kiểm tra đóng tệp và dọn tài nguyên bằng context manager hoặc đóng tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-and-pypy-lab-004
+    title: Phát hiện mã phụ thuộc số đếm tham chiếu, thời điểm hủy hoặc chi tiết CPython
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-and-pypy-lab-005
+    title: Kiểm tra import và hành vi của phần mở rộng native trên từng interpreter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-and-pypy-lab-006
+    title: Xác minh tương thích C API, PyO3 và wheel theo interpreter được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-and-pypy-lab-007
+    title: Tách thời gian khởi động, làm nóng JIT và trạng thái ổn định khi benchmark
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpython-and-pypy-lab-008
+    title: So sánh kết quả, độ trễ và bộ nhớ rồi ghi lại giới hạn di chuyển mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

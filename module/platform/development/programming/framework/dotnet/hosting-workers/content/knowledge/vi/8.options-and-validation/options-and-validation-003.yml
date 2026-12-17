@@ -1,0 +1,3 @@
+menuLevel1: Options và kiểm định
+menuLevel2: Dùng IOptionsMonitor trong singleton và tránh inject IOptionsSnapshot vào worker
+status: ""

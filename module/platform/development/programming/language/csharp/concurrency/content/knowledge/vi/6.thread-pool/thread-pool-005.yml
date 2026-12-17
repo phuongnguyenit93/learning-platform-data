@@ -1,0 +1,3 @@
+menuLevel1: Task.Run và ThreadPool
+menuLevel2: Tránh chiếm luồng pool bằng chờ đồng bộ hoặc tác vụ kéo dài
+status: ""

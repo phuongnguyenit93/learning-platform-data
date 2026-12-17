@@ -1,0 +1,3 @@
+menuLevel1: Cấu hình Django
+menuLevel2: Kiểm chứng DEBUG, ALLOWED_HOSTS và CSRF_TRUSTED_ORIGINS theo từng môi trường
+status: ""

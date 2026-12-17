@@ -1,0 +1,85 @@
+menu:
+  - title: "Nền tảng .NET MAUI"
+    slug: maui-fundamentals
+    index: 0
+  - title: "SDK và công cụ"
+    slug: sdk-and-tooling
+    index: 1
+  - title: "Khởi tạo ứng dụng"
+    slug: application-setup
+    index: 2
+  - title: "XAML và tài nguyên"
+    slug: xaml-and-resources
+    index: 3
+  - title: "Bố cục thích ứng"
+    slug: adaptive-layouts
+    index: 4
+  - title: "Điều khiển và tương tác"
+    slug: controls-and-interaction
+    index: 5
+  - title: "Liên kết dữ liệu"
+    slug: data-binding
+    index: 6
+  - title: "MVVM và trạng thái"
+    slug: mvvm-and-state
+    index: 7
+  - title: "Danh sách và tìm kiếm"
+    slug: lists-and-search
+    index: 8
+  - title: "Biểu mẫu và kiểm tra"
+    slug: forms-and-validation
+    index: 9
+  - title: "Shell và điều hướng"
+    slug: shell-and-navigation
+    index: 10
+  - title: "Bất đồng bộ"
+    slug: asynchronous-programming
+    index: 11
+  - title: "Vòng đời và khôi phục"
+    slug: lifecycle-and-recovery
+    index: 12
+  - title: "Mạng và xác thực"
+    slug: networking-and-authentication
+    index: 13
+  - title: "Lưu trữ cục bộ"
+    slug: local-storage
+    index: 14
+  - title: "SQLite và migration"
+    slug: sqlite-and-migrations
+    index: 15
+  - title: "Làm việc ngoại tuyến"
+    slug: offline-workflows
+    index: 16
+  - title: "Đồng bộ và xung đột"
+    slug: synchronization-and-conflicts
+    index: 17
+  - title: "Quyền và thiết bị"
+    slug: permissions-and-device-apis
+    index: 18
+  - title: "Ảnh và tệp"
+    slug: images-and-files
+    index: 19
+  - title: "Handler và mã native"
+    slug: handlers-and-native-code
+    index: 20
+  - title: "Tích hợp hệ điều hành"
+    slug: operating-system-integration
+    index: 21
+  - title: "Trợ năng và đa ngôn ngữ"
+    slug: accessibility-and-localization
+    index: 22
+  - title: "Kiểm thử ứng dụng"
+    slug: application-testing
+    index: 23
+  - title: "Kiểm thử đa thiết bị"
+    slug: cross-device-testing
+    index: 24
+  - title: "Chẩn đoán và hiệu năng"
+    slug: diagnostics-and-performance
+    index: 25
+  - title: "Ký và phân phối"
+    slug: signing-and-distribution
+    index: 26
+  - title: "Dự án ghi nhận hiện trường"
+    slug: field-data-capture-project
+    index: 27

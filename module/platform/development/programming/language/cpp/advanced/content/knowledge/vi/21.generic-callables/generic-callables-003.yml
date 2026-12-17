@@ -1,0 +1,3 @@
+menuLevel1: Callable tổng quát
+menuLevel2: Dùng std::invoke để thống nhất lời gọi nhiều loại callable
+status: ""

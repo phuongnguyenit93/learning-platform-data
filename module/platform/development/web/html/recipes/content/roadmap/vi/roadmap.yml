@@ -1,0 +1,62 @@
+roadmap:
+  - id: chon-va-chay-mau
+    title: "Chọn và chạy mẫu"
+    purpose: "Tìm mẫu theo nhu cầu nội dung hoặc thao tác và tái hiện kết quả trước khi tùy chỉnh."
+    objectives:
+      - "Chọn mẫu điều hướng, biểu mẫu, bảng, media hoặc trang hoàn chỉnh."
+      - "Chạy mã HTML và đối chiếu kết quả hiển thị với cấu trúc tài liệu."
+      - "Xác định dữ liệu mẫu cùng phần cần JavaScript hoặc máy chủ."
+  - id: to-chuc-trang
+    title: "Tổ chức trang"
+    purpose: "Ghép khung tài liệu, metadata và điều hướng phù hợp với nội dung thực tế."
+    objectives:
+      - "Điều chỉnh tiêu đề, vùng nội dung và các liên kết theo cấu trúc trang."
+      - "Chuẩn bị mẫu bài viết, tài liệu dài hoặc trang thương mại."
+      - "Ghép tìm kiếm, bộ lọc và phân trang để mở lại đúng kết quả từ URL."
+      - "Khai báo ngôn ngữ và chiều chữ cho nội dung đa ngôn ngữ."
+  - id: noi-dung-va-du-phong
+    title: "Nội dung và dự phòng"
+    purpose: "Tái sử dụng cấu trúc nội dung có quan hệ rõ và cách truy cập thay thế khi tài nguyên lỗi."
+    objectives:
+      - "Chỉnh bảng dữ liệu, hóa đơn và liên kết giữa tiêu đề với ô dữ liệu."
+      - "Thể hiện cột đang sắp xếp và gửi đúng mã các hàng đã chọn trong bảng đơn hàng."
+      - "Đặt ảnh, video, phụ đề và bản chép lời theo mục đích sử dụng."
+      - "Chuẩn bị nội dung thay thế cho media và tài liệu nhúng."
+  - id: bieu-mau-va-luong-gui
+    title: "Biểu mẫu và luồng gửi"
+    purpose: "Xác định dữ liệu trình duyệt gửi đi và cách máy chủ trả về kết quả."
+    objectives:
+      - "Chỉnh nhãn, nhóm trường, điều khiển gốc và ràng buộc dữ liệu."
+      - "Đối chiếu name, value, nút gửi và tệp đính kèm với request thực tế."
+      - "Xây luồng nhiều bước và phản hồi lỗi có xử lý máy chủ khi thiếu JavaScript."
+      - "Kiểm tra dữ liệu còn lại khi sửa người tham dự hoặc gửi lại biểu mẫu có lỗi."
+  - id: dieu-khien-va-thanh-phan
+    title: "Điều khiển và thành phần"
+    purpose: "Tái sử dụng tương tác khai báo và mẫu thành phần theo khả năng của trình duyệt."
+    objectives:
+      - "Thử details, dialog, popover và nút lệnh cùng phương án dự phòng."
+      - "Chỉnh template, slot và Shadow DOM khai báo cho cấu trúc cần lặp."
+      - "Kiểm tra tên truy cập, thao tác bàn phím và nơi trả focus."
+  - id: du-lieu-co-cau-truc
+    title: "Dữ liệu có cấu trúc"
+    purpose: "Giữ dữ liệu có cấu trúc nhất quán với nội dung người đọc thấy trên trang."
+    objectives:
+      - "Chọn mẫu JSON-LD hoặc microdata phù hợp với nội dung."
+      - "Đối chiếu định danh, ngày, giá và quan hệ thực thể với HTML."
+      - "Kiểm tra đầu ra sau khi máy chủ sinh nội dung."
+  - id: ban-tin-va-email
+    title: "Bản tin và email"
+    purpose: "Điều chỉnh mẫu thông điệp cho môi trường đọc email và nội dung giao dịch."
+    objectives:
+      - "Tạo bản tin hoặc email đơn hàng, OTP và cập nhật giao nhận."
+      - "Ghép email đặt lại mật khẩu với trang nhập mật khẩu mới và trang báo liên kết hết hạn."
+      - "Giữ thông tin chính, liên kết và thứ tự đọc rõ khi ảnh bị chặn."
+      - "So sánh bản HTML và bản văn bản thuần trên các ứng dụng nhận thư cần hỗ trợ."
+  - id: kiem-tra-va-tai-su-dung
+    title: "Kiểm tra và tái sử dụng"
+    purpose: "Xác minh mẫu đã tùy chỉnh trước khi ghép vào tài liệu hoặc luồng thực tế."
+    objectives:
+      - "Kiểm tra ngữ nghĩa, liên kết, id và quan hệ nhãn với điều khiển."
+      - "Đọc theo thứ tự nguồn và thao tác chỉ bằng bàn phím."
+      - "Thử khi thiếu CSS, JavaScript hoặc tài nguyên bên ngoài."
+      - "Ghi lại biến thể, phần phụ thuộc và kết quả kiểm tra của mẫu."

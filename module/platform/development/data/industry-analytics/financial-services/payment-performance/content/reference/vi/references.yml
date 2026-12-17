@@ -1,0 +1,7 @@
+references:
+  - title: "Adyen – Settlement details report"
+    url: "https://docs.adyen.com/reporting/settlement-reconciliation/transaction-level/settlement-details-report"
+    description: "Đọc các dòng thanh toán, hoàn, phí và số ròng trong đợt chi trả."
+  - title: "Adyen – Uplift experiments"
+    url: "https://docs.adyen.com/uplift/uplift-experiments"
+    description: "So sánh kết quả thử nghiệm theo tỷ lệ thanh toán thành công và chi phí."

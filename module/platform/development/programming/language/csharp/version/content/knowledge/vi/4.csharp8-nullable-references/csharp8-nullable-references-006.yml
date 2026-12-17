@@ -1,0 +1,3 @@
+menuLevel1: Kiểu tham chiếu nullable
+menuLevel2: Khởi tạo thành viên không null qua constructor và giới hạn của phân tích definite assignment
+status: ""

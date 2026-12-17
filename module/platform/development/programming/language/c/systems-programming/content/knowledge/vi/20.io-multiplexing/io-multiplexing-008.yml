@@ -1,0 +1,3 @@
+menuLevel1: Chờ nhiều nguồn I/O
+menuLevel2: Dùng pselect hoặc ppoll để chờ I/O cùng thay đổi mặt nạ tín hiệu
+status: ""

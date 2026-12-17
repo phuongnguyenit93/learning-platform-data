@@ -1,0 +1,3 @@
+menuLevel1: Văn bản đa byte
+menuLevel2: Định hướng luồng bằng fwide trước khi dùng fgetwc, fputwc và fgetws
+status: ""

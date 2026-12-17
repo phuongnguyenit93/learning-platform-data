@@ -1,0 +1,50 @@
+roadmap:
+  - id: dong-tien
+    title: "Các bên và dòng tiền"
+    purpose: "Xác định ai yêu cầu, xác nhận, giữ và chuyển tiền trong từng phương thức thanh toán."
+    objectives:
+      - "Vẽ đường đi của yêu cầu thanh toán và dòng tiền giữa các bên."
+      - "Phân biệt số tiền khách phải trả, số tiền đã thu và số tiền người bán được nhận."
+      - "Ghi rõ loại tiền, quy tắc làm tròn và thời điểm áp dụng phí."
+  - id: dinh-danh
+    title: "Đơn hàng và lần thử"
+    purpose: "Theo dõi nhiều lần thanh toán cho cùng một đơn hàng."
+    objectives:
+      - "Liên kết mã đơn, mã lần thử, mã giao dịch bên xử lý và mã hoàn tiền."
+      - "Xác định trường hợp cần truy vấn giao dịch cũ trước khi cho khách thử lại."
+      - "Nhận diện hai lần thu thực tế và hai thông báo về cùng một khoản thu."
+  - id: cap-phep-va-thu-tien
+    title: "Cấp phép và thu tiền"
+    purpose: "Xác định hành động tiếp theo dựa trên trạng thái giao dịch và khả năng của phương thức."
+    objectives:
+      - "Phân biệt xác thực người trả, cấp phép và thu tiền."
+      - "Kiểm tra điều kiện thu một phần, hủy cấp phép và xử lý khoản giữ hết hạn."
+      - "Chọn bằng chứng đủ để bên bán xác nhận đơn đã được thanh toán."
+  - id: ket-qua-chua-ro
+    title: "Phản hồi muộn và trùng lặp"
+    purpose: "Giải quyết trường hợp các bên ghi nhận kết quả khác nhau."
+    objectives:
+      - "Dựng lại dòng thời gian từ thông báo, kết quả truy vấn và nhật ký lần thử."
+      - "Kiểm tra việc gửi lại cùng một yêu cầu không gây thu tiền hoặc giao hàng hai lần."
+      - "Phân công người xử lý và đặt thời hạn tra soát cho trạng thái chưa xác định."
+  - id: hoan-tien-va-tranh-chap
+    title: "Hoàn tiền và tranh chấp"
+    purpose: "Xác định số tiền còn được hoàn và nghĩa vụ của từng bên."
+    objectives:
+      - "Đối chiếu từng mã hoàn với khoản thu gốc, kể cả khi nhiều yêu cầu đang chờ."
+      - "Phân biệt hủy trước khi thu với hoàn sau khi thu."
+      - "Đối chiếu hồ sơ tranh chấp với các khoản đã hoàn để tránh trả trùng."
+  - id: quyet-toan
+    title: "Đối soát và quyết toán"
+    purpose: "Giải thích từ từng giao dịch đến số tiền thực nhận của người bán."
+    objectives:
+      - "Ghép khoản thu, hoàn, phí và điều chỉnh với từng kỳ báo cáo."
+      - "Đối chiếu số tiền ròng của lô quyết toán với khoản tiền về tài khoản."
+      - "Tách chênh lệch do lệch kỳ khỏi giao dịch thiếu, trùng hoặc sai số tiền."
+  - id: kiem-chung-thanh-toan
+    title: "Hồ sơ thanh toán hoàn chỉnh"
+    purpose: "Nghiệm thu một đơn có hai lần thử, phát sinh thu dư và hoàn nhiều lần."
+    objectives:
+      - "Chọn giao dịch hợp lệ dựa trên bằng chứng và đề xuất xử lý khoản thu dư."
+      - "Tính số tiền ròng sau hai lần hoàn và phí của giao dịch được giữ lại."
+      - "Bàn giao bảng đối soát kèm điều kiện đóng từng ngoại lệ cho vận hành và tài chính."

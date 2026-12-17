@@ -1,0 +1,49 @@
+roadmap:
+  - id: du-an
+    title: "Dự án đầu tiên"
+    purpose: "Tạo một cảnh có thể chạy từ trình biên tập."
+    objectives:
+      - "Chọn chế độ kết xuất và thiết lập cửa sổ cho thiết bị đích."
+      - "Sắp xếp node, lưu scene và chọn cảnh khởi động."
+  - id: hanh-vi
+    title: "GDScript và tín hiệu"
+    purpose: "Tổ chức hành vi của từng đối tượng trong cây cảnh."
+    objectives:
+      - "Gắn script và theo dõi thứ tự khởi tạo."
+      - "Nối tín hiệu giữa các cảnh và dùng Resource cho dữ liệu cấu hình."
+  - id: game-2d
+    title: "Vòng chơi 2D"
+    purpose: "Hoàn thành một màn thu thập vật phẩm có điều kiện kết thúc."
+    objectives:
+      - "Ánh xạ điều khiển và xử lý di chuyển trong bước vật lý."
+      - "Thiết kế bản đồ, vùng tương tác và quy tắc tính điểm."
+  - id: khong-gian-3d
+    title: "Thế giới 3D"
+    purpose: "Chuyển kinh nghiệm điều khiển sang không gian ba chiều."
+    objectives:
+      - "Đặt nhân vật, camera, ánh sáng và vật liệu."
+      - "Kiểm tra va chạm, độ dốc và đường đi đến mục tiêu."
+  - id: phan-hoi
+    title: "Phản hồi và giao diện"
+    purpose: "Giúp người chơi hiểu điều gì vừa xảy ra và nên làm gì tiếp theo."
+    objectives:
+      - "Phối hợp hoạt ảnh, hiệu ứng và âm thanh với tín hiệu."
+      - "Tạo giao diện thích ứng, menu tạm dừng và lưu tiến trình."
+  - id: mo-rong
+    title: "Công cụ dự án"
+    purpose: "Giảm thao tác lặp khi tạo và kiểm tra nhiều màn chơi."
+    objectives:
+      - "Dùng tài nguyên tùy chỉnh để chia sẻ dữ liệu giữa các cảnh."
+      - "Tạo công cụ trong trình biên tập và hỗ trợ hoàn tác."
+  - id: hieu-nang
+    title: "Kiểm thử và tối ưu"
+    purpose: "Tìm nguyên nhân khi trò chơi chạy khác dự kiến."
+    objectives:
+      - "Tái hiện lỗi qua nhiều lượt chuyển cảnh và tải bản lưu."
+      - "Đo thời gian khung hình, chi phí vật lý và mức dùng bộ nhớ."
+  - id: xuat-ban
+    title: "Xuất bản trò chơi"
+    purpose: "Tạo bản chơi độc lập cho thiết bị đích."
+    objectives:
+      - "Cấu hình mẫu xuất, tài nguyên đi kèm và thông tin phiên bản."
+      - "Kiểm tra điều khiển, giao diện và dữ liệu lưu ngoài trình biên tập."

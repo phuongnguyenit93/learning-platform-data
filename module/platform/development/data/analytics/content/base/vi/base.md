@@ -1,0 +1,7 @@
+# Phân tích dữ liệu để hỗ trợ quyết định
+
+Phân tích dữ liệu bắt đầu từ một quyết định cần đưa ra và một câu hỏi được xác định rõ. Dữ liệu chỉ có ý nghĩa khi gắn với đối tượng, khoảng thời gian, cách đo lường và bối cảnh kinh doanh cụ thể. Module này giúp bạn chuyển nhu cầu như tìm nguyên nhân doanh thu thay đổi, đánh giá một thử nghiệm hoặc dự báo nhu cầu thành kế hoạch phân tích có chỉ số, phương pháp và tiêu chí đánh giá rõ ràng.
+
+Bạn sẽ dùng Python hoặc R để chuẩn bị và khám phá dữ liệu, kiểm định giả thuyết, phân tích thử nghiệm, xây dựng phân khúc và dự báo. Mỗi phương pháp cần được chọn theo câu hỏi và cách dữ liệu hình thành: khác biệt giữa hai nhóm có thể xuất phát từ nhiều yếu tố, trong khi một thử nghiệm ngẫu nhiên được thiết kế và thực hiện phù hợp có thể hỗ trợ đánh giá tác động của thay đổi. Kết quả cần đi cùng kích thước hiệu ứng, độ bất định và giới hạn của dữ liệu để người đọc hiểu mức độ chắc chắn của kết luận.
+
+Nội dung phù hợp với người phân tích, người làm sản phẩm hoặc nghiệp vụ đã biết lập trình Python hoặc R cơ bản và muốn sử dụng dữ liệu có hệ thống hơn. Sau khi học, bạn có thể tổ chức quy trình phân tích có thể tái lập, kiểm tra giả định, lựa chọn cách đánh giá phù hợp và truyền đạt khuyến nghị gắn với hành động. Tư duy xuyên suốt là phân biệt phát hiện với suy diễn, đối chiếu kết quả với câu hỏi ban đầu và theo dõi giá trị thực tế sau khi áp dụng đề xuất.

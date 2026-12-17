@@ -1,0 +1,85 @@
+menu:
+  - title: "Quyết định khai thác"
+    slug: operations-decisions
+    index: 0
+  - title: "Chuyến và ngày khai thác"
+    slug: flights-and-operating-dates
+    index: 1
+  - title: "Phiên bản lịch bay"
+    slug: schedule-versions
+    index: 2
+  - title: "Đồng hồ và mốc khai thác"
+    slug: timestamps-and-operational-milestones
+    index: 3
+  - title: "Đối chiếu dữ liệu chuyến"
+    slug: flight-data-reconciliation
+    index: 4
+  - title: "Hoàn thành và đúng giờ"
+    slug: completion-and-punctuality
+    index: 5
+  - title: "Phân bố trễ"
+    slug: delay-distributions
+    index: 6
+  - title: "Thời gian lăn và bay"
+    slug: taxi-and-flight-times
+    index: 7
+  - title: "Vòng quay tàu bay"
+    slug: aircraft-rotations
+    index: 8
+  - title: "Thời gian quay đầu"
+    slug: turnaround-times
+    index: 9
+  - title: "Trễ dây chuyền"
+    slug: delay-propagation
+    index: 10
+  - title: "Đổi tàu và nguồn dự phòng"
+    slug: aircraft-swaps-and-reserves
+    index: 11
+  - title: "Thời gian đệm lịch"
+    slug: schedule-buffers
+    index: 12
+  - title: "Làn sóng nối chuyến"
+    slug: hub-connection-banks
+    index: 13
+  - title: "Hành trình hành khách"
+    slug: passenger-itineraries
+    index: 14
+  - title: "Khả năng bắt nối chuyến"
+    slug: connection-feasibility
+    index: 15
+  - title: "Ảnh hưởng tới hành khách"
+    slug: passenger-disruption-impact
+    index: 16
+  - title: "Ràng buộc khai thác"
+    slug: operational-constraints
+    index: 17
+  - title: "Hủy và chuyển hướng"
+    slug: cancellations-and-diversions
+    index: 18
+  - title: "Phục hồi mạng chuyến"
+    slug: flight-network-recovery
+    index: 19
+  - title: "Mô phỏng thời gian đệm"
+    slug: schedule-buffer-simulation
+    index: 20
+  - title: "Dự báo trong ngày"
+    slug: intraday-prediction
+    index: 21
+  - title: "So sánh và kiểm chứng"
+    slug: comparison-and-validation
+    index: 22
+  - title: "Điều hành và đối chiếu"
+    slug: operations-monitoring-and-audit
+    index: 23
+  - title: "Dự án trễ vòng quay"
+    slug: rotation-delay-project
+    index: 24
+  - title: "Dự án mẫu số lịch bay"
+    slug: schedule-reliability-project
+    index: 25
+  - title: "Dự án phương án đệm"
+    slug: schedule-buffer-project
+    index: 26
+  - title: "Dự án phục hồi gián đoạn"
+    slug: disruption-recovery-project
+    index: 27

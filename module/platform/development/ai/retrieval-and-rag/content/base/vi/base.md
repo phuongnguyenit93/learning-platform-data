@@ -1,0 +1,7 @@
+# Truy xuất thông tin và hỏi đáp dựa trên tài liệu
+
+Retrieval-Augmented Generation (RAG) kết hợp việc tìm bằng chứng trong tài liệu với mô hình sinh câu trả lời. Module dành cho người đã biết Python và cách gọi API mô hình, muốn xây ứng dụng hỏi đáp trên tài liệu tiếng Việt. Bạn sẽ đi từ làm sạch văn bản, chia đoạn và giữ thông tin nguồn đến tạo embedding, lập chỉ mục, tìm kiếm kết hợp và tái xếp hạng. Quyền đọc của người dùng được áp dụng khi truy xuất để chỉ đưa vào ngữ cảnh những tài liệu họ được phép xem.
+
+Trong sổ tay học viên, câu trả lời có thể nêu đúng hạn đăng ký nhưng lại trích dẫn một trang không nhắc đến thời hạn đó. Bạn sẽ đánh giá riêng khả năng tìm đúng đoạn liên quan, việc mỗi trích dẫn có trỏ đến đoạn hỗ trợ ý được dẫn hay không và mức độ các khẳng định bám sát nguồn. Độ đúng của câu trả lời còn được đối chiếu với đáp án chuẩn. Bộ câu hỏi mẫu có cả trường hợp thiếu bằng chứng để luyện cách báo giới hạn hoặc yêu cầu thêm dữ kiện. Kết quả chấm tự động được rà soát trên mẫu có người kiểm tra.
+
+Cuối lộ trình, bạn xây ví dụ hỏi đáp từ một sổ tay học viên tiếng Việt giả lập với hai nhóm quyền đọc. Mỗi lần thử lưu câu hỏi, các đoạn truy xuất, câu trả lời và trích dẫn để kiểm tra từng bước. Ví dụ cần cho thấy người học chỉ nhận thông tin được phép xem, câu trả lời có nguồn hỗ trợ và hệ thống biết báo thiếu bằng chứng. Bạn dùng cùng bộ câu hỏi để so sánh các cách tìm kiếm, ghi riêng kết quả truy xuất, trích dẫn và bám nguồn rồi lưu cấu hình để chạy lại.

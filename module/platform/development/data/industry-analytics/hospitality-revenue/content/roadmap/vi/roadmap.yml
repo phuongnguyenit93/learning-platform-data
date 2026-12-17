@@ -1,0 +1,31 @@
+roadmap:
+  - id: phong-va-dem-o
+    title: "Phòng và đêm ở"
+    purpose: "Xác định công suất có thể bán theo từng ngày."
+    objectives:
+      - "Tách đặt nhiều đêm thành từng phòng theo đêm."
+      - "Loại khoảng phòng không thể phục vụ."
+  - id: luong-dat-tich-luy
+    title: "Lượng đặt tích lũy"
+    purpose: "Khôi phục lượng đặt đã biết trước ngày ở."
+    objectives:
+      - "Dựng số phòng đã đặt ở mốc 30, 14 và 7 ngày."
+      - "Cân đối đặt mới, hủy và thay đổi ngày."
+  - id: du-bao-cong-suat
+    title: "Dự báo công suất"
+    purpose: "Đo sai số theo khoảng cách tới ngày lưu trú."
+    objectives:
+      - "Tách sai lệch do khách không đến và nhu cầu mới."
+      - "Nhận diện nhu cầu bị che khi kín phòng."
+  - id: doanh-thu-rong
+    title: "Doanh thu ròng"
+    purpose: "So sánh giá trị thật giữa các kênh phân phối."
+    objectives:
+      - "Tính giá phòng sau phí theo từng đêm."
+      - "Đối chiếu doanh thu trên phòng bán và phòng khả dụng."
+  - id: quyet-dinh-nhan-doan
+    title: "Quyết định nhận đoàn"
+    purpose: "Đánh giá đóng góp tăng thêm của kỳ lưu trú nhiều đêm."
+    objectives:
+      - "Ước lượng số đêm khách lẻ có thể bị thay thế."
+      - "So sánh lợi ích toàn kỳ dưới nhiều kịch bản nhu cầu."

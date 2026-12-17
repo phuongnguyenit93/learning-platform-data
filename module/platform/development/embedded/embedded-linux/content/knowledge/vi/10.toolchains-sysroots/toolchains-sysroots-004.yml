@@ -1,0 +1,3 @@
+menuLevel1: Toolchain và sysroot
+menuLevel2: Đối chiếu libc, loader và tập lệnh CPU giữa toolchain với ảnh đích
+status: ""

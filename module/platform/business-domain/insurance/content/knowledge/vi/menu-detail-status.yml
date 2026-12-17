@@ -1,0 +1,3883 @@
+menu:
+- slug: insurance-value-chain
+  title: Bản đồ bảo hiểm
+  childs:
+  - slug: insurance-value-chain-001
+    title: Cơ chế nhận rủi ro và cam kết chi trả trong hoạt động bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-value-chain-002
+    title: Vòng đời từ nhu cầu bảo vệ đến kết thúc trách nhiệm bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-value-chain-003
+    title: Phân biệt kinh doanh mới, phục vụ hợp đồng và giải quyết quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-value-chain-004
+    title: Phân biệt bồi thường thiệt hại với chi trả theo số tiền thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-value-chain-005
+    title: Ranh giới nghiệp vụ của doanh nghiệp bảo hiểm, môi giới và đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-value-chain-006
+    title: Luồng phối hợp giữa tư vấn, thẩm định, thu phí và bồi thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-value-chain-007
+    title: Đọc bộ tài liệu sản phẩm để xác định nguồn quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-value-chain-008
+    title: Phân loại ngoại lệ theo sản phẩm thay vì dùng một quy trình chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-value-chain-009
+    title: Tình huống theo dấu một khách hàng qua toàn bộ vòng đời bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: policy-parties
+  title: Chủ thể hợp đồng
+  childs:
+  - slug: policy-parties-001
+    title: Phân biệt bên mua bảo hiểm, người được bảo hiểm và người thụ hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-002
+    title: Quyền và nghĩa vụ của bên mua tại từng giai đoạn hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-003
+    title: Nhận diện người được bảo hiểm trong hợp đồng cá nhân và nhiều người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-004
+    title: Xác định quyền lợi có thể được bảo hiểm theo quan hệ giữa các bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-005
+    title: Thiết lập nhiều người thụ hưởng và kiểm tra tỷ lệ phân chia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-006
+    title: Người thụ hưởng dự phòng và tình huống không còn người được chỉ định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-007
+    title: Đại diện, giám hộ và ủy quyền trong giao dịch bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-008
+    title: Phân biệt người thụ hưởng, người yêu cầu và người nhận thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-009
+    title: Tổ chức là bên mua và cá nhân là thành viên được bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-010
+    title: Quyền của bên nhận chuyển nhượng và bên có quyền lợi liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-parties-011
+    title: Tình huống cha mua cho con nhưng người nhận quyền lợi là người khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: insurance-product-catalog
+  title: Danh mục sản phẩm
+  childs:
+  - slug: insurance-product-catalog-001
+    title: Phân loại bảo hiểm nhân thọ, sức khỏe và phi nhân thọ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-product-catalog-002
+    title: Sản phẩm chính, quyền lợi bổ trợ và điều kiện kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-product-catalog-003
+    title: Chương trình bảo hiểm, gói quyền lợi và phân hạng bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-product-catalog-004
+    title: Đối tượng bảo hiểm là con người, tài sản hoặc trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-product-catalog-005
+    title: Phân biệt sản phẩm cá nhân với hợp đồng bảo hiểm nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-product-catalog-006
+    title: Thuộc tính tuổi, nghề nghiệp, địa bàn và ngành nghề ảnh hưởng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-product-catalog-007
+    title: Quản lý mã sản phẩm và biến thể theo kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-product-catalog-008
+    title: Ngừng bán sản phẩm và tiếp tục phục vụ hợp đồng hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-product-catalog-009
+    title: Chuyển đổi gói bảo hiểm và bảo toàn thông tin quyền lợi đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-product-catalog-010
+    title: Ma trận sản phẩm và nghiệp vụ phục vụ để xác định phạm vi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: benefit-structure
+  title: Cấu trúc quyền lợi
+  childs:
+  - slug: benefit-structure-001
+    title: Mô hình hóa quyền lợi, rủi ro được bảo hiểm và sự kiện kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-002
+    title: Số tiền bảo hiểm, giá trị bảo hiểm và tổng hạn mức trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-003
+    title: Giới hạn phụ theo chi phí, lần điều trị, ngày hoặc sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-004
+    title: Hạn mức theo người, gia đình, tài sản và toàn hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-005
+    title: Mức khấu trừ theo vụ và mức khấu trừ cộng dồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-006
+    title: Tỷ lệ đồng chi trả và phần chi phí khách hàng tự chịu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-007
+    title: Thời gian chờ và thời gian loại trừ theo từng quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-008
+    title: Điều khoản loại trừ chung và loại trừ riêng của đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-009
+    title: Phạm vi lãnh thổ, cơ sở điều trị và mạng lưới cung cấp dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-010
+    title: Quyền lợi độc lập, quyền lợi phụ thuộc và quyền lợi loại trừ lẫn nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-011
+    title: Quyền lợi phục hồi hạn mức và điều kiện kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-structure-012
+    title: Bài tập chuyển bảng quyền lợi thành ma trận quy tắc tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: policy-terms-and-versions
+  title: Điều khoản và phiên bản
+  childs:
+  - slug: policy-terms-and-versions-001
+    title: Phân biệt quy tắc sản phẩm, giấy chứng nhận và sửa đổi bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-002
+    title: Thứ tự ưu tiên giữa điều khoản chung và thỏa thuận riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-003
+    title: Ngày ký, ngày phát hành, ngày hiệu lực và thời hạn bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-004
+    title: Quản lý phiên bản điều khoản theo khoảng thời gian có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-005
+    title: Lưu ngày ghi nhận thay đổi và ngày thay đổi có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-006
+    title: Dựng lại phiên bản hợp đồng tại ngày xảy ra sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-007
+    title: Áp dụng đúng khấu trừ và giới hạn của phiên bản tại ngày sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-008
+    title: Xử lý sửa đổi hồi tố và hồ sơ đã có quyết định trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-009
+    title: Phân biệt ngày sự kiện, ngày thông báo và ngày giải quyết yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-010
+    title: Khoảng trống và khoảng chồng lấn hiệu lực giữa các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-011
+    title: Chuyển năm bảo hiểm và xác định kỳ hạn mức theo điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-terms-and-versions-012
+    title: Tình huống nâng quyền lợi sau ngày xảy ra sự kiện bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: insurance-needs-analysis
+  title: Tư vấn nhu cầu
+  childs:
+  - slug: insurance-needs-analysis-001
+    title: Thu thập nhu cầu bảo vệ thu nhập, sức khỏe và tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-needs-analysis-002
+    title: Đánh giá khoảng thiếu bảo vệ từ các hợp đồng đang có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-needs-analysis-003
+    title: Phân biệt người có nhu cầu, người ra quyết định và người đóng phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-needs-analysis-004
+    title: Xác định khả năng duy trì phí trong suốt thời gian tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-needs-analysis-005
+    title: Đối chiếu nhu cầu với phạm vi và loại trừ của sản phẩm đề xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-needs-analysis-006
+    title: Ghi nhận tư vấn về thời gian chờ và trách nhiệm kê khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-needs-analysis-007
+    title: Xử lý nhu cầu vượt giới hạn tuổi hoặc điều kiện tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-needs-analysis-008
+    title: Kiểm chứng khách hàng đã nhận và hiểu tài liệu tư vấn cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-needs-analysis-009
+    title: Tình huống tư vấn sức khỏe khi khách hàng đã có bệnh từ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quotes-and-benefit-illustrations
+  title: Báo giá và minh họa
+  childs:
+  - slug: quotes-and-benefit-illustrations-001
+    title: Dữ kiện đầu vào để tính phí theo từng đối tượng bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-002
+    title: Phí cơ bản, phí quyền lợi bổ trợ và phụ phí rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-003
+    title: Điều chỉnh phí theo nghề nghiệp, vùng và lịch sử tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-004
+    title: Tần suất đóng phí và quy tắc chuyển đổi kỳ phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-005
+    title: Giảm phí, ưu đãi và thẩm quyền phê duyệt ngoại lệ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-006
+    title: Báo giá có thời hạn và xử lý dữ kiện thay đổi trước khi chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-007
+    title: Minh họa quyền lợi bảo đảm và quyền lợi không bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-008
+    title: So sánh phương án thay đổi số tiền bảo hiểm hoặc mức khấu trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-009
+    title: Phân biệt báo giá tư vấn với phí được thẩm định chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-010
+    title: Quản lý phiên bản báo giá và dấu vết khách hàng xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-benefit-illustrations-011
+    title: Bài tập truy vết chênh lệch giữa báo giá và hợp đồng phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: insurance-applications
+  title: Hồ sơ tham gia
+  childs:
+  - slug: insurance-applications-001
+    title: Giấy yêu cầu bảo hiểm và khai báo của từng chủ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-applications-002
+    title: Thông tin định danh, liên hệ và quan hệ giữa các bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-applications-003
+    title: Khai báo sức khỏe, tiền sử điều trị và bệnh nghề nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-applications-004
+    title: Khai báo tài sản, địa điểm rủi ro và biện pháp phòng ngừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-applications-005
+    title: Khai báo bảo hiểm hiện hữu và lịch sử yêu cầu bồi thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-applications-006
+    title: Kiểm tra chữ ký, sự đồng ý và tư cách người nộp hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-applications-007
+    title: Tiếp nhận hồ sơ dở dang và bổ sung thông tin trước thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-applications-008
+    title: Đối chiếu tài liệu nhận diện với dữ liệu khách hàng đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-applications-009
+    title: Phát hiện nhiều hồ sơ tham gia cho cùng người hoặc đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-applications-010
+    title: Tình huống sửa tờ khai sau khi đã gửi sang bộ phận thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: underwriting-risk-assessment
+  title: Thẩm định rủi ro
+  childs:
+  - slug: underwriting-risk-assessment-001
+    title: Phân luồng hồ sơ theo rủi ro và thẩm quyền thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-002
+    title: Điều kiện chấp nhận tự động và trường hợp cần chuyên viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-003
+    title: Thẩm định y khoa và chỉ định khám bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-004
+    title: Thẩm định tài chính và tính phù hợp của số tiền bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-005
+    title: Thẩm định nghề nghiệp, hoạt động nguy hiểm và nơi cư trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-006
+    title: Khảo sát tài sản và đánh giá mức độ tập trung rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-007
+    title: Đọc lịch sử tổn thất để xem xét điều kiện nhận bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-008
+    title: Yêu cầu bằng chứng bổ sung và theo dõi phản hồi thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-009
+    title: Thẩm định tổng trách nhiệm trên nhiều hợp đồng của cùng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-010
+    title: Phối hợp xin ý kiến tái bảo hiểm trước khi chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-011
+    title: Xử lý mâu thuẫn giữa tờ khai, kết quả khám và dữ liệu đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-risk-assessment-012
+    title: Bài tập phân tuyến hồ sơ có nhiều yếu tố vượt thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: underwriting-decisions
+  title: Quyết định nhận bảo hiểm
+  childs:
+  - slug: underwriting-decisions-001
+    title: Chấp nhận tiêu chuẩn và điều kiện ràng buộc trước phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-decisions-002
+    title: Chấp nhận tăng phí và xác định căn cứ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-decisions-003
+    title: Chấp nhận có loại trừ riêng cho bệnh hoặc rủi ro cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-decisions-004
+    title: Giảm số tiền bảo hiểm hoặc giới hạn một phần quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-decisions-005
+    title: Tạm hoãn quyết định và điều kiện xem xét lại hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-decisions-006
+    title: Từ chối bảo hiểm và lưu lý do có thể giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-decisions-007
+    title: Đề nghị bảo hiểm sửa đổi và ghi nhận sự chấp thuận của khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-decisions-008
+    title: Hết hạn kết quả thẩm định khi khách hàng phản hồi chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: underwriting-decisions-009
+    title: Kiểm soát thay đổi quyết định sau khi đã chuyển phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: policy-issuance
+  title: Phát hành hợp đồng
+  childs:
+  - slug: policy-issuance-001
+    title: Điều kiện đủ để phát hành theo sản phẩm và kênh phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-issuance-002
+    title: Xác nhận phí đầu tiên và xử lý tiền đang chờ đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-issuance-003
+    title: Gán số hợp đồng và giấy chứng nhận cho đúng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-issuance-004
+    title: Tổng hợp bộ hợp đồng từ báo giá và quyết định thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-issuance-005
+    title: Kiểm tra người thụ hưởng và loại trừ riêng trước khi phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-issuance-006
+    title: Phát hành nhiều giấy chứng nhận dưới một hợp đồng gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-issuance-007
+    title: Giao nhận hợp đồng giấy, hợp đồng điện tử và bằng chứng bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-issuance-008
+    title: Thời gian cân nhắc và yêu cầu hủy trong thời gian cân nhắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-issuance-009
+    title: Thu hồi và phát hành lại bộ hợp đồng bị sai thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-issuance-010
+    title: Nghiệm thu hợp đồng phát hành thiếu xác nhận điều kiện bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: policy-status-and-effective-dates
+  title: Trạng thái và hiệu lực
+  childs:
+  - slug: policy-status-and-effective-dates-001
+    title: Phân biệt trạng thái xử lý hồ sơ với trạng thái bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-002
+    title: Điều kiện bắt đầu trách nhiệm bảo hiểm theo từng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-003
+    title: Trách nhiệm tạm thời trước phát hành nếu sản phẩm có quy định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-004
+    title: Hiệu lực riêng của quyền lợi chính và quyền lợi bổ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-005
+    title: Trạng thái đang hiệu lực nhưng quyền lợi chưa qua thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-006
+    title: Gia hạn đóng phí và phạm vi bảo vệ trong thời gian gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-007
+    title: Tạm dừng bảo vệ một đối tượng trong hợp đồng nhiều thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-008
+    title: Chấm dứt theo yêu cầu, hết thời hạn và chấm dứt do sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-009
+    title: Ảnh hưởng của giao dịch phí bị đảo đến trạng thái hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-010
+    title: Lịch sử chuyển trạng thái và căn cứ quyết định nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-status-and-effective-dates-011
+    title: Bài tập xác định hiệu lực khi ngày thu phí khác ngày hạch toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: premium-collection
+  title: Thu phí bảo hiểm
+  childs:
+  - slug: premium-collection-001
+    title: Lịch phải thu theo kỳ phí và ngày kỷ niệm hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-002
+    title: Phân biệt người đóng phí với bên mua bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-003
+    title: Thu tiền qua đại lý, ngân hàng, cổng thanh toán và trích nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-004
+    title: Định danh khoản thu bằng hợp đồng, kỳ phí và người nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-005
+    title: Ghi nhận thanh toán thiếu, thanh toán thừa và thu nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-006
+    title: Thu phí đầu tiên cho hồ sơ chưa được phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-007
+    title: Thu phí bổ sung khi tăng quyền lợi hoặc thêm đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-008
+    title: Quản lý ủy quyền trích nợ và kết quả thu tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-009
+    title: Xử lý giao dịch thanh toán đang chờ hoặc bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-010
+    title: Chứng từ thu phí và xác nhận khách hàng đã hoàn tất nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-collection-011
+    title: Hoàn tiền khách hàng nộp nhầm hợp đồng hoặc nhầm sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: premium-reconciliation-and-allocation
+  title: Đối soát và phân bổ phí
+  childs:
+  - slug: premium-reconciliation-and-allocation-001
+    title: Phân bổ tiền thu vào phí đến hạn và các khoản phải thu khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-reconciliation-and-allocation-002
+    title: Quy tắc ưu tiên kỳ phí cũ và quyền lợi cần duy trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-reconciliation-and-allocation-003
+    title: Tài khoản chờ phân bổ và tiền chưa xác định hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-reconciliation-and-allocation-004
+    title: Đối soát giao dịch ngân hàng với biên nhận và hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-reconciliation-and-allocation-005
+    title: Đối soát tiền đại lý đã thu nhưng chưa chuyển doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-reconciliation-and-allocation-006
+    title: Đảo giao dịch thu và thu lại sau khi đối soát sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-reconciliation-and-allocation-007
+    title: Điều chỉnh phân bổ khi khách hàng đổi tần suất đóng phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-reconciliation-and-allocation-008
+    title: Hoàn phí theo thời gian bảo hiểm và điều khoản hủy hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-reconciliation-and-allocation-009
+    title: Phân biệt số tiền hoàn dự kiến với số tiền hoàn đã thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: premium-reconciliation-and-allocation-010
+    title: Tình huống đối soát phát hiện thu trùng sau khi hợp đồng có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: policy-endorsements
+  title: Thay đổi hợp đồng
+  childs:
+  - slug: policy-endorsements-001
+    title: Thay đổi thông tin liên hệ và thông tin định danh của chủ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-002
+    title: Thay đổi bên mua và kiểm tra điều kiện chuyển giao quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-003
+    title: Đổi người thụ hưởng và thời điểm bắt đầu áp dụng chỉ định mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-004
+    title: Tăng hoặc giảm số tiền bảo hiểm giữa thời hạn hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-005
+    title: Thêm, bỏ hoặc điều chỉnh quyền lợi bổ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-006
+    title: Thay đổi nghề nghiệp, địa điểm hoặc mục đích sử dụng tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-007
+    title: Thẩm định lại khi thay đổi làm tăng trách nhiệm bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-008
+    title: Tính phí bổ sung và hoàn phí của sửa đổi giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-009
+    title: Quản lý yêu cầu thay đổi đang xử lý khi sự kiện bảo hiểm xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-010
+    title: Phát hành phụ lục và cập nhật lịch sử hiệu lực của hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-endorsements-011
+    title: Nghiệm thu hai yêu cầu thay đổi có ngày hiệu lực chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: policy-values
+  title: Giá trị hợp đồng
+  childs:
+  - slug: policy-values-001
+    title: Phân biệt phí bảo hiểm với giá trị tài khoản và giá trị hoàn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-values-002
+    title: Phân bổ phí và các khoản khấu trừ của sản phẩm có giá trị tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-values-003
+    title: Quyền lợi đáo hạn và điều kiện được nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-values-004
+    title: Quyền lợi tiền mặt định kỳ và lựa chọn để lại tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-values-005
+    title: Rút một phần giá trị hợp đồng và tác động đến quyền lợi bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-values-006
+    title: Tạm ứng giá trị hoàn lại và ghi nhận nghĩa vụ hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-values-007
+    title: Đối trừ khoản tạm ứng, lãi và các khoản nợ khi chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-values-008
+    title: Quyền lợi miễn đóng phí khi xảy ra sự kiện được bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-values-009
+    title: Chuyển quỹ và giá trị giao dịch theo quy tắc sản phẩm liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-values-010
+    title: Tình huống tính quyền lợi tử vong khi hợp đồng còn khoản tạm ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: policy-lapse-and-reinstatement
+  title: Mất hiệu lực và khôi phục
+  childs:
+  - slug: policy-lapse-and-reinstatement-001
+    title: Điều kiện mất hiệu lực do không hoàn thành nghĩa vụ phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-lapse-and-reinstatement-002
+    title: Thông báo phí quá hạn và bằng chứng đã gửi khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-lapse-and-reinstatement-003
+    title: Phân biệt giảm số tiền bảo hiểm với mất hiệu lực toàn hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-lapse-and-reinstatement-004
+    title: Điều kiện yêu cầu khôi phục và thời hạn được xem xét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-lapse-and-reinstatement-005
+    title: Thu phí còn thiếu và kiểm tra yêu cầu thẩm định khi khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-lapse-and-reinstatement-006
+    title: Ngày khôi phục được phê duyệt và ngày bảo vệ bắt đầu lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-lapse-and-reinstatement-007
+    title: Thời gian chờ sau khôi phục theo quy tắc từng quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-lapse-and-reinstatement-008
+    title: Yêu cầu chi trả cho sự kiện nằm trong giai đoạn gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-lapse-and-reinstatement-009
+    title: Bài tập khôi phục có tiền thu trước nhưng quyết định chấp thuận sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: policy-renewal
+  title: Tái tục
+  childs:
+  - slug: policy-renewal-001
+    title: Phân biệt tái tục, gia hạn thời hạn và phát hành hợp đồng mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-renewal-002
+    title: Xác định điều kiện đủ để đề nghị tái tục theo sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-renewal-003
+    title: Đánh giá tuổi, sức khỏe và lịch sử tổn thất trước tái tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-renewal-004
+    title: Tính phí tái tục và thông báo điều kiện bảo hiểm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-renewal-005
+    title: Bảo lưu thời gian tham gia liên tục và thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-renewal-006
+    title: Thay đổi gói quyền lợi tại kỳ tái tục và phần bảo vệ tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-renewal-007
+    title: Nhận phí tái tục muộn và kiểm tra khoảng gián đoạn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-renewal-008
+    title: Xử lý hồ sơ bồi thường kỳ cũ đang mở khi bắt đầu kỳ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-renewal-009
+    title: Khởi tạo hạn mức kỳ mới mà không làm sai số liệu kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-renewal-010
+    title: Tình huống tái tục làm đổi mức khấu trừ sau ngày xảy ra tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: life-and-accident-insurance
+  title: Nhân thọ và tai nạn
+  childs:
+  - slug: life-and-accident-insurance-001
+    title: Quyền lợi tử vong và thời điểm xác định sự kiện bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: life-and-accident-insurance-002
+    title: Chứng từ xác minh tử vong và tư cách người yêu cầu quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: life-and-accident-insurance-003
+    title: Tử vong do tai nạn và quyền lợi tăng thêm theo nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: life-and-accident-insurance-004
+    title: Thương tật toàn bộ vĩnh viễn và điều kiện công nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: life-and-accident-insurance-005
+    title: Bệnh hiểm nghèo và thời điểm đáp ứng định nghĩa trong điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: life-and-accident-insurance-006
+    title: Thời gian sống thêm và điều kiện chi trả của quyền lợi cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: life-and-accident-insurance-007
+    title: Quyền lợi tai nạn theo tỷ lệ thương tật và bảng tỷ lệ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: life-and-accident-insurance-008
+    title: Chi trả một quyền lợi làm giảm hoặc kết thúc quyền lợi khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: life-and-accident-insurance-009
+    title: Xử lý nhiều người thụ hưởng khi có người chưa thành niên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: life-and-accident-insurance-010
+    title: Bài tập xác định người nhận quyền lợi sau thay đổi chỉ định thụ hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: health-and-medical-insurance
+  title: Sức khỏe và y tế
+  childs:
+  - slug: health-and-medical-insurance-001
+    title: Phân loại nội trú, ngoại trú, điều trị trong ngày và cấp cứu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-002
+    title: Xác định đợt điều trị và quan hệ giữa khám, nhập viện, tái khám
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-003
+    title: Chi phí y tế hợp lệ và chi phí ngoài phạm vi bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-004
+    title: Bệnh có sẵn, bệnh đặc biệt và bằng chứng thời điểm phát bệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-005
+    title: Quyền lợi thai sản và điều kiện thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-006
+    title: Hạn mức tiền phòng, phẫu thuật và chi phí trước sau nằm viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-007
+    title: Quyền lợi nha khoa và giới hạn theo dịch vụ hoặc năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-008
+    title: Trợ cấp nằm viện theo ngày so với hoàn trả chi phí thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-009
+    title: Phối hợp chi trả khi đã có bảo hiểm y tế hoặc bảo hiểm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-010
+    title: Kiểm tra chỉ định y khoa và sự phù hợp của dịch vụ điều trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-011
+    title: Bảo lãnh viện phí và quyết toán với cơ sở y tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-medical-insurance-012
+    title: Tình huống hai đợt điều trị liên quan cùng một giới hạn bệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: motor-insurance
+  title: Xe cơ giới
+  childs:
+  - slug: motor-insurance-001
+    title: Phân biệt bảo hiểm vật chất xe và trách nhiệm dân sự xe cơ giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-002
+    title: Định danh xe bằng biển số, số khung và số máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-003
+    title: Số tiền bảo hiểm, giá trị xe và tình huống bảo hiểm dưới giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-004
+    title: Phạm vi bảo vệ theo người lái và mục đích sử dụng xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-005
+    title: Thông báo tai nạn và phối hợp cứu hộ, khảo sát hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-006
+    title: Đánh giá thiệt hại và lựa chọn sửa chữa hoặc thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-007
+    title: Khấu hao phụ tùng, mức khấu trừ và điều khoản sửa chữa liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-008
+    title: Tổn thất toàn bộ và xử lý giá trị còn lại của xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-009
+    title: Bồi thường trách nhiệm với bên thứ ba theo từng nhóm thiệt hại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-010
+    title: Phối hợp quyền của chủ xe, bên thuê và bên nhận bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motor-insurance-011
+    title: Bài tập tách một vụ tai nạn thành nhiều phần trách nhiệm bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-and-engineering-insurance
+  title: Tài sản và kỹ thuật
+  childs:
+  - slug: property-and-engineering-insurance-001
+    title: Khai báo danh mục tài sản, giá trị và địa điểm được bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-and-engineering-insurance-002
+    title: Phân biệt rủi ro được liệt kê với phạm vi mọi rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-and-engineering-insurance-003
+    title: Bảo hiểm cháy và tổn thất do rủi ro liên quan theo điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-and-engineering-insurance-004
+    title: Xác định nguyên nhân trực tiếp và chuỗi thiệt hại tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-and-engineering-insurance-005
+    title: Đánh giá thiếu bảo hiểm và cơ sở giá trị bồi thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-and-engineering-insurance-006
+    title: Chi phí dọn dẹp, cứu chữa và hạn chế tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-and-engineering-insurance-007
+    title: Bảo hiểm gián đoạn kinh doanh và thời gian bồi thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-and-engineering-insurance-008
+    title: Bảo hiểm xây dựng lắp đặt theo giai đoạn công trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-and-engineering-insurance-009
+    title: Hỏng hóc máy móc và phân biệt hao mòn với sự cố được bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-and-engineering-insurance-010
+    title: Tình huống nhiều địa điểm bị ảnh hưởng bởi cùng một sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: liability-insurance
+  title: Bảo hiểm trách nhiệm
+  childs:
+  - slug: liability-insurance-001
+    title: Phân biệt trách nhiệm pháp lý với tổn thất tài sản của người được bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liability-insurance-002
+    title: Đối tượng được bảo vệ trong hợp đồng trách nhiệm nghề nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liability-insurance-003
+    title: Bảo hiểm trách nhiệm công cộng và trách nhiệm sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liability-insurance-004
+    title: Cơ sở sự kiện xảy ra và cơ sở yêu cầu được đưa ra theo điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liability-insurance-005
+    title: Ngày hồi tố, thời hạn thông báo và giai đoạn báo cáo mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liability-insurance-006
+    title: Chi phí bào chữa nằm trong hoặc ngoài hạn mức trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liability-insurance-007
+    title: Nhiều yêu cầu liên quan và điều kiện gộp thành một sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liability-insurance-008
+    title: Giới hạn mỗi vụ và tổng giới hạn trong thời hạn bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liability-insurance-009
+    title: Tình huống yêu cầu của bên thứ ba phát sinh sau khi hợp đồng hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cargo-and-travel-insurance
+  title: Hàng hóa và du lịch
+  childs:
+  - slug: cargo-and-travel-insurance-001
+    title: Phạm vi hành trình, điểm đi và điểm đến trong bảo hiểm hàng hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-travel-insurance-002
+    title: Chứng từ vận chuyển và xác định quyền lợi đối với hàng hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-travel-insurance-003
+    title: Tổn thất thiếu hụt, hư hỏng và điều kiện đóng gói bảo quản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-travel-insurance-004
+    title: Giá trị bảo hiểm hàng hóa và chi phí liên quan được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-travel-insurance-005
+    title: Thông báo tổn thất hàng hóa và bảo toàn quyền khiếu nại người vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-travel-insurance-006
+    title: Xác định chuyến đi và thời gian bảo vệ của bảo hiểm du lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-travel-insurance-007
+    title: Hủy chuyến, hoãn chuyến và chứng cứ xác nhận sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-travel-insurance-008
+    title: Hành lý thất lạc và phối hợp khoản bồi hoàn từ hãng vận chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-travel-insurance-009
+    title: Hỗ trợ y tế khẩn cấp và vận chuyển y tế ở nước ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cargo-and-travel-insurance-010
+    title: Tình huống một chuyến đi phát sinh nhiều quyền lợi có giới hạn riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: group-insurance
+  title: Bảo hiểm nhóm
+  childs:
+  - slug: group-insurance-001
+    title: Hợp đồng gốc, giấy chứng nhận và danh sách thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-002
+    title: Điều kiện gia nhập theo nhóm nhân sự và quan hệ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-003
+    title: Thêm thành viên giữa kỳ và xác định ngày bắt đầu bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-004
+    title: Loại thành viên và xử lý ngày kết thúc trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-005
+    title: Phân hạng quyền lợi theo chức danh hoặc nhóm lao động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-006
+    title: Phí theo đầu người và điều chỉnh phí khi thay đổi danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-007
+    title: Giới hạn miễn thẩm định và thành viên phải thẩm định riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-008
+    title: Quyền truy cập hồ sơ của doanh nghiệp mua và người được bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-009
+    title: Thành viên rời doanh nghiệp trong khi yêu cầu chi trả đang mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-010
+    title: Tái tục hợp đồng nhóm với thay đổi quyền lợi và cơ cấu thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-insurance-011
+    title: Bài tập đối soát danh sách nhân sự với danh sách được bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: claim-intake
+  title: Tiếp nhận yêu cầu
+  childs:
+  - slug: claim-intake-001
+    title: Phân biệt thông báo sự kiện với hồ sơ yêu cầu giải quyết quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-intake-002
+    title: Tiếp nhận yêu cầu từ ứng dụng, văn phòng, đại lý và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-intake-003
+    title: Xác minh người yêu cầu và quyền đại diện cho người được bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-intake-004
+    title: Định danh sự kiện trước khi tách các quyền lợi cần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-intake-005
+    title: Liên kết một sự kiện với nhiều hợp đồng và nhiều người được bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-intake-006
+    title: Dữ kiện tối thiểu về ngày, địa điểm và diễn biến sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-intake-007
+    title: Kiểm tra thời hạn thông báo và thời hạn nộp hồ sơ theo điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-intake-008
+    title: Xác nhận tiếp nhận và giải thích các bước xử lý tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-intake-009
+    title: Chuyển tuyến yêu cầu khẩn cấp hoặc cần bảo lãnh y tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-intake-010
+    title: Tình huống tiếp nhận lại cùng yêu cầu qua hai kênh khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: claim-documentation
+  title: Hồ sơ và chứng từ
+  childs:
+  - slug: claim-documentation-001
+    title: Danh mục chứng từ theo sản phẩm, sự kiện và loại quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-002
+    title: Phân biệt chứng từ bắt buộc với chứng từ phụ thuộc tình huống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-003
+    title: Định danh hóa đơn, chứng từ y tế và tài liệu xác minh tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-004
+    title: Đối chiếu tên người, thời gian và số tiền giữa các chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-005
+    title: Kiểm tra tính rõ ràng, đầy đủ trang và dấu hiệu chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-006
+    title: Quản lý bản gốc, bản sao và bằng chứng xác thực điện tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-007
+    title: Quản lý phiên bản tài liệu khi khách hàng gửi bản thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-008
+    title: Phân biệt kết quả trích xuất tự động với thông tin đã được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-009
+    title: Chứng từ đã được bên bảo hiểm khác sử dụng và xác nhận chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-010
+    title: Phân loại hồ sơ đầy đủ và hồ sơ đầy đủ hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-011
+    title: Truy nguồn chứng từ và những lần dùng chứng từ để xét quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-documentation-012
+    title: Bài tập đối chiếu hóa đơn tổng với các bảng kê chi phí chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: claim-evidence-and-verification
+  title: Bổ sung và xác minh
+  childs:
+  - slug: claim-evidence-and-verification-001
+    title: Phát hành yêu cầu bổ sung với lý do và chứng từ cần cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-evidence-and-verification-002
+    title: Liên kết tài liệu bổ sung với đúng hồ sơ và vòng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-evidence-and-verification-003
+    title: Nhận bổ sung một phần và theo dõi phần còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-evidence-and-verification-004
+    title: Kiểm chứng tài liệu bổ sung trước khi chuyển hồ sơ sang đủ hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-evidence-and-verification-005
+    title: Xác minh thông tin với cơ sở y tế, cơ quan chức năng và bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-evidence-and-verification-006
+    title: Xử lý tài liệu bổ sung mâu thuẫn với chứng từ đã tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-evidence-and-verification-007
+    title: Quy tắc tạm dừng và tiếp tục thời gian xử lý theo căn cứ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-evidence-and-verification-008
+    title: Đóng hồ sơ thiếu phản hồi và điều kiện xem xét mở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-evidence-and-verification-009
+    title: Tài liệu đến sau quyết định và quy trình đề nghị đánh giá lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-evidence-and-verification-010
+    title: Nghiệm thu bổ sung bị gửi lặp nhưng chưa đáp ứng yêu cầu còn thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-coverage-assessment
+  title: Xét phạm vi sự kiện
+  childs:
+  - slug: event-coverage-assessment-001
+    title: Xác định ngày xảy ra sự kiện theo định nghĩa từng quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-002
+    title: Chọn hợp đồng và phiên bản hiệu lực tại ngày xảy ra sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-003
+    title: Đối chiếu trạng thái từng quyền lợi tại thời điểm sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-004
+    title: Kiểm tra thời gian chờ và sự liên tục của thời gian tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-005
+    title: Áp dụng loại trừ chung và loại trừ riêng đã được thỏa thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-006
+    title: Kiểm tra địa bàn, đối tượng và hoạt động nằm trong phạm vi bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-007
+    title: Đánh giá quan hệ nhân quả và sự kiện kéo dài qua nhiều ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-008
+    title: Đối chiếu nghĩa vụ kê khai với dữ kiện được xác minh khi giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-009
+    title: Ảnh hưởng của thay đổi và khôi phục hợp đồng quanh ngày sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-010
+    title: Truy vết từ kết luận phạm vi đến điều khoản và bằng chứng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-coverage-assessment-011
+    title: Bài tập yêu cầu nộp sau tái tục nhưng sự kiện thuộc kỳ bảo hiểm trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: benefit-calculation
+  title: Tính toán quyền lợi
+  childs:
+  - slug: benefit-calculation-001
+    title: Chuẩn hóa khoản yêu cầu và loại phần không thuộc chi phí hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-002
+    title: Tính quyền lợi theo số tiền cố định, tỷ lệ hoặc số ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-003
+    title: Xác định mức khấu trừ của phiên bản hợp đồng tại ngày sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-004
+    title: Áp dụng đồng chi trả và kiểm chứng thứ tự các phép tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-005
+    title: Áp dụng giới hạn phụ trước hoặc sau tổng giới hạn theo điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-006
+    title: Xác định số tiền còn được chi trả đúng kỳ và đúng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-007
+    title: Tính bồi thường tài sản có khấu hao hoặc thiếu bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-008
+    title: Phối hợp bảo hiểm khác đối với quyền lợi hoàn trả chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-009
+    title: Đối trừ khoản đã ứng, khoản đã chi và nghĩa vụ liên quan được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-010
+    title: Quy đổi ngoại tệ và làm tròn theo quy tắc chi trả sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-011
+    title: Lưu bảng tính có đầu vào, phiên bản quy tắc và kết quả trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-calculation-012
+    title: Bài tập kiểm chứng số tiền chi trả khi đồng thời có khấu trừ và giới hạn phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-coverage-limits
+  title: Hạn mức dùng chung
+  childs:
+  - slug: shared-coverage-limits-001
+    title: Xác định khóa hạn mức theo hợp đồng, người, quyền lợi và kỳ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-002
+    title: Phân biệt hạn mức năm, hạn mức sự kiện và hạn mức suốt thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-003
+    title: Tổng hạn mức và giới hạn phụ cùng kiểm soát một khoản chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-004
+    title: Tính số dư khả dụng từ khoản đã chi và khoản đang giữ chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-005
+    title: Quy định thời điểm giữ chỗ hạn mức khi hồ sơ đang thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-006
+    title: Kiểm soát hai hồ sơ được duyệt đồng thời trên cùng số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-007
+    title: Phân bổ hạn mức dùng chung giữa thành viên và các quyền lợi liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-008
+    title: Giải phóng hạn mức khi hồ sơ bị từ chối, hủy hoặc hết hạn giữ chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-009
+    title: Điều chỉnh số dư khi thanh toán thất bại hoặc giao dịch bị đảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-010
+    title: Xử lý chi bổ sung khi hạn mức đã được hồ sơ khác sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-011
+    title: Tách số dư kỳ cũ và kỳ mới khi hồ sơ được quyết toán muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-coverage-limits-012
+    title: Nghiệm thu nhiều hồ sơ tranh chấp hạn mức còn lại của cùng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: duplicate-claims
+  title: Yêu cầu trùng
+  childs:
+  - slug: duplicate-claims-001
+    title: Phân biệt trùng yêu cầu, trùng chứng từ và trùng khoản chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-claims-002
+    title: Tiêu chí nhận diện trùng theo người, sự kiện, thời gian và hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-claims-003
+    title: Nhận diện yêu cầu cùng sự kiện được gửi qua nhiều kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-claims-004
+    title: Phân biệt hồ sơ bổ sung với một hồ sơ yêu cầu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-claims-005
+    title: Một hóa đơn dùng cho nhiều quyền lợi độc lập theo điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-claims-006
+    title: Nhiều hợp đồng cùng bảo vệ một người và quyền lợi được chi riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-claims-007
+    title: Đối chiếu khoản đã được bảo hiểm khác hoàn trả để tránh chi vượt chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-claims-008
+    title: Xác minh cảnh báo trùng trước khi hợp nhất hoặc từ chối hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-claims-009
+    title: Hợp nhất hồ sơ trùng mà vẫn giữ chứng từ và lịch sử xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-claims-010
+    title: Nghiệm thu yêu cầu gửi lại sau lỗi mạng nhưng đã có lệnh chi trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loss-adjustment-and-reserves
+  title: Giám định và dự phòng
+  childs:
+  - slug: loss-adjustment-and-reserves-001
+    title: Chỉ định giám định viên theo loại tổn thất và địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-adjustment-and-reserves-002
+    title: Khảo sát hiện trường và bảo quản bằng chứng tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-adjustment-and-reserves-003
+    title: Phạm vi giám định và phân biệt với quyết định trách nhiệm bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-adjustment-and-reserves-004
+    title: Kiểm tra báo cáo giám định với hồ sơ yêu cầu và điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-adjustment-and-reserves-005
+    title: Yêu cầu giám định bổ sung khi nguyên nhân hoặc mức độ chưa rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-adjustment-and-reserves-006
+    title: Ước tính số tiền tổn thất và thiết lập dự phòng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-adjustment-and-reserves-007
+    title: Điều chỉnh dự phòng theo bằng chứng và tiến độ xử lý mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-adjustment-and-reserves-008
+    title: Phân biệt dự phòng hồ sơ với khoản giữ chỗ hạn mức quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-adjustment-and-reserves-009
+    title: Đóng, mở lại hồ sơ và tác động đến dự phòng chưa thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loss-adjustment-and-reserves-010
+    title: Tình huống tổn thất lớn có nhiều đợt giám định và ước tính thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: claim-decisions
+  title: Quyết định giải quyết
+  childs:
+  - slug: claim-decisions-001
+    title: Phân loại chấp thuận toàn bộ, chấp thuận một phần và từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-decisions-002
+    title: Ma trận thẩm quyền theo số tiền, sản phẩm và mức độ ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-decisions-003
+    title: Phê duyệt nhiều cấp và phân tách người tính với người duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-decisions-004
+    title: Kiểm tra lại hiệu lực, tài liệu và hạn mức trước quyết định cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-decisions-005
+    title: Ghi nhận căn cứ từ chối theo điều khoản và bằng chứng cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-decisions-006
+    title: Phê duyệt chi trả đặc biệt và phân biệt với quyền lợi theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-decisions-007
+    title: Thông báo bảng tính và giải thích phần khách hàng tự chịu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-decisions-008
+    title: Quyết định chi nhiều đợt hoặc thanh toán tạm ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-decisions-009
+    title: Thu hồi quyết định sai và kiểm soát hồ sơ được xem xét lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: claim-decisions-010
+    title: Nghiệm thu hồ sơ duyệt xong nhưng số dư hạn mức vừa thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: benefit-payments
+  title: Thanh toán quyền lợi
+  childs:
+  - slug: benefit-payments-001
+    title: Xác định người nhận theo quyền lợi, chỉ định và tư cách hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-payments-002
+    title: Kiểm tra tài khoản nhận tiền và giấy ủy quyền thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-payments-003
+    title: Chia tiền cho nhiều người thụ hưởng theo tỷ lệ được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-payments-004
+    title: Chi trả trực tiếp cơ sở y tế, đơn vị sửa chữa và bên thứ ba
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-payments-005
+    title: Lập lệnh chi từ quyết định đã được duyệt và kiểm soát lệnh trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-payments-006
+    title: Đối soát trạng thái đã duyệt, đã gửi ngân hàng và đã thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-payments-007
+    title: Thanh toán thất bại và phát hành lại lệnh có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-payments-008
+    title: Thanh toán một phần và theo dõi nghĩa vụ còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-payments-009
+    title: Đảo chi, thu hồi chi sai và cập nhật hạn mức theo quy tắc sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: benefit-payments-010
+    title: Bài tập đối soát chênh lệch giữa hồ sơ đã chi và giao dịch ngân hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recoveries-and-reinsurance
+  title: Thu hồi và tái bảo hiểm
+  childs:
+  - slug: recoveries-and-reinsurance-001
+    title: Thế quyền và hồ sơ bảo toàn khả năng đòi bên gây thiệt hại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recoveries-and-reinsurance-002
+    title: Xác định khoản thu hồi từ người thứ ba và tài sản còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recoveries-and-reinsurance-003
+    title: Phân bổ chi phí thu hồi và theo dõi số tiền thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recoveries-and-reinsurance-004
+    title: Đồng bảo hiểm và phân chia trách nhiệm giữa các doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recoveries-and-reinsurance-005
+    title: Phân biệt trách nhiệm với khách hàng và khoản thu từ nhà tái bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recoveries-and-reinsurance-006
+    title: Tái bảo hiểm theo hợp đồng cố định và chấp nhận từng rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recoveries-and-reinsurance-007
+    title: Xác định hồ sơ phải thông báo hoặc xin ý kiến nhà tái bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recoveries-and-reinsurance-008
+    title: Phân bổ tổn thất và khoản thu hồi theo điều kiện tái bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recoveries-and-reinsurance-009
+    title: Tình huống khách hàng được chi trước khi nhận tiền tái bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: complaints-and-insurance-fraud
+  title: Khiếu nại và gian lận
+  childs:
+  - slug: complaints-and-insurance-fraud-001
+    title: Phân biệt yêu cầu giải thích, khiếu nại quyết định và tố cáo gian lận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complaints-and-insurance-fraud-002
+    title: Tiếp nhận khiếu nại và xác định quyết định bị phản đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complaints-and-insurance-fraud-003
+    title: Đánh giá lại bằng phiên bản điều khoản và bằng chứng đã dùng ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complaints-and-insurance-fraud-004
+    title: Bằng chứng mới làm thay đổi phạm vi hoặc số tiền được chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complaints-and-insurance-fraud-005
+    title: Dấu hiệu bất thường từ hóa đơn, lịch sử điều trị và thời điểm tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complaints-and-insurance-fraud-006
+    title: Phân biệt cảnh báo gian lận với kết luận đã được xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complaints-and-insurance-fraud-007
+    title: Chuyển hồ sơ điều tra và kiểm soát trao đổi với khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complaints-and-insurance-fraud-008
+    title: Kết quả xem xét lại và điều chỉnh quyết định có phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complaints-and-insurance-fraud-009
+    title: Theo dõi tranh chấp và nghĩa vụ cung cấp hồ sơ liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complaints-and-insurance-fraud-010
+    title: Tình huống khách hàng khiếu nại vì bị nhận diện nhầm yêu cầu trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: insurance-data-integration
+  title: Dữ liệu và kết nối
+  childs:
+  - slug: insurance-data-integration-001
+    title: Định danh khách hàng, đối tượng, hợp đồng, sự kiện và hồ sơ yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-data-integration-002
+    title: Liên kết sản phẩm bán ra với phiên bản điều khoản được cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-data-integration-003
+    title: Trao đổi kết quả thẩm định với hồ sơ tham gia và bộ hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-data-integration-004
+    title: Đối chiếu dữ liệu hiệu lực giữa quản lý hợp đồng và bồi thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-data-integration-005
+    title: Trao đổi bảo lãnh viện phí với cơ sở y tế và đơn vị quản lý quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-data-integration-006
+    title: Thông tin cần trao đổi với ngân hàng trong thu phí và chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-data-integration-007
+    title: Đồng bộ thay đổi thành viên bảo hiểm nhóm từ doanh nghiệp mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-data-integration-008
+    title: Bảo vệ dữ liệu sức khỏe và phân quyền xem hồ sơ theo vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-data-integration-009
+    title: Lưu dấu vết thay đổi dữ kiện ảnh hưởng quyết định bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-data-integration-010
+    title: Chuyển dữ liệu hợp đồng cũ mà vẫn giữ lịch sử hiệu lực và số dư hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: insurance-operations-controls
+  title: Kiểm soát vận hành
+  childs:
+  - slug: insurance-operations-controls-001
+    title: Thời gian xử lý hồ sơ và mốc bắt đầu tính theo căn cứ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-operations-controls-002
+    title: Phân tích tuổi tồn hồ sơ theo thiếu chứng từ, giám định và phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-operations-controls-003
+    title: Tỷ lệ phát hành, duy trì và mất hiệu lực theo kỳ hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-operations-controls-004
+    title: Tỷ lệ tái tục và tác động của thay đổi điều kiện bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-operations-controls-005
+    title: Theo dõi bồi thường theo sản phẩm, quyền lợi và nguyên nhân tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-operations-controls-006
+    title: Phân biệt số tiền yêu cầu, dự phòng, phê duyệt và thực chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-operations-controls-007
+    title: Đối soát số dư hạn mức với giao dịch và quyết định hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-operations-controls-008
+    title: Kiểm tra ngoại lệ phân quyền và quyết định vượt thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-operations-controls-009
+    title: Đối chiếu mẫu hồ sơ để kiểm chứng tính nhất quán áp dụng điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: insurance-operations-controls-010
+    title: Tình huống báo cáo sai do gộp ngày sự kiện với ngày thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: policy-and-claims-acceptance
+  title: Thực hành và nghiệm thu
+  childs:
+  - slug: policy-and-claims-acceptance-001
+    title: Đặc tả quy trình mua bảo hiểm sức khỏe từ tư vấn đến phát hành hợp đồng có điều khoản loại trừ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-002
+    title: Nghiệm thu trường hợp đóng thiếu phí và đảo giao dịch trước ngày bảo hiểm có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-003
+    title: Thực hành đổi người thụ hưởng khi các vai trò hợp đồng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-004
+    title: Nghiệm thu tăng quyền lợi sau sự kiện mà hồ sơ được nộp muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-005
+    title: Thực hành chọn đúng khấu trừ và giới hạn từ phiên bản hợp đồng cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-006
+    title: Nghiệm thu hồ sơ bổ sung một phần, bản thay thế và chứng từ không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-007
+    title: Thực hành phân biệt hai yêu cầu trùng với hai quyền lợi độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-008
+    title: Nghiệm thu ba hồ sơ đồng thời dùng chung một hạn mức còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-009
+    title: Thực hành chi trả một phần, thanh toán thất bại và điều chỉnh số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-010
+    title: Nghiệm thu tái tục khi hồ sơ kỳ cũ vẫn tiếp tục sử dụng hạn mức kỳ cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-011
+    title: Thực hành khiếu nại có bằng chứng mới và quyết định chi bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: policy-and-claims-acceptance-012
+    title: Bộ dữ liệu và kết quả kỳ vọng để nghiệm thu toàn bộ vòng đời bảo hiểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

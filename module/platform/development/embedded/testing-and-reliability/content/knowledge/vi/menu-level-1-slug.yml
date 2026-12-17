@@ -1,0 +1,103 @@
+menu:
+  - title: "Định hướng kiểm thử"
+    slug: test-planning-and-strategy
+    index: 0
+  - title: "Yêu cầu và truy vết"
+    slug: requirements-and-traceability
+    index: 1
+  - title: "Thiết kế dễ kiểm thử"
+    slug: design-for-testability
+    index: 2
+  - title: "Môi trường và dữ liệu"
+    slug: test-environments-and-data
+    index: 3
+  - title: "Kiểm thử đơn vị"
+    slug: unit-testing
+    index: 4
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 5
+  - title: "Gỡ lỗi firmware"
+    slug: firmware-debugging
+    index: 6
+  - title: "Đo đạc và truy vết"
+    slug: measurement-and-tracing
+    index: 7
+  - title: "Mô hình và mô phỏng"
+    slug: modeling-and-simulation
+    index: 8
+  - title: "Kiểm thử trên phần cứng"
+    slug: hardware-testing
+    index: 9
+  - title: "Khởi động và cấu hình"
+    slug: startup-and-configuration
+    index: 10
+  - title: "Nguồn và reset"
+    slug: power-and-reset
+    index: 11
+  - title: "Ngoại vi và tín hiệu"
+    slug: peripherals-and-signals
+    index: 12
+  - title: "Truyền thông và giao thức"
+    slug: communications-and-protocols
+    index: 13
+  - title: "Thời gian thực"
+    slug: real-time-testing
+    index: 14
+  - title: "Bộ nhớ và tài nguyên"
+    slug: memory-and-resources
+    index: 15
+  - title: "Đồng thời và RTOS"
+    slug: concurrency-and-rtos
+    index: 16
+  - title: "Dữ liệu và lưu trữ"
+    slug: data-and-storage
+    index: 17
+  - title: "Cảm biến và điều khiển"
+    slug: sensors-and-control
+    index: 18
+  - title: "Hiệu năng và năng lượng"
+    slug: performance-and-energy
+    index: 19
+  - title: "Thử tải và chạy bền"
+    slug: load-and-endurance-testing
+    index: 20
+  - title: "Chèn lỗi"
+    slug: fault-injection
+    index: 21
+  - title: "Phục hồi và watchdog"
+    slug: recovery-and-watchdogs
+    index: 22
+  - title: "Cập nhật và rollback"
+    slug: updates-and-rollback
+    index: 23
+  - title: "Môi trường và EMC"
+    slug: environmental-and-emc-testing
+    index: 24
+  - title: "An toàn chức năng"
+    slug: functional-safety
+    index: 25
+  - title: "Bảo mật thiết bị"
+    slug: device-security
+    index: 26
+  - title: "Định lượng độ tin cậy"
+    slug: reliability-quantification
+    index: 27
+  - title: "Tự động hóa kiểm thử"
+    slug: test-automation
+    index: 28
+  - title: "Hồi quy và CI"
+    slug: regression-and-ci
+    index: 29
+  - title: "Sản xuất và sàng lọc"
+    slug: production-testing-and-screening
+    index: 30
+  - title: "Phân tích lỗi thực tế"
+    slug: field-failure-analysis
+    index: 31
+  - title: "Phát hành firmware"
+    slug: firmware-release
+    index: 32
+  - title: "Bàn giao và vận hành"
+    slug: handover-and-operations
+    index: 33

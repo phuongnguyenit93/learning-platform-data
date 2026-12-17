@@ -1,0 +1,58 @@
+roadmap:
+  - id: chan-gpio
+    title: "Chân và GPIO"
+    purpose: "Thiết lập đường tín hiệu số dựa trên sơ đồ chân và giới hạn điện."
+    objectives:
+      - "Tra sơ đồ chân, chức năng thay thế và giới hạn điện của đúng chip."
+      - "Bật xung ngoại vi và cấu hình GPIO, điện trở kéo, kiểu đầu ra."
+      - "Đọc nút nhấn và điều khiển LED với kết nối điện phù hợp."
+  - id: ngat-su-kien
+    title: "Ngắt và sự kiện"
+    purpose: "Phản hồi sự kiện phần cứng với thời gian xử lý có giới hạn."
+    objectives:
+      - "Chọn nguồn sự kiện, điều kiện kích hoạt và mức ưu tiên ngắt."
+      - "Đọc và xử lý cờ trạng thái theo quy tắc của ngoại vi."
+      - "Giữ trình phục vụ ngắt ngắn và bảo vệ dữ liệu chia sẻ với vòng lặp."
+  - id: timer-pwm
+    title: "Timer và PWM"
+    purpose: "Tạo mốc thời gian, đo xung và điều khiển dạng xung đầu ra."
+    objectives:
+      - "Tính bộ chia, giá trị đếm và chu kỳ từ xung đầu vào timer."
+      - "Phân biệt input capture, output compare và chế độ tạo PWM."
+      - "Thiết lập tần số, độ rộng xung và kiểm tra tín hiệu bằng phép đo."
+  - id: adc-lay-mau
+    title: "ADC và lấy mẫu"
+    purpose: "Chuyển tín hiệu cảm biến thành số đo có ý nghĩa vật lý."
+    objectives:
+      - "Chọn kênh, điện áp tham chiếu và thời gian lấy mẫu phù hợp nguồn tín hiệu."
+      - "Liên hệ tần số lấy mẫu, độ phân giải và nguy cơ chồng phổ."
+      - "Quy đổi số ADC, hiệu chỉnh và đánh giá sai số phép đo."
+  - id: dac-xuat-tin-hieu
+    title: "DAC và xuất tín hiệu"
+    purpose: "Tạo điện áp hoặc dạng sóng analog trong giới hạn phần cứng."
+    objectives:
+      - "Phân biệt đầu ra DAC với xung số tạo bằng PWM."
+      - "Tra dải điện áp, thời gian ổn định và khả năng tải của DAC."
+      - "Cập nhật DAC bằng phần mềm hoặc sự kiện timer để tạo tín hiệu thử."
+  - id: bus-truyen-thong
+    title: "Bus truyền thông"
+    purpose: "Kết nối cảm biến và thiết bị nhận bằng giao tiếp phù hợp."
+    objectives:
+      - "Cấu hình khung dữ liệu, baud rate và xử lý lỗi UART."
+      - "Dùng địa chỉ, ACK và điện trở kéo phù hợp khi giao tiếp I2C."
+      - "Chọn chế độ xung nhịp, chip select và độ dài truyền SPI."
+      - "Đặt timeout và đối chiếu tốc độ dữ liệu với nhu cầu lấy mẫu."
+  - id: dma-bo-dem
+    title: "DMA và bộ đệm"
+    purpose: "Chuyển dữ liệu ngoại vi với sự phối hợp rõ ràng giữa DMA và CPU."
+    objectives:
+      - "Cấu hình yêu cầu DMA, hướng truyền, độ rộng dữ liệu và số phần tử."
+      - "Quản lý vùng dữ liệu CPU được đọc khi DMA đang điền bộ đệm vòng."
+      - "Phát hiện lỗi truyền, tràn dữ liệu và giới hạn thông lượng toàn tuyến."
+  - id: tich-hop-do-kiem
+    title: "Tích hợp và đo kiểm"
+    purpose: "Ghép ngoại vi thành bộ thu thập dữ liệu cảm biến đã được kiểm chứng."
+    objectives:
+      - "Phối hợp timer, ADC, DMA và UART để lấy mẫu và xuất dữ liệu theo chu kỳ."
+      - "Dùng máy phân tích logic và máy hiện sóng để kiểm tra giao tiếp, thời gian và điện áp."
+      - "Thử tín hiệu ngoài dải, lỗi giao tiếp và đầu ra chậm để đánh giá mất mẫu."

@@ -1,0 +1,10 @@
+references:
+  - title: "Amazon Connect – Contact records data model"
+    url: "https://docs.aws.amazon.com/connect/latest/adminguide/ctr-data-model.html"
+    description: "Dùng định danh liên hệ và các mốc thời gian để nối những lần xử lý, chuyển tuyến."
+  - title: "Amazon Connect – Metric definitions"
+    url: "https://docs.aws.amazon.com/connect/latest/adminguide/metrics-definitions.html"
+    description: "Đối chiếu cách đếm liên hệ trong hàng chờ, được phục vụ hoặc bị bỏ dở."
+  - title: "Gans, Koole và Mandelbaum – Telephone Call Centers"
+    url: "https://faculty.wharton.upenn.edu/wp-content/uploads/2012/04/Gans-Koole-Mandelbaum-CCReview.pdf"
+    description: "Tính thời gian chờ bằng Erlang C và xem xét ảnh hưởng của khách bỏ chờ khi lập kế hoạch nhân sự."

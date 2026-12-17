@@ -1,0 +1,7 @@
+# Hệ kiểu nâng cao và thiết kế thư viện Rust
+
+Thiết kế thư viện Rust đòi hỏi mô tả rõ những gì bên dùng được phép làm với dữ liệu và hành vi. Generic, trait và các kiểu bao giúp biến hợp đồng đó thành ràng buộc mà compiler có thể kiểm tra. Mô-đun này dành cho người đã hiểu ownership, borrowing, lifetime và các kiểu dữ liệu cơ bản, muốn xây dựng giao diện linh hoạt, giữ được bất biến và có khả năng phát triển lâu dài.
+
+Nội dung đi từ generic, associated type và lựa chọn điều phối đến closure, iterator, con trỏ thông minh và macro. Với [impl Trait](https://doc.rust-lang.org/reference/types/impl-trait.html), một hàm có thể ẩn kiểu trả về cụ thể. Các nhánh trả về vẫn phải thống nhất kiểu cụ thể đó. Trait object dùng điều phối động và yêu cầu trait đáp ứng điều kiện dyn compatibility. [Arc](https://doc.rust-lang.org/std/sync/struct.Arc.html) cung cấp đếm tham chiếu nguyên tử, còn khả năng chia sẻ dữ liệu an toàn giữa các luồng phụ thuộc vào kiểu bên trong. Người học sẽ tập đọc các ràng buộc này để chọn cách biểu đạt phù hợp.
+
+Kết quả hướng tới là tự thiết kế API dùng generic, closure hoặc iterator, lựa chọn con trỏ thông minh có chủ đích và dùng newtype, trường riêng tư cùng macro để tổ chức mã thư viện. Khi công bố API, bạn cần lưu ý rằng thay đổi trait bound, implementation hay các đặc tính Send và Sync có thể ảnh hưởng đến mã đã hoạt động. Việc đánh giá thay đổi theo [hướng dẫn SemVer của Cargo](https://doc.rust-lang.org/cargo/reference/semver.html) giúp kết nối thiết kế kiểu với khả năng nâng cấp thư viện.

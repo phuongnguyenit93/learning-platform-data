@@ -1,0 +1,62 @@
+roadmap:
+- id: du-an-va-app-router
+  title: Dự án và App Router
+  purpose: Tổ chức cấu trúc ứng dụng và điều hướng theo cây thư mục.
+  objectives:
+  - Khởi tạo dự án và phân biệt vai trò của Next.js với React.
+  - Thiết kế page, layout, route lồng nhau và tham số động.
+  - Xử lý điều hướng, trang không tìm thấy và giao diện dùng chung.
+- id: ranh-gioi-may-chu-trinh-duyet
+  title: Máy chủ và trình duyệt
+  purpose: Đặt mã và dữ liệu vào môi trường thực thi phù hợp.
+  objectives:
+  - Phân biệt Server Components, Client Components và ranh giới giữa chúng.
+  - Giữ xử lý dữ liệu nhạy cảm trên máy chủ và giới hạn mã gửi đến trình duyệt.
+  - Kết hợp tương tác React với nội dung được dựng từ máy chủ.
+- id: doc-du-lieu-va-hien-thi
+  title: Dữ liệu và hiển thị
+  purpose: Tải dữ liệu và trình bày nội dung với hành vi chờ, lỗi rõ ràng.
+  objectives:
+  - Tổ chức truy cập API hoặc cơ sở dữ liệu theo trách nhiệm.
+  - Lựa chọn lấy dữ liệu ở máy chủ hoặc trình duyệt theo nhu cầu tương tác.
+  - Kết hợp tải song song, Suspense và giao diện chờ để giảm thời gian đợi.
+  - Xử lý lỗi và trạng thái rỗng tại phạm vi phù hợp.
+- id: route-handlers-va-thao-tac
+  title: Route Handlers và thao tác
+  purpose: Xây dựng điểm xử lý HTTP và luồng thay đổi dữ liệu ở máy chủ.
+  objectives:
+  - Thiết kế Route Handlers theo phương thức, đầu vào, mã trạng thái và phản hồi.
+  - Dùng Server Actions cho thao tác phù hợp với giao diện ứng dụng.
+  - Kiểm tra đầu vào, xử lý lỗi và phản hồi trạng thái sau thao tác.
+  - Tách logic nghiệp vụ khỏi lớp xử lý yêu cầu để kiểm thử và tái sử dụng.
+- id: cache-va-lam-moi
+  title: Cache và làm mới
+  purpose: Cân bằng tốc độ phản hồi với yêu cầu dữ liệu mới và phạm vi chia sẻ.
+  objectives:
+  - Xác định mô hình cache theo phiên bản và cấu hình ứng dụng.
+  - Phân biệt dữ liệu dùng chung, dữ liệu theo yêu cầu và dữ liệu riêng người dùng.
+  - Chọn thời hạn cache và làm mới theo thời gian hoặc sự kiện thay đổi.
+  - Kiểm tra dữ liệu hiển thị sau cập nhật và khi điều hướng giữa các trang.
+- id: xac-thuc-va-phan-quyen
+  title: Xác thực và phân quyền
+  purpose: Quản lý phiên người dùng và kiểm soát truy cập tại điểm xử lý dữ liệu.
+  objectives:
+  - Tích hợp giải pháp xác thực và quản lý phiên phù hợp với ứng dụng.
+  - Kiểm tra quyền ở lớp dữ liệu, Route Handlers và Server Actions.
+  - Quản lý cookie, bí mật và thông tin chuyển qua ranh giới máy chủ với trình duyệt.
+  - Kiểm tra hành vi của dữ liệu cá nhân khi sử dụng cache.
+- id: sieu-du-lieu-va-trai-nghiem
+  title: Siêu dữ liệu và trải nghiệm
+  purpose: Hoàn thiện cách trang hiển thị, được tìm thấy và chia sẻ.
+  objectives:
+  - Khai báo metadata tĩnh hoặc theo dữ liệu cho từng nhóm trang.
+  - Cấu hình tiêu đề, mô tả, ảnh chia sẻ và các tệp metadata phù hợp.
+  - Tối ưu ảnh, phông chữ và khả năng truy cập theo trải nghiệm cần đạt.
+- id: kiem-thu-va-trien-khai
+  title: Kiểm thử và triển khai
+  purpose: Kiểm chứng ứng dụng hoàn chỉnh trong môi trường tương ứng với cách vận hành.
+  objectives:
+  - Kết hợp kiểm thử đơn vị, tích hợp và luồng đầu cuối theo thành phần cần kiểm tra.
+  - Kiểm thử điều hướng, xác thực, thao tác dữ liệu và làm mới cache.
+  - Lựa chọn máy chủ Node.js, container, nền tảng có adapter hoặc xuất tĩnh theo tính năng.
+  - Quản lý cấu hình môi trường, kiểm tra bản build và theo dõi lỗi sau triển khai.

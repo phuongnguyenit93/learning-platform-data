@@ -1,0 +1,115 @@
+menu:
+  - title: "Tổng quan Linux"
+    slug: linux-fundamentals
+    index: 0
+  - title: "Bản phân phối"
+    slug: distributions
+    index: 1
+  - title: "Môi trường thực hành"
+    slug: practice-environment
+    index: 2
+  - title: "Cài đặt Ubuntu"
+    slug: ubuntu-installation
+    index: 3
+  - title: "Khởi động hệ thống"
+    slug: system-boot
+    index: 4
+  - title: "Dòng lệnh"
+    slug: command-line
+    index: 5
+  - title: "Tệp và thư mục"
+    slug: files-and-directories
+    index: 6
+  - title: "Xử lý văn bản"
+    slug: text-processing
+    index: 7
+  - title: "Script Bash"
+    slug: bash-scripting
+    index: 8
+  - title: "Người dùng và nhóm"
+    slug: users-and-groups
+    index: 9
+  - title: "Phân quyền"
+    slug: permission-management
+    index: 10
+  - title: "Tiến trình"
+    slug: process-management
+    index: 11
+  - title: "Dịch vụ systemd"
+    slug: systemd-services
+    index: 12
+  - title: "Gói APT"
+    slug: apt-packages
+    index: 13
+  - title: "Ứng dụng Snap"
+    slug: snap-applications
+    index: 14
+  - title: "Nhân Linux"
+    slug: kernel-management
+    index: 15
+  - title: "Thiết bị phần cứng"
+    slug: hardware-devices
+    index: 16
+  - title: "Đĩa và phân vùng"
+    slug: disks-and-partitions
+    index: 17
+  - title: "Hệ thống tệp"
+    slug: file-systems
+    index: 18
+  - title: "LVM và RAID"
+    slug: lvm-and-raid
+    index: 19
+  - title: "Bộ nhớ và swap"
+    slug: memory-and-swap
+    index: 20
+  - title: "Mạng Linux"
+    slug: networking
+    index: 21
+  - title: "Cấu hình Netplan"
+    slug: netplan-configuration
+    index: 22
+  - title: "DNS và thời gian"
+    slug: dns-and-time
+    index: 23
+  - title: "Truy cập SSH"
+    slug: ssh-access
+    index: 24
+  - title: "Tường lửa"
+    slug: firewalls
+    index: 25
+  - title: "Bảo mật hệ thống"
+    slug: system-security
+    index: 26
+  - title: "Nhật ký hệ thống"
+    slug: system-logs
+    index: 27
+  - title: "Chẩn đoán sự cố"
+    slug: troubleshooting
+    index: 28
+  - title: "Hiệu năng"
+    slug: performance-analysis
+    index: 29
+  - title: "Sao lưu và phục hồi"
+    slug: backup-and-recovery
+    index: 30
+  - title: "Máy trạm Ubuntu"
+    slug: ubuntu-workstation
+    index: 31
+  - title: "Dịch vụ máy chủ"
+    slug: server-service-administration
+    index: 32
+  - title: "Ảo hóa và container"
+    slug: virtualization-and-containers
+    index: 33
+  - title: "Tự động hóa vận hành"
+    slug: operations-automation
+    index: 34
+  - title: "Cập nhật và nâng cấp"
+    slug: updates-and-upgrades
+    index: 35
+  - title: "Cứu hộ hệ thống"
+    slug: system-rescue
+    index: 36
+  - title: "Thực hành tổng hợp"
+    slug: integrated-labs
+    index: 37

@@ -1,0 +1,50 @@
+roadmap:
+  - id: phan-loai-bieu-thuc-va-tham-chieu
+    title: "Phân loại biểu thức và tham chiếu"
+    purpose: "Nắm vững phân loại biểu thức C++ và ngữ nghĩa tham chiếu để kiểm soát vòng đời đối tượng."
+    objectives:
+      - "Phân biệt glvalue, prvalue, xvalue, lvalue và rvalue trong biểu thức."
+      - "Giải thích quy tắc gắn kết của tham chiếu lvalue, const lvalue và rvalue."
+      - "Áp dụng std::move đúng ngữ cảnh để chuyển giao tài nguyên an toàn."
+  - id: suy-luan-kieu-va-chuyen-tiep
+    title: "Suy luận kiểu và chuyển tiếp đối số"
+    purpose: "Hiểu cơ chế suy luận kiểu và kỹ thuật chuyển tiếp hoàn hảo nhằm bảo toàn loại giá trị của đối số."
+    objectives:
+      - "Phân tích quy tắc suy luận kiểu cho template, auto và decltype."
+      - "Giải thích quy tắc gộp tham chiếu và nhận diện tham chiếu chuyển tiếp T&&."
+      - "Sử dụng std::forward để chuyển tiếp hoàn hảo đối số qua các lớp bọc tổng quát."
+  - id: phan-giai-ham-nap-chong
+    title: "Phân giải hàm nạp chồng"
+    purpose: "Hiểu cách trình biên dịch tìm kiếm, lọc và chọn hàm tối ưu trong tập nạp chồng."
+    objectives:
+      - "Mô tả quy trình tìm tên thông thường và tìm kiếm phụ thuộc đối số (ADL)."
+      - "Xác định tập hàm khả thi và xếp hạng chuỗi chuyển đổi kiểu ngầm định."
+      - "Phân tích thứ tự ưu tiên giữa hàm thường, hàm template và hàm có ràng buộc."
+  - id: lap-trinh-tong-quat-template
+    title: "Lập trình tổng quát với Template"
+    purpose: "Xây dựng các thành phần tái sử dụng theo kiểu dữ liệu bằng hệ thống template C++."
+    objectives:
+      - "Thiết kế function template, class template, variable template và alias template."
+      - "Áp dụng chuyên biệt hóa toàn phần và từng phần cho hành vi đặc thù theo kiểu."
+      - "Khai thác variadic templates và fold expressions cho số lượng tham số bất kỳ."
+  - id: rang-buoc-kieu-va-concepts
+    title: "Ràng buộc kiểu và Concepts"
+    purpose: "Biểu đạt rõ yêu cầu lên tham số template để kiểm soát nạp chồng và cải thiện thông báo lỗi."
+    objectives:
+      - "So sánh cơ chế SFINAE truyền thống với mệnh đề requires và Concepts của C++20."
+      - "Định nghĩa và kết hợp các concept bằng biểu thức requires và thư viện <concepts>."
+      - "Áp dụng quy tắc bao hàm (subsumption) để phân định thứ tự ưu tiên giữa các ràng buộc."
+  - id: tinh-toan-luc-bien-dich
+    title: "Tính toán và kiểm tra lúc biên dịch"
+    purpose: "Chuyển logic kiểm tra kiểu và tính toán sang giai đoạn biên dịch để tối ưu hiệu năng và độ an toàn."
+    objectives:
+      - "Phân biệt phạm vi thực thi của constexpr, consteval và constinit."
+      - "Dùng if constexpr và static_assert để rẽ nhánh và kiểm tra bất biến lúc biên dịch."
+      - "Khai thác thư viện <type_traits> để truy vấn và biến đổi thông tin kiểu."
+  - id: thiet-ke-thu-vien-tong-quat
+    title: "Thiết kế thư viện tổng quát"
+    purpose: "Tổng hợp hệ kiểu, concepts và template để xây dựng giao diện thư viện C++ hiện đại, an toàn và dễ mở rộng."
+    objectives:
+      - "Kết hợp suy luận kiểu, chuyển tiếp hoàn hảo và concepts trong thiết kế API tổng quát."
+      - "Áp dụng các mẫu thiết kế tĩnh như CRTP và điểm tùy biến (customization points)."
+      - "Nhận diện và phòng tránh lỗi phổ biến về phụ thuộc tên, chuyển đổi ngầm và phình mã."

@@ -1,0 +1,115 @@
+menu:
+  - title: "Mô hình dịch vụ"
+    slug: passenger-transport-models
+    index: 0
+  - title: "Đối tượng vận tải"
+    slug: bookings-passengers-and-trips
+    index: 1
+  - title: "Mạng tuyến và điểm dừng"
+    slug: routes-and-stops
+    index: 2
+  - title: "Lịch phục vụ"
+    slug: service-timetables
+    index: 3
+  - title: "Hoạch định năng lực"
+    slug: transport-capacity-planning
+    index: 4
+  - title: "Phương tiện và ghế"
+    slug: vehicles-and-seats
+    index: 5
+  - title: "Tài xế và ca làm"
+    slug: drivers-and-shifts
+    index: 6
+  - title: "Phân công nguồn lực"
+    slug: vehicle-and-driver-assignment
+    index: 7
+  - title: "Tìm hành trình"
+    slug: journey-search
+    index: 8
+  - title: "Sản phẩm vé"
+    slug: ticket-products
+    index: 9
+  - title: "Đặt chỗ theo tuyến"
+    slug: scheduled-trip-booking
+    index: 10
+  - title: "Giữ ghế đồng thời"
+    slug: concurrent-seat-reservations
+    index: 11
+  - title: "Hành khách và nhóm"
+    slug: passengers-and-groups
+    index: 12
+  - title: "Kênh bán và đại lý"
+    slug: ticket-sales-channels-and-agents
+    index: 13
+  - title: "Thu tiền và phát hành"
+    slug: payment-and-ticket-issuance
+    index: 14
+  - title: "Đổi hủy và hoàn tiền"
+    slug: ticket-changes-cancellations-and-refunds
+    index: 15
+  - title: "Yêu cầu đặt chuyến"
+    slug: ride-requests
+    index: 16
+  - title: "Báo giá và giờ đón"
+    slug: fare-quotes-and-pickup-times
+    index: 17
+  - title: "Ghép xe và nhận chuyến"
+    slug: driver-matching-and-ride-acceptance
+    index: 18
+  - title: "Chuyến đặt trước"
+    slug: scheduled-rides
+    index: 19
+  - title: "Chuyến ghép khách"
+    slug: ride-pooling
+    index: 20
+  - title: "Điều hành tuyến"
+    slug: route-dispatch
+    index: 21
+  - title: "Đón khách và soát vé"
+    slug: boarding-and-ticket-validation
+    index: 22
+  - title: "Trả khách và nối chuyến"
+    slug: drop-offs-and-connections
+    index: 23
+  - title: "Định vị và dự báo"
+    slug: vehicle-location-and-arrival-estimates
+    index: 24
+  - title: "Thay xe và phục vụ lại"
+    slug: vehicle-replacement-and-rebooking
+    index: 25
+  - title: "Gián đoạn và an toàn"
+    slug: transport-disruptions-and-safety
+    index: 26
+  - title: "Khách vắng mặt"
+    slug: passenger-no-shows
+    index: 27
+  - title: "Cấu trúc giá cước"
+    slug: fare-structure
+    index: 28
+  - title: "Chốt cước và điều chỉnh"
+    slug: final-fares-and-adjustments
+    index: 29
+  - title: "Đối soát chuyến"
+    slug: trip-reconciliation
+    index: 30
+  - title: "Phục vụ và khiếu nại"
+    slug: passenger-service-and-complaints
+    index: 31
+  - title: "Khả năng tiếp cận"
+    slug: passenger-accessibility
+    index: 32
+  - title: "Vận tải theo hợp đồng"
+    slug: contract-passenger-transport
+    index: 33
+  - title: "Dữ liệu và liên thông"
+    slug: transport-data-interoperability
+    index: 34
+  - title: "Quyền và dấu vết"
+    slug: transport-access-and-audit-trails
+    index: 35
+  - title: "Hiệu quả vận hành"
+    slug: transport-performance
+    index: 36
+  - title: "Thực hành xuyên suốt"
+    slug: passenger-journey-case-study
+    index: 37

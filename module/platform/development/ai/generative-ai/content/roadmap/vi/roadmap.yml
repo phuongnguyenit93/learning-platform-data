@@ -1,0 +1,63 @@
+roadmap:
+  - id: mo-hinh-va-bai-toan
+    title: "Mô hình và bài toán"
+    purpose: "Chọn cách ứng dụng AI tạo sinh phù hợp với nhiệm vụ và điều kiện triển khai."
+    objectives:
+      - "Nhận diện vai trò của mô hình ngôn ngữ và mô hình đa phương thức."
+      - "Giải thích token, cửa sổ ngữ cảnh và tham số sinh của mô hình ngôn ngữ."
+      - "Chọn API hoặc mô hình tự triển khai theo chất lượng, dữ liệu, tài nguyên và giấy phép."
+      - "Xác định tiêu chí thành công và xây dựng bản thử nghiệm làm mốc so sánh."
+  - id: thiet-ke-ngu-canh
+    title: "Thiết kế ngữ cảnh"
+    purpose: "Cung cấp chỉ dẫn và thông tin cần thiết để đầu ra đáp ứng yêu cầu."
+    objectives:
+      - "Diễn đạt nhiệm vụ, ràng buộc và ví dụ minh họa rõ ràng."
+      - "Tách chỉ dẫn, dữ liệu tham khảo và nội dung không đáng tin cậy."
+      - "Quản lý lịch sử hội thoại, bộ nhớ và ngân sách ngữ cảnh."
+      - "Yêu cầu đầu ra có cấu trúc và kiểm tra kết quả bằng schema."
+  - id: truy-xuat-voi-rag
+    title: "Trả lời có nguồn"
+    purpose: "Dùng bộ truy xuất có sẵn để trả lời câu hỏi dựa trên tài liệu."
+    objectives:
+      - "Chọn giữa đưa tài liệu trực tiếp vào ngữ cảnh và truy xuất khi cần."
+      - "Chỉ dùng các đoạn người hỏi được phép đọc và giữ thông tin nguồn."
+      - "Đối chiếu từng ý trả lời với trích dẫn và báo khi thiếu bằng chứng."
+  - id: cong-cu-va-tac-tu
+    title: "Gọi hàm có kiểm soát"
+    purpose: "Cho mô hình đề xuất một lời gọi hàm và kiểm chứng kết quả trong ứng dụng."
+    objectives:
+      - "Phân biệt trả về JSON, gọi hàm, làm theo quy trình cố định và dùng tác tử."
+      - "Mô tả một hàm tra cứu chỉ đọc và kiểm tra đối số cùng quyền truy cập."
+      - "Đưa kết quả về cho mô hình rồi kiểm tra câu trả lời với dữ liệu tra cứu."
+  - id: danh-gia-he-thong
+    title: "Đánh giá và an toàn"
+    purpose: "So sánh các phiên bản ứng dụng trên cùng bộ tình huống thử nghiệm."
+    objectives:
+      - "Xây tập đánh giá có ca điển hình, trường hợp biên và chỉ dẫn cài trong dữ liệu."
+      - "Đo độ đúng, mức bám nguồn, tính hợp lệ của dữ liệu và độ chính xác của lời gọi hàm."
+      - "Đối chiếu kết quả chấm tự động với người đánh giá và kiểm tra hồi quy sau thay đổi."
+      - "Thử yêu cầu vượt quyền để xác định khi nào phải từ chối hoặc chuyển cho người có thẩm quyền duyệt."
+  - id: tinh-chinh-mo-hinh
+    title: "Tinh chỉnh mô hình"
+    purpose: "Điều chỉnh hành vi mô hình bằng dữ liệu huấn luyện khi bài toán cần."
+    objectives:
+      - "Xác định khi nào cải thiện ngữ cảnh, RAG hoặc tinh chỉnh phù hợp với lỗi quan sát được."
+      - "Chuẩn bị dữ liệu chất lượng và tách tập huấn luyện, kiểm định, đánh giá."
+      - "Lựa chọn tinh chỉnh toàn bộ hoặc phương pháp tiết kiệm tham số như LoRA."
+      - "So sánh với mô hình gốc và phát hiện quá khớp, rò rỉ dữ liệu đánh giá."
+  - id: du-lieu-da-phuong-thuc
+    title: "Dữ liệu đa phương thức"
+    purpose: "Kết hợp các dạng dữ liệu theo khả năng đầu vào và đầu ra của mô hình."
+    objectives:
+      - "Xác định mô hình hỗ trợ văn bản, ảnh, âm thanh hoặc video theo tác vụ."
+      - "Chuẩn hóa và đóng gói dữ liệu bằng bộ xử lý phù hợp với mô hình."
+      - "Thực hành hỏi đáp, trích xuất hoặc sinh nội dung theo phương thức được hỗ trợ."
+      - "Kiểm tra lỗi nhận dạng, mất thông tin và giới hạn xử lý dữ liệu."
+  - id: trien-khai-va-van-hanh
+    title: "Hoàn thiện ứng dụng"
+    purpose: "Kiểm tra chất lượng, chi phí và độ ổn định của ứng dụng trước và sau triển khai."
+    objectives:
+      - "Đo độ trễ và chi phí của từng bước trên các yêu cầu đại diện."
+      - "Kiểm thử hội thoại dài, dữ liệu nhạy cảm và tình huống dịch vụ mô hình gặp lỗi."
+      - "Tái hiện lỗi từ phiên bản mô hình, lời nhắc và dấu vết thực thi đã che dữ liệu nhạy cảm."
+      - "Đối chiếu kết quả thực tế với tập kiểm thử và báo cáo giới hạn của ứng dụng."

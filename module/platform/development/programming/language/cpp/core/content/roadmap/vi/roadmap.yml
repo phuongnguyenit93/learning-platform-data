@@ -1,0 +1,50 @@
+roadmap:
+  - id: bien-dich-va-chuong-trinh-dau-tien
+    title: "Biên dịch & Cấu trúc chương trình"
+    purpose: "Hiểu quy trình dịch mã nguồn C++ thành tệp thực thi và cấu trúc cơ bản của một chương trình."
+    objectives:
+      - "Trình bày các bước tiền xử lý, biên dịch và liên kết tạo tệp thực thi."
+      - "Viết hàm main, sử dụng nhập xuất chuẩn và kiểm soát cảnh báo trình biên dịch."
+      - "Phân biệt lỗi biên dịch, lỗi liên kết và lỗi lúc chạy."
+  - id: kieu-du-lieu-va-bieu-thuc
+    title: "Kiểu dữ liệu & Biểu thức"
+    purpose: "Làm chủ hệ thống kiểu tĩnh, biến, toán tử và luồng điều khiển trong C++."
+    objectives:
+      - "Chọn kiểu dữ liệu nguyên thủy, hằng số và ép kiểu phù hợp cho bài toán."
+      - "Đánh giá biểu thức, độ ưu tiên toán tử và tránh hành vi không xác định."
+      - "Xây dựng logic rẽ nhánh và vòng lặp rõ ràng, an toàn phạm vi biến."
+  - id: ham-va-pham-vi
+    title: "Hàm & Phạm vi"
+    purpose: "Tách nhỏ logic bằng hàm, kiểm soát truyền tham số và thời gian sống của biến."
+    objectives:
+      - "Khai báo và định nghĩa hàm, phân biệt truyền theo giá trị và truyền theo tham chiếu."
+      - "Sử dụng nạp chồng hàm và tham số mặc định đúng ngữ cảnh."
+      - "Hiểu phạm vi khối lệnh, vòng đời biến cục bộ và không gian tên (namespace)."
+  - id: con-tro-va-tham-chieu
+    title: "Con trỏ & Tham chiếu"
+    purpose: "Nắm vững cách truy cập gián tiếp bộ nhớ, địa chỉ và quản lý vòng đời đối tượng."
+    objectives:
+      - "Phân biệt địa chỉ bộ nhớ, con trỏ (nullptr) và tham chiếu trong C++."
+      - "Lựa chọn giữa giá trị, tham chiếu, tham chiếu hằng và con trỏ khi truyền dữ liệu."
+      - "Nhận diện các rủi ro quản lý bộ nhớ thủ công như con trỏ treo và rò rỉ bộ nhớ."
+  - id: lop-va-ham-khoi-tao
+    title: "Lớp & Hàm khởi tạo"
+    purpose: "Mô hình hóa dữ liệu và hành vi thành đối tượng đóng gói có trạng thái hợp lệ."
+    objectives:
+      - "Thiết kế lớp với thuộc tính riêng tư, phương thức công khai và tính đóng gói."
+      - "Viết hàm khởi tạo, danh sách khởi tạo thành viên và hàm hủy để quản lý tài nguyên (RAII)."
+      - "Kiểm soát sao chép và gán đối tượng bằng ngữ nghĩa hằng (const) và hàm thành viên đặc biệt."
+  - id: ke-thua-va-da-hinh
+    title: "Kế thừa & Đa hình"
+    purpose: "Mở rộng hành vi lớp một cách có kiểm soát và thiết kế giao diện đa hình an toàn."
+    objectives:
+      - "Thiết kế phân cấp lớp với kế thừa công khai và phân biệt quan hệ \"là một\" với hợp thành."
+      - "Sử dụng hàm ảo (virtual), override, final và hàm hủy ảo cho đa hình động."
+      - "Xây dựng lớp trừu tượng và giao diện để tách rời phần phụ thuộc."
+  - id: ngoai-le-va-to-chuc-ma-nguon
+    title: "Ngoại lệ & Tổ chức mã nguồn"
+    purpose: "Xử lý lỗi có cấu trúc và chia tách dự án C++ nhiều tệp chuẩn xác."
+    objectives:
+      - "Ném và bắt ngoại lệ đúng phân cấp, bảo đảm an toàn tài nguyên khi xảy ra lỗi."
+      - "Tách khai báo trong tệp tiêu đề (.hpp/.h) và cài đặt trong tệp nguồn (.cpp) cùng include guard."
+      - "Áp dụng quy tắc một định nghĩa (ODR) để biên dịch và liên kết nhiều đơn vị dịch."

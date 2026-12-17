@@ -1,0 +1,106 @@
+menu:
+  - title: "Mô hình hành vi"
+    slug: behavior-model
+    index: 0
+  - title: "Ngữ cảnh thực thi"
+    slug: execution-contexts
+    index: 1
+  - title: "Môi trường từ vựng"
+    slug: lexical-environments
+    index: 2
+  - title: "Binding và khởi tạo"
+    slug: bindings-and-initialization
+    index: 3
+  - title: "Closure"
+    slug: closures
+    index: 4
+  - title: "Thiết kế với closure"
+    slug: closure-design
+    index: 5
+  - title: "Quy tắc this"
+    slug: this-binding
+    index: 6
+  - title: "Gọi và khởi tạo hàm"
+    slug: calls-and-construction
+    index: 7
+  - title: "Danh tính và tham chiếu"
+    slug: identity-and-references
+    index: 8
+  - title: "Cơ chế đối tượng"
+    slug: object-mechanics
+    index: 9
+  - title: "Property descriptor"
+    slug: property-descriptors
+    index: 10
+  - title: "Getter, setter và receiver"
+    slug: accessors-and-receivers
+    index: 11
+  - title: "Liệt kê thuộc tính"
+    slug: property-enumeration
+    index: 12
+  - title: "Prototype"
+    slug: prototypes
+    index: 13
+  - title: "Lớp và kế thừa"
+    slug: classes-and-inheritance
+    index: 14
+  - title: "Chuyển kiểu tùy biến"
+    slug: custom-coercion
+    index: 15
+  - title: "Giao thức lặp"
+    slug: iteration-protocols
+    index: 16
+  - title: "Iterator tùy biến"
+    slug: custom-iterators
+    index: 17
+  - title: "Iterator Helpers"
+    slug: iterator-helpers
+    index: 18
+  - title: "Generator"
+    slug: generators
+    index: 19
+  - title: "Từ iterator đến async iterator"
+    slug: sync-to-async-iteration
+    index: 20
+  - title: "Nền tảng Proxy"
+    slug: proxy-basics
+    index: 21
+  - title: "Proxy cho thuộc tính"
+    slug: property-traps
+    index: 22
+  - title: "Proxy cho cấu trúc"
+    slug: structural-traps
+    index: 23
+  - title: "Proxy cho hàm"
+    slug: function-traps
+    index: 24
+  - title: "Reflect"
+    slug: reflect
+    index: 25
+  - title: "Giới hạn của Proxy"
+    slug: proxy-invariants
+    index: 26
+  - title: "Ứng dụng metaprogramming"
+    slug: metaprogramming-patterns
+    index: 27
+  - title: "Khả năng truy cập và GC"
+    slug: reachability-and-gc
+    index: 28
+  - title: "Tham chiếu yếu"
+    slug: weak-references
+    index: 29
+  - title: "Chẩn đoán lỗi tham chiếu"
+    slug: reference-errors
+    index: 30
+  - title: "Nguồn rò rỉ bộ nhớ"
+    slug: memory-leak-sources
+    index: 31
+  - title: "Công cụ bộ nhớ"
+    slug: memory-profiling
+    index: 32
+  - title: "Thiết kế vòng đời"
+    slug: resource-lifetimes
+    index: 33
+  - title: "Kiểm chứng hành vi"
+    slug: behavior-tests
+    index: 34

@@ -1,0 +1,3 @@
+menuLevel1: Workqueue và timer
+menuLevel2: Dùng k_timer và nhận diện expiry callback chạy trong ngữ cảnh ngắt
+status: ""

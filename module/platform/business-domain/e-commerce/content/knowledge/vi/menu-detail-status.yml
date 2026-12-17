@@ -1,0 +1,3883 @@
+menu:
+- slug: online-business-models
+  title: Mô hình kinh doanh
+  childs:
+  - slug: online-business-models-001
+    title: Phân biệt bán lẻ trực tiếp, bán sỉ và sàn nhiều nhà bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-business-models-002
+    title: Xác định bên bán, bên thu tiền và bên chịu trách nhiệm với khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-business-models-003
+    title: Phân biệt hàng sở hữu, hàng ký gửi và hàng bán theo đặt trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-business-models-004
+    title: Nhận diện khác biệt nghiệp vụ giữa hàng vật lý và hàng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-business-models-005
+    title: Xác định phạm vi giao dịch từ xem sản phẩm đến kết thúc hậu mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-business-models-006
+    title: Phân biệt giá trị đơn hàng, tiền đã thu và doanh thu được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-business-models-007
+    title: Xác định cam kết với khách tại từng điểm chốt giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-business-models-008
+    title: Thiết lập cửa hàng mẫu với biến thể, hai kho và nhiều loại ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-business-models-009
+    title: Thực hành mô tả một giao dịch mua nhiều sản phẩm từ đầu đến cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shopping-journey
+  title: Hành trình mua hàng
+  childs:
+  - slug: shopping-journey-001
+    title: Theo dõi hành trình từ khám phá sản phẩm đến xác nhận nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-journey-002
+    title: Phân biệt ý định mua, giỏ hàng, phiên chốt đơn và đơn đã tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-journey-003
+    title: Xác định những thông tin khách cần trước khi quyết định mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-journey-004
+    title: Phân tích hành trình khách vãng lai và khách có tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-journey-005
+    title: Xử lý hành trình mua trên nhiều thiết bị và nhiều phiên truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-journey-006
+    title: Xác định điểm khách có thể thay đổi sản phẩm, địa chỉ và phương thức trả tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-journey-007
+    title: Phân tích việc bỏ giỏ, bỏ bước chốt đơn và bỏ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-journey-008
+    title: Liên kết thông báo cho khách với thay đổi thực tế của giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-journey-009
+    title: Thực hành tìm điểm đứt gãy trong hành trình của cửa hàng mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: buyer-accounts
+  title: Khách mua và tài khoản
+  childs:
+  - slug: buyer-accounts-001
+    title: Phân biệt người đặt mua, người thanh toán và người nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-accounts-002
+    title: Xác định thông tin tối thiểu để khách vãng lai đặt đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-accounts-003
+    title: Liên kết đơn mua trước đó khi khách tạo tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-accounts-004
+    title: Xử lý giỏ hàng khi đăng nhập, đăng xuất và chuyển tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-accounts-005
+    title: Xác định điều kiện gộp giỏ vãng lai với giỏ của tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-accounts-006
+    title: Quản lý nhiều địa chỉ và lựa chọn địa chỉ cho từng lần mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-accounts-007
+    title: Phân tích khách cá nhân, khách doanh nghiệp và người mua hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-accounts-008
+    title: Xác định quyền xem đơn và yêu cầu hậu mãi của từng vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-accounts-009
+    title: Xử lý thay đổi thông tin tài khoản sau khi đơn đã phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: buyer-accounts-010
+    title: Thực hành xử lý một người nhận có nhiều đơn từ các tài khoản khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-catalog
+  title: Danh mục sản phẩm
+  childs:
+  - slug: product-catalog-001
+    title: Phân biệt sản phẩm, mặt hàng bán được và mã hàng nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-catalog-002
+    title: Thiết kế cây ngành hàng phục vụ mua sắm và quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-catalog-003
+    title: Cho phép một sản phẩm xuất hiện trong nhiều danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-catalog-004
+    title: Xác định thuộc tính chung và thuộc tính riêng theo ngành hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-catalog-005
+    title: Phân biệt thương hiệu, bộ sưu tập, nhãn và danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-catalog-006
+    title: Quản lý đơn vị tính và quy cách bán theo chiếc, bộ hoặc khối lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-catalog-007
+    title: Phân biệt sản phẩm gốc với thông tin chào bán của từng nhà bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-catalog-008
+    title: Xử lý chuyển danh mục, ngừng danh mục và sản phẩm chưa được phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-catalog-009
+    title: Xác định dữ liệu còn phải tra cứu sau khi sản phẩm ngừng kinh doanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-catalog-010
+    title: Thực hành tổ chức danh mục cho áo, giày và bộ quà của cửa hàng mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-variants-and-specifications
+  title: Biến thể và quy cách
+  childs:
+  - slug: product-variants-and-specifications-001
+    title: Xác định tổ hợp màu, cỡ và thuộc tính tạo thành một biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-variants-and-specifications-002
+    title: Phân biệt thuộc tính mô tả với thuộc tính làm thay đổi mã hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-variants-and-specifications-003
+    title: Xử lý tổ hợp biến thể không tồn tại hoặc chưa được mở bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-variants-and-specifications-004
+    title: Quản lý giá, hình ảnh và tồn kho riêng cho từng biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-variants-and-specifications-005
+    title: Xác định mã bán cho sản phẩm đóng gói sẵn và bộ tự chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-variants-and-specifications-006
+    title: Phân tích bán lẻ, bán theo thùng và quy đổi đơn vị tồn kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-variants-and-specifications-007
+    title: Xử lý số lượng lẻ, trọng lượng dự kiến và trọng lượng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-variants-and-specifications-008
+    title: Phân tích sản phẩm cá nhân hóa và dữ liệu khách phải cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-variants-and-specifications-009
+    title: Giữ khả năng nhận diện hàng đã mua khi tên hoặc thuộc tính thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-variants-and-specifications-010
+    title: Thực hành phát hiện hai mã hàng đang mô tả cùng một mặt hàng bán được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-detail-pages
+  title: Thông tin bán hàng
+  childs:
+  - slug: product-detail-pages-001
+    title: Xác định thông tin phải có trên trang chi tiết sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-detail-pages-002
+    title: Mô tả giá hiển thị, khoảng giá và giá theo biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-detail-pages-003
+    title: Phân biệt hình ảnh minh họa với cấu hình thực tế khách lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-detail-pages-004
+    title: Công bố quy cách, đơn vị tính và số lượng tối thiểu dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-detail-pages-005
+    title: Thể hiện điều kiện bảo hành, đổi trả và hạn chế mua theo sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-detail-pages-006
+    title: Xác định nguồn và thời điểm cập nhật thông tin bán hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-detail-pages-007
+    title: Xử lý thông tin sản phẩm không nhất quán giữa danh sách và trang chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-detail-pages-008
+    title: Lưu nội dung đã cam kết khi mô tả sản phẩm được chỉnh sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-detail-pages-009
+    title: Thực hành nghiệm thu trang sản phẩm có nhiều biến thể và chính sách khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sales-eligibility
+  title: Điều kiện mở bán
+  childs:
+  - slug: sales-eligibility-001
+    title: Phân biệt đã xuất bản, được phép bán và đang có hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-eligibility-002
+    title: Xác định phạm vi bán theo kênh, vùng và nhóm khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-eligibility-003
+    title: Thiết kế thời gian bắt đầu, kết thúc và múi giờ mở bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-eligibility-004
+    title: Áp dụng số lượng mua tối thiểu và tối đa theo từng chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-eligibility-005
+    title: Phân tích hàng đặt trước, hàng chờ bổ sung và hàng có ngày giao dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-eligibility-006
+    title: Xử lý hàng ngừng bán khi đang nằm trong giỏ hoặc đơn chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-eligibility-007
+    title: Xác định điều kiện bán hàng cận hạn, hàng giới hạn và hàng theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-eligibility-008
+    title: Quản lý việc tạm ngừng bán do dữ liệu, chất lượng hoặc nhà bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-eligibility-009
+    title: Xác định thứ tự giải thích khi sản phẩm đồng thời vi phạm nhiều điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-eligibility-010
+    title: Thực hành lập các trường hợp được mua và không được mua một sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-search
+  title: Tìm kiếm sản phẩm
+  childs:
+  - slug: product-search-001
+    title: Chuyển nhu cầu mua hàng thành tiêu chí tìm kiếm theo ngành hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-search-002
+    title: Xác định cách tìm theo tên, mã, thương hiệu và thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-search-003
+    title: Thiết kế bộ lọc theo giá, biến thể, khả năng giao và tình trạng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-search-004
+    title: Xác định ý nghĩa nghiệp vụ của từng lựa chọn sắp xếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-search-005
+    title: Phân tích kết quả tìm kiếm khi một sản phẩm có nhiều biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-search-006
+    title: Xử lý sản phẩm hết hàng, ngừng bán và không giao được đến khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-search-007
+    title: Phân biệt kết quả tự nhiên, nội dung tài trợ và gợi ý mua thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-search-008
+    title: Xác định hành vi khi không có kết quả hoặc bộ lọc loại hết sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-search-009
+    title: Thực hành nghiệm thu kết quả tìm kiếm theo địa chỉ và lựa chọn biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: online-pricing-policies
+  title: Chính sách giá
+  childs:
+  - slug: online-pricing-policies-001
+    title: Phân biệt giá niêm yết, giá bán, giá tham chiếu và giá phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-002
+    title: Xác định cấp áp dụng giá cho sản phẩm, biến thể và chào bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-003
+    title: Thiết kế bảng giá theo kênh, nhóm khách và số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-004
+    title: Quản lý khoảng hiệu lực và phiên bản của một mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-005
+    title: Xử lý nhiều mức giá cùng có hiệu lực theo thứ tự ưu tiên đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-006
+    title: Phân tích giá đã gồm thuế và giá chưa gồm thuế theo thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-007
+    title: Phân biệt tiền tệ niêm yết với tiền tệ thu tiền và hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-008
+    title: Xác định thời điểm giữ giá khi thêm giỏ, chốt đơn hoặc thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-009
+    title: Xử lý sai giá và thay đổi giá trong các giao dịch đang diễn ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-010
+    title: Xác định cách hiển thị giá khi chưa biết địa chỉ hoặc điều kiện mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-pricing-policies-011
+    title: Thực hành lập bảng giá cho khách lẻ, khách sỉ và đợt bán giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cart-totals
+  title: Tính tiền giỏ hàng
+  childs:
+  - slug: cart-totals-001
+    title: Xác định công thức tiền hàng cho từng dòng giỏ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-002
+    title: Phân biệt tổng tiền trước giảm, tiền được giảm và số tiền phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-003
+    title: Xác định thứ tự áp dụng giá, ưu đãi, thuế và phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-004
+    title: Tính điều kiện đạt ngưỡng ưu đãi theo đúng cơ sở tiền được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-005
+    title: Phân tích làm tròn ở đơn giá, dòng hàng và toàn giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-006
+    title: Phân bổ phần lẻ để tổng tiền các dòng khớp tổng giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-007
+    title: Xác định tiền phải trả cho hàng bán theo trọng lượng hoặc số lượng thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-008
+    title: Xử lý dòng có giá bằng không, quà tặng và ưu đãi vượt giá trị hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-009
+    title: Xác định cách tính khi giỏ chứa nhiều nhóm thuế hoặc điều kiện phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-010
+    title: So sánh số tiền hiển thị trong giỏ với số tiền cuối cùng lúc chốt đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-011
+    title: Thực hành tính lại giỏ có hai mã hàng, giảm phần trăm và phí giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-totals-012
+    title: Nghiệm thu tính tiền tại các ngưỡng và trường hợp có sai số làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promotion-rules
+  title: Luật khuyến mãi
+  childs:
+  - slug: promotion-rules-001
+    title: Phân biệt điều kiện tham gia, phạm vi hàng áp dụng và quyền lợi nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-002
+    title: Thiết kế giảm theo số tiền, tỷ lệ và mức giảm tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-003
+    title: Xác định ưu đãi trên dòng hàng, nhóm hàng và toàn giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-004
+    title: Phân tích mua đủ số lượng, mua đủ giá trị và mua theo tổ hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-005
+    title: Xác định điều kiện khách hàng, kênh, khu vực và phương thức trả tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-006
+    title: Thiết kế quy tắc cộng dồn, loại trừ và thứ tự ưu tiên ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-007
+    title: Lựa chọn cách giải quyết khi nhiều phương án giảm giá cùng hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-008
+    title: Quản lý thời gian, ngân sách và giới hạn số lượt hưởng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-009
+    title: Xác định cơ sở tính khuyến mãi khi đã có ưu đãi khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-010
+    title: Giải thích vì sao một giỏ đủ hoặc không đủ điều kiện khuyến mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotion-rules-011
+    title: Thực hành lập bảng quyết định cho ba chương trình cùng chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coupon-codes
+  title: Mã ưu đãi
+  childs:
+  - slug: coupon-codes-001
+    title: Phân biệt mã công khai, mã cá nhân và mã được cấp theo sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coupon-codes-002
+    title: Xác định điều kiện nhập mã và điều kiện thực sự được sử dụng mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coupon-codes-003
+    title: Quản lý giới hạn lượt dùng theo mã, khách và chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coupon-codes-004
+    title: Xác định thời điểm giữ lượt, trừ lượt và trả lại lượt sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coupon-codes-005
+    title: Xử lý cùng một mã được dùng đồng thời trên nhiều phiên mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coupon-codes-006
+    title: Phân tích thay đổi giỏ làm mất hoặc phục hồi điều kiện dùng mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coupon-codes-007
+    title: Xử lý mã hết hạn khi khách đang chốt đơn hoặc chờ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coupon-codes-008
+    title: Thiết kế phản hồi khi mã sai, không thuộc khách hoặc đã hết lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coupon-codes-009
+    title: Xác định chính sách hoàn lượt khi đơn bị hủy, trả một phần hoặc hoàn toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coupon-codes-010
+    title: Thực hành nghiệm thu mã chỉ còn một lượt với hai yêu cầu đặt hàng đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bundles-and-gifts
+  title: Combo và quà tặng
+  childs:
+  - slug: bundles-and-gifts-001
+    title: Phân biệt bộ đóng sẵn, bộ tự chọn và ưu đãi mua kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-gifts-002
+    title: Xác định giá bán và thành phần của một bộ sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-gifts-003
+    title: Phân tích tồn kho của bộ theo từng linh kiện hoặc mã bộ độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-gifts-004
+    title: Tính số quà được nhận theo số lượng và bậc điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-gifts-005
+    title: Xử lý quà hết hàng, quà thay thế và quyền chọn quà của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-gifts-006
+    title: Xác định cách thể hiện combo và quà trên giỏ, đơn và chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-gifts-007
+    title: Phân bổ giá trị bộ hoặc ưu đãi xuống từng thành phần khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-gifts-008
+    title: Phân tích hủy một thành phần làm thay đổi điều kiện của bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-gifts-009
+    title: Xác định xử lý quà đã giao khi khách trả lại hàng mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bundles-and-gifts-010
+    title: Thực hành tính tiền hoàn cho một món trong combo có quà tặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shopper-benefits-and-loyalty
+  title: Quyền lợi mua hàng
+  childs:
+  - slug: shopper-benefits-and-loyalty-001
+    title: Xác định nhóm khách và thời điểm kiểm tra quyền hưởng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-benefits-and-loyalty-002
+    title: Phân tích ưu đãi khách mới khi có nhiều tài khoản và nhiều đơn đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-benefits-and-loyalty-003
+    title: Xác định quyền lợi theo hạng thành viên và khoảng hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-benefits-and-loyalty-004
+    title: Phân biệt điểm thưởng, số dư mua hàng và mã giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-benefits-and-loyalty-005
+    title: Quản lý giữ, trừ và giải phóng điểm khi khách đặt mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-benefits-and-loyalty-006
+    title: Xác định thời điểm cộng điểm và điều kiện thu hồi điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-benefits-and-loyalty-007
+    title: Phân tích miễn phí giao hàng theo hạng, giỏ hàng và khu vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-benefits-and-loyalty-008
+    title: Xử lý thay đổi quyền lợi giữa lúc thêm giỏ và lúc tạo đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-benefits-and-loyalty-009
+    title: Xác định quyền lợi phải điều chỉnh khi hủy hoặc trả một phần đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-benefits-and-loyalty-010
+    title: Thực hành theo dõi điểm và quyền lợi qua một đơn giao nhiều đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shopping-cart
+  title: Giỏ hàng
+  childs:
+  - slug: shopping-cart-001
+    title: Xác định vòng đời giỏ từ lúc tạo đến khi chốt hoặc hết hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-002
+    title: Thiết kế thông tin cần có cho từng dòng giỏ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-003
+    title: Xác định khi nào hai lần thêm hàng được gộp thành một dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-004
+    title: Phân biệt cùng mã hàng nhưng khác nhà bán, cấu hình hoặc điều kiện mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-005
+    title: Xử lý tăng giảm số lượng, xóa dòng và khôi phục dòng vừa xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-006
+    title: Phân biệt giỏ thường, mua ngay và danh sách lưu mua sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-007
+    title: Cho phép chọn một phần giỏ để tiến hành đặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-008
+    title: Thiết kế nhóm giỏ theo nhà bán, kho hoặc phương án giao khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-009
+    title: Xác định dữ liệu giữ lại và dữ liệu phải tính lại khi mở giỏ cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-010
+    title: Phân biệt hiển thị số lượng có thể mua với cam kết giữ tồn kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopping-cart-011
+    title: Thực hành nghiệm thu giỏ chứa hàng hợp lệ, hết hàng và ngừng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cart-updates
+  title: Cập nhật giỏ hàng
+  childs:
+  - slug: cart-updates-001
+    title: Xử lý giá thay đổi sau khi sản phẩm đã được thêm vào giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-updates-002
+    title: Phân tích tồn kho giảm khiến số lượng trong giỏ không còn mua được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-updates-003
+    title: Tính lại giỏ khi khách thay đổi địa chỉ hoặc kênh giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-updates-004
+    title: Xử lý thao tác đồng thời trên hai thiết bị của cùng khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-updates-005
+    title: Xác định thứ tự xử lý tăng số lượng, xóa dòng và áp mã cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-updates-006
+    title: Phân tích giỏ được gộp khi đăng nhập và ưu đãi phải xét lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-updates-007
+    title: Xử lý thay đổi thuộc tính hoặc cấu hình của một dòng có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-updates-008
+    title: Xác định thông báo và lựa chọn của khách khi giỏ được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-updates-009
+    title: Phân biệt kết quả tính giỏ tạm thời với báo giá còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cart-updates-010
+    title: Thực hành kiểm tra một giỏ thay đổi đồng thời về giá, tồn và ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: checkout
+  title: Chốt đơn
+  childs:
+  - slug: checkout-001
+    title: Xác định dữ liệu phải hoàn tất trước khi khách xác nhận mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-002
+    title: Thiết kế bước chọn người nhận, địa chỉ và thông tin xuất chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-003
+    title: Xác định phương án giao và trả tiền hợp lệ cho toàn bộ giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-004
+    title: Phân tích một lần chốt đơn tạo một hay nhiều đơn nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-005
+    title: Tính và trình bày bản tổng kết tiền trước khi khách xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-006
+    title: Xác định thời hạn hiệu lực của báo giá và điều kiện phải tính lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-007
+    title: Xử lý sản phẩm hoặc ưu đãi mất hiệu lực trong bước chốt đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-008
+    title: Lưu nội dung chính sách và cam kết mà khách đã chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-009
+    title: Cho phép quay lại sửa giỏ mà không làm sai phiên chốt đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-010
+    title: Xử lý khách xác nhận khi giá, phí hoặc lịch giao đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-011
+    title: Thực hành nghiệm thu bước chốt đơn có thay đổi địa chỉ vào phút cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-data
+  title: Dữ liệu đơn hàng
+  childs:
+  - slug: order-data-001
+    title: Phân biệt đơn hàng, dòng đơn, kiện giao và giao dịch thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-002
+    title: Xác định thông tin định danh và tham chiếu giữa giỏ với đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-003
+    title: Lưu ảnh chụp tên hàng, biến thể, đơn vị tính và nhà bán lúc mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-004
+    title: Lưu đơn giá, tiền giảm, thuế, phí và tiền phải trả của từng dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-005
+    title: Phân biệt số lượng đặt, xác nhận, giữ chỗ, giao, hủy và trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-006
+    title: Lưu điều kiện ưu đãi và cách phân bổ đã dùng khi chốt đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-007
+    title: Xác định dữ liệu địa chỉ và liên hệ phải giữ theo lịch sử đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-008
+    title: Phân biệt ghi chú khách mua với hướng dẫn xử lý nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-009
+    title: Liên kết từng khoản thu và hoàn với dòng hoặc nhóm hàng liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-010
+    title: Xác định thông tin cần để giải thích lại tổng tiền của đơn cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-data-011
+    title: Thực hành dựng hồ sơ đơn có hai lần giao và một lần trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-statuses
+  title: Trạng thái đơn hàng
+  childs:
+  - slug: order-statuses-001
+    title: Tách trạng thái thương mại, thanh toán, thực hiện và hậu mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-002
+    title: Xác định ý nghĩa nghiệp vụ của đơn mới, đã xác nhận và đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-003
+    title: Thiết kế trạng thái ở từng dòng khi đơn được xử lý một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-004
+    title: Quy định sự kiện và điều kiện cho từng chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-005
+    title: Phân biệt trạng thái kết thúc với trạng thái còn có thể tiếp tục xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-006
+    title: Xác định trạng thái tổng đơn khi các dòng đang ở những giai đoạn khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-007
+    title: Xử lý sự kiện đến muộn hoặc đến sai thứ tự trong vòng đời đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-008
+    title: Quy định thao tác của khách và nhân viên theo trạng thái thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-009
+    title: Xác định thông báo phải gửi khi trạng thái hoặc quyền lợi thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-010
+    title: Nhận diện tổ hợp trạng thái mâu thuẫn như đã hủy nhưng vẫn đang giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-statuses-011
+    title: Thực hành lập bảng chuyển trạng thái cho đơn giao và hủy từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-creation-and-idempotency
+  title: Yêu cầu tạo đơn
+  childs:
+  - slug: order-creation-and-idempotency-001
+    title: Xác định ranh giới thành công của một yêu cầu đặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-002
+    title: Thiết kế khóa nhận diện một lần xác nhận mua để chống tạo trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-003
+    title: Trả lại kết quả nhất quán khi cùng yêu cầu được gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-004
+    title: Xử lý cùng khóa yêu cầu nhưng nội dung giỏ đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-005
+    title: Phân biệt khách bấm lại, mạng gửi lại và khách chủ động mua lần nữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-006
+    title: Xử lý mất kết nối khi hệ thống đã tạo đơn nhưng khách chưa nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-007
+    title: Xác định thời hạn lưu kết quả chống trùng phù hợp với hành trình mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-008
+    title: Phân tích thứ tự tạo đơn, giữ tồn và giữ quyền dùng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-009
+    title: Thiết kế cách bù trừ khi chỉ một phần quá trình tạo đơn thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-010
+    title: Xử lý thanh toán đã khởi tạo nhưng kết quả tạo đơn còn chưa xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-011
+    title: Thực hành đối chiếu hai yêu cầu trùng với một lần giữ tồn và một lần trừ mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-creation-and-idempotency-012
+    title: Nghiệm thu việc gửi lại yêu cầu trong từng điểm gián đoạn khi đặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: available-inventory
+  title: Tồn kho khả dụng
+  childs:
+  - slug: available-inventory-001
+    title: Phân biệt tồn thực tế, tồn khả dụng, tồn giữ chỗ và tồn không được bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-inventory-002
+    title: Xác định công thức số lượng có thể nhận đơn theo từng mô hình tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-inventory-003
+    title: Phân tích tồn theo mã hàng, kho, lô và tình trạng chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-inventory-004
+    title: Xác định thời điểm dữ liệu tồn trở thành căn cứ cam kết với khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-inventory-005
+    title: Xử lý tồn đang nhận, tồn đang chuyển và hàng đã giao nhưng chưa đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-inventory-006
+    title: Phân tích mức dự phòng và hạn mức bán dành riêng cho từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-inventory-007
+    title: Xác định khả năng bán khi một sản phẩm có thể lấy từ nhiều kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-inventory-008
+    title: Phân tích nhận đơn vượt tồn theo chính sách đặt trước hoặc chờ hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-inventory-009
+    title: Xử lý sai lệch tồn phát hiện sau khi đã nhận đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-inventory-010
+    title: Thực hành tính tồn khả dụng cho cùng mã hàng ở hai kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stock-reservations
+  title: Giữ chỗ hàng
+  childs:
+  - slug: stock-reservations-001
+    title: Xác định thời điểm cần giữ tồn trong hành trình mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-002
+    title: Thiết kế số lượng giữ chỗ theo từng dòng đơn và nguồn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-003
+    title: Phân biệt giữ chỗ tạm thời, phân bổ thực hiện và xuất kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-004
+    title: Xác định thời hạn giữ hàng theo phương thức trả tiền và loại sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-005
+    title: Gia hạn giữ chỗ và xử lý các yêu cầu gia hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-006
+    title: Giải phóng đúng số lượng khi hủy dòng, giảm số lượng hoặc hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-007
+    title: Chuyển giữ chỗ giữa kho khi nguồn hàng được thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-008
+    title: Xử lý giữ được một phần khi giỏ có nhiều sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-009
+    title: Đảm bảo gửi lại yêu cầu giữ hoặc trả tồn không làm tăng giảm nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-010
+    title: Xác định hành vi khi xác nhận trả tiền đến sau lúc giữ chỗ hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-011
+    title: Thực hành theo dõi số lượng giữ, giải phóng và xuất cho một dòng đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reservations-012
+    title: Nghiệm thu việc khôi phục tồn sau một lần đặt hàng thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrent-purchases
+  title: Mua hàng đồng thời
+  childs:
+  - slug: concurrent-purchases-001
+    title: Phân tích hai khách cùng mua sản phẩm cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-purchases-002
+    title: Xác định điểm quyết định khách nào được nhận cam kết có hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-purchases-003
+    title: Phân biệt số tồn nhìn thấy với số tồn được kiểm tra lúc nhận đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-purchases-004
+    title: Xử lý hai yêu cầu mua nhiều món khi chỉ một món bị tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-purchases-005
+    title: Phân tích thanh toán thành công trong lúc tiến trình hết hạn đang trả tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-purchases-006
+    title: Xử lý xác nhận đơn và hủy đơn xảy ra gần như đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-purchases-007
+    title: Kiểm soát giới hạn mua khi khách đặt đồng thời trên nhiều phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-purchases-008
+    title: Kiểm soát lượt ưu đãi và tồn hàng khi cùng bị tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-purchases-009
+    title: Thực hành lập chuỗi sự kiện chứng minh không bán vượt số tồn được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-purchases-010
+    title: Nghiệm thu sản phẩm cuối với yêu cầu lặp, hết hạn và kết quả đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-payments
+  title: Thu tiền đơn hàng
+  childs:
+  - slug: order-payments-001
+    title: Phân biệt tạo yêu cầu trả tiền, chấp thuận trả tiền và tiền đã thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-002
+    title: Liên kết giao dịch thanh toán với đơn và từng lần thử trả tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-003
+    title: Xác định ảnh hưởng của từng phương thức trả tiền đến trạng thái đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-004
+    title: Phân tích thu trước, trả sau và thu khi giao trong phạm vi đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-005
+    title: Phân biệt giữ hạn mức thanh toán với việc thực sự thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-006
+    title: Xác định khi nào có thể xác nhận đơn, giữ hàng hoặc cho phép giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-007
+    title: Xử lý đơn có nhiều lần thu và số tiền còn phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-008
+    title: Xác định thời hạn trả tiền và việc hết hạn của đơn chờ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-009
+    title: Phân tích đổi phương thức trả tiền khi đã có giao dịch đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-010
+    title: Xác định căn cứ xác nhận thành công thay cho chỉ dựa vào màn hình của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-011
+    title: Thực hành liên kết trạng thái thanh toán với quyền hủy và quyền giao hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-payments-012
+    title: Nghiệm thu đơn trả trước, đơn thu hộ và đơn thanh toán chưa rõ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: checkout-payment-exceptions
+  title: Ngoại lệ thanh toán
+  childs:
+  - slug: checkout-payment-exceptions-001
+    title: Xử lý thông báo thanh toán thành công được gửi nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-002
+    title: Xử lý thông báo thất bại đến sau thông báo thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-003
+    title: Phân tích trường hợp khách đóng trang nhưng bên thu tiền đã nhận tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-004
+    title: Xác định cách xử lý khi khách trả tiền lại cho đơn chưa rõ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-005
+    title: Xử lý hai giao dịch cùng thu thành công cho một khoản phải trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-006
+    title: Phân tích tiền vào sau khi đơn đã hủy hoặc hàng đã được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-007
+    title: Xử lý sai số tiền, sai tiền tệ hoặc không nhận diện được đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-008
+    title: Xác định thời điểm cần đối chiếu trước khi kết luận đơn chưa được trả tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-009
+    title: Phân tích tranh chấp khoản thu và tác động đến giao hàng hoặc hậu mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-010
+    title: Thực hành lập hướng xử lý cho đơn đã thu tiền nhưng không còn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: checkout-payment-exceptions-011
+    title: Nghiệm thu quyền lợi của khách khi kết quả thanh toán đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-amount-allocation
+  title: Phân bổ tiền đơn
+  childs:
+  - slug: order-amount-allocation-001
+    title: Phân bổ giảm giá toàn đơn xuống từng dòng theo chính sách đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amount-allocation-002
+    title: Xác định phần tiền khách thực trả cho từng đơn vị hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amount-allocation-003
+    title: Phân bổ phí giao, phí dịch vụ và thuế khi cần xử lý từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amount-allocation-004
+    title: Theo dõi tiền thu từ điểm, số dư và phương thức trả tiền bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amount-allocation-005
+    title: Liên kết nhiều khoản thu với các phần nghĩa vụ thanh toán của đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amount-allocation-006
+    title: Giữ tổng phân bổ khớp tổng khoản thu và xử lý phần lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amount-allocation-007
+    title: Phân tích phân bổ khi một dòng giao thiếu hoặc thay đổi số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amount-allocation-008
+    title: Xác định dữ liệu phân bổ phải giữ nguyên để tính tiền hoàn về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amount-allocation-009
+    title: Phân biệt số tiền của khách với khoản nhà bán hoặc nền tảng tài trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amount-allocation-010
+    title: Thực hành lập bảng tiền cho đơn ba dòng, hai nguồn thanh toán và một ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-splitting-and-fulfillment
+  title: Tách và xử lý đơn
+  childs:
+  - slug: order-splitting-and-fulfillment-001
+    title: Phân biệt tách đơn thương mại, tách nguồn hàng và tách kiện giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-splitting-and-fulfillment-002
+    title: Xác định tiêu chí nhóm xử lý theo kho, nhà bán và thời gian sẵn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-splitting-and-fulfillment-003
+    title: Phân tích cho phép giao từng phần hay chờ đủ cả đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-splitting-and-fulfillment-004
+    title: Xác định cam kết với khách khi hàng được tách thành nhiều đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-splitting-and-fulfillment-005
+    title: Phân bổ số lượng dòng đơn cho nhiều lần thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-splitting-and-fulfillment-006
+    title: Xử lý thiếu hàng lúc chuẩn bị dù trước đó đã giữ chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-splitting-and-fulfillment-007
+    title: Phân tích thay thế sản phẩm và điều kiện phải có chấp thuận của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-splitting-and-fulfillment-008
+    title: Xử lý không thể hoàn tất một phần trong khi phần còn lại đã giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-splitting-and-fulfillment-009
+    title: Tổng hợp trạng thái đơn khi từng nhóm thực hiện có kết quả khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-splitting-and-fulfillment-010
+    title: Thực hành xử lý đơn lấy từ hai kho với một dòng bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shipping-fees-and-delivery-slots
+  title: Phí và hẹn giao
+  childs:
+  - slug: shipping-fees-and-delivery-slots-001
+    title: Xác định điều kiện phục vụ theo địa chỉ và nhóm sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-fees-and-delivery-slots-002
+    title: Phân tích phí giao theo giỏ, kiện, nhà bán hoặc đợt giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-fees-and-delivery-slots-003
+    title: Xác định trọng lượng và kích thước nào được dùng để báo phí cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-fees-and-delivery-slots-004
+    title: Phân biệt phí khách trả với chi phí thực tế cửa hàng chịu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-fees-and-delivery-slots-005
+    title: Tính quyền miễn hoặc giảm phí khi một đơn được tách giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-fees-and-delivery-slots-006
+    title: Xác định ngày giao dự kiến từ tình trạng hàng và lịch phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-fees-and-delivery-slots-007
+    title: Thiết kế lựa chọn khung giờ, nhận tại cửa hàng và điểm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-fees-and-delivery-slots-008
+    title: Xử lý thay đổi địa chỉ làm đổi phí hoặc mất phương án giao đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-fees-and-delivery-slots-009
+    title: Xác định quyền lợi khi lời hẹn giao được điều chỉnh sau lúc đặt hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shipping-fees-and-delivery-slots-010
+    title: Thực hành tính phí và lời hẹn cho giỏ có hàng thường và hàng đặt trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delivery-and-cod
+  title: Giao hàng và thu hộ
+  childs:
+  - slug: delivery-and-cod-001
+    title: Xác định sự kiện bàn giao nào làm thay đổi trạng thái đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-002
+    title: Phân biệt giao cho đơn vị vận chuyển với giao thành công cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-003
+    title: Liên kết mã vận chuyển với kiện và số lượng từng dòng đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-004
+    title: Xử lý giao một phần, giao thiếu và khách chỉ nhận một số món
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-005
+    title: Phân tích giao thất bại, hẹn giao lại và hàng đang quay về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-006
+    title: Xác định quyền sửa hoặc hủy khi đơn đã được bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-007
+    title: Phân biệt thu hộ tại điểm giao với tiền đã được chuyển về cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-008
+    title: Xử lý số tiền thu hộ khác với số tiền phải thu của đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-009
+    title: Phân tích báo giao thành công bị điều chỉnh hoặc bị khách phản đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-010
+    title: Xác định mốc bắt đầu hậu mãi theo bằng chứng nhận hàng được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-and-cod-011
+    title: Thực hành nghiệm thu một đơn thu hộ có một kiện giao được và một kiện hoàn về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-cancellation
+  title: Hủy đơn
+  childs:
+  - slug: order-cancellation-001
+    title: Xác định điều kiện hủy theo dòng, số lượng và trạng thái thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-002
+    title: Phân biệt khách yêu cầu hủy với hệ thống đã xác nhận hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-003
+    title: Phân tích hủy tự động do hết hạn trả tiền hoặc thiếu hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-004
+    title: Xác định quyền xử lý và lý do khi nhà bán chủ động hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-005
+    title: Hủy một phần đơn và tính lại số lượng còn phải giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-006
+    title: Giải phóng giữ tồn, lượt ưu đãi và điểm theo kết quả hủy thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-007
+    title: Xác định số tiền cần hoàn khi hủy phần hàng đã được thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-008
+    title: Phân tích ưu đãi còn được giữ hay bị điều chỉnh sau khi hủy một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-009
+    title: Xử lý yêu cầu hủy đến cùng lúc với xuất hàng hoặc xác nhận giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-010
+    title: Phân biệt chặn giao thành công với yêu cầu thu hồi hàng chưa có kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-011
+    title: Thực hành xử lý đơn chỉ hủy được một trong ba dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-cancellation-012
+    title: Nghiệm thu yêu cầu hủy lặp lại và sự kiện thanh toán đến sau khi hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-amendments
+  title: Điều chỉnh đơn
+  childs:
+  - slug: order-amendments-001
+    title: Xác định những thông tin được phép sửa sau khi tạo đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amendments-002
+    title: Phân biệt sửa đơn hiện có với hủy đơn và đặt lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amendments-003
+    title: Phân tích thêm hàng, giảm hàng và thay biến thể sau khi đã thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amendments-004
+    title: Xử lý đổi địa chỉ hoặc người nhận trước và sau khi bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amendments-005
+    title: Xác định khi nào cần tính lại giá, ưu đãi và phí giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amendments-006
+    title: Quản lý phần tiền cần thu thêm hoặc hoàn bớt khi điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amendments-007
+    title: Giữ lịch sử phiên bản và nội dung khách đã đồng ý thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amendments-008
+    title: Xử lý thao tác sửa cạnh tranh với hủy, chuẩn bị hàng hoặc thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-amendments-009
+    title: Thực hành lập giới hạn sửa cho đơn đã trả tiền và đang giao một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: return-and-exchange-policies
+  title: Chính sách đổi trả
+  childs:
+  - slug: return-and-exchange-policies-001
+    title: Phân biệt trả hàng, đổi hàng, khiếu nại và bảo hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-002
+    title: Xác định điều kiện theo sản phẩm, lý do và tình trạng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-003
+    title: Lựa chọn mốc bắt đầu và cách tính thời hạn yêu cầu hậu mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-004
+    title: Phân tích thời hạn riêng cho từng dòng khi giao nhiều đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-005
+    title: Xác định số lượng còn được yêu cầu sau các lần trả trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-006
+    title: Thiết kế bằng chứng và thông tin cần có theo từng lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-007
+    title: Phân tích quyền trả hàng với hàng cá nhân hóa, hàng số và hàng đã sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-008
+    title: Xác định bên chịu phí gửi trả và điều kiện thay đổi trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-009
+    title: Phân tích ưu đãi, quà và điểm khi chỉ trả một phần đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-010
+    title: Xử lý khác biệt giữa chính sách cửa hàng, nhà bán và yêu cầu áp dụng theo thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-and-exchange-policies-011
+    title: Thực hành xây dựng bảng điều kiện đổi trả theo từng dòng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: return-processing
+  title: Quy trình trả hàng
+  childs:
+  - slug: return-processing-001
+    title: Thiết kế yêu cầu trả hàng tham chiếu đúng dòng và số lượng đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-002
+    title: Phân biệt tiếp nhận yêu cầu, chấp thuận và xác nhận đã nhận lại hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-003
+    title: Cho phép nhiều yêu cầu trả trên một đơn nhưng không vượt số lượng hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-004
+    title: Xác định phương án thu hồi tại nhà, gửi trả và trả tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-005
+    title: Xử lý khách thay đổi hoặc rút yêu cầu trước khi gửi hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-006
+    title: Phân tích hàng trả về thiếu, sai sản phẩm hoặc không đúng tình trạng khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-007
+    title: Xác định kết quả kiểm tra chấp nhận toàn bộ, một phần hoặc từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-008
+    title: Phân biệt đã nhận hàng trả với hàng đã đủ điều kiện nhập lại tồn bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-009
+    title: Xử lý thất lạc trên đường trả và xác định bước tiếp theo cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-010
+    title: Liên kết kết quả trả hàng với quyết định hoàn tiền hoặc đổi sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: return-processing-011
+    title: Thực hành xử lý hai yêu cầu trả chồng lấn trên cùng một dòng đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-exchanges
+  title: Đổi sản phẩm
+  childs:
+  - slug: product-exchanges-001
+    title: Phân biệt đổi ngang giá, đổi khác giá và trả để mua lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-exchanges-002
+    title: Xác định điều kiện đổi cỡ, đổi màu và đổi sang sản phẩm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-exchanges-003
+    title: Thiết kế liên kết giữa hàng gốc, yêu cầu đổi và hàng thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-exchanges-004
+    title: Giữ hàng thay thế và xử lý khi hết hàng trong lúc chờ nhận hàng cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-exchanges-005
+    title: Lựa chọn giao hàng thay thế trước hoặc sau khi kiểm tra hàng trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-exchanges-006
+    title: Tính khoản thu thêm hoặc hoàn bớt theo chính sách định giá đổi hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-exchanges-007
+    title: Xác định ưu đãi, điểm và thời hạn hậu mãi của sản phẩm thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-exchanges-008
+    title: Xử lý đổi một phần và yêu cầu đổi tiếp sản phẩm đã đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-exchanges-009
+    title: Phân tích khách không trả hàng cũ hoặc không nhận hàng thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-exchanges-010
+    title: Thực hành theo dõi tiền, tồn và trạng thái cho một lần đổi khác giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-refunds
+  title: Hoàn tiền
+  childs:
+  - slug: order-refunds-001
+    title: Phân biệt đủ điều kiện hoàn, đã duyệt hoàn và tiền đã về khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-002
+    title: Tính số tiền hoàn tối đa từ tiền đã thu và các khoản đã hoàn trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-003
+    title: Xác định phần hoàn của từng dòng theo giá thực trả và phân bổ ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-004
+    title: Phân tích có tính lại ngưỡng ưu đãi khi khách trả một phần đơn hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-005
+    title: Xác định điều kiện hoàn phí giao, phí dịch vụ và thuế theo chính sách áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-006
+    title: Tính tiền hoàn khi trả một phần số lượng của dòng có sai số làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-007
+    title: Phân bổ khoản hoàn về các nguồn đã dùng để thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-008
+    title: Xử lý nguồn trả tiền cũ không còn nhận được tiền hoặc hoàn bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-009
+    title: Đảm bảo yêu cầu hoàn gửi lại không tạo thêm khoản hoàn ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-010
+    title: Xử lý khoản hoàn đang chờ, thất bại và thành công đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-011
+    title: Thực hành hoàn tiền nhiều lần cho đơn có điểm, mã giảm và quà tặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-refunds-012
+    title: Nghiệm thu hai yêu cầu hoàn đồng thời để tổng hoàn không vượt quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: marketplace-sellers
+  title: Nhiều nhà bán
+  childs:
+  - slug: marketplace-sellers-001
+    title: Phân biệt sản phẩm chung với giá, tồn và chính sách của từng nhà bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketplace-sellers-002
+    title: Phân tích một giỏ có nhiều nhà bán và nhiều đơn thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketplace-sellers-003
+    title: Xác định bên cam kết bán và bên giải quyết yêu cầu của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketplace-sellers-004
+    title: Tách ưu đãi nhà bán với ưu đãi do nền tảng tài trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketplace-sellers-005
+    title: Phân bổ phí giao và điều kiện miễn phí cho từng nhóm hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketplace-sellers-006
+    title: Xử lý một nhà bán không xác nhận trong khi các nhà bán khác đã xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketplace-sellers-007
+    title: Phân tích hủy, trả và hoàn tiền riêng cho từng nhà bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketplace-sellers-008
+    title: Xác định tiền của khách và phần cần điều chỉnh với nhà bán sau hậu mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketplace-sellers-009
+    title: Quản lý khác biệt chính sách giữa các nhà bán trong cùng hành trình mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: marketplace-sellers-010
+    title: Thực hành xử lý giỏ hai nhà bán có một đơn bị hủy và một đơn trả một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multichannel-sales
+  title: Nhiều kênh bán
+  childs:
+  - slug: multichannel-sales-001
+    title: Phân biệt giỏ, giá và tồn dùng chung với dữ liệu riêng từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-sales-002
+    title: Phân tích mua trực tuyến và nhận tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-sales-003
+    title: Phân tích đặt tại cửa hàng nhưng giao từ kho hoặc điểm bán khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-sales-004
+    title: Xử lý ưu đãi chỉ áp dụng cho một kênh khi khách đổi cách nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-sales-005
+    title: Phân tích trả tại cửa hàng cho đơn đã mua trên kênh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-sales-006
+    title: Xác định khả năng tiếp tục đơn khi khách chuyển thiết bị hoặc kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-sales-007
+    title: Phân tích tiền tệ, thuế, địa chỉ và phí khi bán sang thị trường khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-sales-008
+    title: Xác định mốc thời gian ưu đãi và hậu mãi khi có nhiều múi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-sales-009
+    title: Xử lý đồng bộ chậm khiến một kênh còn hiển thị hàng đã bán hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-sales-010
+    title: Thực hành giữ một sản phẩm cuối giữa đơn trực tuyến và đơn tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-purchase-support
+  title: Chăm sóc sau mua
+  childs:
+  - slug: post-purchase-support-001
+    title: Xác định hồ sơ giao dịch cần để giải thích tiền và trạng thái cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-purchase-support-002
+    title: Phân biệt yêu cầu hỗ trợ với lệnh làm thay đổi đơn hoặc số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-purchase-support-003
+    title: Xử lý khách báo chưa nhận hàng khi đơn đã được đánh dấu giao thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-purchase-support-004
+    title: Phân tích giao sai, thiếu hoặc hư hỏng mà khách muốn giữ một phần hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-purchase-support-005
+    title: Xác định bồi hoàn, mã xin lỗi và hoàn tiền khác nhau về quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-purchase-support-006
+    title: Quản lý điều chỉnh thủ công có lý do và người chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-purchase-support-007
+    title: Xử lý khách mất quyền truy cập tài khoản nhưng cần thực hiện hậu mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-purchase-support-008
+    title: Theo dõi hạn phản hồi và cam kết giải quyết cho từng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-purchase-support-009
+    title: Thực hành giải quyết khiếu nại đơn đã giao một phần và đang chờ hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-reconciliation
+  title: Đối soát nghiệp vụ
+  childs:
+  - slug: order-reconciliation-001
+    title: Đối chiếu số lượng đặt với số lượng giao, hủy, trả và còn phải xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-reconciliation-002
+    title: Đối chiếu tiền phải trả với tiền đã thu, đang thu và đã hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-reconciliation-003
+    title: Đối chiếu giữ chỗ, xuất hàng và hàng trả với tồn khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-reconciliation-004
+    title: Phát hiện ưu đãi đã trừ lượt nhưng không có đơn hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-reconciliation-005
+    title: Phát hiện đơn đã thu tiền nhưng chưa được nhận xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-reconciliation-006
+    title: Đối chiếu tiền thu hộ với kết quả giao và khoản đã chuyển về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-reconciliation-007
+    title: Theo dõi tỷ lệ đặt thành công, hết hàng và đơn trùng theo định nghĩa thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-reconciliation-008
+    title: Phân tích tỷ lệ hủy, trả và hoàn theo dòng hàng, lý do và nhà bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-reconciliation-009
+    title: Xác định hồ sơ cần có để sửa chênh lệch mà không tạo thêm giao dịch trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-reconciliation-010
+    title: Thực hành truy nguyên một đơn lệch tiền, lệch số lượng và lệch trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-lifecycle-scenarios
+  title: Kịch bản xuyên suốt
+  childs:
+  - slug: order-lifecycle-scenarios-001
+    title: Hoàn thiện dữ liệu cửa hàng mẫu và các lựa chọn chính sách dùng cho toàn bộ tình huống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-002
+    title: Đặc tả giá phải trả của từng dòng khi hai ưu đãi cùng có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-003
+    title: Đặc tả quyền dùng mã khi khách sửa giỏ và chuyển sang tài khoản khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-004
+    title: Nghiệm thu hai khách cùng mua chiếc áo cuối bằng các chuỗi sự kiện khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-005
+    title: Nghiệm thu gửi lại yêu cầu đặt hàng khi mất kết nối trước và sau lúc tạo đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-006
+    title: Nghiệm thu đơn đã thu tiền nhưng giữ chỗ hết hạn và sản phẩm vừa bán hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-007
+    title: Đặc tả đơn tách hai kho với một phần giao thành công và một phần bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-008
+    title: Tính lại quyền lợi khi khách chỉ nhận một phần đơn thu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-009
+    title: Đặc tả trả một phần combo có quà và nhiều nguồn thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-010
+    title: Nghiệm thu hai lần yêu cầu hoàn với thông báo kết quả lặp và đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-011
+    title: Kiểm tra đồng thời số lượng, tiền và quyền lợi ở mọi trạng thái kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-lifecycle-scenarios-012
+    title: Hoàn thiện bộ tiêu chí nghiệm thu cho toàn bộ vòng đời đơn của cửa hàng mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

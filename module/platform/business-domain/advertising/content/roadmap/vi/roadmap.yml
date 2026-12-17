@@ -1,0 +1,57 @@
+roadmap:
+  - id: he-sinh-thai-quang-cao
+    title: "Hệ sinh thái quảng cáo"
+    purpose: "Hiểu dòng giao dịch và trách nhiệm của các bên trong quảng cáo số."
+    objectives:
+      - "Phân biệt nhà quảng cáo, đơn vị phát hành và bên trung gian."
+      - "Theo dõi yêu cầu quảng cáo đến sự kiện tính phí và chuyển đổi."
+      - "Nhận diện khác biệt giữa tìm kiếm, hiển thị, video và mạng xã hội."
+  - id: muc-tieu-va-ke-hoach
+    title: "Mục tiêu và kế hoạch"
+    purpose: "Chuyển mục tiêu kinh doanh thành cấu hình chiến dịch có thể kiểm chứng."
+    objectives:
+      - "Chọn chỉ số và đối tượng chuyển đổi phù hợp."
+      - "Xác định ngân sách, lịch chạy, nhóm đối tượng và phạm vi phân phối."
+      - "Tách mục tiêu tối ưu khỏi mô hình tính phí thực tế."
+  - id: ngan-sach-va-dau-gia
+    title: "Ngân sách và đấu giá"
+    purpose: "Phân tích điều kiện tham gia, chọn quảng cáo và kiểm soát chi tiêu."
+    objectives:
+      - "Giải thích giá thầu, giá sàn, giá thanh toán và thông báo thắng."
+      - "Thiết kế quy tắc phân bổ ngân sách theo thời gian và kênh."
+      - "Kiểm chứng giữ chỗ, ghi nhận chi phí và xử lý vượt giới hạn."
+  - id: phan-phoi-va-tan-suat
+    title: "Phân phối và tần suất"
+    purpose: "Kiểm soát quảng cáo được phát đúng điều kiện và giới hạn tiếp xúc."
+    objectives:
+      - "Tách cơ hội hiển thị, tải quảng cáo và hiển thị đủ điều kiện tính phí."
+      - "Áp dụng giới hạn tần suất với định danh và cửa sổ thời gian rõ ràng."
+      - "Xử lý mẫu quảng cáo bị từ chối, hết hạn và không tải được."
+  - id: su-kien-va-do-luong
+    title: "Sự kiện và đo lường"
+    purpose: "Tạo bằng chứng đáng tin cậy cho lượt xem, lượt nhấp và chi phí."
+    objectives:
+      - "Thiết lập khóa liên kết và thời điểm của từng loại sự kiện."
+      - "Loại sự kiện trùng, lưu lượng không hợp lệ và dữ liệu sai thứ tự."
+      - "Đọc chỉ số với đúng đơn vị, mẫu số và mức tổng hợp."
+  - id: chuyen-doi-va-dong-gop
+    title: "Chuyển đổi và đóng góp"
+    purpose: "Ghi nhận kết quả kinh doanh và phân bổ đóng góp theo quy tắc công khai."
+    objectives:
+      - "Xác định chuyển đổi hợp lệ, thời hạn ghi nhận và quy tắc loại bỏ chuyển đổi trùng."
+      - "Phân biệt chuyển đổi sau nhấp, sau xem và chuyển đổi đến muộn."
+      - "Đối chiếu đóng góp theo kênh với tổng chuyển đổi duy nhất."
+  - id: doi-soat-va-toi-uu
+    title: "Đối soát và tối ưu"
+    purpose: "Giải thích chênh lệch báo cáo và lựa chọn điều chỉnh có căn cứ."
+    objectives:
+      - "Đối soát nhật ký, báo cáo chiến dịch và khoản phải trả."
+      - "Phân tách sai lệch do thời gian, tiền tệ, phí và quy tắc đếm."
+      - "Đánh giá thay đổi ngân sách, giá thầu và mẫu quảng cáo bằng dữ liệu phù hợp."
+  - id: thuc-hanh-nghiem-thu
+    title: "Thực hành nghiệm thu"
+    purpose: "Kiểm chứng một chiến dịch nhiều kênh từ cấu hình đến chốt số."
+    objectives:
+      - "Dùng bộ nhật ký có đấu giá thắng nhưng chưa hiển thị và sự kiện gửi lặp."
+      - "Kiểm tra giới hạn ngân sách, tần suất và chuyển đổi đến sau ngày kết thúc."
+      - "Lập kết quả đối soát với nguyên nhân và cách xử lý từng chênh lệch."

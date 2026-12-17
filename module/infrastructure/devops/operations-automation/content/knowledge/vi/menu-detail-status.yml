@@ -1,0 +1,2380 @@
+menu:
+- slug: automation-foundations
+  title: Nền tảng tự động hóa
+  childs:
+  - slug: automation-foundations-001
+    title: Vai trò của CLI và script trong vòng đời vận hành hạ tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-foundations-002
+    title: Phân biệt tác vụ một lần, tác vụ lặp lại và quy trình điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-foundations-003
+    title: Chọn Bash, PowerShell hoặc Python theo môi trường và năng lực đội ngũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-foundations-004
+    title: Phân tách công cụ dùng chung, script chuyên biệt và cấu hình môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-foundations-005
+    title: Xác định phạm vi tác động, điều kiện an toàn và trách nhiệm vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-foundations-006
+    title: Đánh giá lợi ích tự động hóa theo thời gian, lỗi và khả năng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-foundations-007
+    title: Chuẩn hóa cấu trúc kho mã, tài liệu và quy ước đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: automation-foundations-008
+    title: Xác định tiêu chí hoàn thành và bằng chứng cho một tác vụ tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-specification
+  title: Đặc tả tác vụ
+  childs:
+  - slug: task-specification-001
+    title: Mô hình hóa đầu vào, đầu ra, tiền điều kiện và hậu điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-specification-002
+    title: Phân rã quy trình thành các bước có thể kiểm tra độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-specification-003
+    title: Phân loại thao tác chỉ đọc, thay đổi cấu hình và thay đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-specification-004
+    title: Xây dựng hợp đồng lỗi, mã thoát và kết quả từng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-specification-005
+    title: Xác định nguồn dữ liệu chuẩn và trạng thái đích cần đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-specification-006
+    title: Thiết kế ranh giới tác động và danh sách tài nguyên được phép xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-specification-007
+    title: Ước lượng thời gian thực thi, cửa sổ bảo trì và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-specification-008
+    title: Thiết kế chế độ lập kế hoạch, xem trước và thực thi có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-platform-environments
+  title: Môi trường đa nền tảng
+  childs:
+  - slug: cross-platform-environments-001
+    title: Nhận diện hệ điều hành, bản phân phối, phiên bản và kiến trúc máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-environments-002
+    title: Phân biệt Bash, Windows PowerShell và PowerShell đa nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-environments-003
+    title: Quản lý phiên bản runtime, thư viện và phụ thuộc của công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-environments-004
+    title: Xử lý đường dẫn Windows, Linux, UNC và thư mục có khoảng trắng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-environments-005
+    title: Chuẩn hóa Unicode, bảng mã, BOM và ký tự kết thúc dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-environments-006
+    title: Xử lý locale, múi giờ và định dạng thời gian theo chuẩn thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-environments-007
+    title: Hiểu quyền tệp, liên kết tượng trưng và phân biệt chữ hoa chữ thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-platform-environments-008
+    title: Xây dựng ma trận hệ điều hành, runtime và môi trường được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cli-design
+  title: Thiết kế dòng lệnh
+  childs:
+  - slug: cli-design-001
+    title: Thiết kế lệnh, lệnh con và nhóm chức năng theo công việc vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-002
+    title: Định nghĩa tham số bắt buộc, cờ tùy chọn và giá trị mặc định an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-003
+    title: Kiểm tra kiểu dữ liệu, miền giá trị và xung đột giữa các tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-004
+    title: Thiết kế trợ giúp, ví dụ sử dụng, phiên bản và gợi ý hoàn thành lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-005
+    title: Tách dữ liệu trên stdout và thông báo chẩn đoán trên stderr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-006
+    title: Cung cấp đầu ra dễ đọc và đầu ra JSON ổn định cho máy xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-007
+    title: Hỗ trợ chế độ tương tác, chế độ CI và quy tắc xác nhận thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-008
+    title: Chuẩn hóa dry-run, plan, apply và các tùy chọn giới hạn phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cli-design-009
+    title: Quản lý tương thích tham số, định dạng đầu ra và thông báo ngừng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bash-scripting
+  title: Lập trình Bash
+  childs:
+  - slug: bash-scripting-001
+    title: Tổ chức script bằng hàm, biến cục bộ và module dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-002
+    title: Trích dẫn biến, sử dụng mảng và truyền đối số không làm mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-003
+    title: Đọc tệp và danh sách an toàn với khoảng trắng và ký tự đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-004
+    title: Kiểm soát mã thoát, pipeline và giới hạn của set -e, set -u, pipefail
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-005
+    title: Xử lý tín hiệu bằng trap và dọn dẹp tài nguyên tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-006
+    title: Tránh eval, mở rộng glob ngoài ý muốn và chèn lệnh từ đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-007
+    title: Sử dụng công cụ hệ thống với sự khác biệt giữa GNU và BSD
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-008
+    title: Kiểm tra Bash bằng ShellCheck và định dạng mã nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: powershell-scripting
+  title: Lập trình PowerShell
+  childs:
+  - slug: powershell-scripting-001
+    title: Thiết kế hàm nâng cao, module và manifest PowerShell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: powershell-scripting-002
+    title: Khai báo kiểu tham số, bộ tham số và kiểm tra giá trị đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: powershell-scripting-003
+    title: Xử lý pipeline theo đối tượng và tuần tự hóa dữ liệu có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: powershell-scripting-004
+    title: Phân biệt lỗi kết thúc, lỗi không kết thúc và ErrorAction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: powershell-scripting-005
+    title: Kiểm tra LASTEXITCODE và kết quả khi gọi chương trình bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: powershell-scripting-006
+    title: Thiết kế SupportsShouldProcess, WhatIf và Confirm cho lệnh thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: powershell-scripting-007
+    title: Xử lý đường dẫn bằng LiteralPath và tránh đánh giá chuỗi thành lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: powershell-scripting-008
+    title: Quản lý phiên bản PowerShell, chính sách thực thi và tương thích module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: powershell-scripting-009
+    title: Kiểm tra mã bằng PSScriptAnalyzer và tổ chức kiểm thử Pester
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-scripting
+  title: Lập trình Python
+  childs:
+  - slug: python-scripting-001
+    title: Tổ chức package, điểm vào CLI và các lớp chức năng dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-scripting-002
+    title: Xây dựng CLI bằng thư viện phù hợp với độ phức tạp của công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-scripting-003
+    title: Mô hình hóa cấu hình và kiểm tra đầu vào bằng kiểu dữ liệu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-scripting-004
+    title: Quản lý đường dẫn và tệp đa nền tảng bằng pathlib
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-scripting-005
+    title: Gọi tiến trình bằng danh sách đối số và kiểm soát việc dùng shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-scripting-006
+    title: Xử lý ngoại lệ, context manager và giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-scripting-007
+    title: Quản lý môi trường ảo, dependency và phiên bản Python được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-scripting-008
+    title: Thiết kế lớp truy cập hệ thống có thể thay thế trong kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-and-inventory
+  title: Cấu hình và inventory
+  childs:
+  - slug: configuration-and-inventory-001
+    title: Thiết kế cấu hình YAML, JSON và biến môi trường theo từng môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-inventory-002
+    title: Quy định thứ tự ưu tiên giữa tham số CLI, biến môi trường và tệp cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-inventory-003
+    title: Kiểm tra schema, trường bắt buộc và khóa cấu hình không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-inventory-004
+    title: Tách cấu hình công cụ, cấu hình tác vụ và dữ liệu bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-inventory-005
+    title: Chuẩn hóa inventory máy chủ, nhóm, nhãn và thuộc tính kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-inventory-006
+    title: Lọc mục tiêu bằng danh sách cho phép và kiểm tra số lượng trước khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-inventory-007
+    title: Chụp phiên bản inventory và cấu hình cho mỗi lần thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-inventory-008
+    title: Di chuyển schema cấu hình và duy trì khả năng đọc phiên bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: preflight-checks
+  title: Kiểm tra trước khi chạy
+  childs:
+  - slug: preflight-checks-001
+    title: Kiểm tra hệ điều hành, runtime, công cụ ngoài và phiên bản phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: preflight-checks-002
+    title: Kiểm tra quyền thực thi, tài khoản dịch vụ và khả năng nâng quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: preflight-checks-003
+    title: Kiểm tra dung lượng đĩa, bộ nhớ, tải hệ thống và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: preflight-checks-004
+    title: Kiểm tra DNS, kết nối mạng, proxy và chứng chỉ TLS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: preflight-checks-005
+    title: Kiểm tra đường dẫn đích, quyền ghi và tình trạng khóa tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: preflight-checks-006
+    title: Kiểm tra sức khỏe dịch vụ và điều kiện bảo trì trước thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: preflight-checks-007
+    title: Xác nhận bản sao lưu, điểm khôi phục và khả năng quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: preflight-checks-008
+    title: Kiểm tra phạm vi mục tiêu, môi trường và cấu hình có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: preflight-checks-009
+    title: Tổng hợp báo cáo preflight với điều kiện chặn và cảnh báo rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-execution
+  title: Thực thi tiến trình
+  childs:
+  - slug: process-execution-001
+    title: Khởi chạy tiến trình với thư mục làm việc và môi trường xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-002
+    title: Truyền đối số an toàn qua Bash, PowerShell và Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-003
+    title: Thu thập stdout, stderr và mã thoát mà không gây treo tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-004
+    title: Đặt timeout cho lệnh, bước công việc và toàn bộ lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-005
+    title: Chuyển tiếp tín hiệu hủy và kết thúc cây tiến trình đúng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-006
+    title: Quản lý đầu vào chuẩn và tránh yêu cầu nhập liệu trong phiên chạy tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-007
+    title: Chuẩn hóa mã lỗi giữa công cụ ngoài và kết quả của CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-execution-008
+    title: Dọn dẹp tiến trình con và tài nguyên khi người vận hành hủy tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: idempotent-execution
+  title: Chạy lặp an toàn
+  childs:
+  - slug: idempotent-execution-001
+    title: Thiết kế thao tác idempotent dựa trên trạng thái hiện tại và trạng thái đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotent-execution-002
+    title: Phân biệt thao tác đặt trạng thái với thao tác cộng dồn hoặc tạo mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotent-execution-003
+    title: Kiểm tra tồn tại và phát hiện thay đổi trước khi ghi hoặc khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotent-execution-004
+    title: Sử dụng khóa idempotency khi gọi dịch vụ có tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotent-execution-005
+    title: Thiết kế dry-run phản ánh đúng kế hoạch mà không tạo tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotent-execution-006
+    title: Phát hiện thay đổi đồng thời giữa bước kiểm tra và bước thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotent-execution-007
+    title: Kiểm chứng lần chạy thứ hai không tạo thay đổi ngoài dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotent-execution-008
+    title: Xử lý tài nguyên đã thay đổi một phần và trạng thái không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: state-and-checkpoints
+  title: Trạng thái và checkpoint
+  childs:
+  - slug: state-and-checkpoints-001
+    title: Mô hình hóa vòng đời bước chạy và trạng thái từng mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-checkpoints-002
+    title: Lưu run ID, phiên bản công cụ, cấu hình và kết quả thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-checkpoints-003
+    title: Tạo checkpoint bền vững sau các bước có thể khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-checkpoints-004
+    title: Tiếp tục lần chạy dang dở bằng resume và xác minh lại tiền điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-checkpoints-005
+    title: Phân biệt chạy lại bước lỗi, chạy lại mục tiêu và bắt đầu lần chạy mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-checkpoints-006
+    title: Thiết kế giao dịch cục bộ và thao tác bù cho quy trình nhiều hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-checkpoints-007
+    title: Đảm bảo cập nhật trạng thái nguyên tử và xử lý checkpoint hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: state-and-checkpoints-008
+    title: Quản lý thời hạn lưu trạng thái và tương thích dữ liệu giữa phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: locking-and-concurrency
+  title: Khóa và đồng thời
+  childs:
+  - slug: locking-and-concurrency-001
+    title: Lựa chọn xử lý tuần tự, song song và giới hạn số worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-and-concurrency-002
+    title: Thiết kế khóa theo máy, tài nguyên và phạm vi tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-and-concurrency-003
+    title: Sử dụng khóa tệp phù hợp với hệ điều hành và hệ thống tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-and-concurrency-004
+    title: Phát hiện khóa hết hạn và xử lý tiến trình giữ khóa đã chết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-and-concurrency-005
+    title: Kiểm soát race condition và tránh cập nhật mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-and-concurrency-006
+    title: Giới hạn tốc độ, số kết nối và tải lên hệ thống đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-and-concurrency-007
+    title: Truyền tín hiệu hủy và tổng hợp lỗi trong nhóm tác vụ song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locking-and-concurrency-008
+    title: Kiểm thử tranh chấp khóa, timeout và sự cố worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-artifacts
+  title: Tệp và artifact
+  childs:
+  - slug: files-and-artifacts-001
+    title: Tạo thư mục làm việc và tệp tạm với quyền truy cập phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-artifacts-002
+    title: Ghi tệp nguyên tử và xử lý giới hạn khi di chuyển qua hệ thống tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-artifacts-003
+    title: Sao chép tệp kèm quyền, chủ sở hữu và thuộc tính cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-artifacts-004
+    title: Kiểm tra checksum, kích thước và tính toàn vẹn trước khi sử dụng artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-artifacts-005
+    title: Tải xuống có timeout, kiểm tra kết quả và dọn tệp chưa hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-artifacts-006
+    title: Giải nén an toàn và kiểm tra đường dẫn thoát khỏi thư mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-artifacts-007
+    title: Thiết kế quy tắc giữ lại bản cũ, log và artifact phục vụ khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-artifacts-008
+    title: Kiểm tra chính xác đường dẫn trước khi xóa hoặc thay thế dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: remote-execution
+  title: Điều khiển từ xa
+  childs:
+  - slug: remote-execution-001
+    title: Thiết lập SSH và PowerShell Remoting theo môi trường được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: remote-execution-002
+    title: Xác minh danh tính máy chủ và cấu hình kênh truyền mã hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: remote-execution-003
+    title: Quản lý khóa SSH, chứng chỉ và thông tin xác thực từ xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: remote-execution-004
+    title: Đồng bộ script, cấu hình và artifact tới máy đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: remote-execution-005
+    title: Truyền đối số qua nhiều lớp shell mà không làm sai dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: remote-execution-006
+    title: Thu thập kết quả và mã thoát từ từng máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: remote-execution-007
+    title: Xử lý mất kết nối khi trạng thái thực thi trên máy đích chưa rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: remote-execution-008
+    title: Thiết kế kiểm tra quyền, timeout và giới hạn phiên điều khiển từ xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-api-integration
+  title: Tích hợp HTTP API
+  childs:
+  - slug: http-api-integration-001
+    title: Thiết kế lớp gọi API với xác thực, timeout và kiểm tra TLS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-integration-002
+    title: Xử lý phân trang, giới hạn tốc độ và ngân sách số lần gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-integration-003
+    title: Phân loại lỗi mạng, HTTP và lỗi nghiệp vụ trả về trong payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-integration-004
+    title: Kiểm tra schema phản hồi và phát hiện thay đổi hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-integration-005
+    title: Sử dụng idempotency key và điều kiện phiên bản khi cập nhật tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-integration-006
+    title: Theo dõi tác vụ bất đồng bộ bằng polling có giới hạn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-integration-007
+    title: Xử lý proxy, chuyển hướng và địa chỉ đích được phép truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-api-integration-008
+    title: Che thông tin nhạy cảm trong request, response và log chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: secrets-and-access-control
+  title: Bí mật và phân quyền
+  childs:
+  - slug: secrets-and-access-control-001
+    title: Áp dụng quyền tối thiểu cho tài khoản người dùng và tài khoản dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secrets-and-access-control-002
+    title: Thiết kế ranh giới nâng quyền bằng sudo và cơ chế Windows phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secrets-and-access-control-003
+    title: Lấy bí mật từ kho quản lý bí mật và cơ chế thông tin xác thực của hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secrets-and-access-control-004
+    title: Tránh truyền bí mật qua tham số lệnh, lịch sử shell và tệp tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secrets-and-access-control-005
+    title: Che dữ liệu nhạy cảm trong log, lỗi và báo cáo kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secrets-and-access-control-006
+    title: Luân chuyển thông tin xác thực và xử lý bí mật hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secrets-and-access-control-007
+    title: Xác thực nguồn cấu hình, artifact và mã được tải về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: secrets-and-access-control-008
+    title: Kiểm tra đầu vào, quyền truy cập và hành vi nguy hiểm của script vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: packages-and-services
+  title: Gói và dịch vụ
+  childs:
+  - slug: packages-and-services-001
+    title: Truy vấn và thay đổi gói hệ thống bằng trình quản lý gói phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-and-services-002
+    title: Ghim phiên bản gói và kiểm tra kho nguồn trước khi cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-and-services-003
+    title: Sinh cấu hình từ mẫu và kiểm tra cú pháp trước khi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-and-services-004
+    title: Quản lý systemd unit và Windows Service theo trạng thái mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-and-services-005
+    title: Phân biệt reload, restart và các điều kiện cần gián đoạn dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-and-services-006
+    title: Kiểm tra phụ thuộc, thứ tự khởi động và tài khoản chạy dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-and-services-007
+    title: Sao lưu cấu hình và khôi phục khi cài đặt hoặc khởi động thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: packages-and-services-008
+    title: Xác minh phiên bản, trạng thái và cấu hình thực tế sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-scheduling
+  title: Lập lịch tác vụ
+  childs:
+  - slug: task-scheduling-001
+    title: Chọn cron, systemd timer hoặc Windows Task Scheduler theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-002
+    title: Định nghĩa lịch chạy, múi giờ và hành vi khi chuyển giờ mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-003
+    title: Cấu hình tài khoản, thư mục làm việc và môi trường của tác vụ nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-004
+    title: Ngăn tác vụ chồng lấn bằng khóa và giới hạn thời gian chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-005
+    title: Xử lý lần chạy bị bỏ lỡ khi máy chủ tắt hoặc mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-006
+    title: Thu thập log, mã thoát và lịch sử chạy của tác vụ theo lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-007
+    title: Cập nhật và gỡ lịch chạy theo cách có thể lặp lại an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-scheduling-008
+    title: Kiểm tra tác vụ với đúng danh tính và điều kiện không tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: batched-rollouts
+  title: Triển khai theo đợt
+  childs:
+  - slug: batched-rollouts-001
+    title: Phân nhóm mục tiêu theo môi trường, vai trò và miền sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batched-rollouts-002
+    title: Thiết kế canary, kích thước batch và thứ tự cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batched-rollouts-003
+    title: Giới hạn số máy thay đổi đồng thời và mức suy giảm được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batched-rollouts-004
+    title: Kiểm tra sức khỏe và chờ ổn định giữa các đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batched-rollouts-005
+    title: Tạm dừng, tiếp tục và hủy rollout theo trạng thái thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batched-rollouts-006
+    title: Dừng triển khai khi vượt ngưỡng lỗi hoặc vi phạm tiêu chí dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batched-rollouts-007
+    title: Loại lưu lượng, drain công việc và đưa máy trở lại phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batched-rollouts-008
+    title: Ghi nhận phiên bản trên từng mục tiêu để xử lý trạng thái không đồng nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: batched-rollouts-009
+    title: Thiết kế phối hợp và điểm phê duyệt khi thay đổi cần nhiều người vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: result-verification
+  title: Xác minh kết quả
+  childs:
+  - slug: result-verification-001
+    title: Xây dựng hậu điều kiện cho từng bước và toàn bộ quy trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-verification-002
+    title: Kiểm tra phiên bản, checksum, cấu hình hiệu lực và trạng thái dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-verification-003
+    title: Thực hiện smoke test từ góc nhìn người sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-verification-004
+    title: Phân biệt tiến trình đang chạy với dịch vụ thực sự sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-verification-005
+    title: Đối chiếu trạng thái trước và sau để phát hiện thay đổi ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-verification-006
+    title: Xác minh nhiều lần có giới hạn để xử lý tính nhất quán trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-verification-007
+    title: Tổng hợp kết quả thành công, thất bại, bỏ qua và chưa xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-verification-008
+    title: Lưu bằng chứng kiểm tra và báo cáo có thể xử lý tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recovery-and-rollback
+  title: Khôi phục và quay lui
+  childs:
+  - slug: recovery-and-rollback-001
+    title: Xác định điều kiện rollback tự động và điều kiện cần can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-rollback-002
+    title: Chuẩn bị bản sao lưu, phiên bản trước và thông tin khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-rollback-003
+    title: Thiết kế thứ tự rollback dựa trên quan hệ phụ thuộc giữa các bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-rollback-004
+    title: Khôi phục cấu hình, artifact, gói và dịch vụ trên Linux và Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-rollback-005
+    title: Phân biệt rollback mã, cấu hình và dữ liệu có chuyển đổi schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-rollback-006
+    title: Xử lý thay đổi không thể đảo ngược bằng kế hoạch phục hồi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-rollback-007
+    title: Quay lui từng batch và xử lý hệ thống tồn tại nhiều phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-rollback-008
+    title: Xác minh dịch vụ sau khôi phục và giữ lại bằng chứng sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-rollback-009
+    title: Diễn tập tình huống rollback thất bại và chuyển sang khôi phục thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling-and-retries
+  title: Xử lý lỗi và thử lại
+  childs:
+  - slug: error-handling-and-retries-001
+    title: Phân biệt lỗi tạm thời, lỗi cố định và lỗi do dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-and-retries-002
+    title: Thiết kế retry có giới hạn với exponential backoff và jitter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-and-retries-003
+    title: Chỉ thử lại thao tác có thể xác định tác dụng phụ và trạng thái trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-and-retries-004
+    title: Đặt ngân sách thời gian cho toàn bộ chuỗi thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-and-retries-005
+    title: Sử dụng circuit breaker và điều kiện dừng khi hệ thống đích suy giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-and-retries-006
+    title: Chọn fail-fast hoặc tiếp tục xử lý theo mức độc lập của mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-and-retries-007
+    title: Xử lý timeout khi kết quả thực thi chưa được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-and-retries-008
+    title: Tạo báo cáo lỗi có ngữ cảnh và hướng dẫn thao tác tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logging-and-observability
+  title: Nhật ký và quan sát
+  childs:
+  - slug: logging-and-observability-001
+    title: Thiết kế log có cấu trúc với run ID, step ID và định danh mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-002
+    title: Chuẩn hóa mức log, dấu thời gian và thông điệp chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-003
+    title: Ghi nhận kế hoạch thay đổi, tác động thực tế và danh tính thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-004
+    title: Thu thập số mục tiêu, tỷ lệ thành công, thời gian chạy và số lần thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-005
+    title: Theo dõi tiến độ cho người vận hành và đầu ra của phiên CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-006
+    title: Thiết kế cảnh báo lỗi tác vụ, treo tiến trình và sai lệch trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-007
+    title: Quản lý xoay vòng log, thời gian lưu và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logging-and-observability-008
+    title: Tạo báo cáo sau chạy phục vụ kiểm toán và điều tra sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-and-quality
+  title: Kiểm thử và chất lượng
+  childs:
+  - slug: testing-and-quality-001
+    title: Kiểm thử đơn vị cho phân tích tham số, cấu hình và quyết định thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-quality-002
+    title: Kiểm thử tích hợp bằng môi trường dùng riêng có thể tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-quality-003
+    title: Kiểm thử ma trận Linux, Windows và các phiên bản runtime hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-quality-004
+    title: Mô phỏng công cụ ngoài, hệ thống tệp, SSH và HTTP API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-quality-005
+    title: Kiểm thử dry-run, idempotency, checkpoint và resume
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-quality-006
+    title: Tiêm lỗi mạng, thiếu quyền, hết đĩa và tiến trình bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-quality-007
+    title: Kiểm thử rollback, lỗi từng phần và tác vụ chạy đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-quality-008
+    title: Kiểm tra tương thích CLI, mã thoát và schema đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-quality-009
+    title: Kết hợp lint, định dạng, phân tích tĩnh và kiểm tra dữ liệu bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tool-packaging
+  title: Đóng gói công cụ
+  childs:
+  - slug: tool-packaging-001
+    title: Chọn cách phân phối script, module PowerShell hoặc package Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-packaging-002
+    title: Định nghĩa điểm vào chương trình và cấu trúc tệp cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-packaging-003
+    title: Đóng gói dependency và lựa chọn artifact theo hệ điều hành, kiến trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-packaging-004
+    title: Quản lý phiên bản semantic và thông tin build có thể truy vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-packaging-005
+    title: Tạo wheel, gói module và archive theo đối tượng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-packaging-006
+    title: Kiểm tra cài đặt trên máy sạch không có môi trường phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-packaging-007
+    title: Đóng kèm hướng dẫn, ví dụ cấu hình và thông tin giấy phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-packaging-008
+    title: Xây dựng artifact tái lập và kiểm tra nội dung trước phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: release-security
+  title: Bảo vệ bản phát hành
+  childs:
+  - slug: release-security-001
+    title: Khóa phiên bản dependency và kiểm tra nguồn tải phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-security-002
+    title: Tạo checksum, chữ ký số và bằng chứng nguồn gốc artifact
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-security-003
+    title: Ký script PowerShell và xác minh chuỗi tin cậy phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-security-004
+    title: Lập danh mục thành phần và quét lỗ hổng của gói phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-security-005
+    title: Bảo vệ thông tin ký và quyền xuất bản trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-security-006
+    title: Xác minh artifact trước khi cài đặt hoặc tự cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-security-007
+    title: Quản lý thời hạn chứng chỉ và quy trình thay khóa ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-security-008
+    title: Thu hồi bản phát hành có lỗi và thông báo phiên bản thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distribution-and-updates
+  title: Phân phối và cập nhật
+  childs:
+  - slug: distribution-and-updates-001
+    title: Chọn kho artifact, kho package và kênh phân phối nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-updates-002
+    title: Thiết kế trình cài đặt với kiểm tra môi trường và quyền cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-updates-003
+    title: Cấu hình PATH, điểm vào lệnh và vị trí cài đặt đa nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-updates-004
+    title: Phân tách kênh thử nghiệm, ổn định và phiên bản được ghim
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-updates-005
+    title: Cập nhật công cụ có kiểm tra chữ ký và thay thế nguyên tử khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-updates-006
+    title: Hỗ trợ môi trường hạn chế mạng bằng bộ cài và dependency ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-updates-007
+    title: Gỡ cài đặt và dọn tài nguyên theo phạm vi đã khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distribution-and-updates-008
+    title: Quay về phiên bản công cụ trước và xử lý tương thích cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ci-cd-integration
+  title: Tích hợp CI/CD
+  childs:
+  - slug: ci-cd-integration-001
+    title: Thiết kế pipeline lint, kiểm thử, build, ký và phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-002
+    title: Chạy ma trận Linux và Windows với runtime đã kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-003
+    title: Quản lý secrets và danh tính ngắn hạn cho tác vụ pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-004
+    title: Tách quyền tạo artifact với quyền phát hành và triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-005
+    title: Ánh xạ kết quả CLI thành trạng thái job và artifact báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-006
+    title: Kiểm soát phát hành bằng tag, changelog và điều kiện chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-007
+    title: Thực thi rollout từ CI với checkpoint, timeout và bằng chứng kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-008
+    title: Kiểm tra quyền, môi trường và phạm vi đích trước khi job thay đổi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-and-maintenance
+  title: Vận hành và bảo trì
+  childs:
+  - slug: operations-and-maintenance-001
+    title: Viết runbook cho chuẩn bị, thực thi, xác minh và khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-002
+    title: Quy định người sở hữu công cụ và đầu mối xử lý sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-003
+    title: Hướng dẫn chẩn đoán từ run ID, log và trạng thái checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-004
+    title: Quản lý thay đổi giao diện, lịch ngừng hỗ trợ và nâng phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-005
+    title: Theo dõi drift của môi trường, cấu hình và phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-006
+    title: Rà soát định kỳ quyền, bí mật, lịch tác vụ và bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-007
+    title: Đánh giá sự cố để cải thiện điều kiện chặn và khả năng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-and-maintenance-008
+    title: Đo hiệu quả tự động hóa và loại bỏ công cụ không còn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-exercises
+  title: Bài thực hành tổng hợp
+  childs:
+  - slug: integrated-exercises-001
+    title: Xây dựng CLI kiểm tra sức khỏe môi trường Linux và Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-exercises-002
+    title: Viết script đồng bộ cấu hình có dry-run, diff và chạy lặp an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-exercises-003
+    title: Xây dựng công cụ cài đặt và cập nhật dịch vụ trên hai hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-exercises-004
+    title: Tự động hóa thu thập log có giới hạn phạm vi và che dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-exercises-005
+    title: Triển khai bản cập nhật theo canary và batch có cổng kiểm tra sức khỏe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-exercises-006
+    title: Mô phỏng lỗi giữa chừng và tiếp tục tác vụ từ checkpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-exercises-007
+    title: Diễn tập khôi phục cấu hình và phiên bản dịch vụ sau rollout lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-exercises-008
+    title: Đóng gói, ký, phát hành và vận hành công cụ qua pipeline CI/CD
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

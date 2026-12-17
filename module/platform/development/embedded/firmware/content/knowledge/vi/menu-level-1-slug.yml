@@ -1,0 +1,97 @@
+menu:
+  - title: "C trong firmware"
+    slug: c-for-firmware
+    index: 0
+  - title: "Số nguyên và quy đổi"
+    slug: integers-and-scaling
+    index: 1
+  - title: "Con trỏ và vùng đệm"
+    slug: pointers-and-buffers
+    index: 2
+  - title: "Trạng thái và định dạng"
+    slug: state-and-data-layout
+    index: 3
+  - title: "Truy cập thanh ghi"
+    slug: register-access
+    index: 4
+  - title: "Dữ liệu dùng chung"
+    slug: shared-data
+    index: 5
+  - title: "Vòng đời tài nguyên"
+    slug: resource-lifetimes
+    index: 6
+  - title: "C phòng vệ"
+    slug: defensive-c
+    index: 7
+  - title: "Chuỗi công cụ đích"
+    slug: cross-toolchains
+    index: 8
+  - title: "Tổ chức bản build"
+    slug: build-organization
+    index: 9
+  - title: "Tệp đối tượng và liên kết"
+    slug: object-files-and-linking
+    index: 10
+  - title: "Linker script và map"
+    slug: linker-scripts-and-map-files
+    index: 11
+  - title: "Từ reset đến main"
+    slug: reset-to-main
+    index: 12
+  - title: "Kiểm tra ảnh firmware"
+    slug: firmware-image-inspection
+    index: 13
+  - title: "Vòng lặp chính"
+    slug: main-loop
+    index: 14
+  - title: "Lập lịch cộng tác"
+    slug: cooperative-scheduling
+    index: 15
+  - title: "Máy trạng thái"
+    slug: state-machines
+    index: 16
+  - title: "Sự kiện và bộ đệm"
+    slug: events-and-buffers
+    index: 17
+  - title: "Ranh giới driver"
+    slug: driver-boundaries
+    index: 18
+  - title: "Vòng đời driver"
+    slug: driver-lifecycle
+    index: 19
+  - title: "Mô hình đèn không chặn"
+    slug: nonblocking-led-state-machine
+    index: 20
+  - title: "Ngân sách năng lượng"
+    slug: energy-budgeting
+    index: 21
+  - title: "Ngủ và thức dậy"
+    slug: sleep-and-wakeup
+    index: 22
+  - title: "Mẫu firmware tiết kiệm"
+    slug: low-power-firmware-patterns
+    index: 23
+  - title: "Đo điện năng"
+    slug: power-measurement
+    index: 24
+  - title: "Tối ưu CPU và RAM"
+    slug: cpu-and-ram-optimization
+    index: 25
+  - title: "Công nghệ lưu trữ"
+    slug: storage-technologies
+    index: 26
+  - title: "Lập trình Flash"
+    slug: flash-programming
+    index: 27
+  - title: "Cấu hình lưu bền"
+    slug: persistent-configuration
+    index: 28
+  - title: "Hệ thống tệp nhúng"
+    slug: embedded-filesystems
+    index: 29
+  - title: "Nhật ký cảm biến"
+    slug: sensor-logs
+    index: 30
+  - title: "Bộ ghi chịu mất nguồn"
+    slug: power-loss-resilient-logger
+    index: 31

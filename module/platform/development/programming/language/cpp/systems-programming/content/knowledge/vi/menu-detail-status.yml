@@ -1,0 +1,2920 @@
+menu:
+- slug: foundations
+  title: Nền tảng hệ thống
+  childs:
+  - slug: foundations-001
+    title: Xác định phạm vi phần mềm hệ thống và yêu cầu nền tảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundations-002
+    title: Phân biệt không gian người dùng, kernel và ranh giới lời gọi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundations-003
+    title: Hiểu mô hình tiến trình, luồng, bộ nhớ và tài nguyên hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundations-004
+    title: Đánh giá kiến trúc bộ xử lý, độ rộng địa chỉ và thứ tự byte
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundations-005
+    title: Phân biệt API chuẩn C++, POSIX, Win32 và API đặc thù nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundations-006
+    title: Xác định yêu cầu về độ trễ, thông lượng và độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundations-007
+    title: Lập ma trận hệ điều hành, compiler và cấu hình cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: foundations-008
+    title: Đọc hợp đồng API và kiểm tra giả định phụ thuộc môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: os-apis
+  title: API hệ điều hành
+  childs:
+  - slug: os-apis-001
+    title: Thiết kế lớp bao C++ cho lời gọi hệ thống và API native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: os-apis-002
+    title: Làm việc với file descriptor, handle và giá trị tài nguyên không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: os-apis-003
+    title: Đọc mã lỗi đúng thời điểm và chuyển thành thông tin có ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: os-apis-004
+    title: Phân biệt lỗi tạm thời, lỗi vĩnh viễn và trạng thái chưa sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: os-apis-005
+    title: Xử lý lời gọi bị gián đoạn hoặc chỉ hoàn thành một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: os-apis-006
+    title: Quản lý cờ API, giá trị mặc định và điều kiện tiên quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: os-apis-007
+    title: Chuyển đổi chuỗi, đường dẫn và kiểu số tại ranh giới nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: os-apis-008
+    title: Giữ ranh giới native rõ ràng để hỗ trợ kiểm thử và chuyển nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-management
+  title: Quản lý tài nguyên
+  childs:
+  - slug: resource-management-001
+    title: Áp dụng RAII cho tệp, handle, socket và vùng nhớ ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-002
+    title: Thiết kế wrapper chỉ di chuyển với quyền sở hữu duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-003
+    title: Phân biệt nhận quyền sở hữu, mượn tài nguyên và giải phóng quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-004
+    title: Đóng tài nguyên đúng thứ tự phụ thuộc và tránh giải phóng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-005
+    title: Giữ destructor an toàn và xử lý lỗi đóng theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-006
+    title: Quản lý tài nguyên qua đường thoát sớm và ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-007
+    title: Theo dõi tài nguyên dùng chung khi có callback hoặc tác vụ bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-management-008
+    title: Phát hiện rò rỉ file descriptor, handle và các tài nguyên hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: toolchain
+  title: Toolchain và build
+  childs:
+  - slug: toolchain-001
+    title: Thiết lập compiler, linker, debugger và công cụ build cho nền tảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-002
+    title: Tổ chức target, phụ thuộc và cấu hình bằng hệ thống build phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-003
+    title: Quản lý include path, thư viện hệ thống và tùy chọn compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-004
+    title: Tách cấu hình debug, tối ưu, kiểm tra bộ nhớ và phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-005
+    title: Cấu hình cross-compilation, sysroot và bộ công cụ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-006
+    title: Phát hiện tính năng hệ thống thay vì dựa vào giả định tên nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-007
+    title: Quản lý phụ thuộc native, phiên bản và khả năng tái tạo build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: toolchain-008
+    title: Lưu thông tin toolchain và lệnh biên dịch phục vụ chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cmake
+  title: CMake thực hành
+  childs:
+  - slug: cmake-001
+    title: Tách thư mục nguồn với thư mục build và thực hiện configure, generate cùng build bằng CMake
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-002
+    title: Khai báo executable hoặc library target với source và yêu cầu chuẩn C++ theo target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-003
+    title: Thiết kế usage requirements bằng PUBLIC, PRIVATE và INTERFACE cho include, definition cùng compile option
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-004
+    title: Kết nối dependency qua target_link_libraries và theo dõi yêu cầu được truyền giữa các target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-005
+    title: Phân biệt generator một cấu hình với nhiều cấu hình và dùng preset hoặc tùy chọn cấu hình build phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-006
+    title: Tổ chức target cho C++ named modules bằng FILE_SET CXX_MODULES và khai báo source triển khai phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-007
+    title: Kiểm tra tương thích phiên bản CMake, compiler, generator và cơ chế quét phụ thuộc module trước khi cấu hình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-008
+    title: Kiểm chứng build sạch và build tăng dần khi sửa module rồi chẩn đoán lỗi thiếu phụ thuộc hoặc sai thứ tự biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-009
+    title: Đăng ký kiểm thử bằng CTest rồi chạy theo cấu hình với nhãn, timeout và đầu ra khi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-010
+    title: Dùng find_package để nhận imported target và chẩn đoán package thiếu hoặc chọn sai vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-011
+    title: Tích hợp vcpkg bằng manifest, baseline, triplet và toolchain file cho môi trường build tái tạo được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-012
+    title: Tích hợp Conan với profile, lockfile và cấu hình CMake được sinh phù hợp chuỗi công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-013
+    title: Cài thư viện và header bằng install rồi export target có namespace với đường dẫn build hoặc install phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-014
+    title: Tạo package config, kiểm tra phiên bản và khai báo dependency để consumer tìm được thư viện đã cài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cmake-015
+    title: Thực hành cài thư viện vào prefix riêng rồi build và chạy kiểm thử từ consumer sạch ở Debug cùng Release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: linking
+  title: Liên kết và nạp
+  childs:
+  - slug: linking-001
+    title: Phân biệt object file, thư viện tĩnh, thư viện động và chương trình thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linking-002
+    title: Giải quyết symbol, thứ tự liên kết và phụ thuộc giữa thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linking-003
+    title: Kiểm soát symbol công khai và chi tiết triển khai nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linking-004
+    title: Quản lý đường dẫn tìm thư viện khi build và khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linking-005
+    title: Nạp thư viện động và tra cứu hàm với kiểm tra lỗi đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linking-006
+    title: Duy trì vòng đời thư viện khi còn đối tượng hoặc callback sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linking-007
+    title: Chẩn đoán lỗi thiếu symbol, sai kiến trúc và phụ thuộc không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linking-008
+    title: Thiết kế phân phối thư viện và kiểm tra trên môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: abi-interop
+  title: ABI và tương tác
+  childs:
+  - slug: abi-interop-001
+    title: Phân biệt tương thích mã nguồn với tương thích nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-interop-002
+    title: Hiểu calling convention, name mangling và bố trí đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-interop-003
+    title: Thiết kế giao diện C cho ranh giới với ngôn ngữ hoặc compiler khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-interop-004
+    title: Quy định quyền cấp phát, giải phóng và thời gian sống dữ liệu qua ABI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-interop-005
+    title: Tránh truyền ngoại lệ hoặc kiểu thư viện không ổn định qua ranh giới nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-interop-006
+    title: Xử lý callback native và liên kết với đối tượng C++ an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-interop-007
+    title: Quản lý cấu trúc dữ liệu, căn chỉnh và phiên bản giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: abi-interop-008
+    title: Kiểm thử thư viện với nhiều cấu hình runtime và công cụ tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: filesystem
+  title: Hệ thống tệp
+  childs:
+  - slug: filesystem-001
+    title: Xử lý đường dẫn tuyệt đối, tương đối và thư mục làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-002
+    title: Phân biệt tên tệp, đường dẫn chuẩn hóa và tài nguyên thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-003
+    title: Duyệt thư mục và đọc metadata với kiểm soát lỗi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-004
+    title: Tạo, đổi tên, di chuyển và xóa tệp theo hợp đồng an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-005
+    title: Xử lý liên kết tượng trưng, điểm gắn và khác biệt hệ thống tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-006
+    title: Quản lý tệp tạm và tránh xung đột tên hoặc quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-007
+    title: Theo dõi thay đổi thư mục bằng API thích hợp nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-008
+    title: Kiểm tra khác biệt Unicode, phân biệt hoa thường và giới hạn đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-io
+  title: I/O tệp
+  childs:
+  - slug: file-io-001
+    title: Mở tệp với chế độ truy cập, quyền và cờ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-io-002
+    title: Đọc, ghi và xử lý số byte thực sự được truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-io-003
+    title: Quản lý vị trí đọc ghi và truy cập theo độ lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-io-004
+    title: Phân biệt I/O có đệm, lời gọi hệ thống và bộ đệm hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-io-005
+    title: Kiểm soát flush, đồng bộ dữ liệu và yêu cầu độ bền khi mất nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-io-006
+    title: Thiết kế cập nhật tệp bằng ghi tạm và thay thế theo khả năng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-io-007
+    title: Phối hợp khóa tệp và truy cập từ nhiều tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-io-008
+    title: Xử lý tệp lớn, đĩa đầy, quyền bị từ chối và thiết bị lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-io-009
+    title: Lựa chọn I/O đồng bộ hoặc bất đồng bộ theo mẫu truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-mapping
+  title: Ánh xạ tệp
+  childs:
+  - slug: memory-mapping-001
+    title: Lựa chọn memory-mapped file theo kích thước và mẫu truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-mapping-002
+    title: Tạo, ánh xạ và hủy ánh xạ vùng tệp bằng API nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-mapping-003
+    title: Kiểm soát quyền đọc ghi, offset và căn chỉnh vùng ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-mapping-004
+    title: Phân biệt ánh xạ chia sẻ với ánh xạ riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-mapping-005
+    title: Quản lý vòng đời tệp, vùng nhìn và đối tượng tham chiếu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-mapping-006
+    title: Đồng bộ thay đổi và hiểu giới hạn bảo đảm lưu bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-mapping-007
+    title: Xử lý tệp thay đổi kích thước và lỗi truy cập vùng ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-mapping-008
+    title: Thiết kế định dạng dữ liệu không phụ thuộc địa chỉ trong tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: virtual-memory
+  title: Bộ nhớ hệ thống
+  childs:
+  - slug: virtual-memory-001
+    title: Hiểu bộ nhớ ảo, trang nhớ và không gian địa chỉ tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-memory-002
+    title: Phân biệt cấp phát heap với đặt trước hoặc cấp phát trang hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-memory-003
+    title: Quản lý quyền truy cập trang và căn chỉnh vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-memory-004
+    title: Theo dõi vòng đời vùng nhớ và tránh sử dụng sau giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-memory-005
+    title: Đánh giá phân mảnh, giới hạn địa chỉ và áp lực bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-memory-006
+    title: Thiết kế pool hoặc allocator chuyên biệt theo nhu cầu đã đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-memory-007
+    title: Kiểm tra locality, page fault và tác động của truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-memory-008
+    title: Quản lý vùng nhớ lớn hoặc đặc thù theo khả năng nền tảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: processes
+  title: Tiến trình
+  childs:
+  - slug: processes-001
+    title: Tạo tiến trình con bằng cơ chế phù hợp POSIX hoặc Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-002
+    title: Truyền đối số, biến môi trường và thư mục làm việc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-003
+    title: Hiểu ranh giới giữa tạo tiến trình trực tiếp với thực thi qua shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-004
+    title: Kiểm soát handle hoặc file descriptor được kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-005
+    title: Chuyển hướng đầu vào, đầu ra và luồng lỗi của tiến trình con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-006
+    title: Chờ kết thúc, đọc mã thoát và thu hồi tài nguyên tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-007
+    title: Quản lý nhóm tiến trình, tiến trình mồ côi và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-008
+    title: Xử lý timeout, hủy và kết thúc tiến trình con theo cấp độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processes-009
+    title: Đánh giá giới hạn khi kết hợp tạo tiến trình với chương trình đa luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signals
+  title: Tín hiệu và dừng
+  childs:
+  - slug: signals-001
+    title: Phân biệt signal, sự kiện điều khiển và cơ chế thông báo của hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-002
+    title: Đăng ký xử lý tín hiệu hoặc điều khiển theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-003
+    title: Hiểu giới hạn các hàm an toàn trong signal handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-004
+    title: Chuyển yêu cầu dừng sang luồng hoặc vòng lặp xử lý phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-005
+    title: Phối hợp dừng nhận việc, hoàn tất việc đang chạy và đóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-006
+    title: Quản lý tín hiệu trong chương trình đa luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-007
+    title: Xử lý yêu cầu dừng lặp, dừng quá hạn và chấm dứt bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signals-008
+    title: Kiểm thử tắt ứng dụng khi đang I/O hoặc xử lý dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: threads
+  title: Luồng
+  childs:
+  - slug: threads-001
+    title: Thiết kế mô hình luồng theo loại công việc và tài nguyên máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-002
+    title: Tạo, join và quản lý vòng đời luồng bằng C++ hoặc API nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-003
+    title: Truyền dữ liệu vào luồng và bảo đảm vòng đời đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-004
+    title: Chuyển lỗi từ luồng làm việc về nơi điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-005
+    title: Sử dụng nhóm luồng và hàng đợi công việc có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-006
+    title: Thiết kế hủy hợp tác và đánh thức luồng đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-007
+    title: Đánh giá thread-local storage, affinity và ưu tiên theo yêu cầu đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: threads-008
+    title: Tránh luồng tách rời không kiểm soát và dừng chương trình không hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synchronization
+  title: Đồng bộ luồng
+  childs:
+  - slug: synchronization-001
+    title: Nhận diện dữ liệu chia sẻ và rủi ro data race
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-002
+    title: Bảo vệ bất biến bằng mutex và phạm vi khóa RAII
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-003
+    title: Thiết kế thứ tự khóa và phòng tránh deadlock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-004
+    title: Sử dụng condition variable với điều kiện kiểm tra đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-005
+    title: Phối hợp semaphore, latch hoặc barrier theo chuẩn và nền tảng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-006
+    title: Thiết kế hàng đợi producer-consumer và cơ chế backpressure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-007
+    title: Giảm thời gian giữ khóa và tránh gọi mã ngoài khi đang khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-008
+    title: Kiểm thử starvation, wakeup giả và hành vi khi yêu cầu dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: atomics
+  title: Atomic và bộ nhớ
+  childs:
+  - slug: atomics-001
+    title: Phân biệt thao tác atomic với bảo đảm toàn bộ bất biến nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-002
+    title: Sử dụng atomic cho bộ đếm, cờ và giao thức chia sẻ đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-003
+    title: Hiểu happens-before và đồng bộ giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-004
+    title: Lựa chọn relaxed, acquire-release hoặc thứ tự tuần tự theo lập luận rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-005
+    title: Sử dụng compare-exchange và xử lý thử lại đúng hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-006
+    title: Nhận diện vấn đề ABA và vòng đời bộ nhớ trong cấu trúc không khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-007
+    title: Đánh giá false sharing và chi phí tranh chấp cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-008
+    title: Chỉ áp dụng lock-free khi có nhu cầu và kiểm chứng tính đúng đắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ipc-design
+  title: Thiết kế IPC
+  childs:
+  - slug: ipc-design-001
+    title: Xác định mô hình giao tiếp giữa các tiến trình và phạm vi tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-design-002
+    title: So sánh pipe, socket cục bộ, message queue và shared memory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-design-003
+    title: Thiết kế yêu cầu phản hồi, thông điệp một chiều và luồng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-design-004
+    title: Quy định định danh bên giao tiếp, quyền và cơ chế kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-design-005
+    title: Xác định timeout, thứ tự, xác nhận và chính sách thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-design-006
+    title: Kiểm soát dung lượng hàng đợi và bên nhận xử lý chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-design-007
+    title: Xử lý tiến trình đối tác chết, khởi động lại hoặc không tương thích phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ipc-design-008
+    title: Thiết kế thông điệp và lỗi không phụ thuộc địa chỉ hoặc bố trí đối tượng C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pipes
+  title: Pipe và kênh cục bộ
+  childs:
+  - slug: pipes-001
+    title: Tạo anonymous pipe để giao tiếp với tiến trình con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-002
+    title: Sử dụng named pipe hoặc socket cục bộ theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-003
+    title: Quản lý đầu đọc, đầu ghi và đóng các đầu không sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-004
+    title: Thiết kế truyền hai chiều mà không gây chờ khóa lẫn nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-005
+    title: Xử lý đọc ghi một phần, EOF và đối tác đóng kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-006
+    title: Kiểm soát quyền truy cập và xác minh đối tác khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-007
+    title: Phối hợp kênh cục bộ với I/O không chặn hoặc bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-008
+    title: Dọn tên tài nguyên và khôi phục sau tiến trình kết thúc bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-memory
+  title: Bộ nhớ chia sẻ
+  childs:
+  - slug: shared-memory-001
+    title: Tạo và mở vùng shared memory giữa các tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-002
+    title: Thiết kế bố cục bằng offset hoặc định dạng không phụ thuộc địa chỉ ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-003
+    title: Quản lý khởi tạo một lần và phiên bản cấu trúc chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-004
+    title: Đồng bộ liên tiến trình bằng cơ chế có hỗ trợ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-005
+    title: Thiết kế vùng đệm vòng và giao thức producer-consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-006
+    title: Xử lý tiến trình giữ tài nguyên bị lỗi hoặc chết giữa thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-007
+    title: Kiểm soát quyền, đặt tên và vòng đời vùng nhớ chia sẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-008
+    title: Kiểm thử đọc dữ liệu chưa hoàn chỉnh và tương thích giữa các tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: networking
+  title: Lập trình mạng
+  childs:
+  - slug: networking-001
+    title: Phân biệt TCP, UDP và hợp đồng truyền dữ liệu tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-002
+    title: Phân giải tên, địa chỉ IPv4, IPv6 và lựa chọn điểm kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-003
+    title: Tạo socket, bind, listen, accept và connect theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-004
+    title: Gửi nhận dữ liệu và xử lý truyền một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-005
+    title: Quản lý timeout, đóng nửa kết nối và kết thúc phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-006
+    title: Xử lý kết nối bị ngắt, reset hoặc không thể thiết lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-007
+    title: Thiết kế máy chủ xử lý nhiều kết nối theo mô hình phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-008
+    title: Kiểm soát bộ đệm, lưu lượng và bên nhận phản hồi chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-009
+    title: Tích hợp TLS bằng thư viện phù hợp và xác minh danh tính máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-010
+    title: Kiểm thử mạng chậm, mất gói, đổi địa chỉ và khác biệt môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: protocols
+  title: Giao thức dữ liệu
+  childs:
+  - slug: protocols-001
+    title: Thiết kế framing cho luồng byte không có ranh giới thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-002
+    title: Mã hóa độ dài, kiểu thông điệp và phiên bản giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-003
+    title: Xử lý byte order, độ rộng kiểu và căn chỉnh khi tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-004
+    title: Phân tích dữ liệu tăng dần với giới hạn kích thước và kiểm tra đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-005
+    title: Phân biệt dữ liệu văn bản với nhị phân và quy ước mã hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-006
+    title: Xử lý thông điệp thiếu, sai định dạng hoặc không được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-007
+    title: Thiết kế tính tương thích và khả năng mở rộng giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: protocols-008
+    title: Kiểm thử parser bằng dữ liệu biên, dữ liệu ngẫu nhiên và thông điệp ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-io
+  title: I/O bất đồng bộ
+  childs:
+  - slug: async-io-001
+    title: Phân biệt I/O chặn, không chặn và bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-002
+    title: Lựa chọn mô hình readiness hoặc completion theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-003
+    title: Sử dụng select, poll, epoll, kqueue hoặc IOCP theo mục tiêu triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-004
+    title: Thiết kế vòng lặp sự kiện và phân phối callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-005
+    title: Quản lý quyền sở hữu buffer đến khi thao tác hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-006
+    title: Xử lý thao tác chưa sẵn sàng và đăng ký lại sự kiện đúng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-007
+    title: Phối hợp timeout, hủy và hoàn tất để tránh callback dùng tài nguyên đã hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-008
+    title: Đánh giá thư viện trừu tượng I/O và coroutine theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-009
+    title: Bảo đảm công bằng giữa kết nối và tránh chặn vòng lặp bằng công việc nặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-010
+    title: Bọc thao tác đọc bất đồng bộ thành awaitable và giữ bộ đệm đến khi I/O thật sự kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-io-011
+    title: Kiểm thử hủy giữa lần đọc và xác nhận callback đến trễ không tiếp tục coroutine đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time
+  title: Thời gian
+  childs:
+  - slug: time-001
+    title: Phân biệt thời gian lịch với đồng hồ đơn điệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-002
+    title: Đo khoảng thời gian bằng chrono và đơn vị có kiểu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-003
+    title: Thiết kế deadline thay vì cộng dồn timeout thiếu kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-004
+    title: Lập lịch tác vụ và xử lý độ trễ đánh thức thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-005
+    title: Xử lý đổi giờ hệ thống, múi giờ và dấu thời gian trong log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-006
+    title: Đánh giá độ phân giải đồng hồ và chi phí phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-007
+    title: Thiết kế backoff, jitter và giới hạn tổng thời gian thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-008
+    title: Kiểm thử logic thời gian bằng đồng hồ có thể thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: devices
+  title: Thiết bị và môi trường
+  childs:
+  - slug: devices-001
+    title: Truy vấn thông tin hệ thống, CPU, bộ nhớ và tài nguyên sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-002
+    title: Đọc cấu hình, biến môi trường và tham số khởi động an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-003
+    title: Mở thiết bị qua API được hệ điều hành cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-004
+    title: Giao tiếp cổng nối tiếp hoặc thiết bị đặc thù theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-005
+    title: Xử lý quyền, kết nối lại và thiết bị bị tháo trong khi hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-006
+    title: Bao gói điều khiển thiết bị để cô lập khác biệt nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-007
+    title: Thay thế thiết bị thật bằng adapter giả trong kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: devices-008
+    title: Kiểm tra giới hạn tài nguyên và điều kiện chạy trong container hoặc môi trường hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reliability
+  title: Độ tin cậy
+  childs:
+  - slug: reliability-001
+    title: Thiết kế kiểu lỗi có mã nền tảng và ngữ cảnh thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-002
+    title: Lựa chọn exception, mã lỗi hoặc kiểu kết quả tại từng ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-003
+    title: Khôi phục sau lỗi tạm thời mà không tạo thao tác trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-004
+    title: Giới hạn hàng đợi, số kết nối và mức tài nguyên đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-005
+    title: Thiết kế backpressure và chính sách từ chối khi quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-006
+    title: Bảo toàn tính nhất quán khi chỉ một phần thao tác hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-007
+    title: Lập kế hoạch dừng, lưu trạng thái và khởi động lại an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-008
+    title: Thiết kế kiểm tra sức khỏe và phát hiện tiến trình không còn phục vụ được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-security
+  title: Bảo mật hệ thống
+  childs:
+  - slug: system-security-001
+    title: Chạy tiến trình với quyền tối thiểu phù hợp nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-002
+    title: Kiểm tra quyền tệp, socket và tài nguyên IPC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-003
+    title: Ngăn chèn lệnh khi khởi chạy chương trình hoặc xử lý tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-004
+    title: Kiểm soát đường dẫn và nguy cơ thay đổi tài nguyên giữa kiểm tra với sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-005
+    title: Kiểm tra chiều dài, phép tính kích thước và dữ liệu nhị phân không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-006
+    title: Bảo vệ secret trong cấu hình, log, bộ nhớ và crash dump
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-007
+    title: Kiểm soát nguồn nạp thư viện và phụ thuộc native
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-008
+    title: Đánh giá sandbox, giới hạn tài nguyên và cô lập theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-009
+    title: Rà soát bề mặt mạng, giao thức và chính sách xác thực đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: portability
+  title: Đa nền tảng
+  childs:
+  - slug: portability-001
+    title: Phân tách giao diện dùng chung với triển khai POSIX hoặc Windows
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portability-002
+    title: Chuẩn hóa kiểu lỗi và hành vi ở lớp trừu tượng hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portability-003
+    title: Xử lý khác biệt đường dẫn, mã hóa và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portability-004
+    title: Quản lý khác biệt handle, file descriptor và khả năng chờ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portability-005
+    title: Phát hiện khả năng thực tế thay vì lạm dụng nhánh tiền xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portability-006
+    title: Thiết kế phương án thay thế khi nền tảng thiếu tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portability-007
+    title: Kiểm tra khác biệt kiến trúc, căn chỉnh và kích thước kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portability-008
+    title: Duy trì ma trận build và kiểm thử trên các nền tảng được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unit-tests
+  title: Kiểm thử đơn vị
+  childs:
+  - slug: unit-tests-001
+    title: Tách logic nghiệp vụ khỏi lời gọi hệ điều hành để kiểm thử độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-002
+    title: Thay thế adapter tệp, mạng, tiến trình và thời gian bằng fake
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-003
+    title: Kiểm thử wrapper RAII và các đường thoát lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-004
+    title: Kiểm thử parser, serializer và kiểm tra dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-005
+    title: Mô phỏng đọc ghi một phần, timeout và lỗi tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-006
+    title: Kiểm thử hàng đợi, hủy tác vụ và chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-007
+    title: Cô lập tệp tạm, cổng mạng và tài nguyên giữa các ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-008
+    title: Kiểm tra không rò rỉ tài nguyên sau khi hoàn thành hoặc thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-009
+    title: Tạo test fixture với GoogleTest và dùng gtest_discover_tests để đăng ký ca kiểm thử vào CTest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-010
+    title: Dùng bộ dữ liệu tham số hóa để kiểm tra cách bộ đọc xử lý kết quả ngắn, lỗi và cuối tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-tests-011
+    title: Tổ chức test case và section trong Catch2 rồi đưa kết quả vào CTest bằng catch_discover_tests
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-tests
+  title: Kiểm thử hệ thống
+  childs:
+  - slug: system-tests-001
+    title: Thiết kế kiểm thử tích hợp trên hệ điều hành và kiến trúc đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tests-002
+    title: Khởi chạy tiến trình đối tác và xác minh giao tiếp đầu cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tests-003
+    title: Tiêm lỗi đĩa, mạng, quyền truy cập và tài nguyên cạn kiệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tests-004
+    title: Kiểm thử tiến trình bị dừng giữa khi ghi hoặc trao đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tests-005
+    title: Kiểm thử tải đồng thời, áp lực kéo dài và hành vi quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tests-006
+    title: Dùng fuzzing để kiểm tra parser và ranh giới dữ liệu không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tests-007
+    title: Phát hiện data race bằng công cụ phù hợp và kiểm thử cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-tests-008
+    title: Xác minh khôi phục, dọn tài nguyên và nâng cấp từ phiên bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debugging
+  title: Gỡ lỗi
+  childs:
+  - slug: debugging-001
+    title: Thiết lập symbol và cấu hình debugger phù hợp bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-002
+    title: Theo dõi luồng gọi hàm, biến, bộ nhớ và trạng thái đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-003
+    title: Gắn debugger vào tiến trình đang chạy hoặc tiến trình con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-004
+    title: Kiểm tra luồng bị treo, thứ tự khóa và điều kiện chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-005
+    title: Theo dõi lời gọi hệ thống, file descriptor và handle mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-006
+    title: Chẩn đoán lỗi mạng bằng log và công cụ quan sát gói tin được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-007
+    title: Sử dụng sanitizer và công cụ phân tích để tìm lỗi bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-008
+    title: Tái hiện lỗi phụ thuộc thời điểm mà không làm mất ngữ cảnh cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-009
+    title: Đối chiếu mã nguồn với đúng binary và thông tin symbol
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: crash-analysis
+  title: Crash và treo
+  childs:
+  - slug: crash-analysis-001
+    title: Thu thập core dump hoặc crash dump theo chính sách dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crash-analysis-002
+    title: Phân tích exception, signal và điểm lỗi đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crash-analysis-003
+    title: Đọc stack của mọi luồng và tìm nguyên nhân kẹt chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crash-analysis-004
+    title: Nhận diện use-after-free, hỏng heap và ghi đè bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crash-analysis-005
+    title: Phân tích deadlock, livelock và tiến trình không còn tiến triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crash-analysis-006
+    title: Liên kết dump với phiên bản, cấu hình và log trước sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crash-analysis-007
+    title: Bảo vệ dữ liệu nhạy cảm trong gói chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crash-analysis-008
+    title: Biến lỗi đã phân tích thành ca kiểm thử hoặc kiểm tra phòng ngừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: profiling
+  title: Đo hiệu năng
+  childs:
+  - slug: profiling-001
+    title: Xác định mục tiêu độ trễ, thông lượng và mức tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-002
+    title: Xây dựng workload và dữ liệu đo gần điều kiện thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-003
+    title: Đo CPU, bộ nhớ, I/O, page fault và chuyển ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-004
+    title: Sử dụng sampling profiler và theo dõi vùng mã nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-005
+    title: Phân tích thời gian chờ, tranh chấp khóa và số luồng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-006
+    title: Đo phân vị độ trễ thay vì chỉ dùng giá trị trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-007
+    title: Thiết kế benchmark tránh đo công việc bị tối ưu bỏ hoặc nhiễu môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-008
+    title: Lưu kết quả, cấu hình và mức sai khác để so sánh bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: optimization
+  title: Tối ưu hệ thống
+  childs:
+  - slug: optimization-001
+    title: Ưu tiên tối ưu theo nút thắt đã đo và tác động đến mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-002
+    title: Giảm số lời gọi hệ thống bằng gom nhóm và bộ đệm phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-003
+    title: Giảm cấp phát, sao chép và chuyển đổi dữ liệu không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-004
+    title: Cải thiện bố trí dữ liệu và tính cục bộ của bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-005
+    title: Điều chỉnh mô hình luồng, hàng đợi và mức song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-006
+    title: Giảm tranh chấp khóa và chia sẻ dữ liệu không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-007
+    title: Đánh giá I/O bất đồng bộ hoặc giảm sao chép theo khả năng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-008
+    title: Lựa chọn tùy chọn tối ưu compiler và liên kết có kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-009
+    title: Kiểm tra lại tính đúng đắn, độ trễ xấu nhất và mức dùng tài nguyên sau tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment
+  title: Đóng gói và triển khai
+  childs:
+  - slug: deployment-001
+    title: Đóng gói chương trình cùng các thư viện runtime cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-002
+    title: Quản lý cấu hình, thư mục dữ liệu và quyền chạy tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-003
+    title: Tích hợp với trình quản lý dịch vụ của nền tảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-004
+    title: Thiết lập giới hạn tài nguyên, cơ chế khởi động và dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-005
+    title: Kiểm tra cài đặt trên máy sạch hoặc môi trường được cô lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-006
+    title: Tổ chức artifact, symbol và thông tin phiên bản phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-007
+    title: Thiết kế nâng cấp, tương thích dữ liệu và phương án quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-008
+    title: Tự động hóa build, kiểm thử và phân phối theo ma trận nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations
+  title: Vận hành
+  childs:
+  - slug: operations-001
+    title: Thiết kế log có cấu trúc và mức chi tiết phù hợp tải hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-002
+    title: Công bố số liệu về tiến trình, tài nguyên, hàng đợi và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-003
+    title: Liên kết hoạt động giữa nhiều tiến trình bằng mã truy vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-004
+    title: Cảnh báo rò rỉ tài nguyên, độ trễ tăng và dịch vụ mất khả năng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-005
+    title: Xoay vòng log và kiểm soát dung lượng dữ liệu chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-006
+    title: Xây dựng hướng dẫn ứng phó sự cố và thu thập bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-007
+    title: Theo dõi tương thích khi nâng cấp hệ điều hành hoặc thư viện hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-008
+    title: Chuyển bài học vận hành thành kiểm thử và cải tiến độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: portable-ci
+  title: CI đa trình biên dịch
+  childs:
+  - slug: portable-ci-001
+    title: Tách CMakePresets.json dùng chung khỏi thiết lập máy cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portable-ci-002
+    title: Lập ma trận GCC, Clang và MSVC với chuẩn ngôn ngữ cùng thư viện đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portable-ci-003
+    title: Ghim phiên bản phụ thuộc và kiểm tra nguồn gói khi dựng lại từ môi trường sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portable-ci-004
+    title: Chạy CTest ở Debug và Release rồi lưu log theo từng cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portable-ci-005
+    title: Tách cấu hình sanitizer khỏi phép đo hiệu năng và so sánh kết quả giữa các runner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portable-ci-006
+    title: Tái tạo một lỗi chỉ có trên CI bằng preset và phiên bản công cụ đã ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: log-collector
+  title: Dự án thu thập nhật ký
+  childs:
+  - slug: log-collector-001
+    title: Tách bộ phân tích bản ghi khỏi lớp đọc tệp và kênh IPC phụ thuộc hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-collector-002
+    title: Đọc từng khối và ghép lại bản ghi bị cắt qua ranh giới hai lần đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-collector-003
+    title: Giới hạn dung lượng hàng đợi và công bố số bản ghi đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-collector-004
+    title: Dừng tiến trình khi còn dữ liệu và khôi phục từ vị trí đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-collector-005
+    title: Đối chiếu báo cáo từ tệp với báo cáo qua pipe bằng cùng bộ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: log-collector-006
+    title: Đo thông lượng, độ trễ và bộ nhớ khi đầu ghi chậm rồi đóng gói bản chạy thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

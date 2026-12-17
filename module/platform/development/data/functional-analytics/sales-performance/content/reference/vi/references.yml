@@ -1,0 +1,7 @@
+references:
+  - title: "Salesforce Trailhead – Pipeline Inspection"
+    url: "https://trailhead.salesforce.com/content/learn/modules/introduction-to-revenue-intelligence-for-sales-cloud/review-deal-health-with-pipeline-inspection"
+    description: "Theo dõi cơ hội mới, dời ngày chốt và thay đổi giá trị giữa các kỳ dự báo."
+  - title: "Salesforce Trailhead – Pipeline Forecasts"
+    url: "https://trailhead.salesforce.com/content/learn/modules/revenue-intelligence-setup/review-your-collaborative-forecasts-setup"
+    description: "Đối chiếu chỉ tiêu, doanh số đã chốt và mức bao phủ từ danh sách cơ hội."

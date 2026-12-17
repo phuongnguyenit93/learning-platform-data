@@ -1,0 +1,7 @@
+# Quản lý dự án từ lập kế hoạch đến bàn giao
+
+Quản lý dự án là quá trình tổ chức và điều phối công việc để tạo ra kết quả cụ thể trong những giới hạn đã thống nhất về phạm vi, thời gian, ngân sách và chất lượng. Module này dành cho người bắt đầu phụ trách dự án, trưởng nhóm và thành viên cần phối hợp nhiều bên. Bạn sẽ học cách làm rõ mục tiêu, sản phẩm bàn giao và tiêu chí nghiệm thu, rồi xây dựng kế hoạch khả thi với trách nhiệm và thẩm quyền quyết định rõ ràng.
+
+Kế hoạch cần phản ánh cả quan hệ phụ thuộc giữa các công việc, khả năng đáp ứng của nguồn lực, phần việc thuê ngoài và những điều còn chưa chắc chắn. Trong quá trình thực hiện, người quản lý dự án theo dõi tiến độ và chi phí thực tế, trao đổi với các bên liên quan, kiểm tra chất lượng và tổ chức ứng phó rủi ro. Khi có yêu cầu thay đổi, cần đánh giá tác động tổng thể và đưa quyết định đến đúng người có thẩm quyền trước khi cập nhật cam kết; cách quản lý nên phù hợp với quy mô và mức độ bất định của dự án.
+
+Sau khi học, bạn có thể lập và theo dõi một kế hoạch dự án, phân bổ nguồn lực, phối hợp nhà cung cấp, duy trì thông tin về rủi ro, vấn đề và thay đổi để hỗ trợ quyết định. Bạn cũng có thể chuẩn bị bằng chứng nghiệm thu, bàn giao tài liệu và trách nhiệm vận hành, thống nhất cách xử lý việc còn tồn đọng và tổng kết bài học. Việc kết thúc dự án cần làm rõ ai tiếp tục theo dõi lợi ích sau bàn giao để kết quả được đưa vào sử dụng hiệu quả.

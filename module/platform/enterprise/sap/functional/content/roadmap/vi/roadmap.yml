@@ -1,0 +1,72 @@
+roadmap:
+  - id: cau-truc-to-chuc-va-du-lieu-chu
+    title: "Cấu trúc tổ chức và Dữ liệu chủ"
+    purpose: "Thiết lập khung tổ chức doanh nghiệp và dữ liệu chủ dùng chung giữa các phân hệ SAP."
+    objectives:
+      - "Ánh xạ đơn vị tổ chức như Company Code, Controlling Area, Plant, Storage Location và Sales Org."
+      - "Cấu hình và quản trị dữ liệu chủ trọng yếu gồm Business Partner, Material Master và G/L Account."
+      - "Kiểm tra trường bắt buộc, nhóm tài khoản và phạm vi mở rộng dữ liệu chủ giữa các đơn vị."
+      - "Chọn phạm vi và kiểm tra cơ cấu tổ chức trong SAP Central Business Configuration cho Public Edition."
+  - id: ke-toan-tai-chinh-fi
+    title: "Kế toán tài chính (FI)"
+    purpose: "Cấu hình sổ cái, công nợ, tài sản và quy tắc ghi nhận bút toán tài chính tự động."
+    objectives:
+      - "Thiết lập hệ thống tài khoản, năm tài chính, kỳ kế toán và dải số chứng từ."
+      - "Xử lý nghiệp vụ Sổ cái (GL), Phải trả (AP), Phải thu (AR) và Tài sản cố định (AA)."
+      - "Kiểm chứng cấu trúc chứng từ kế toán, mã thuế và quy trình đối soát, đóng kỳ tài chính."
+      - "Đối chiếu dòng tiền theo ngày giá trị và truy số liệu hợp nhất về từng đơn vị báo cáo."
+  - id: kiem-soat-chi-phi-co
+    title: "Kiểm soát chi phí (CO)"
+    purpose: "Theo dõi, phân bổ chi phí và giá thành nội bộ phục vụ quản trị hiệu quả hoạt động."
+    objectives:
+      - "Xác định cost element theo nền tảng và loại tài khoản G/L trong SAP S/4HANA."
+      - "Theo dõi chi phí qua Cost Center, Profit Center và Internal Order rồi kiểm chứng phân bổ và giá thành."
+      - "Đối chiếu số liệu chi phí quản trị trong CO với bút toán tài chính trong FI."
+      - "Đối chiếu chi phí lệnh với giá vốn và doanh thu theo dòng đơn bán khi sản xuất theo đơn."
+  - id: mua-hang-va-ton-kho-mm
+    title: "Mua hàng và Tồn kho (MM)"
+    purpose: "Vận hành chu trình mua hàng từ nhu cầu đến thanh toán và kiểm soát nhập xuất tồn."
+    objectives:
+      - "Cấu hình quy trình Procure-to-Pay gồm yêu cầu mua, đơn mua hàng, nhập kho và hóa đơn."
+      - "Kiểm soát loại dịch chuyển kho (Movement Type), định giá tồn kho và tài khoản tự động."
+      - "Xử lý sai lệch giá/số lượng tại bước đối chiếu hóa đơn ba chiều (3-way match)."
+      - "Thử phạm vi khóa mua hàng và khóa thanh toán của cùng một nhà cung cấp."
+  - id: ban-hang-va-phan-phoi-sd
+    title: "Bán hàng và Phân phối (SD)"
+    purpose: "Quản lý chu trình bán hàng từ đơn hàng đến xuất kho, xuất hóa đơn và ghi nhận doanh thu."
+    objectives:
+      - "Cấu hình quy trình Order-to-Cash gồm đơn bán hàng, giao hàng, xuất kho và chứng từ billing."
+      - "Thiết lập cơ chế định giá (Pricing Procedure), điều kiện giảm giá và kiểm tra tín dụng."
+      - "Kiểm tra xác định tài khoản doanh thu và thuế đầu ra khi chuyển chứng từ sang FI."
+      - "Giải thích chênh lệch giữa kỳ lập hóa đơn và kỳ ghi nhận doanh thu của dự án."
+  - id: san-xuat-va-logistics
+    title: "Sản xuất và chất lượng"
+    purpose: "Kiểm tra tính khả thi của kế hoạch, kết quả sản xuất và tình trạng chất lượng của từng lô."
+    objectives:
+      - "Quản lý BOM, Work Center, Routing và chạy hoạch định nhu cầu vật tư (MRP)."
+      - "Theo dõi vòng đời lệnh sản xuất từ phát hành, xuất nguyên liệu, xác nhận đến nhập thành phẩm."
+      - "Lập lịch hữu hạn trong PP/DS và đối chiếu các đầu ra của process order trong PP-PI khi được hỗ trợ."
+      - "Theo dõi lô kiểm tra trong QM từ lấy mẫu tới quyết định sử dụng và đối chiếu tồn kho."
+  - id: kho-va-van-tai
+    title: "Kho EWM và vận tải TM"
+    purpose: "Theo dõi từng kiện hàng từ tác vụ kho đến quyết toán cước."
+    objectives:
+      - "Đối chiếu vị trí, lô và kiện sau khi xác nhận tác vụ trong SAP EWM."
+      - "Lập chuyến trong SAP TM và kiểm tra lại phụ phí khi tách tải."
+      - "Truy từ chứng từ giao hàng qua quyết toán cước đến hóa đơn nhà vận tải."
+      - "Kiểm tra thời điểm xuất kho, lịch nhận đã sửa và thời điểm đối tác xác nhận giao hàng."
+  - id: bao-tri-va-du-an
+    title: "Bảo trì và dự án"
+    purpose: "Kiểm chứng chi phí theo lệnh bảo trì và theo cấu trúc dự án."
+    objectives:
+      - "Từ số đo thiết bị, kiểm tra lịch bảo dưỡng, phụ tùng và quyết toán lệnh trong EAM/PM."
+      - "Kiểm tra ngân sách, cam kết và chi phí trên phần tử WBS của SAP PS."
+      - "Đối chiếu mốc nghiệm thu, hóa đơn và số dư khi đóng dự án."
+  - id: tich-hop-va-doi-chieu-lien-phan-he
+    title: "Tích hợp và Đối chiếu liên phân hệ"
+    purpose: "Kiểm chứng luồng chứng từ đầu cuối và truy vết sai lệch giữa nghiệp vụ với sổ kế toán."
+    objectives:
+      - "Truy vết luồng chứng từ và định khoản tự động xuyên suốt MM–FI, SD–FI và PP–CO–FI."
+      - "Đối chiếu tài khoản trung gian (như GR/IR), sổ phụ công nợ và số dư tồn kho với sổ cái."
+      - "Khoanh vùng nguyên nhân sai lệch từ cấu hình, dữ liệu chủ hay thao tác chứng từ để xử lý."
+      - "Diễn tập Migration Cockpit, xử lý dữ liệu bị từ chối và xác nhận số kiểm soát sau khi nạp."

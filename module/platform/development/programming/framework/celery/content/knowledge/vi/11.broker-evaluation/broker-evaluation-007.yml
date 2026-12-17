@@ -1,0 +1,3 @@
+menuLevel1: Lựa chọn broker thực tế
+menuLevel2: Ngắt broker hoặc worker cục bộ để đo mất việc, xử lý trùng và redelivery
+status: ""

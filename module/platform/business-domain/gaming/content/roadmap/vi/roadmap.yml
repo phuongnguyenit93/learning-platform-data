@@ -1,0 +1,57 @@
+roadmap:
+  - id: ban-do-van-hanh-game
+    title: "Bản đồ vận hành game"
+    purpose: "Nhìn game như một hệ luật liên kết người chơi, tài sản và kết quả."
+    objectives:
+      - "Xác định vòng chơi, chủ thể và phạm vi tài sản."
+      - "Phân biệt tài khoản, nhân vật, máy chủ và mùa giải."
+      - "Nhận diện dữ liệu có thẩm quyền khi xảy ra tranh chấp."
+  - id: tai-khoan-va-tien-trinh
+    title: "Tài khoản và tiến trình"
+    purpose: "Làm rõ quyền chơi và cách ghi nhận thành quả của từng người chơi."
+    objectives:
+      - "Đặc tả liên kết tài khoản và quyền sở hữu nhân vật."
+      - "Xác định điều kiện mở khóa, nhiệm vụ và hoàn thành lượt chơi."
+      - "Xử lý mất kết nối, đổi thiết bị và kết quả đến muộn."
+  - id: kinh-te-trong-game
+    title: "Kinh tế trong game"
+    purpose: "Cân đối nguồn phát sinh và nơi tiêu dùng của tiền ảo cùng vật phẩm."
+    objectives:
+      - "Phân loại tiền kiếm được, tiền mua và tài nguyên sự kiện."
+      - "Lập dòng nguồn, tiêu dùng, chuyển giao và thu hồi theo người chơi."
+      - "Đánh giá sức mua, khan hiếm và chênh lệch giữa nhóm người chơi."
+  - id: kho-va-giao-dich
+    title: "Kho và giao dịch"
+    purpose: "Bảo toàn tài sản qua mua bán, chế tạo và trao đổi."
+    objectives:
+      - "Đặc tả sở hữu, khóa vật phẩm, số lượng và hạn dùng."
+      - "Ràng buộc trừ tài nguyên với cấp đúng vật phẩm."
+      - "Nghiệm thu hai giao dịch cùng dùng một số dư."
+  - id: quyen-nhan-phan-thuong
+    title: "Quyền nhận phần thưởng"
+    purpose: "Bảo đảm mỗi quyền thưởng được phát đúng người, đúng điều kiện và đúng số lần."
+    objectives:
+      - "Phân biệt đủ điều kiện, được cấp quyền và đã nhận thưởng."
+      - "Xử lý nhận lại sau mất kết nối mà không cấp trùng."
+      - "Đối soát thưởng đã nhận, hết hạn và bị thu hồi."
+  - id: mua-giai-va-xep-hang
+    title: "Mùa giải và xếp hạng"
+    purpose: "Chốt kết quả cạnh tranh và phân phối thưởng theo thể lệ nhất quán."
+    objectives:
+      - "Xác định lịch mùa, điểm hợp lệ và luật đồng điểm."
+      - "Chốt danh sách thưởng từ kết quả đã xác nhận."
+      - "Điều chỉnh kết quả sau phát thưởng với dấu vết đầy đủ."
+  - id: van-hanh-va-kiem-soat
+    title: "Vận hành và kiểm soát"
+    purpose: "Duy trì công bằng và ổn định kinh tế khi game đang hoạt động."
+    objectives:
+      - "Kiểm soát phiên bản luật, sự kiện và thay đổi cân bằng."
+      - "Xử lý gian lận, hoàn tiền và bồi hoàn có căn cứ."
+      - "Theo dõi sai lệch tài sản cùng tác động đến người chơi."
+  - id: thuc-hanh-nghiem-thu
+    title: "Thực hành nghiệm thu"
+    purpose: "Hoàn thiện một bộ luật vận hành có thể kiểm chứng bằng dữ liệu."
+    objectives:
+      - "Theo dõi tài khoản, số dư, vật phẩm và thưởng qua một mùa giả lập."
+      - "Kiểm chứng mất kết nối, chi tiêu đồng thời và đồng điểm."
+      - "Đối soát và sửa kết quả sau khi đã phát thưởng."

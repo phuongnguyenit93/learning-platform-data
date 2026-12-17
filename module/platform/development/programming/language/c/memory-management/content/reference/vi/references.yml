@@ -1,0 +1,16 @@
+references:
+- title: cppreference — Dynamic memory management in C
+  url: https://en.cppreference.com/w/c/memory.html
+  description: Hợp đồng cấp phát, thay đổi kích thước và giải phóng vùng nhớ.
+- title: Clang — AddressSanitizer
+  url: https://clang.llvm.org/docs/AddressSanitizer.html
+  description: Cấu hình công cụ và đọc báo cáo lỗi truy cập bộ nhớ.
+- title: Valgrind — Memcheck
+  url: https://valgrind.org/docs/manual/mc-manual.html
+  description: Chẩn đoán giá trị chưa khởi tạo, truy cập sai và thất thoát bộ nhớ.
+- title: cppreference — Object lifetime in C
+  url: https://en.cppreference.com/w/c/language/lifetime.html
+  description: Xác định khi nào đối tượng bắt đầu và kết thúc thời gian sống, kể cả đối tượng tạm.
+- title: cppreference — Objects and alignment
+  url: https://en.cppreference.com/w/c/language/object.html
+  description: Tra cứu kiểu hiệu lực, căn chỉnh và quy tắc truy cập cùng vùng lưu trữ qua các kiểu khác nhau.

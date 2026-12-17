@@ -1,0 +1,3 @@
+menuLevel1: CLI và snapshot
+menuLevel2: Tìm binary do Cargo build qua CARGO_BIN_EXE_<name> trong integration test
+status: ""

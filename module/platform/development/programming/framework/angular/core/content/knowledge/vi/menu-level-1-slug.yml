@@ -1,0 +1,109 @@
+menu:
+  - title: "Tổng quan Angular Core"
+    slug: angular-fundamentals
+    index: 0
+  - title: "Môi trường phát triển"
+    slug: development-environment
+    index: 1
+  - title: "TypeScript nền tảng"
+    slug: typescript-foundations
+    index: 2
+  - title: "Cấu trúc component"
+    slug: component-anatomy
+    index: 3
+  - title: "Biểu thức template"
+    slug: template-expressions
+    index: 4
+  - title: "Liên kết dữ liệu"
+    slug: data-binding
+    index: 5
+  - title: "Sự kiện giao diện"
+    slug: event-binding
+    index: 6
+  - title: "Điều khiển hiển thị"
+    slug: template-control-flow
+    index: 7
+  - title: "Directive thuộc tính"
+    slug: attribute-directives
+    index: 8
+  - title: "Directive cấu trúc"
+    slug: structural-directives
+    index: 9
+  - title: "Pipe"
+    slug: pipes
+    index: 10
+  - title: "Đầu vào component"
+    slug: component-inputs
+    index: 11
+  - title: "Đầu ra component"
+    slug: component-outputs
+    index: 12
+  - title: "Trạng thái với signal"
+    slug: state-with-signals
+    index: 13
+  - title: "Giao tiếp component"
+    slug: component-communication
+    index: 14
+  - title: "Chiếu nội dung"
+    slug: content-projection
+    index: 15
+  - title: "Template và view"
+    slug: templates-and-views
+    index: 16
+  - title: "Query trong component"
+    slug: view-and-content-queries
+    index: 17
+  - title: "Vòng đời component"
+    slug: component-lifecycle
+    index: 18
+  - title: "Change detection"
+    slug: change-detection
+    index: 19
+  - title: "Lập lịch cập nhật"
+    slug: change-detection-scheduling
+    index: 20
+  - title: "Service"
+    slug: services
+    index: 21
+  - title: "Tiêm phụ thuộc"
+    slug: dependency-injection
+    index: 22
+  - title: "Phạm vi injector"
+    slug: injector-scopes
+    index: 23
+  - title: "DI nâng cao"
+    slug: advanced-dependency-injection
+    index: 24
+  - title: "Component động"
+    slug: dynamic-components
+    index: 25
+  - title: "Host và kiểu hiển thị"
+    slug: host-elements-and-styling
+    index: 26
+  - title: "Nguồn dữ liệu phản ứng"
+    slug: reactive-data-sources
+    index: 27
+  - title: "Tổ chức giao diện"
+    slug: ui-composition
+    index: 28
+  - title: "DOM và bảo mật"
+    slug: dom-and-security
+    index: 29
+  - title: "Biên dịch và chẩn đoán"
+    slug: compilation-and-diagnostics
+    index: 30
+  - title: "Kiểm thử component"
+    slug: component-testing
+    index: 31
+  - title: "Kiểm thử tương tác"
+    slug: interaction-testing
+    index: 32
+  - title: "Hiệu năng giao diện"
+    slug: ui-performance
+    index: 33
+  - title: "Môi trường render"
+    slug: rendering-environments
+    index: 34
+  - title: "Thực hành tổng hợp"
+    slug: component-integration-labs
+    index: 35

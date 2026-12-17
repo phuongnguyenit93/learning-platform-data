@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": ""
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "WEB_HTML_RECIPES"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Tra cứu và tái sử dụng các mẫu HTML cho điều hướng, biểu mẫu, bảng dữ liệu, nội dung đa phương tiện, hộp thoại, trang hoàn chỉnh và email. Mỗi mẫu có kết quả hiển thị, mã HTML chạy được, biến thể và cách kiểm tra ngữ nghĩa, thứ tự đọc, thao tác bàn phím cùng hành vi khi thiếu CSS hoặc JavaScript."
+  }
+}

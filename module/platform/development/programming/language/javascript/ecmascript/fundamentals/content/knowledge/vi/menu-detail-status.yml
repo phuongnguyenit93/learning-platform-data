@@ -1,0 +1,1795 @@
+menu:
+- slug: ecmascript-scope
+  title: Phạm vi ECMAScript
+  childs:
+  - slug: ecmascript-scope-001
+    title: 'ECMAScript và JavaScript: ngôn ngữ được chuẩn hóa và hệ sinh thái triển khai'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecmascript-scope-002
+    title: 'ECMA-262: phạm vi cú pháp, kiểu dữ liệu, ngữ nghĩa và đối tượng dựng sẵn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecmascript-scope-003
+    title: 'ECMA-402: phần mở rộng quốc tế hóa và quan hệ với ECMA-262'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecmascript-scope-004
+    title: Ranh giới giữa quy tắc ngôn ngữ và API của môi trường thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecmascript-scope-005
+    title: 'Engine, runtime và host: các vai trò khi thực thi chương trình'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecmascript-scope-006
+    title: Hành vi quan sát được và sự tự do lựa chọn cách cài đặt của engine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ecmascript-scope-007
+    title: Xác định câu hỏi có thể giải đáp bằng đặc tả ECMAScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: standards-and-tc39
+  title: Tiêu chuẩn và TC39
+  childs:
+  - slug: standards-and-tc39-001
+    title: Vai trò của Ecma International, TC39 và các biên tập viên đặc tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-and-tc39-002
+    title: Quan hệ giữa nhu cầu thực tế, proposal, thảo luận kỹ thuật và đồng thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-and-tc39-003
+    title: Các giai đoạn proposal và ý nghĩa của mức độ trưởng thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-and-tc39-004
+    title: Phân biệt đề xuất đang phát triển với nội dung đã được tích hợp vào đặc tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-and-tc39-005
+    title: Phân biệt tiêu chuẩn đã công bố, bản dự thảo hiện hành và tài liệu proposal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-and-tc39-006
+    title: Vì sao trạng thái chuẩn hóa và mức hỗ trợ của engine cần được kiểm tra riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standards-and-tc39-007
+    title: Đọc vấn đề và quyết định thiết kế để bổ trợ cho văn bản quy phạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: specification-navigation
+  title: Tra cứu đặc tả
+  childs:
+  - slug: specification-navigation-001
+    title: Chọn tài liệu chính thức phù hợp với câu hỏi về ECMA-262 hoặc ECMA-402
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-navigation-002
+    title: Đọc bố cục từ các quy ước nền tảng đến cú pháp và thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-navigation-003
+    title: Tìm điều khoản qua mục lục, tên phép toán và tên đối tượng dựng sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-navigation-004
+    title: Sử dụng liên kết điều khoản, mục định nghĩa và tham chiếu chéo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-navigation-005
+    title: Phân biệt nội dung quy phạm với ghi chú, ví dụ và phần giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-navigation-006
+    title: Đọc một điều khoản cùng các định nghĩa và điều kiện phụ thuộc của nó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-navigation-007
+    title: Theo dõi thuật toán qua nhiều điều khoản mà vẫn giữ được câu hỏi ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-navigation-008
+    title: Ghi lại bản tài liệu, liên kết và thời điểm tra cứu để tái lập kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: algorithm-notation
+  title: Ký pháp thuật toán
+  childs:
+  - slug: algorithm-notation-001
+    title: Đọc các bước được đánh số, nhánh điều kiện, vòng lặp và lệnh trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algorithm-notation-002
+    title: Tham số, biến cục bộ, giá trị mặc định và điều kiện đầu vào của thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algorithm-notation-003
+    title: Các ký hiệu toán học và sự khác biệt giữa số toán học với giá trị Number
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algorithm-notation-004
+    title: List, Record, tên trường và thao tác truy cập dữ liệu trong giả mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algorithm-notation-005
+    title: Đọc các từ khóa Let, Set, Perform, Return và Assert theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algorithm-notation-006
+    title: 'Assert và các tiền điều kiện: giả định của đặc tả và lỗi của chương trình'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algorithm-notation-007
+    title: Phân biệt abstract operation, internal method và syntax-directed operation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algorithm-notation-008
+    title: Chuyển một đoạn giả mã thành bảng theo dõi giá trị và luồng điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: types-and-values
+  title: Kiểu và giá trị
+  childs:
+  - slug: types-and-values-001
+    title: 'Language types và specification types: giá trị chương trình và công cụ mô tả'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-values-002
+    title: Undefined, Null và Boolean trong các điều kiện của thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-values-003
+    title: 'Number: NaN, các giá trị vô hạn, +0, -0 và độ chính xác hữu hạn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-values-004
+    title: 'BigInt: miền số nguyên và ranh giới với phép toán trên Number'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-values-005
+    title: 'String: đơn vị mã UTF-16, điểm mã Unicode và cách đọc các thao tác chuỗi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-values-006
+    title: 'Symbol: danh tính, well-known symbols và vai trò trong giao thức ngôn ngữ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-values-007
+    title: 'Object: danh tính và hành vi thay vì một cấu trúc lưu trữ cụ thể'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: types-and-values-008
+    title: List, Record, empty và các giá trị chỉ xuất hiện trong mô hình đặc tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: completion-records
+  title: Kết quả hoàn tất
+  childs:
+  - slug: completion-records-001
+    title: Completion Record và ý nghĩa của các trường Type, Value, Target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-records-002
+    title: Normal completion và abrupt completion trong một chuỗi thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-records-003
+    title: Các loại hoàn tất throw, return, break và continue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-records-004
+    title: Phân biệt empty, undefined và giá trị được mang theo completion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-records-005
+    title: Ký hiệu dấu hỏi và ReturnIfAbrupt khi lan truyền kết quả bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-records-006
+    title: Ký hiệu dấu chấm than và giả định thuật toán chỉ hoàn tất bình thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: completion-records-007
+    title: Theo dấu ngoại lệ qua lời gọi phép toán trừu tượng và thuật toán bao ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: grammar-reading
+  title: Đọc ngữ pháp
+  childs:
+  - slug: grammar-reading-001
+    title: Ngữ pháp từ vựng, ngữ pháp cú pháp và các ngữ pháp chuyên biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grammar-reading-002
+    title: Terminal, nonterminal, production và cách đọc một quy tắc sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grammar-reading-003
+    title: Goal symbol và ảnh hưởng của mục tiêu phân tích cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grammar-reading-004
+    title: Tham số ngữ pháp Yield, Await, Return và cách truyền điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grammar-reading-005
+    title: Ký hiệu tùy chọn, chỉ mục và các vế thay thế trong production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grammar-reading-006
+    title: Ràng buộc lookahead, but not và no LineTerminator here
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grammar-reading-007
+    title: 'Lexical goal: phân biệt dấu chia với literal biểu thức chính quy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grammar-reading-008
+    title: 'Automatic Semicolon Insertion: điều kiện chèn và cách kiểm chứng ví dụ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: syntax-and-semantics
+  title: Cú pháp và ngữ nghĩa
+  childs:
+  - slug: syntax-and-semantics-001
+    title: Parse node và liên kết từ production tới thuật toán ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-semantics-002
+    title: Syntax-directed operations và cách chọn thuật toán theo dạng cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-semantics-003
+    title: Static semantics và runtime semantics trong cùng một cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-semantics-004
+    title: 'Early Errors: kiểm tra tính hợp lệ trước khi đánh giá chương trình'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-semantics-005
+    title: Strict mode như một điều kiện của ngữ pháp và ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-semantics-006
+    title: 'Script và Module: mục tiêu phân tích và hệ quả đối với việc đọc đặc tả'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-semantics-007
+    title: Đọc thuật toán Evaluation và thứ tự đánh giá các thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-semantics-008
+    title: Phân biệt lỗi phân tích cú pháp, lỗi sớm và ngoại lệ phát sinh khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conversion-operations
+  title: Phép toán chuyển đổi
+  childs:
+  - slug: conversion-operations-001
+    title: Đọc miền đầu vào, kết quả và điều kiện gây lỗi của abstract operation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-operations-002
+    title: 'ToPrimitive: hint, thứ tự thử phương thức và kết quả phải là primitive'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-operations-003
+    title: ToBoolean và các điều kiện chỉ yêu cầu giá trị đúng hoặc sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-operations-004
+    title: 'ToNumber, ToBigInt và ToNumeric: chọn đúng miền số của phép toán'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-operations-005
+    title: ToString và sự khác biệt giữa chuyển đổi ngầm với lời gọi API cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-operations-006
+    title: 'ToObject và RequireObjectCoercible: bao bọc giá trị và kiểm tra nullish'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-operations-007
+    title: 'ToPropertyKey: từ giá trị tùy ý đến khóa String hoặc Symbol'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-operations-008
+    title: ToIntegerOrInfinity và ToLength trong cách xử lý vị trí và độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversion-operations-009
+    title: Xây dựng chuỗi lời gọi chuyển đổi để dự đoán giá trị và ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: expression-semantics
+  title: Đọc ngữ nghĩa biểu thức
+  childs:
+  - slug: expression-semantics-001
+    title: Reference Record và GetValue khi đọc một biểu thức tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expression-semantics-002
+    title: PutValue và điều kiện ghi giá trị vào biến hoặc thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expression-semantics-003
+    title: 'Thuật toán của phép cộng: quyết định nối chuỗi hay cộng số'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expression-semantics-004
+    title: Strict Equality, SameValue và SameValueZero qua NaN, +0 và -0
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expression-semantics-005
+    title: Giải thích kết quả khác nhau của includes và indexOf khi tìm NaN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expression-semantics-006
+    title: Đối chiếu cách Set xử lý khóa với kết quả từ Object.is
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expression-semantics-007
+    title: IsLooselyEqual và cách lần theo các nhánh chuyển đổi của so sánh bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expression-semantics-008
+    title: IsLessThan và quan hệ giữa so sánh chuỗi, so sánh số và kết quả undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expression-semantics-009
+    title: Thứ tự đánh giá toán hạng, chuyển đổi và tác dụng phụ quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: expression-semantics-010
+    title: Short-circuit evaluation và những nhánh biểu thức không được đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-model
+  title: Mô hình đối tượng
+  childs:
+  - slug: object-model-001
+    title: Internal slot và internal method so với thuộc tính truy cập được từ mã JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-002
+    title: 'Property Descriptor: thuộc tính dữ liệu, accessor và các cờ mô tả'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-003
+    title: Đọc hợp đồng của các internal method thường gặp trên đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-004
+    title: Get, Set, HasProperty và HasOwnProperty trong các thuật toán trừu tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-005
+    title: Thuộc tính riêng, thuộc tính kế thừa và vai trò của đối tượng nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-006
+    title: OrdinaryOwnPropertyKeys và thứ tự khóa theo các nhóm thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-007
+    title: 'Ordinary object và exotic object: nhận biết khi quy tắc thông thường thay đổi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-008
+    title: Theo dấu một lần đọc hoặc ghi thuộc tính có accessor và ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-009
+    title: Theo dõi ValidateAndApplyPropertyDescriptor khi thay đổi thuộc tính không thể cấu hình lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-model-010
+    title: Kiểm chứng một bất biến của Proxy bằng trường hợp trả kết quả mâu thuẫn với đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exotic-objects
+  title: Đối tượng đặc biệt
+  childs:
+  - slug: exotic-objects-001
+    title: Lần theo cách mảng cập nhật length khi ghi vào chỉ số ngoài phạm vi hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exotic-objects-002
+    title: Đọc ArraySetLength để giải thích kết quả khi không thể xóa một phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exotic-objects-003
+    title: Nhận diện khóa chỉ số của TypedArray bằng CanonicalNumericIndexString rồi kiểm tra chỉ số hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exotic-objects-004
+    title: Giải thích thuộc tính chỉ số của chuỗi khi đọc và khi thử ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exotic-objects-005
+    title: Đối chiếu đối tượng không gian tên module với đối tượng chứa thuộc tính thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-contexts
+  title: Ngữ cảnh thực thi
+  childs:
+  - slug: execution-contexts-001
+    title: Execution context và phần trạng thái cần theo dõi khi đọc thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-002
+    title: Environment Record trong mô hình định danh và liên kết biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-003
+    title: ResolveBinding và GetBindingValue khi tra cứu một tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-004
+    title: Lần theo CreateMutableBinding, InitializeBinding và GetBindingValue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-005
+    title: Đối chiếu giai đoạn khởi tạo khai báo với thứ tự đánh giá câu lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-006
+    title: 'Call và Construct: phân biệt lời gọi hàm với tạo đối tượng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-007
+    title: Theo dấu giá trị this qua Reference Record và thao tác gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-008
+    title: 'Realm và intrinsics: nguồn gốc của đối tượng dựng sẵn trong một ngữ cảnh'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-009
+    title: Giải thích kết quả instanceof qua hai Realm có các đối tượng nội tại riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-010
+    title: Đọc FunctionDeclarationInstantiation khi tham số có giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-011
+    title: Theo dõi Construct và newTarget trong lời gọi khởi tạo có kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-contexts-012
+    title: Đọc sơ đồ lời gọi và liên kết môi trường để giải thích một ví dụ nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: standard-api-contracts
+  title: Hợp đồng API chuẩn
+  childs:
+  - slug: standard-api-contracts-001
+    title: Tên intrinsic như %Array.prototype% và cách liên kết với API công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-api-contracts-002
+    title: Bố cục điều khoản cho constructor, prototype và phương thức dựng sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-api-contracts-003
+    title: Thuộc tính name, length và các cờ mô tả của hàm dựng sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-api-contracts-004
+    title: Điều kiện của giá trị this và kiểm tra internal slot trong phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-api-contracts-005
+    title: Phương thức generic và phương thức yêu cầu đúng loại đối tượng nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-api-contracts-006
+    title: Đọc thứ tự kiểm tra tham số, chuyển đổi và phát sinh ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-api-contracts-007
+    title: Lời gọi callback và tác dụng phụ trong thuật toán thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: standard-api-contracts-008
+    title: Lần theo một phương thức mảng để phân biệt phần tử vắng mặt với undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: array-algorithms
+  title: Thuật toán trên mảng
+  childs:
+  - slug: array-algorithms-001
+    title: Tìm lý do Array.prototype.map có thể chạy trên đối tượng giống mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-algorithms-002
+    title: Xác định khi nào map đọc độ dài mảng và khi nào nó đọc từng phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-algorithms-003
+    title: Dự đoán kết quả khi callback thêm, xóa hoặc thay đổi phần tử chưa duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-algorithms-004
+    title: So sánh cách map và find gọi callback tại một vị trí khuyết trong mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-algorithms-005
+    title: Lần theo ArraySpeciesCreate để xác định kiểu kết quả khi gọi map trên lớp con của Array
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-algorithms-006
+    title: Dùng getter để ghi lại các chỉ số mà map thực sự đọc khi mảng có vị trí khuyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iteration-protocols
+  title: Giao thức lặp
+  childs:
+  - slug: iteration-protocols-001
+    title: Tra GetMethod và GetIterator để tìm bộ lặp được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-002
+    title: Theo dõi Iterator Record và phương thức next qua các bước lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-003
+    title: Dùng getter để kiểm tra khi nào bộ lặp đọc done và khi nào bỏ qua value
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-004
+    title: Lần theo IteratorClose khi vòng lặp dừng sớm bằng break
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-005
+    title: Đối chiếu lỗi ban đầu với lỗi phát sinh khi gọi return của bộ lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-006
+    title: Kiểm tra cách destructuring đóng nguồn khi đã nhận đủ phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iteration-protocols-007
+    title: Đọc nhánh dự phòng của GetIterator khi chỉ có bộ lặp đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: strings-and-unicode
+  title: Chuỗi và Unicode
+  childs:
+  - slug: strings-and-unicode-001
+    title: Phân biệt đơn vị mã, điểm mã và cụm ký tự bằng một chuỗi có dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-002
+    title: Đối chiếu thuộc tính length, truy cập theo chỉ số và bộ lặp chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-003
+    title: Lần theo CodePointAt với cặp surrogate và surrogate đứng riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-004
+    title: So sánh hai chuỗi hiển thị giống nhau trước và sau chuẩn hóa Unicode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-005
+    title: Xác định khi nào cần tra ECMA-402 để phân đoạn hoặc so sánh theo ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: host-boundaries
+  title: Ranh giới môi trường
+  childs:
+  - slug: host-boundaries-001
+    title: Host-defined hooks và phần hành vi được giao cho môi trường thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: host-boundaries-002
+    title: Job và nguyên tắc hoàn tất lượt thực thi trong mô hình ECMAScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: host-boundaries-003
+    title: Promise jobs và phần lập lịch cần đối chiếu thêm với đặc tả của host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: host-boundaries-004
+    title: Phân biệt job của ECMAScript với task và microtask của môi trường trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: host-boundaries-005
+    title: Module specifier và phần phân giải, nạp tài nguyên do host đảm nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: host-boundaries-006
+    title: 'setTimeout, fetch, DOM và console: xác định đúng nguồn đặc tả'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: host-boundaries-007
+    title: Nguồn thời gian và dữ liệu môi trường khi kiểm chứng hành vi của Date
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: host-boundaries-008
+    title: Phân biệt ràng buộc chuẩn với chi tiết engine như JIT và thu gom bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: module-linking
+  title: Liên kết module
+  childs:
+  - slug: module-linking-001
+    title: Lần theo ParseModule từ mã nguồn đến Source Text Module Record
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-linking-002
+    title: Đọc yêu cầu nhập và mục xuất trong các bảng của module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-linking-003
+    title: Tra ResolveExport khi cùng tên được xuất lại qua nhiều đường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-linking-004
+    title: Theo dõi liên kết và khởi tạo trước khi đánh giá một nhóm module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-linking-005
+    title: Theo dõi giá trị biến nhập khi module nguồn cập nhật biến đã xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-linking-006
+    title: Tách lỗi phân giải, lỗi liên kết và lỗi đánh giá trong cùng một đồ thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: jobs-and-promises
+  title: Job và Promise
+  childs:
+  - slug: jobs-and-promises-001
+    title: Tìm thời điểm mã chạy đồng bộ trong thuật toán khởi tạo Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jobs-and-promises-002
+    title: Theo dõi các hàm resolve và reject được tạo cho một Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jobs-and-promises-003
+    title: Đọc nhánh tiếp nhận thenable và xác định khi nào thuộc tính then được truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jobs-and-promises-004
+    title: Lần theo PerformPromiseThen khi Promise còn chờ và khi đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jobs-and-promises-005
+    title: Đối chiếu việc tạo Promise Reaction Job với thời điểm callback thực sự chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jobs-and-promises-006
+    title: Đọc ràng buộc thứ tự của HostEnqueuePromiseJob và phần lịch chạy do host quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jobs-and-promises-007
+    title: Xác định điểm chuyển tiếp khi await tạm dừng và tiếp tục công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: jobs-and-promises-008
+    title: Phân biệt quy tắc Promise của ngôn ngữ với báo cáo lỗi chưa được xử lý của host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reading-ecma-402
+  title: Đọc ECMA-402
+  childs:
+  - slug: reading-ecma-402-001
+    title: Cách ECMA-402 sử dụng kiểu, ký pháp và phép toán nền tảng của ECMA-262
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-ecma-402-002
+    title: Bố cục các Intl service constructor và các phép toán được dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-ecma-402-003
+    title: Locale identifier, danh sách locale và quá trình chuẩn hóa đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-ecma-402-004
+    title: Unicode extension keys, options và quá trình lựa chọn cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-ecma-402-005
+    title: Đọc resolvedOptions để đối chiếu cấu hình yêu cầu với cấu hình thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-ecma-402-006
+    title: Dữ liệu locale, múi giờ và những kết quả có thể khác giữa các môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-ecma-402-007
+    title: Theo dấu một lời gọi định dạng hoặc so sánh có ngữ cảnh ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conformance-assessment
+  title: Đánh giá tính tuân thủ
+  childs:
+  - slug: conformance-assessment-001
+    title: Yêu cầu quy phạm và hành vi quan sát được cần dùng làm tiêu chí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conformance-assessment-002
+    title: Implementation-defined, implementation-approximated và host-defined trong từng điều khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conformance-assessment-003
+    title: Nội dung tùy chọn và điều kiện áp dụng trước khi kết luận engine sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conformance-assessment-004
+    title: Annex B và phạm vi các quy tắc tương thích dành cho môi trường web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conformance-assessment-005
+    title: Loại ngoại lệ do chuẩn quy định và nội dung thông báo có thể khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conformance-assessment-006
+    title: Phân biệt sai khác hợp lệ với lỗi triển khai bằng điều khoản liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conformance-assessment-007
+    title: Giới hạn của suy luận về hiệu năng, cách lưu trữ và tối ưu hóa từ văn bản chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: empirical-verification
+  title: Kiểm chứng thực tế
+  childs:
+  - slug: empirical-verification-001
+    title: Tạo chương trình thử tối thiểu gắn với một giả thuyết về đặc tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: empirical-verification-002
+    title: Cố định phiên bản engine, cách chạy Script hoặc Module và strict mode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: empirical-verification-003
+    title: Kiểm soát dữ liệu đầu vào, trạng thái toàn cục và các yếu tố do host cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: empirical-verification-004
+    title: Quan sát NaN, +0, -0, khóa Symbol và thuộc tính bằng công cụ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: empirical-verification-005
+    title: Ghi lại thứ tự tác dụng phụ mà không để thao tác quan sát làm đổi kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: empirical-verification-006
+    title: Đối chiếu nhiều engine và tránh dùng số đông làm bằng chứng thay cho chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: empirical-verification-007
+    title: 'Đọc Test262: mục tiêu kiểm tra, metadata, harness và kết quả kỳ vọng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: empirical-verification-008
+    title: Lưu bằng chứng gồm mã thử, kết quả, điều khoản và các giả định môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test262-practice
+  title: Thực hành với Test262
+  childs:
+  - slug: test262-practice-001
+    title: Đọc esid, description và info để xác định điều khoản đang được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test262-practice-002
+    title: Xác định điều kiện chạy từ features, flags và includes trong phần mô tả ca thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test262-practice-003
+    title: Xác định ca thử dự kiến báo lỗi khi phân tích cú pháp, phân giải module hay thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test262-practice-004
+    title: Đối chiếu assert.sameValue, assert.throws và kết quả mong đợi của thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test262-practice-005
+    title: Theo dõi tín hiệu kết thúc của ca thử bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test262-practice-006
+    title: Phân biệt ca bị bỏ qua, thiếu hỗ trợ trong bộ chạy và sai lệch hành vi thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: specification-reading-exercises
+  title: Bài tập đọc đặc tả
+  childs:
+  - slug: specification-reading-exercises-001
+    title: Giải thích phép cộng với đối tượng bằng chuỗi ToPrimitive và chuyển đổi tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-reading-exercises-002
+    title: Lập bảng so sánh NaN, +0 và -0 theo ba quan hệ bằng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-reading-exercises-003
+    title: Theo dấu truy cập thuộc tính qua accessor và xác định nơi ngoại lệ xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-reading-exercises-004
+    title: Phân tích xuống dòng sau return bằng ngữ pháp và quy tắc chèn dấu chấm phẩy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-reading-exercises-005
+    title: Đối chiếu lỗi sớm trong strict mode với lỗi chỉ phát sinh lúc thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-reading-exercises-006
+    title: Giải thích kết quả Promise và bộ hẹn giờ bằng ranh giới ngôn ngữ với host
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-reading-exercises-007
+    title: Đọc thuật toán phương thức mảng để dự đoán tác động của phần tử vắng mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specification-reading-exercises-008
+    title: Giải thích kết quả Intl có thể thay đổi bằng cấu hình đã chọn và dữ liệu môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

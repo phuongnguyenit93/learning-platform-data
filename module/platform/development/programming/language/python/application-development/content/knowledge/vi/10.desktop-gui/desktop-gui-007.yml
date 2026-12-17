@@ -1,0 +1,3 @@
+menuLevel1: GUI desktop
+menuLevel2: Dùng QObject và QThread để báo tiến độ, hủy tác vụ và dừng ứng dụng Qt đúng vòng đời
+status: WRITTEN

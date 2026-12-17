@@ -1,0 +1,10 @@
+references:
+  - title: "CDC NHANES – Weighting"
+    url: "https://wwwn.cdc.gov/nchs/nhanes/tutorials/weighting.aspx"
+    description: "Tính và chọn trọng số phù hợp với thiết kế mẫu và phạm vi phân tích."
+  - title: "CDC NHANES – Variance Estimation"
+    url: "https://wwwn.cdc.gov/nchs/nhanes/tutorials/varianceestimation.aspx"
+    description: "Tính sai số chuẩn có xét tầng, cụm và thiết kế mẫu khi ước lượng theo miền."
+  - title: "R survey – Specify survey design with replicate weights"
+    url: "https://r-survey.r-forge.r-project.org/pkgdown/docs/reference/svrepdesign.html"
+    description: "Khai báo trọng số lặp BRR, hệ số Fay và hệ số tính phương sai để kiểm tra sai số chuẩn."

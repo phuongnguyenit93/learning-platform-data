@@ -1,0 +1,97 @@
+menu:
+  - title: "Câu hỏi thời gian"
+    slug: time-to-event-questions
+    index: 0
+  - title: "Mốc gốc và thang thời gian"
+    slug: time-origins-and-scales
+    index: 1
+  - title: "Cơ chế quan sát"
+    slug: observation-mechanisms
+    index: 2
+  - title: "Tập còn nguy cơ"
+    slug: risk-sets
+    index: 3
+  - title: "Bảng khoảng theo dõi"
+    slug: follow-up-interval-data
+    index: 4
+  - title: "Kiểm tra dữ liệu biến cố"
+    slug: event-data-validation
+    index: 5
+  - title: "Giả định kiểm duyệt"
+    slug: censoring-assumptions
+    index: 6
+  - title: "Đường sống còn"
+    slug: survival-curves
+    index: 7
+  - title: "Tóm tắt thời gian"
+    slug: survival-time-summaries
+    index: 8
+  - title: "So sánh đường thời gian"
+    slug: survival-curve-comparisons
+    index: 9
+  - title: "Mô hình Cox"
+    slug: cox-proportional-hazards
+    index: 10
+  - title: "Kiểm tra nguy cơ tỷ lệ"
+    slug: proportional-hazards-diagnostics
+    index: 11
+  - title: "Dạng hàm và ngoại lệ"
+    slug: functional-forms-and-influence
+    index: 12
+  - title: "Yếu tố thay đổi theo thời gian"
+    slug: time-varying-covariates
+    index: 13
+  - title: "Hiệu ứng không tỷ lệ"
+    slug: nonproportional-hazards
+    index: 14
+  - title: "Mô hình tham số"
+    slug: parametric-survival-models
+    index: 15
+  - title: "Mô hình linh hoạt và rời rạc"
+    slug: flexible-and-discrete-time-models
+    index: 16
+  - title: "Kiểm duyệt theo khoảng"
+    slug: interval-censoring
+    index: 17
+  - title: "Biến cố cạnh tranh"
+    slug: competing-risks
+    index: 18
+  - title: "Mô hình theo nguyên nhân"
+    slug: competing-risk-regression
+    index: 19
+  - title: "Biến cố lặp lại"
+    slug: recurrent-events
+    index: 20
+  - title: "Nhiều trạng thái"
+    slug: multistate-models
+    index: 21
+  - title: "Phụ thuộc và khác biệt ẩn"
+    slug: dependence-and-unobserved-heterogeneity
+    index: 22
+  - title: "Mất theo dõi có chọn lọc"
+    slug: informative-loss-to-follow-up
+    index: 23
+  - title: "Dự báo nguy cơ tuyệt đối"
+    slug: absolute-risk-prediction
+    index: 24
+  - title: "Đánh giá dự báo thời gian"
+    slug: survival-prediction-validation
+    index: 25
+  - title: "Thiếu dữ liệu và độ phức tạp"
+    slug: missing-data-and-model-complexity
+    index: 26
+  - title: "Quyết định và trình bày"
+    slug: decisions-and-reporting
+    index: 27
+  - title: "Dự án tập nguy cơ"
+    slug: risk-set-validation-project
+    index: 28
+  - title: "Dự án nghỉ việc cạnh tranh"
+    slug: employee-competing-risks-project
+    index: 29
+  - title: "Dự án hỏng và bảo trì"
+    slug: failure-and-maintenance-project
+    index: 30
+  - title: "Dự án dự báo theo kỳ hạn"
+    slug: horizon-risk-prediction-project
+    index: 31

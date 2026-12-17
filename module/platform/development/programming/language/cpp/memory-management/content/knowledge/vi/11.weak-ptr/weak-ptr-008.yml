@@ -1,0 +1,3 @@
+menuLevel1: weak_ptr
+menuLevel2: weak_from_this và đăng ký callback có kiểm soát vòng đời
+status: ""

@@ -1,0 +1,3880 @@
+menu:
+- slug: unreal-engine-fundamentals
+  title: Nền tảng Unreal Engine
+  childs:
+  - slug: unreal-engine-fundamentals-001
+    title: Vai trò của Unreal Engine và quy trình từ ý tưởng đến bản chơi độc lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-engine-fundamentals-002
+    title: Phân biệt Unreal Editor, engine runtime và các công cụ xây dựng dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-engine-fundamentals-003
+    title: Lựa chọn phiên bản engine, template và nền tảng đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-engine-fundamentals-004
+    title: Xác định yêu cầu phần cứng, SDK và môi trường phát triển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-engine-fundamentals-005
+    title: Tọa độ, đơn vị đo và phép biến đổi trong không gian ba chiều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-engine-fundamentals-006
+    title: Phân biệt World, Level, Actor, Component và asset
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-engine-fundamentals-007
+    title: Chọn Blueprint, C++ hoặc kết hợp hai cách xây dựng gameplay
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-engine-fundamentals-008
+    title: Đặt phạm vi bản thử nghiệm và tiêu chí hoàn thành một vòng chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unreal-editor
+  title: Unreal Editor
+  childs:
+  - slug: unreal-editor-001
+    title: Điều hướng viewport và quan sát đối tượng từ nhiều góc nhìn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-editor-002
+    title: Sử dụng Outliner, Details và Content Browser để quản lý nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-editor-003
+    title: Đặt, chọn và biến đổi Actor bằng công cụ trong Editor
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-editor-004
+    title: Căn chỉnh đối tượng bằng snapping, pivot và hệ tọa độ cục bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-editor-005
+    title: Tổ chức bố cục Editor, phím tắt và thiết lập cá nhân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-editor-006
+    title: Phân biệt Play In Editor, Simulate và chạy trò chơi trong cửa sổ riêng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-editor-007
+    title: Theo dõi Output Log, cảnh báo và lỗi khi mở hoặc chạy dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-editor-008
+    title: Khôi phục công việc sau sự cố và quản lý thay đổi chưa lưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-editor-009
+    title: Dùng công cụ kiểm tra để tìm Actor, tham chiếu và tài nguyên đang sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-management
+  title: Quản lý dự án
+  childs:
+  - slug: project-management-001
+    title: Phân biệt Content, Config, Source và các thư mục do công cụ sinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-002
+    title: Đặt tên asset và tổ chức thư mục theo tính năng hoặc miền nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-003
+    title: Quản lý plugin và phân biệt phụ thuộc của dự án với phụ thuộc engine
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-004
+    title: Cấu hình map mặc định, GameMode và các thiết lập khởi động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-005
+    title: Đọc và quản lý cấu hình ini giữa thiết lập mặc định với thiết lập người dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-006
+    title: Đổi tên hoặc di chuyển asset và xử lý redirector
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-007
+    title: Dùng Reference Viewer để đánh giá phụ thuộc trước khi xóa nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-008
+    title: Di chuyển nội dung giữa các dự án và kiểm tra tài nguyên phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-management-009
+    title: Đánh giá asset bên ngoài theo giấy phép, chất lượng và chi phí tích hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: actors
+  title: Actor
+  childs:
+  - slug: actors-001
+    title: Tạo lớp Actor và phân biệt lớp với instance đặt trong màn chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-002
+    title: Transform của Actor và quan hệ với Root Component
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-003
+    title: Vòng đời Actor từ tạo đối tượng đến BeginPlay và EndPlay
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-004
+    title: Phân biệt constructor, Construction Script và logic khi trò chơi chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-005
+    title: Spawn Actor với tham số khởi tạo và chính sách xử lý va chạm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-006
+    title: Hủy Actor và kiểm soát tham chiếu đến đối tượng đã kết thúc vòng đời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-007
+    title: Cấu hình Tick, tick group và lựa chọn sự kiện thay cho cập nhật mỗi khung hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-008
+    title: Gắn Actor vào đối tượng khác và giữ đúng vị trí, hướng, tỷ lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: actors-009
+    title: Thiết kế một công tắc có trạng thái và phản hồi rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: components
+  title: Component
+  childs:
+  - slug: components-001
+    title: Phân biệt ActorComponent, SceneComponent và PrimitiveComponent
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: components-002
+    title: Tạo Component tái sử dụng cho hành vi của nhiều Actor
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: components-003
+    title: Xây cây Component và phân biệt transform tương đối với transform thế giới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: components-004
+    title: Tổ chức Root Component, socket và điểm gắn đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: components-005
+    title: Đăng ký, kích hoạt và kết thúc vòng đời Component
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: components-006
+    title: Tạo Component trong C++ và so sánh với thêm Component khi đang chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: components-007
+    title: Tách dữ liệu, hành vi và hiển thị giữa các Component
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: components-008
+    title: Truy cập Owner và giao tiếp mà không phụ thuộc cứng vào một lớp Actor
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: components-009
+    title: Xây Component tương tác dùng chung cho cửa, bảng điều khiển và vật phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: blueprint-basics
+  title: Blueprint căn bản
+  childs:
+  - slug: blueprint-basics-001
+    title: Đọc luồng thực thi và luồng dữ liệu trong đồ thị Blueprint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-basics-002
+    title: Khai báo biến, kiểu dữ liệu và giá trị mặc định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-basics-003
+    title: Xử lý điều kiện, vòng lặp và điều kiện dừng rõ ràng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-basics-004
+    title: Tổ chức dữ liệu bằng array, map, set và cấu trúc tùy chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-basics-005
+    title: Tách hàm với tham số, kết quả và phạm vi biến phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-basics-006
+    title: Phân biệt function, macro và custom event theo cách sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-basics-007
+    title: Sử dụng Timeline để điều khiển chuyển động và giá trị theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-basics-008
+    title: Quản lý timer, Delay và các thao tác bất đồng bộ theo vòng đời đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-basics-009
+    title: Đọc lỗi biên dịch, đặt breakpoint và quan sát giá trị trên Blueprint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-basics-010
+    title: Giữ đồ thị dễ đọc bằng tên biến, nhóm trách nhiệm và luồng sự kiện gọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: blueprint-communication
+  title: Giao tiếp Blueprint
+  childs:
+  - slug: blueprint-communication-001
+    title: Lấy và truyền tham chiếu đối tượng tại thời điểm khởi tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-communication-002
+    title: Dùng casting để truy cập khả năng cụ thể và xử lý khi cast thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-communication-003
+    title: Thiết kế Blueprint Interface cho các đối tượng có hành vi chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-communication-004
+    title: Phát sự kiện bằng Event Dispatcher và tháo đăng ký khi không còn sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-communication-005
+    title: Chọn gọi trực tiếp, interface hoặc dispatcher theo quan hệ giữa các đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-communication-006
+    title: Phân biệt tham chiếu cứng với tham chiếu mềm khi liên kết nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-communication-007
+    title: Kiểm tra tính hợp lệ của đối tượng trước khi xử lý sự kiện đến muộn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-communication-008
+    title: Tránh tìm kiếm toàn bộ Actor liên tục để giải quyết phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: blueprint-communication-009
+    title: Phối hợp nhiều công tắc để mở lối đi mà không ghép cứng từng Actor
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unreal-cpp
+  title: C++ trong Unreal
+  childs:
+  - slug: unreal-cpp-001
+    title: Thiết lập IDE, compiler và cấu hình build cho dự án C++
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-cpp-002
+    title: Tạo module, lớp gameplay và đọc cấu trúc tệp header, source
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-cpp-003
+    title: Vai trò của Unreal Build Tool, Unreal Header Tool và tệp generated.h
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-cpp-004
+    title: Khai báo UCLASS, USTRUCT và UENUM để tham gia hệ thống reflection
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-cpp-005
+    title: Cấu hình UPROPERTY cho chỉnh sửa, lưu dữ liệu và truy cập từ Blueprint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-cpp-006
+    title: Công bố UFUNCTION và lựa chọn cách mở rộng hành vi trong Blueprint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-cpp-007
+    title: Dùng TArray, TMap, TSet cùng FName, FString và FText trong mã gameplay
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-cpp-008
+    title: Kết nối sự kiện bằng delegate và quản lý thời điểm bỏ đăng ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-cpp-009
+    title: Phân biệt thay đổi có thể thử bằng Live Coding với thay đổi cần build lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unreal-cpp-010
+    title: Xây lớp C++ cho bệ di chuyển và cung cấp tham số cho Blueprint con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: uobjects-and-memory
+  title: UObject và bộ nhớ
+  childs:
+  - slug: uobjects-and-memory-001
+    title: Phân biệt UObject với đối tượng C++ thông thường và dữ liệu dạng giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uobjects-and-memory-002
+    title: Tạo UObject bằng NewObject và xác định vai trò của Outer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uobjects-and-memory-003
+    title: Cách garbage collector theo dõi khả năng truy cập đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uobjects-and-memory-004
+    title: Sử dụng UPROPERTY và TObjectPtr để phản ánh tham chiếu UObject
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uobjects-and-memory-005
+    title: Chọn TWeakObjectPtr khi cần quan sát đối tượng mà không giữ nó sống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uobjects-and-memory-006
+    title: Dùng soft object pointer và soft class pointer cho nội dung tải theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uobjects-and-memory-007
+    title: Phân biệt ownership của UObject với quản lý tài nguyên bằng RAII trong C++
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uobjects-and-memory-008
+    title: Dọn timer, delegate và công việc đang chờ khi đối tượng kết thúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uobjects-and-memory-009
+    title: Tái hiện lỗi tham chiếu hết hiệu lực và theo dấu đối tượng bị giữ ngoài dự kiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gameplay-framework
+  title: Gameplay Framework
+  childs:
+  - slug: gameplay-framework-001
+    title: Phân chia luật chơi, trạng thái chung và trạng thái người chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-framework-002
+    title: GameMode và cách cấu hình luật cho từng màn chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-framework-003
+    title: GameState và PlayerState trong việc biểu diễn trạng thái phiên chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-framework-004
+    title: Pawn, Character và lựa chọn đại diện cho người chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-framework-005
+    title: PlayerController, possession và chuyển quyền điều khiển giữa các Pawn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-framework-006
+    title: GameInstance và dữ liệu cần giữ khi chuyển màn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-framework-007
+    title: Chọn Subsystem theo phạm vi engine, game instance, world hoặc local player
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-framework-008
+    title: Tổ chức quá trình bắt đầu, tạm dừng, hoàn thành và khởi động lại lượt chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-framework-009
+    title: Theo dõi thứ tự khởi tạo để tránh truy cập hệ thống chưa sẵn sàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-framework-010
+    title: Xây luật hoàn thành màn giải đố với mục tiêu độc lập với giao diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: input-and-camera
+  title: Input và camera
+  childs:
+  - slug: input-and-camera-001
+    title: Tạo Input Action và Input Mapping Context với Enhanced Input
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-camera-002
+    title: Đọc giá trị đầu vào và phân biệt các giai đoạn của Input Action
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-camera-003
+    title: Dùng trigger và modifier để diễn đạt thao tác nhấn, giữ và tổ hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-camera-004
+    title: Thay đổi mapping context khi chuyển giữa chơi, menu và điều khiển đặc biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-camera-005
+    title: Thiết kế điều khiển bàn phím, chuột và tay cầm theo cùng một hành động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-camera-006
+    title: Di chuyển Character và xử lý nhảy, gia tốc cùng trạng thái mặt đất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-camera-007
+    title: Thiết lập Camera Component, Spring Arm và tránh camera xuyên môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-camera-008
+    title: Chuyển camera và điều chỉnh góc nhìn theo ngữ cảnh tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-camera-009
+    title: Phối hợp input mode, con trỏ và focus giữa gameplay với giao diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-camera-010
+    title: Cho phép đổi phím và lưu lựa chọn điều khiển của người chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gameplay-data
+  title: Dữ liệu gameplay
+  childs:
+  - slug: gameplay-data-001
+    title: Tách thông số thiết kế khỏi logic bằng cấu trúc dữ liệu và Data Asset
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-data-002
+    title: Dùng Data Table, Row Handle và Curve cho dữ liệu theo bảng hoặc theo đường cong
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-data-003
+    title: Tổ chức nội dung tải theo nhu cầu với Asset Manager và Primary Asset
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-data-004
+    title: Tải asset bất đồng bộ và xử lý trạng thái chưa sẵn sàng hoặc tải thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-data-005
+    title: Đặt Gameplay Tags và truy vấn nhóm khả năng thay cho chuỗi tên tùy ý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-data-006
+    title: Thiết kế mô hình vật phẩm, mục tiêu và điều kiện mở khóa từ dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-data-007
+    title: Phân biệt định nghĩa asset bất biến với trạng thái thay đổi trong lượt chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-data-008
+    title: Kiểm tra dữ liệu thiếu, định danh trùng và tham chiếu sai trước khi chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-data-009
+    title: Tạo bộ màn giải đố dùng cùng cơ chế nhưng khác thông số và điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collision-and-traces
+  title: Va chạm và truy vấn
+  childs:
+  - slug: collision-and-traces-001
+    title: Phân biệt object type, trace channel và collision response
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collision-and-traces-002
+    title: Thiết lập collision preset cho nhân vật, vật thể và vùng tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collision-and-traces-003
+    title: Chọn simple collision hoặc complex collision theo loại truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collision-and-traces-004
+    title: Xử lý overlap, hit và điều kiện phát sinh sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collision-and-traces-005
+    title: Dùng line trace, shape sweep và overlap query để tìm đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collision-and-traces-006
+    title: Đọc kết quả truy vấn và loại bỏ đối tượng không phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collision-and-traces-007
+    title: Hiển thị debug draw để kiểm tra hình va chạm và đường truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collision-and-traces-008
+    title: Xây cơ chế chọn vật thể trước camera với khoảng cách và điều kiện tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: chaos-physics
+  title: Vật lý Chaos
+  childs:
+  - slug: chaos-physics-001
+    title: Thiết lập mô phỏng vật lý, khối lượng và trọng tâm cho vật thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chaos-physics-002
+    title: Phân biệt thay đổi transform với tác động lực hoặc xung lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chaos-physics-003
+    title: Sử dụng Physics Material để kiểm soát ma sát và độ nảy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chaos-physics-004
+    title: Tạo khớp và giới hạn chuyển động bằng Physics Constraint
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chaos-physics-005
+    title: Dùng Physics Asset cho va chạm cơ thể và trạng thái ragdoll
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chaos-physics-006
+    title: Đánh giá bước mô phỏng, substepping và giới hạn ổn định khi tốc độ thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chaos-physics-007
+    title: Thiết kế mô phỏng vải hoặc vật thể phá vỡ theo ngân sách nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chaos-physics-008
+    title: Xây câu đố cân bằng hoặc kéo vật thể và kiểm tra tình huống vật lý mất ổn định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ai-and-navigation
+  title: AI và điều hướng
+  childs:
+  - slug: ai-and-navigation-001
+    title: AIController và cách giao quyền điều khiển cho nhân vật tự động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-and-navigation-002
+    title: Tạo NavMesh và kiểm tra vùng nhân vật có thể di chuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-and-navigation-003
+    title: Điều chỉnh tác nhân, chi phí vùng và liên kết điều hướng đặc biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-and-navigation-004
+    title: Xử lý yêu cầu di chuyển, đích không tới được và nhân vật bị cản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-and-navigation-005
+    title: Tổ chức hành vi bằng Behavior Tree và Blackboard
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-and-navigation-006
+    title: Xây hành vi phân cấp bằng StateTree và lựa chọn với Behavior Tree
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-and-navigation-007
+    title: Dùng AI Perception để nhận tín hiệu và cập nhật hiểu biết về môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-and-navigation-008
+    title: Tìm vị trí phù hợp bằng Environment Query System
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-and-navigation-009
+    title: Dùng Smart Object để phối hợp hành vi với vị trí tương tác trong màn chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ai-and-navigation-010
+    title: Tạo nhân vật hướng dẫn biết dẫn đường, chờ người chơi và phản ứng khi lối đi thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: level-design
+  title: Thiết kế màn chơi
+  childs:
+  - slug: level-design-001
+    title: Xác định mục tiêu, quy tắc và luồng trải nghiệm của một màn chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-002
+    title: Dựng blockout để kiểm tra tỷ lệ không gian và thời gian di chuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-003
+    title: Hướng dẫn người chơi bằng bố cục, ánh sáng và tín hiệu môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-004
+    title: Phân chia điểm bắt đầu, checkpoint và vùng hoàn thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-005
+    title: Tổ chức Actor tương tác thành các nhóm có thể tái sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-006
+    title: Thiết kế câu đố có phản hồi, gợi ý và đường khôi phục khi thao tác sai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-007
+    title: Kiểm tra lối đi, điểm mắc kẹt và khả năng nhìn thấy thông tin quan trọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: level-design-008
+    title: Thử nghiệm với người chơi và điều chỉnh màn theo quan sát thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: world-streaming
+  title: Thế giới và streaming
+  childs:
+  - slug: world-streaming-001
+    title: Lựa chọn tổ chức màn bằng level streaming hoặc World Partition
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-streaming-002
+    title: Thiết lập nguồn streaming và theo dõi nội dung được tải quanh người chơi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-streaming-003
+    title: Dùng Data Layers để quản lý biến thể và trạng thái nội dung thế giới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-streaming-004
+    title: Tổ chức cụm nội dung tái sử dụng bằng Level Instance
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-streaming-005
+    title: Tạo cảnh quan và phân bố cây cỏ theo địa hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-streaming-006
+    title: Dùng công cụ sinh nội dung thủ tục để phân bố môi trường với quy tắc có thể kiểm tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-streaming-007
+    title: Tạo HLOD và đánh giá sự thay đổi chất lượng ở khoảng cách xa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-streaming-008
+    title: Giữ tham chiếu và trạng thái gameplay đúng khi vùng nội dung bị unload
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-streaming-009
+    title: Kiểm thử dịch chuyển nhanh, tải nền và giới hạn bộ nhớ của thế giới lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: procedural-content-generation
+  title: Sinh môi trường với PCG
+  childs:
+  - slug: procedural-content-generation-001
+    title: Xác định phạm vi khu vườn bằng PCG Volume và tạo tập điểm trên địa hình trong PCG Graph
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-content-generation-002
+    title: Lọc theo độ dốc, độ cao và khoảng cách tới đường đi trước khi đặt cây
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-content-generation-003
+    title: Dùng spline và vùng loại trừ để giữ lối vào, checkpoint và khu vực tương tác luôn thông thoáng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-content-generation-004
+    title: Chọn mẫu cây và biến đổi kích thước theo trọng số với seed có thể tái hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-content-generation-005
+    title: Kiểm tra cây mọc chồng khi sinh lại nội dung ở ranh giới hai vùng streaming
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedural-content-generation-006
+    title: Đo chi phí tạo cảnh và so sánh sinh trong Editor với sinh lúc chạy cho cùng khu vườn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asset-import
+  title: Nhập tài nguyên
+  childs:
+  - slug: asset-import-001
+    title: Chuẩn bị tỷ lệ, trục tọa độ và quy ước xuất tài nguyên từ công cụ bên ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-import-002
+    title: Nhập Static Mesh và kiểm tra pivot, vật liệu cùng collision
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-import-003
+    title: Nhập Skeletal Mesh và kiểm tra skeleton, skinning cùng dữ liệu hoạt ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-import-004
+    title: Thiết kế UV, lightmap UV và mật độ texel theo mục đích sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-import-005
+    title: Cấu hình texture compression, color space và độ phân giải phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-import-006
+    title: Tạo LOD và lựa chọn Nanite theo loại hình học cùng nền tảng đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-import-007
+    title: Tái nhập asset mà vẫn bảo toàn tham chiếu và thay đổi trong dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-import-008
+    title: Tổ chức pipeline nhập bằng Interchange và kiểm tra tùy chọn theo định dạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-import-009
+    title: Kiểm tra kích thước, chất lượng và phụ thuộc của gói tài nguyên trước tích hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: materials
+  title: Vật liệu
+  childs:
+  - slug: materials-001
+    title: Đọc Material Graph và phân biệt tham số bề mặt trong mô hình PBR
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-002
+    title: Chọn blend mode, shading model và cách xử lý bề mặt hai phía
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-003
+    title: Tái sử dụng vật liệu qua Material Instance và bộ tham số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-004
+    title: Chia logic dùng chung bằng Material Function
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-005
+    title: Điều khiển màu, độ sáng và hiệu ứng bề mặt từ gameplay
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-006
+    title: Lựa chọn Dynamic Material Instance hoặc dữ liệu theo instance cho nhiều đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-007
+    title: Dùng decal và kỹ thuật pha trộn bề mặt theo mục tiêu hình ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-008
+    title: Đọc chi phí shader, overdraw và số biến thể khi thiết kế vật liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-009
+    title: Tạo vật liệu phản hồi trạng thái cho công tắc, lối đi và vật phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lighting-and-rendering
+  title: Ánh sáng và kết xuất
+  childs:
+  - slug: lighting-and-rendering-001
+    title: Chọn loại đèn và mobility theo cách môi trường thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lighting-and-rendering-002
+    title: Phân biệt ánh sáng trực tiếp, gián tiếp và phản xạ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lighting-and-rendering-003
+    title: Cấu hình Lumen và đánh giá chi phí theo cảnh cùng thiết bị đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lighting-and-rendering-004
+    title: Lựa chọn ánh sáng tính trước khi phù hợp với nền tảng và nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lighting-and-rendering-005
+    title: Cấu hình bóng đổ và đánh giá Virtual Shadow Maps
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lighting-and-rendering-006
+    title: Dùng Post Process Volume để kiểm soát exposure, màu sắc và hiệu ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lighting-and-rendering-007
+    title: Lựa chọn phương pháp khử răng cưa và nâng độ phân giải từ chất lượng đo được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lighting-and-rendering-008
+    title: Tổ chức scalability và các mức chất lượng theo nhóm thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lighting-and-rendering-009
+    title: Dùng chế độ hiển thị chẩn đoán để tìm lỗi ánh sáng, bóng và phản xạ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lighting-and-rendering-010
+    title: Xây không gian có điều kiện sáng thay đổi mà thông tin gameplay vẫn dễ nhận biết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: character-animation
+  title: Hoạt ảnh nhân vật
+  childs:
+  - slug: character-animation-001
+    title: Phân biệt Skeleton, Skeletal Mesh và Animation Sequence
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-animation-002
+    title: Tạo Animation Blueprint và truyền dữ liệu từ trạng thái nhân vật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-animation-003
+    title: Dùng Blend Space để chuyển động theo tốc độ và hướng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-animation-004
+    title: Thiết kế State Machine cùng điều kiện chuyển hoạt ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-animation-005
+    title: Tổ chức AnimGraph, cached pose và pha trộn từng vùng cơ thể
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-animation-006
+    title: Dùng Animation Montage cho chuỗi tương tác có điểm bắt đầu và kết thúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-animation-007
+    title: Phát tín hiệu bằng Anim Notify và tránh phụ thuộc nghiệp vụ khó kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-animation-008
+    title: Chọn root motion hoặc chuyển động do gameplay điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-animation-009
+    title: Đồng bộ nhịp bước và xử lý chuyển tiếp để giảm trượt chân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: character-animation-010
+    title: Gỡ lỗi pose, trọng số pha trộn và dữ liệu cập nhật hoạt ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rigging-and-retargeting
+  title: Rig và retargeting
+  childs:
+  - slug: rigging-and-retargeting-001
+    title: Tạo Control Rig để điều khiển xương bằng các bộ điều khiển rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rigging-and-retargeting-002
+    title: Dùng inverse kinematics để điều chỉnh tay, chân theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rigging-and-retargeting-003
+    title: Thiết lập IK Rig và chuỗi xương phục vụ retargeting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rigging-and-retargeting-004
+    title: Chuyển hoạt ảnh giữa nhân vật khác tỷ lệ bằng IK Retargeter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rigging-and-retargeting-005
+    title: Hiệu chỉnh retarget pose và kiểm tra lỗi hướng hoặc độ dài bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rigging-and-retargeting-006
+    title: Kết hợp Control Rig với hoạt ảnh có sẵn trong gameplay hoặc Sequencer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rigging-and-retargeting-007
+    title: Dùng Motion Warping để căn chuyển động với điểm tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rigging-and-retargeting-008
+    title: Thử nhân vật mở cửa, leo bậc và đặt vật thể với nhiều kích thước cơ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: motion-matching
+  title: Motion Matching
+  childs:
+  - slug: motion-matching-001
+    title: Chuẩn bị tập hoạt ảnh đi, chạy, dừng và đổi hướng có cùng quy ước chuyển động gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-matching-002
+    title: Chọn dữ liệu tư thế và quỹ đạo cần so khớp trong Pose Search Schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-matching-003
+    title: Tạo Pose Search Database và kiểm tra khoảng trống dữ liệu khi nhân vật đổi hướng gấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-matching-004
+    title: Cấp lịch sử tư thế và quỹ đạo dự đoán cho Motion Matching trong Animation Blueprint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-matching-005
+    title: Quan sát lựa chọn đoạn chuyển động khi đổi trọng số quỹ đạo và vị trí bàn chân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: motion-matching-006
+    title: So sánh trượt chân, độ trễ điều khiển và chi phí CPU với State Machine trên cùng đường chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cinematics
+  title: Cinematic
+  childs:
+  - slug: cinematics-001
+    title: Tổ chức Level Sequence và các track điều khiển cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cinematics-002
+    title: Đặt Cine Camera và chuyển góc máy bằng camera cut
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cinematics-003
+    title: Phân biệt đối tượng spawnable với đối tượng đã có trong màn chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cinematics-004
+    title: Đồng bộ chuyển động, hoạt ảnh, ánh sáng và âm thanh trên timeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cinematics-005
+    title: Gọi sự kiện gameplay từ Sequencer và quản lý quyền điều khiển người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cinematics-006
+    title: Xử lý bỏ qua cinematic và khôi phục trạng thái nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cinematics-007
+    title: Kết xuất hình ảnh bằng Movie Render Queue với cấu hình đầu ra rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cinematics-008
+    title: Tạo đoạn giới thiệu màn giải đố và kiểm tra khi phát lại hoặc bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: niagara-effects
+  title: Niagara
+  childs:
+  - slug: niagara-effects-001
+    title: Phân biệt Niagara System, Emitter, Particle và các giai đoạn mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: niagara-effects-002
+    title: Tạo hiệu ứng từ template và điều chỉnh vòng đời hạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: niagara-effects-003
+    title: Chọn sprite, mesh hoặc ribbon renderer theo cách thể hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: niagara-effects-004
+    title: Truyền tham số gameplay vào Niagara System
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: niagara-effects-005
+    title: Gắn hiệu ứng vào Actor hoặc socket và quản lý vòng đời khi tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: niagara-effects-006
+    title: Dùng Data Interface để lấy dữ liệu phục vụ hiệu ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: niagara-effects-007
+    title: Lựa chọn mô phỏng CPU hoặc GPU và xử lý va chạm phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: niagara-effects-008
+    title: Thiết lập bounds, culling và scalability để kiểm soát chi phí hiệu ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: niagara-effects-009
+    title: Tạo dấu chỉ đường hoặc hiệu ứng hoàn thành câu đố có thể kiểm tra trong màn thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: audio
+  title: Âm thanh
+  childs:
+  - slug: audio-001
+    title: Nhập âm thanh và lựa chọn thiết lập theo loại nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-002
+    title: Dùng Audio Component để phát, dừng và quản lý âm thanh theo vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-003
+    title: Thiết lập attenuation, spatialization và phản hồi âm thanh theo khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-004
+    title: Thiết kế âm thanh thủ tục bằng MetaSounds và tham số gameplay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-005
+    title: Quản lý concurrency để tránh chồng quá nhiều âm thanh cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-006
+    title: Tổ chức mix, submix và các nhóm âm lượng điều chỉnh được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-007
+    title: Chuyển nhạc hoặc lớp âm thanh theo trạng thái môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audio-008
+    title: Kiểm tra độ rõ tín hiệu tương tác khi nhạc, môi trường và lời thoại cùng phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: umg-interfaces
+  title: Giao diện UMG
+  childs:
+  - slug: umg-interfaces-001
+    title: Tạo Widget Blueprint và phân chia cấu trúc, trình bày cùng logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: umg-interfaces-002
+    title: Dùng anchor, alignment và DPI scaling cho nhiều độ phân giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: umg-interfaces-003
+    title: Thiết kế menu, HUD và thông báo theo dữ liệu gameplay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: umg-interfaces-004
+    title: Cập nhật giao diện theo sự kiện thay cho binding tốn chi phí mỗi khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: umg-interfaces-005
+    title: Tổ chức dữ liệu hiển thị với mô hình view model khi dùng UMG MVVM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: umg-interfaces-006
+    title: Quản lý vòng đời widget và tháo listener khi màn hình được đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: umg-interfaces-007
+    title: Thiết lập điều hướng giữa các widget UMG và trả focus cho nhân vật khi đóng menu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: umg-interfaces-008
+    title: Phối hợp Common UI với màn hình nhiều lớp khi dự án phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: umg-interfaces-009
+    title: Tạo giao diện trong thế giới bằng Widget Component và tương tác con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: umg-interfaces-010
+    title: Xây menu tạm dừng và bảng mục tiêu có thể dùng ở nhiều tỷ lệ màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility-and-localization
+  title: Tiếp cận và bản địa hóa
+  childs:
+  - slug: accessibility-and-localization-001
+    title: Phối hợp Niagara, âm báo và chỉ dẫn UMG khi người chơi kích hoạt cơ chế giải đố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-002
+    title: Cung cấp phụ đề, kích thước chữ và độ tương phản phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-003
+    title: Áp dụng thiết lập giảm rung camera, chuyển động giao diện và độ chớp của hiệu ứng Niagara
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-004
+    title: Kiểm tra khả năng điều khiển khi không dùng chuột hoặc không phân biệt màu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-005
+    title: Phân biệt FText với FString khi chuẩn bị nội dung có thể dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-006
+    title: Tổ chức String Table và quy trình thu thập, dịch, biên dịch văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-007
+    title: Định dạng số, ngày và câu có số nhiều theo ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-and-localization-008
+    title: Thử bản dịch dài, font dự phòng và thay đổi ngôn ngữ trong bản đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: save-games-and-settings
+  title: Lưu trữ và thiết lập
+  childs:
+  - slug: save-games-and-settings-001
+    title: Tách trạng thái trong lượt chơi, tiến trình lâu dài và tùy chọn cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: save-games-and-settings-002
+    title: Thiết kế SaveGame bằng định danh ổn định thay cho tham chiếu Actor đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: save-games-and-settings-003
+    title: Lưu và tải bất đồng bộ với giao diện phản hồi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: save-games-and-settings-004
+    title: Nâng phiên bản lớp SaveGame và khôi phục dữ liệu từ các ô lưu của bản phát hành cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: save-games-and-settings-005
+    title: Khôi phục checkpoint, mục tiêu và trạng thái đối tượng sau khi tải màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: save-games-and-settings-006
+    title: Xử lý tệp lưu thiếu, lỗi hoặc không tương thích mà không mất toàn bộ tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: save-games-and-settings-007
+    title: Quản lý độ phân giải, âm lượng và chất lượng bằng thiết lập người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: save-games-and-settings-008
+    title: Kiểm tra nhiều hồ sơ và giới hạn lưu dữ liệu của nền tảng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: replication
+  title: Replication
+  childs:
+  - slug: replication-001
+    title: Mô hình máy chủ có thẩm quyền và vai trò của client trong phiên nhiều người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replication-002
+    title: Ownership, owning connection và điều kiện gửi RPC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replication-003
+    title: Replicate thuộc tính và xử lý thay đổi bằng RepNotify
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replication-004
+    title: Phân biệt Server RPC, Client RPC và NetMulticast theo đối tượng nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replication-005
+    title: Chọn reliable hoặc unreliable và kiểm soát tần suất gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replication-006
+    title: Tách trạng thái cần đồng bộ khỏi hiệu ứng cục bộ có thể tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replication-007
+    title: Điều chỉnh relevancy, dormancy và tần suất cập nhật theo mức độ cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replication-008
+    title: Đồng bộ danh sách thay đổi bằng Fast Array khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replication-009
+    title: Replication của Component, subobject và đối tượng sinh trong lúc chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replication-010
+    title: Kiểm tra thứ tự khởi tạo và tránh giả định thuộc tính với RPC luôn đến cùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multiplayer-gameplay
+  title: Gameplay nhiều người
+  childs:
+  - slug: multiplayer-gameplay-001
+    title: Lựa chọn listen server hoặc dedicated server theo trải nghiệm cần xây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-gameplay-002
+    title: Tạo, tìm và tham gia phiên qua dịch vụ trực tuyến được dự án hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-gameplay-003
+    title: Quản lý sảnh chờ, đăng ký người chơi và chuyển sang màn chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-gameplay-004
+    title: Đồng bộ tương tác môi trường sau khi máy chủ kiểm tra yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-gameplay-005
+    title: Kiểm tra quyền, khoảng cách và điều kiện thao tác thay vì tin dữ liệu client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-gameplay-006
+    title: Khôi phục mục tiêu từ GameState cho người vào muộn hoặc kết nối lại phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-gameplay-007
+    title: Phân biệt dự đoán chuyển động, nội suy và hiệu chỉnh từ máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-gameplay-008
+    title: Mô phỏng độ trễ, mất gói và quan sát hành vi khi trạng thái tới muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-gameplay-009
+    title: Xây câu đố hợp tác yêu cầu nhiều người phối hợp và kiểm thử trên nhiều tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: architecture-and-plugins
+  title: Kiến trúc và plugin
+  childs:
+  - slug: architecture-and-plugins-001
+    title: Phân chia module theo tính năng và kiểm soát chiều phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-plugins-002
+    title: Chọn Actor, Component, UObject hoặc Subsystem theo phạm vi trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-plugins-003
+    title: Tách quy tắc gameplay khỏi giao diện, nội dung và dịch vụ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-plugins-004
+    title: Thiết kế interface và sự kiện công khai cho tính năng dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-plugins-005
+    title: Tạo plugin dự án và phân biệt module runtime với module Editor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-plugins-006
+    title: Quản lý Build.cs, phụ thuộc công khai và phụ thuộc nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-plugins-007
+    title: Xây công cụ hỗ trợ biên tập bằng Editor Utility hoặc mã mở rộng Editor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-plugins-008
+    title: Giữ tham chiếu nội dung và cấu hình plugin đúng khi đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-and-plugins-009
+    title: Thử plugin trong dự án độc lập và kiểm tra tương thích trước khi nâng engine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gameplay-ability-system
+  title: Gameplay Ability System
+  childs:
+  - slug: gameplay-ability-system-001
+    title: Đánh giá khi nào Gameplay Ability System phù hợp với cơ chế trò chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-ability-system-002
+    title: Thiết lập Ability System Component và quan hệ owner, avatar
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-ability-system-003
+    title: Mô hình hóa năng lượng hoặc độ bền bằng Attribute Set
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-ability-system-004
+    title: Thay đổi thuộc tính và trạng thái bằng Gameplay Effect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-ability-system-005
+    title: Cấp, kích hoạt và kết thúc Gameplay Ability theo điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-ability-system-006
+    title: Phối hợp Ability Task với đầu vào, hoạt ảnh và tác vụ chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-ability-system-007
+    title: Dùng Gameplay Tags để yêu cầu, chặn và hủy khả năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-ability-system-008
+    title: Phân chia Gameplay Cue, replication và prediction cho phản hồi nhiều người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-ability-system-009
+    title: Xây khả năng di chuyển đặc biệt có chi phí, hồi phục và thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-and-debugging
+  title: Kiểm thử và gỡ lỗi
+  childs:
+  - slug: testing-and-debugging-001
+    title: Chọn ca thử cho Play In Editor, Standalone và bản đóng gói trên thiết bị đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-002
+    title: Tạo log có category và mức độ phù hợp để truy nguyên trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-003
+    title: Dùng Blueprint Debugger để tìm luồng sự kiện và giá trị sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-004
+    title: Gỡ lỗi C++ bằng breakpoint, call stack và thông tin đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-005
+    title: Theo dõi hành vi Actor bằng Visual Logger và công cụ debug gameplay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-006
+    title: Viết automation test cho hàm và hệ thống có đầu vào xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-007
+    title: Xây Functional Test cho tương tác và điều kiện hoàn thành màn chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-008
+    title: Kiểm thử lưu tải, chuyển màn và khởi động lại qua nhiều vòng chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-009
+    title: Chạy kiểm thử nhiều người với server, client và điều kiện mạng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-010
+    title: Tái hiện lỗi trên bản đóng gói và đọc crash report cùng symbol tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: profiling-and-optimization
+  title: Đo và tối ưu
+  childs:
+  - slug: profiling-and-optimization-001
+    title: Đọc stat unit để xác định phần nào vượt ngân sách thời gian khung hình trên thiết bị đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-and-optimization-002
+    title: Thu trace bằng Unreal Insights và so sánh cùng một kịch bản chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-and-optimization-003
+    title: Phân tích game thread, render thread và tác vụ chạy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-and-optimization-004
+    title: Đo GPU để tìm pass kết xuất và hiệu ứng chiếm nhiều thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-and-optimization-005
+    title: Theo dõi cấp phát và bộ nhớ còn giữ sau nhiều lần chuyển màn bằng Memory Insights
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-and-optimization-006
+    title: Giảm chi phí Tick, Blueprint và truy vấn lặp dựa trên số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-and-optimization-007
+    title: Tối ưu draw call, instancing, culling và mức chi tiết của nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-and-optimization-008
+    title: Đo chi phí hoạt ảnh, vật lý và Niagara trước khi giảm chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-and-optimization-009
+    title: Đặt giới hạn thời gian tải màn và xác định lúc nạp tài nguyên hoặc biên dịch shader gây giật hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profiling-and-optimization-010
+    title: Xác minh cải tiến bằng bản đóng gói và báo cáo chất lượng cùng hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mass-entity-crowds
+  title: Đám đông với Mass Entity
+  childs:
+  - slug: mass-entity-crowds-001
+    title: Mô hình hóa vị trí, vận tốc và đích đến của khách tham quan bằng Fragment
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mass-entity-crowds-002
+    title: Tạo mẫu thực thể từ các Trait và phân nhóm theo thành phần dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mass-entity-crowds-003
+    title: Dùng Entity Query trong Processor để cập nhật nhóm đang di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mass-entity-crowds-004
+    title: Trì hoãn thêm hoặc gỡ thành phần đến thời điểm an toàn khi khách đổi trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mass-entity-crowds-005
+    title: Thay đổi mức mô phỏng và cách hiển thị theo khoảng cách đến camera
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mass-entity-crowds-006
+    title: Đo số khách, thời gian xử lý và bộ nhớ bằng Unreal Insights so với cách dùng Actor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: platforms-and-packaging
+  title: Nền tảng và đóng gói
+  childs:
+  - slug: platforms-and-packaging-001
+    title: Kiểm tra yêu cầu SDK, thiết bị và quyền truy cập nền tảng trước khi build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-002
+    title: Phân biệt cấu hình Development, Test và Shipping
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-003
+    title: Theo dõi các giai đoạn build, cook, stage và package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-004
+    title: Chọn map và tài nguyên cần cook, kể cả nội dung chỉ được tham chiếu mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-005
+    title: Cấu hình chất lượng và thiết lập riêng bằng Device Profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-006
+    title: Đánh giá renderer, bộ nhớ và thao tác chạm khi đưa trò chơi lên thiết bị di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-007
+    title: Tổ chức chunk và bản cập nhật nội dung theo nhu cầu phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-008
+    title: Chuẩn bị icon, thông tin ứng dụng, ký bản build và các thiết lập nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-009
+    title: Thử bản cài đặt trên thiết bị sạch với tài nguyên và dữ liệu lưu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-010
+    title: Bàn giao gói phát hành, symbol chẩn đoán và hướng dẫn kiểm chứng bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-011
+    title: Chọn cấu hình Android và iOS theo thiết bị thử rồi kiểm tra SDK cùng thiết lập ký của bản đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-012
+    title: Đối chiếu định dạng nén texture và Device Profile thực sự áp dụng trên hai máy Android
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-013
+    title: Kiểm tra vùng an toàn của UMG, cần điều khiển ảo và thao tác chạm sau khi đổi hướng màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-014
+    title: Đo nhiệt độ, bộ nhớ và thời gian khung hình khi chơi liên tục trên thiết bị di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platforms-and-packaging-015
+    title: Cài bản cập nhật trên máy có dữ liệu cũ rồi thử tạm ngưng và tiếp tục giữa lúc chuyển màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: collaboration-and-ci
+  title: Làm việc nhóm và CI
+  childs:
+  - slug: collaboration-and-ci-001
+    title: Chọn quy trình Git LFS hoặc Perforce cho mã nguồn và asset nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-ci-002
+    title: Khóa asset và phối hợp thay đổi Blueprint, map cùng dữ liệu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-ci-003
+    title: Dùng One File Per Actor để giảm xung đột khi nhiều người sửa thế giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-ci-004
+    title: Phân biệt dữ liệu nguồn với Intermediate, Saved và Derived Data Cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-ci-005
+    title: Tổ chức Derived Data Cache dùng chung và xử lý cache không còn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-ci-006
+    title: Tự động build và đóng gói bằng Unreal Automation Tool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-ci-007
+    title: Chạy kiểm tra nội dung, automation test và lưu báo cáo trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-ci-008
+    title: Khóa phiên bản engine, SDK và plugin để tái tạo artifact từ checkout sạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: collaboration-and-ci-009
+    title: Nâng engine trên nhánh riêng và giữ bằng chứng hồi quy trước khi tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: editor-automation
+  title: Tự động hóa Editor
+  childs:
+  - slug: editor-automation-001
+    title: Giới hạn Python trong Unreal Editor và tách công cụ biên tập khỏi mã chạy trong bản đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-automation-002
+    title: Dùng Asset Registry lập danh sách texture sai kích thước và đường dẫn tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-automation-003
+    title: Xem trước thay đổi hàng loạt rồi thử trên bản sao nhỏ trước khi cập nhật nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-automation-004
+    title: Viết quy tắc Data Validation phát hiện hai nhiệm vụ dùng chung mã phần thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-automation-005
+    title: Chạy Data Validation bằng commandlet trong CI với bộ asset hợp lệ và bộ cố ý sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: editor-automation-006
+    title: Đưa đường dẫn asset, lý do bị từ chối và kết quả kiểm tra lại vào báo cáo bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gameplay-patterns
+  title: Mẫu gameplay Unreal
+  childs:
+  - slug: gameplay-patterns-001
+    title: Dùng Character Movement và Spring Arm để chuyển camera từ nhân vật sang điểm tương tác rồi trở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-patterns-002
+    title: Xây kho đồ bằng Actor Component và Primary Data Asset với giới hạn xếp chồng theo từng loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-patterns-003
+    title: Nối lựa chọn hội thoại trong UMG với điều kiện nhận nhiệm vụ bằng Gameplay Tags
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-patterns-004
+    title: Gắn thanh máu với thay đổi Attribute và kiểm tra nhân vật chỉ chuyển sang trạng thái kiệt sức một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-patterns-005
+    title: Tái sử dụng Actor hiệu ứng và dọn timer cùng delegate trước khi trả về nhóm chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-patterns-006
+    title: Dùng SaveGame phục hồi cửa đã mở và chọn điểm hồi sinh còn hợp lệ khi bản đồ thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-patterns-007
+    title: Tạo màn cài đặt với GameUserSettings và tự trả độ phân giải cũ nếu người chơi không xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gameplay-patterns-008
+    title: Hiện tiến độ tải khu vực rồi chuyển quyền điều khiển khi điểm xuất hiện đã sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multiplayer-patterns
+  title: Mẫu chơi mạng Unreal
+  childs:
+  - slug: multiplayer-patterns-001
+    title: Tạo danh sách người sẵn sàng trong sảnh bằng PlayerState và xử lý người rời trước giờ bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-patterns-002
+    title: Khôi phục bảng điểm từ GameState khi người chơi vào giữa trận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-patterns-003
+    title: Sắp thứ hạng khi bằng điểm theo thời điểm máy chủ xác nhận và hiển thị kết quả trên UMG
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-patterns-004
+    title: Đối chiếu quyền nhận quà hằng ngày khi máy khách trở lại sau thời điểm đổi ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-patterns-005
+    title: Nhận lại kết quả nhiệm vụ Q01 của Hành Trình Sao sau mất phản hồi mà không cộng vàng lần hai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiplayer-patterns-006
+    title: Thử lại phiên hợp tác trên hai tiến trình và lưu bằng chứng bảng điểm khớp sau khi đổi màn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: optional-engine-features
+  title: Chuyên đề Unreal tự chọn
+  childs:
+  - slug: optional-engine-features-001
+    title: Tạo nhân vật Paper 2D từ sprite sheet và đồng bộ Flipbook với tốc độ di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-engine-features-002
+    title: Dựng màn đi cảnh bằng Tile Map và kiểm tra biên va chạm dưới camera trực giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-engine-features-003
+    title: Thiết lập gốc theo dõi và tỷ lệ thế giới cho phòng giải đố dùng OpenXR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-engine-features-004
+    title: Thử thao tác nhặt và đặt vật bằng hai tay rồi đo thời gian mỗi khung hình trên kính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-engine-features-005
+    title: Theo dấu một lượt xử lý hậu kỳ trong Render Dependency Graph và đo chi phí kết xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-engine-features-006
+    title: Dùng Live Link đưa chuyển động camera vào cảnh quay ảo và kiểm tra đồng bộ thời gian với Sequencer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optional-engine-features-007
+    title: Ghi một đoạn thử cho cảnh giới thiệu bằng Take Recorder và đối chiếu bản phát lại với chuyển động gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: paper-2d-platformer
+  title: Màn đi cảnh với Paper 2D
+  childs:
+  - slug: paper-2d-platformer-001
+    title: Cắt khung hình từ bộ ảnh tự vẽ và sửa pivot khi nhân vật chuyển từ đứng sang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paper-2d-platformer-002
+    title: Điều khiển PaperCharacter trên một mặt phẳng và khóa trục chuyển động ngoài màn chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paper-2d-platformer-003
+    title: Chọn Flipbook theo vận tốc dọc để phân biệt bật nhảy, rơi và chạm đất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paper-2d-platformer-004
+    title: Kiểm tra va chạm tại đường nối giữa hai ô dốc bằng hình hiển thị vùng va chạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paper-2d-platformer-005
+    title: Đặt lớp nền cuộn theo camera và xử lý hiện tượng nhấp nháy khi hai sprite cùng độ sâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: paper-2d-platformer-006
+    title: Chạy thử bản đóng gói ở nhiều tỷ lệ màn hình và đo sai lệch vị trí tiếp đất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: openxr-interactions
+  title: Tương tác với OpenXR
+  childs:
+  - slug: openxr-interactions-001
+    title: Ánh xạ thao tác cầm và chỉ trên hai loại tay điều khiển qua OpenXR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openxr-interactions-002
+    title: So vị trí Grip và Aim khi gắn vật thể vào tay và khi trỏ vào bảng hướng dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openxr-interactions-003
+    title: Giữ hướng của vật khi chuyển tay rồi xử lý trường hợp mất tín hiệu theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openxr-interactions-004
+    title: Giới hạn vùng dịch chuyển và so sánh quay theo nấc với quay liên tục khi chơi thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openxr-interactions-005
+    title: Kết nối Widget Interaction với bảng điều khiển trong không gian và phản hồi rung khi chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openxr-interactions-006
+    title: Đo tỷ lệ chọn nhầm và thời gian khung hình trên kính ở tư thế ngồi và đứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: render-dependency-graph
+  title: Kết xuất với RDG
+  childs:
+  - slug: render-dependency-graph-001
+    title: Chọn phạm vi một hiệu ứng đổi màu để thử trong plugin mà vẫn giữ nguyên mã nguồn engine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-dependency-graph-002
+    title: Khai báo thư mục shader của plugin và kiểm tra thời điểm đăng ký Global Shader
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-dependency-graph-003
+    title: Chuyển dữ liệu cần vẽ từ game thread sang render thread mà vẫn giữ đúng vòng đời tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-dependency-graph-004
+    title: Đưa ảnh từ Scene Capture vào Render Dependency Graph dưới dạng tài nguyên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-dependency-graph-005
+    title: Khai báo tham số đọc và ghi của lượt xử lý rồi cấp texture tạm theo kích thước ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-dependency-graph-006
+    title: Thêm lượt tính toán vào đồ thị và xử lý nhóm điểm ảnh nằm sát mép khi kích thước không chia hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-dependency-graph-007
+    title: Kiểm tra đầu ra được sử dụng ở đâu khi RDG loại bỏ một lượt xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: render-dependency-graph-008
+    title: Đo thời gian GPU, bộ nhớ tạm và sai khác hình ảnh trước khi bật hiệu ứng trong bản đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: virtual-production
+  title: Sản xuất phim trường ảo
+  childs:
+  - slug: virtual-production-001
+    title: Nhập bối cảnh bằng Datasmith và kiểm tra phần chỉnh sửa còn giữ được sau khi nhập lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-production-002
+    title: Dùng Variant Sets để chuyển giữa hai phương án ánh sáng mà vẫn giữ nguyên vị trí máy quay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-production-003
+    title: Chọn nguồn và đối tượng theo dõi trong Live Link để điều khiển Cine Camera Actor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-production-004
+    title: Hiệu chuẩn độ méo ống kính và kiểm tra độ lệch giữa vật mốc thật với cảnh ảo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-production-005
+    title: Đối chiếu timecode của camera và bản ghi chuyển động rồi kiểm tra đồng bộ khung hình bằng genlock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-production-006
+    title: Chia vùng hiển thị giữa các viewport trong nDisplay và kiểm tra đường nối bằng lưới chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-production-007
+    title: So chuyển động quay trực tiếp với bản phát lại trong Sequencer để tìm khung bị lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-production-008
+    title: Xuất đoạn duyệt bằng Movie Render Queue kèm tốc độ khung hình, mã lần quay và thiết lập màu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capstone-projects
+  title: Dự án hoàn chỉnh
+  childs:
+  - slug: capstone-projects-001
+    title: Thiết kế phòng giải đố có công tắc, vật thể tương tác và mục tiêu theo dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-002
+    title: Hoàn thiện vòng chơi phòng giải đố với checkpoint, lưu tải và menu điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-003
+    title: Bàn giao bản đóng gói phòng giải đố cùng kiểm thử và trace hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-004
+    title: Xây khu vườn tương tác với streaming, thay đổi ánh sáng và hiệu ứng Niagara
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-005
+    title: Tạo nhân vật hướng dẫn có điều hướng AI, hoạt ảnh tương tác và lời nhắc bản địa hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-006
+    title: Xây câu đố hợp tác có sảnh chờ, đồng bộ mục tiêu và xử lý người vào muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-007
+    title: Kiểm thử câu đố hợp tác khi mất gói, client gửi yêu cầu sai hoặc người chơi rời phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-008
+    title: Đóng gói Component và công cụ tạo câu đố thành plugin dùng trong dự án khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-009
+    title: Chuyển bản thử nghiệm lên nền tảng đích và đo lại chất lượng, bộ nhớ cùng thời gian tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-projects-010
+    title: Hoàn thiện trò chơi có pipeline build, báo cáo hồi quy và hướng dẫn bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

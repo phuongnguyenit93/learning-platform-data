@@ -1,0 +1,3 @@
+menuLevel1: Tích hợp Django
+menuLevel2: Dùng delay_on_commit từ Celery 5.4 với lớp DjangoTask
+status: ""

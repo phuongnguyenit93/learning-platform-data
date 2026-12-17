@@ -1,0 +1,4478 @@
+menu:
+- slug: functional-consulting
+  title: Vai trò functional
+  childs:
+  - slug: functional-consulting-001
+    title: Phạm vi công việc functional từ yêu cầu nghiệp vụ đến cấu hình, kiểm thử và vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-consulting-002
+    title: Phân biệt quy trình đầu cuối với chức năng riêng của từng phân hệ SAP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-consulting-003
+    title: Chuyển yêu cầu kinh doanh thành quy tắc xử lý, dữ liệu và kết quả mong đợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-consulting-004
+    title: Xác định chủ quy trình, người dùng nghiệp vụ và trách nhiệm giữa các nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-consulting-005
+    title: Phân biệt giải pháp chuẩn, cấu hình, mở rộng và thay đổi quy trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-consulting-006
+    title: Lập bản đồ liên kết giữa dữ liệu chủ, chứng từ vận hành và bút toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-consulting-007
+    title: Đánh giá tác động của một thay đổi đến các phân hệ liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-consulting-008
+    title: Ghi nhận giả định, phạm vi loại trừ và tiêu chí nghiệm thu có thể kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-consulting-009
+    title: Lập bản đồ trách nhiệm của tư vấn cấu hình, nhóm phát triển và đội vận hành cho một thay đổi liên phân hệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-consulting-010
+    title: Đọc ma trận phạm vi để phân biệt SAP Business One, SAP S/4HANA và các giải pháp vệ tinh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-landscape-and-scope
+  title: Nền tảng và phạm vi
+  childs:
+  - slug: product-landscape-and-scope-001
+    title: Xác định SAP ECC hoặc SAP S/4HANA trước khi thiết kế giải pháp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-002
+    title: Phân biệt lựa chọn triển khai và edition để xác định khả năng cấu hình sẵn có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-003
+    title: Kiểm tra phiên bản, phạm vi chức năng được kích hoạt và tài liệu đúng môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-004
+    title: Định vị vai trò FI, CO, MM, SD, PP và các thành phần logistics
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-005
+    title: Phân biệt thao tác SAP GUI, ứng dụng Fiori và công cụ cấu hình theo môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-006
+    title: Nhận diện thay đổi mô hình dữ liệu hoặc quy trình khi chuyển nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-007
+    title: Xác định ranh giới giữa hệ thống SAP lõi với giải pháp hoặc hệ thống ngoài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-008
+    title: Thiết lập từ điển thuật ngữ để thống nhất tên nghiệp vụ và đối tượng SAP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-009
+    title: Đăng nhập hệ thống đào tạo và xác minh client, vai trò cùng phạm vi tổ chức trước khi thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-010
+    title: Chọn dữ liệu mẫu theo người học và cô lập đầu ra để tránh tác động bài thực hành của người khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-011
+    title: Tìm đối tác và vật tư trên Fiori hoặc SAP GUI rồi lọc kết quả và lưu biến thể tìm kiếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-012
+    title: Tạo hoặc chỉnh sửa chứng từ mẫu rồi lần theo document flow và trạng thái xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-landscape-and-scope-013
+    title: Lưu số chứng từ cùng bằng chứng thao tác rồi đảo hoặc dọn dữ liệu theo quy ước đào tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: organizational-units
+  title: Cấu trúc tổ chức
+  childs:
+  - slug: organizational-units-001
+    title: Thiết kế company code, controlling area và các quan hệ tổ chức liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-units-002
+    title: Thiết lập plant, storage location và phạm vi quản lý tồn kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-units-003
+    title: Thiết lập purchasing organization, purchasing group và trách nhiệm mua hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-units-004
+    title: Thiết lập sales organization, distribution channel, division và sales area
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-units-005
+    title: Liên kết shipping point với hoạt động giao hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-units-006
+    title: Xác định profit center, cost center và các chiều phân tích quản trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-units-007
+    title: Kiểm tra tiền tệ, lịch, kỳ tài chính và hiệu lực của cấu trúc tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-units-008
+    title: Kiểm chứng assignment giữa các đơn vị bằng kịch bản giao dịch thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: organizational-units-009
+    title: Phân tích ảnh hưởng của cấu trúc tổ chức đến hạch toán và giao dịch nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: master-data-management
+  title: Dữ liệu chủ
+  childs:
+  - slug: master-data-management-001
+    title: Xác định đối tượng dữ liệu chủ theo phiên bản và mô hình đối tác đang sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-002
+    title: Business Partner, vai trò khách hàng hoặc nhà cung cấp và yêu cầu chuyển đổi khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-003
+    title: Material master theo các view mua hàng, kho, kế toán, bán hàng và sản xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-004
+    title: Dữ liệu G/L account, tài khoản đối chiếu và liên kết với kế toán quản trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-005
+    title: Cost center, profit center, activity type và đối tượng tập hợp chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-006
+    title: BOM, routing, work center và production version theo phạm vi triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-007
+    title: Điều kiện giá, dữ liệu thuế, điều khoản thanh toán và thông tin ngân hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-008
+    title: Kiểm tra đơn vị tính, valuation class, nhóm hàng và các trường ảnh hưởng xác định tài khoản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-009
+    title: Thiết kế quy trình tạo, sửa, phê duyệt và kiểm soát dữ liệu trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-010
+    title: Đối chiếu hiệu lực, phạm vi tổ chức và tính nhất quán của dữ liệu chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-011
+    title: Phân biệt thay đổi dữ liệu chủ trực tiếp với yêu cầu thay đổi qua SAP Master Data Governance
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-012
+    title: Theo dõi Business Partner đã được phê duyệt nhưng chưa đồng bộ đủ vai trò sang đơn vị nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: master-data-management-013
+    title: Kiểm tra phạm vi khóa Business Partner theo tổ chức mua hàng và mã công ty trước khi ngừng giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-methods
+  title: Phương pháp cấu hình
+  childs:
+  - slug: configuration-methods-001
+    title: Tách yêu cầu nghiệp vụ thành tham số cấu hình và phụ thuộc dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-methods-002
+    title: Tra cứu cấu hình qua IMG hoặc công cụ cấu hình được cung cấp trong môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-methods-003
+    title: Phân biệt cấu hình phụ thuộc client, cấu hình xuyên client và dữ liệu chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-methods-004
+    title: Ghi nhận giá trị trước sau, lý do thay đổi và ảnh hưởng dự kiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-methods-005
+    title: Tổ chức transport hoặc cơ chế chuyển cấu hình phù hợp nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-methods-006
+    title: Kiểm tra thứ tự phụ thuộc khi chuyển cấu hình giữa các môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-methods-007
+    title: Quản lý tài liệu cấu hình cùng bằng chứng kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-methods-008
+    title: Thiết kế phương án xử lý khi cấu hình sai hoặc triển khai chưa đầy đủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-methods-009
+    title: Tránh sửa cấu hình để che sai dữ liệu hoặc sai cách thực hiện nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: public-edition-configuration
+  title: Cấu hình Public Edition
+  childs:
+  - slug: public-edition-configuration-001
+    title: Xác định phạm vi cấu hình của SAP S/4HANA Cloud Public Edition theo phiên bản và hệ thống được cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-002
+    title: Phân biệt hoạt động trong SAP Central Business Configuration với cấu hình thực hiện tại hệ thống đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-003
+    title: Chọn không gian làm việc và kiểm tra liên kết với hệ thống triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-004
+    title: Từ yêu cầu nghiệp vụ đến lựa chọn quốc gia, quy trình trong phạm vi và điều kiện phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-005
+    title: Lập cấu trúc công ty, nhà máy, tổ chức mua và đơn vị bán trên mẫu triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-006
+    title: Kiểm tra điều kiện tiên quyết và tác động của lựa chọn khó thay đổi trước khi xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-007
+    title: Tìm hoạt động cấu hình phù hợp và ghi lại giá trị chuẩn cùng ngoại lệ đã duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-008
+    title: Theo dõi trạng thái triển khai cấu hình và phân loại lỗi do phạm vi, tổ chức hoặc dữ liệu thiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-009
+    title: Chuyển thay đổi sang môi trường kiểm thử theo mô hình hệ thống đang sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-010
+    title: So sánh cách đáp ứng cùng yêu cầu bằng CBC và IMG trên hai môi trường hỗ trợ tương ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-edition-configuration-011
+    title: Thực hành thêm một đơn vị bán rồi kiểm chứng đơn hàng, quyền truy cập và chứng từ liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: general-ledger
+  title: Tài chính tổng hợp
+  childs:
+  - slug: general-ledger-001
+    title: Cấu hình chart of accounts và assignment cho company code
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-002
+    title: Thiết lập fiscal year variant và posting period theo nhu cầu hạch toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-003
+    title: Document type, number range và quy tắc đánh số chứng từ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-004
+    title: Posting key, field status và các điều kiện kiểm soát nhập liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-005
+    title: Cấu hình tiền tệ cùng nguyên tắc quy đổi theo phạm vi hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-006
+    title: Phân biệt G/L account dùng ghi trực tiếp với reconciliation account
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-007
+    title: Thiết lập validation hoặc substitution khi công cụ và phạm vi cho phép
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-008
+    title: Kiểm chứng bút toán thủ công, bút toán tự động và chứng từ đảo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-009
+    title: Đối chiếu sổ cái với sổ chi tiết và các chiều tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-010
+    title: Nhận diện vai trò Universal Journal trong SAP S/4HANA và khác biệt với mô hình trước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: general-ledger-011
+    title: Lần theo đơn mua, nhận hàng có định giá và hóa đơn để xác định bước nào sinh chứng từ FI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fi-accounts-payable
+  title: Công nợ phải trả
+  childs:
+  - slug: fi-accounts-payable-001
+    title: Dữ liệu nhà cung cấp hoặc Business Partner theo vai trò và company code
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-002
+    title: Thiết lập reconciliation account, payment term và tolerance liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-003
+    title: Phân biệt hóa đơn FI trực tiếp với hóa đơn mua hàng có tham chiếu MM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-004
+    title: Kiểm chứng ghi nhận hóa đơn, credit memo và điều chỉnh công nợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-005
+    title: Quản lý khoản mở, đối chiếu và xử lý thanh toán từng phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-006
+    title: Down payment, yêu cầu tạm ứng và cơ chế special G/L khi được sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-007
+    title: Thiết lập hoặc kiểm tra payment method, payment block và chương trình thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-008
+    title: Phân tích công nợ theo ngày đến hạn, trạng thái và đối tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-009
+    title: Truy từ hóa đơn hoặc thanh toán đến chứng từ kế toán và nguồn nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-010
+    title: So sánh khóa thanh toán trên hồ sơ nhà cung cấp với khóa riêng một khoản mở trong đề xuất chi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-payable-011
+    title: Đối chiếu lần chạy lại sau khi gỡ chặn để bảo đảm một hóa đơn chỉ được thanh toán một lần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fi-accounts-receivable
+  title: Công nợ phải thu
+  childs:
+  - slug: fi-accounts-receivable-001
+    title: Dữ liệu khách hàng hoặc Business Partner theo vai trò và đơn vị tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-receivable-002
+    title: Liên kết billing SD với khoản phải thu và reconciliation account
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-receivable-003
+    title: Kiểm chứng thu tiền, clearing và phân bổ tiền cho hóa đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-receivable-004
+    title: Phân biệt partial payment với residual item theo cách xử lý công nợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-receivable-005
+    title: Quản lý ứng trước khách hàng và các giao dịch special G/L liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-receivable-006
+    title: Thiết lập điều kiện nhắc nợ cùng quy trình xử lý khoản quá hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-receivable-007
+    title: Phân định quản lý tín dụng với ghi nhận và thu hồi công nợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-receivable-008
+    title: Xử lý credit memo, khoản tranh chấp và chênh lệch thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fi-accounts-receivable-009
+    title: Đối chiếu số dư khách hàng, chứng từ mở và sổ cái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asset-and-bank-accounting
+  title: Tài sản và ngân hàng
+  childs:
+  - slug: asset-and-bank-accounting-001
+    title: Dữ liệu asset master, asset class và quy tắc xác định tài khoản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-and-bank-accounting-002
+    title: Thiết lập depreciation area và tham số khấu hao theo phạm vi kế toán áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-and-bank-accounting-003
+    title: Kiểm chứng mua tài sản qua FI hoặc tích hợp từ MM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-and-bank-accounting-004
+    title: Phân biệt tài sản đang hình thành với tài sản đã đưa vào sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-and-bank-accounting-005
+    title: Kiểm chứng điều chuyển, khấu hao, thanh lý và đảo chứng từ tài sản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-and-bank-accounting-006
+    title: Thiết lập dữ liệu ngân hàng, tài khoản ngân hàng và tài khoản sổ cái liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-and-bank-accounting-007
+    title: Kiểm tra luồng thanh toán, thông tin thụ hưởng và trạng thái xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-and-bank-accounting-008
+    title: Ánh xạ sao kê với quy tắc hạch toán hoặc clearing theo giải pháp sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asset-and-bank-accounting-009
+    title: Đối chiếu sổ tài sản hoặc giao dịch ngân hàng với sổ cái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: treasury-and-liquidity
+  title: Ngân quỹ và thanh khoản
+  childs:
+  - slug: treasury-and-liquidity-001
+    title: Phân biệt số dư sổ cái, số dư ngân hàng và tiền khả dụng theo ngày giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-002
+    title: Xác định dữ liệu tài khoản ngân hàng, công ty và tiền tệ phục vụ báo cáo tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-003
+    title: Lần theo một dòng tiền từ chứng từ nguồn đến One Exposure khi giải pháp hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-004
+    title: Phân loại dòng tiền theo nguồn, mức độ chắc chắn và khoản mục thanh khoản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-005
+    title: Kiểm tra dự báo thu từ hóa đơn mở khi khách thay đổi ngày hứa trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-006
+    title: Theo dõi lệnh chi từ đề xuất thanh toán đến xác nhận ngân hàng và sao kê
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-007
+    title: Loại trừ việc đếm hai lần khoản dự kiến đã chuyển thành dòng tiền thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-008
+    title: Đối chiếu khoản điều chuyển giữa hai tài khoản có ngày ghi nợ và ghi có khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-009
+    title: Truy nguyên thiếu hụt thanh khoản do lệch ngày giá trị hoặc lệnh bị ngân hàng trả lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-010
+    title: Thực hành lập bảng tiền theo ngày và giải thích chênh lệch giữa dự kiến với thực thu chi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: treasury-and-liquidity-011
+    title: Kiểm tra hai lần gửi lô thanh toán qua tham chiếu ngân hàng và xác nhận số dư từng khoản mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cost-controlling
+  title: Kiểm soát chi phí
+  childs:
+  - slug: cost-controlling-001
+    title: Thiết kế cost center hierarchy và trách nhiệm quản lý chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-002
+    title: Phân biệt chi phí theo bản chất với đối tượng tiếp nhận chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-003
+    title: Kiểm tra cách tổ chức cost element hoặc G/L account theo nền tảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-004
+    title: Activity type, giá hoạt động và phân bổ chi phí từ trung tâm nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-005
+    title: Internal order để tập hợp, theo dõi và quyết toán chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-006
+    title: Phân biệt reposting, distribution, assessment và settlement theo mục đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-007
+    title: Thiết lập sender, receiver, tracing factor và chu kỳ phân bổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-008
+    title: Theo dõi kế hoạch, thực tế, cam kết và chênh lệch theo đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-009
+    title: Phân tích profit center và profitability theo giải pháp đang sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-010
+    title: Đối chiếu số liệu FI với CO và giải thích các khác biệt theo mô hình dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-011
+    title: Đối chiếu lệnh nội bộ từ lúc ghi nhận chi phí đến phân bổ và quyết toán cho đối tượng nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-controlling-012
+    title: Truy chênh lệch lợi nhuận theo phân khúc từ doanh thu, giá vốn và các khoản phân bổ về sổ cái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: employee-lifecycle
+  title: Vòng đời nhân sự
+  childs:
+  - slug: employee-lifecycle-001
+    title: Xác định phạm vi SAP HCM, SuccessFactors Recruiting, Onboarding, Employee Central và hệ thống trả lương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-002
+    title: Thiết lập legal entity, department, job, position và quan hệ báo cáo trong Employee Central theo mô hình tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-003
+    title: Cấu hình event reason, business rule, effective dating và workflow cho các thay đổi nhân sự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-004
+    title: Kiểm chứng yêu cầu tuyển dụng, đề nghị tuyển, onboarding và tạo hồ sơ nhân viên không trùng định danh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-005
+    title: Kiểm thử tuyển mới, điều chuyển, thăng chức và thay đổi lương với phê duyệt theo tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-006
+    title: Xử lý thay đổi hồi tố, thay đổi tương lai và nhiều sự kiện nhân sự có cùng ngày hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-007
+    title: Thiết lập lịch làm việc, loại nghỉ và quy tắc tích lũy rồi đối chiếu công đã duyệt với đầu vào lương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-008
+    title: Kiểm tra quyền hưởng phúc lợi, khoản lương định kỳ và khoản một lần khi trạng thái việc làm thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-009
+    title: Kiểm chứng nghỉ dài hạn, thôi việc, thanh toán cuối cùng và tuyển lại cùng lịch sử liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: employee-lifecycle-010
+    title: Thực hành truy từ hồ sơ nhân viên đến kết quả lương, cost center và chứng từ ghi sổ FI hoặc CO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hr-permissions-and-synchronization
+  title: Quyền và đồng bộ HR
+  childs:
+  - slug: hr-permissions-and-synchronization-001
+    title: Thiết kế permission role, nhóm người dùng và target population trong SuccessFactors theo trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-permissions-and-synchronization-002
+    title: Kiểm thử quyền xem, sửa, phê duyệt và báo cáo với nhân viên, quản lý, HR và bộ phận trả lương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-permissions-and-synchronization-003
+    title: Kiểm tra phạm vi dữ liệu nhạy cảm và thu hồi quyền khi nhân viên chuyển đơn vị hoặc nghỉ việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-permissions-and-synchronization-004
+    title: Lập bảng ánh xạ nhân viên, đơn vị tổ chức, company code và cost center giữa HR với SAP S/4HANA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-permissions-and-synchronization-005
+    title: Kiểm tra mốc hiệu lực và thứ tự đồng bộ tổ chức trước hồ sơ nhân viên hoặc dữ liệu trả lương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-permissions-and-synchronization-006
+    title: Đối chiếu định danh, số lượng hồ sơ, trạng thái việc làm và trường dữ liệu giữa nguồn với hệ thống nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-permissions-and-synchronization-007
+    title: Xử lý thiếu mã danh mục, sai hiệu lực, thiếu assignment hoặc trùng hồ sơ rồi xác nhận kết quả gửi lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-permissions-and-synchronization-008
+    title: Thực hành kiểm chứng tuyển mới, điều chuyển và nghỉ việc xuyên hệ thống với các vai trò truy cập khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hr-permissions-and-synchronization-009
+    title: Đối chiếu hai khoảng hiệu lực của cùng nhân viên với phân bổ chi phí lương và bút toán hồi tố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-costing
+  title: Giá thành sản phẩm
+  childs:
+  - slug: product-costing-001
+    title: Liên kết material master, BOM, routing và dữ liệu định giá trong tính giá thành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-costing-002
+    title: Costing variant, valuation variant và các yếu tố điều khiển phép tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-costing-003
+    title: Thiết lập hoặc kiểm tra cost component structure
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-costing-004
+    title: Tính chi phí vật tư, hoạt động và chi phí sản xuất chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-costing-005
+    title: Kiểm tra cost estimate, phân tích lỗi và kết quả theo thành phần chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-costing-006
+    title: Phân biệt giá tiêu chuẩn, giá thực tế và vai trò cấu hình valuation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-costing-007
+    title: Theo dõi chi phí thực tế trên production order hoặc đối tượng tính giá thành phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-costing-008
+    title: Xác định WIP, variance và settlement trong quy trình cuối kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-costing-009
+    title: Đánh giá phạm vi Material Ledger hoặc actual costing theo môi trường triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-costing-010
+    title: Đối chiếu kết quả giá thành với tồn kho, giá vốn và chứng từ kế toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mm-purchasing
+  title: Mua hàng
+  childs:
+  - slug: mm-purchasing-001
+    title: Thiết kế luồng purchase requisition, sourcing, purchase order và giao nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-002
+    title: Document type, item category và account assignment category trong chứng từ mua
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-003
+    title: Thiết lập phê duyệt hoặc workflow phù hợp với nền tảng và loại chứng từ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-004
+    title: Purchasing info record, source list và các dữ liệu hỗ trợ chọn nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-005
+    title: Điều kiện giá, phụ phí và chi phí giao hàng trong đơn mua
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-006
+    title: Phân biệt mua hàng tồn kho, vật tư tiêu hao, dịch vụ và tài sản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-007
+    title: Quy trình subcontracting, consignment và stock transport theo phạm vi áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-008
+    title: Kiểm soát thay đổi đơn mua sau phê duyệt hoặc sau khi đã nhận hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-009
+    title: Kiểm thử giao từng phần, giao thừa thiếu và đóng số lượng còn mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-010
+    title: Theo dõi purchase order history để xác định chứng từ kế tiếp hoặc bước còn thiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-011
+    title: Đối chiếu linh kiện gửi nhà cung cấp gia công với lượng tiêu hao, hao hụt và linh kiện trả lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-012
+    title: Kiểm chứng thời điểm phát sinh nghĩa vụ thanh toán khi rút dùng hàng ký gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-013
+    title: Chọn flexible workflow hay giải pháp mở rộng khi yêu cầu duyệt vượt phạm vi chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-014
+    title: Thử tạo đơn mới và xử lý lượng còn mở trên đơn cũ khi nhà cung cấp bị khóa mua tại một tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mm-purchasing-015
+    title: Kiểm tra người duyệt thay thế và lịch sử xử lý khi flexible workflow không tìm thấy người nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stock-management-and-valuation
+  title: Tồn kho và định giá
+  childs:
+  - slug: stock-management-and-valuation-001
+    title: Movement type và tác động đến số lượng, giá trị hoặc trạng thái tồn kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-002
+    title: Valuation area, valuation class và price control theo dữ liệu vật tư
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-003
+    title: Cơ chế account determination theo transaction key và các yếu tố cấu hình liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-004
+    title: Kiểm chứng goods receipt, goods issue và transfer posting
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-005
+    title: Phân biệt stock transfer trong hoặc giữa các đơn vị tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-006
+    title: Theo dõi unrestricted-use, quality inspection và blocked stock
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-007
+    title: Quản lý batch, serial number và yêu cầu truy xuất vật tư
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-008
+    title: Kiểm kê, ghi chênh lệch và phê duyệt điều chỉnh tồn kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-009
+    title: Phân tích tác động của chứng từ ghi lùi ngày hoặc điều chỉnh giá
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-010
+    title: Đối chiếu material document, accounting document và báo cáo định giá tồn kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-management-and-valuation-011
+    title: Kiểm tra hàng đang chuyển giữa hai company code khi bên nhận ghi nhận sau ngày chốt của bên gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logistics-invoice-verification
+  title: Kiểm tra hóa đơn mua
+  childs:
+  - slug: logistics-invoice-verification-001
+    title: Liên kết purchase order, goods receipt và invoice receipt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-invoice-verification-002
+    title: Thiết lập dung sai giá, số lượng và các điều kiện kiểm tra hóa đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-invoice-verification-003
+    title: Phân tích account assignment cùng dữ liệu thuế trong invoice verification
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-invoice-verification-004
+    title: Kiểm thử invoice block và điều kiện giải phóng hóa đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-invoice-verification-005
+    title: Theo dõi GR/IR và phân tích khoản chênh lệch chưa được xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-invoice-verification-006
+    title: Xử lý subsequent debit, subsequent credit và credit memo theo tình huống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-invoice-verification-007
+    title: Phân biệt planned delivery cost với chi phí bổ sung theo cách thiết kế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-invoice-verification-008
+    title: Kiểm tra tác động của hóa đơn đến tồn kho, chênh lệch giá và công nợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-invoice-verification-009
+    title: Đảo hóa đơn và đối chiếu lại lịch sử đơn mua cùng chứng từ FI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logistics-invoice-verification-010
+    title: Chuẩn bị danh sách trường hợp nhận hàng chưa hóa đơn hoặc hóa đơn chưa khớp nhận hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ariba-and-concur
+  title: Mua sắm và công tác
+  childs:
+  - slug: ariba-and-concur-001
+    title: Phân định chứng từ và trách nhiệm giữa Ariba Sourcing, mua sắm Ariba, SAP Business Network và SAP S/4HANA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ariba-and-concur-002
+    title: Cấu hình đăng ký nhà cung cấp, sự kiện sourcing, tiêu chí chấm điểm và phê duyệt kết quả trao thầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ariba-and-concur-003
+    title: Đối chiếu hợp đồng, đơn vị tính, giá và điều khoản từ sourcing sang chứng từ mua tại S/4HANA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ariba-and-concur-004
+    title: Thiết lập catalog, hướng dẫn mua, account assignment và phê duyệt yêu cầu mua trên Ariba
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ariba-and-concur-005
+    title: Truy đơn mua, order confirmation, ship notice và nghiệm thu dịch vụ giữa Business Network với SAP lõi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ariba-and-concur-006
+    title: Kiểm chứng hóa đơn qua mạng bị chặn, hóa đơn trùng hoặc credit memo rồi đối chiếu công nợ tại S/4HANA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ariba-and-concur-007
+    title: Cấu hình loại chi phí, giới hạn, biên nhận và phê duyệt Concur theo chính sách công tác đã duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ariba-and-concur-008
+    title: Ánh xạ nhân viên, thẻ doanh nghiệp, tạm ứng, thuế, tiền tệ và đối tượng chi phí từ Concur sang kế toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ariba-and-concur-009
+    title: Thực hành truy expense report bị trả về hoặc đã phê duyệt đến chứng từ FI và trạng thái chi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sales-orders-and-pricing
+  title: Đơn bán và giá bán
+  childs:
+  - slug: sales-orders-and-pricing-001
+    title: Thiết kế inquiry, quotation, sales order và quan hệ tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-002
+    title: Sales document type, item category và schedule line category
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-003
+    title: Partner determination cùng các vai trò sold-to, ship-to, bill-to và payer
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-004
+    title: Pricing condition, access sequence và pricing procedure
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-005
+    title: Kiểm tra điều kiện giá thủ công, tự động, chiết khấu và phụ phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-006
+    title: Thiết lập incompletion, block và các điều kiện cho phép xử lý tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-007
+    title: Kiểm tra khả dụng, xác nhận số lượng và ngày đáp ứng theo giải pháp sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-008
+    title: Liên kết credit check với điều kiện giữ hoặc giải phóng đơn hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-009
+    title: Copy control giữa các loại chứng từ và tác động đến dữ liệu kế thừa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-010
+    title: Kiểm thử đơn bán thường, giao thẳng hoặc các biến thể phù hợp phạm vi triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-orders-and-pricing-011
+    title: Nghiệm thu đơn bị chặn tín dụng và truy quyết định giải phóng trước khi tạo delivery
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: outbound-delivery-and-shipping
+  title: Giao hàng và vận chuyển
+  childs:
+  - slug: outbound-delivery-and-shipping-001
+    title: Xác định shipping point và dữ liệu phục vụ tạo outbound delivery
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-delivery-and-shipping-002
+    title: Kiểm tra delivery type, item category và các điều kiện giao hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-delivery-and-shipping-003
+    title: Picking, packing và goods issue trong chuỗi xử lý giao hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-delivery-and-shipping-004
+    title: Phân tích delivery split, partial delivery và số lượng còn mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-delivery-and-shipping-005
+    title: Liên kết quản lý batch hoặc serial number với yêu cầu giao hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-delivery-and-shipping-006
+    title: Kiểm tra ảnh hưởng của post goods issue đến tồn kho và giá vốn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-delivery-and-shipping-007
+    title: Đảo goods issue và xử lý các chứng từ đã phát sinh tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-delivery-and-shipping-008
+    title: Theo dõi trạng thái giao hàng cùng bằng chứng hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbound-delivery-and-shipping-009
+    title: Phân định phạm vi xử lý delivery với hệ thống kho hoặc vận tải tích hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: billing-and-revenue
+  title: Billing và doanh thu
+  childs:
+  - slug: billing-and-revenue-001
+    title: Billing type và điều kiện lập hóa đơn theo order hoặc delivery
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-002
+    title: Copy control cùng dữ liệu quyết định billing split
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-003
+    title: Xác định tài khoản doanh thu theo các yếu tố cấu hình SD và FI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-004
+    title: Kiểm tra pricing, thuế, điều khoản thanh toán và đối tượng trả tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-005
+    title: Phân biệt tạo billing document với việc chuyển thành công sang kế toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-006
+    title: Chẩn đoán hóa đơn chưa tạo accounting document hoặc bị chặn ghi nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-007
+    title: Kiểm chứng credit memo, debit memo, cancellation và chuỗi tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-008
+    title: Phân biệt thời điểm lập hóa đơn với ghi nhận doanh thu theo hợp đồng và giải pháp áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-009
+    title: Đối chiếu billing document, khoản phải thu, doanh thu và thuế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-010
+    title: Kiểm tra hàng đã xuất chưa lập hóa đơn hoặc chứng từ chưa hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-011
+    title: Xác định sự kiện ghi nhận doanh thu theo loại hợp đồng, phương pháp và phạm vi giải pháp được kích hoạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-012
+    title: Truy phần đã nghiệm thu nhưng chưa lập hóa đơn từ dự án đến bút toán cuối kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-013
+    title: Đối chiếu doanh thu chưa lập hóa đơn khi chứng từ billing được tạo ở kỳ tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: billing-and-revenue-014
+    title: Kiểm tra khoản điều chỉnh khi hóa đơn bị tranh chấp nhưng khối lượng nghiệm thu giữ nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-management-and-service
+  title: Khách hàng và dịch vụ
+  childs:
+  - slug: customer-management-and-service-001
+    title: Ánh xạ account, contact và sản phẩm giữa SAP Sales Cloud, SAP Commerce Cloud với Business Partner và dữ liệu bán
+      hàng S/4HANA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-management-and-service-002
+    title: Cấu hình giai đoạn lead, opportunity, trách nhiệm bán hàng và điều kiện chuyển báo giá hoặc đơn bán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-management-and-service-003
+    title: Kiểm chứng catalog, giá, khuyến mại, thuế, khả dụng và ngày hứa giao của đơn qua kênh thương mại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-management-and-service-004
+    title: Truy đơn hàng trên kênh đến sales order, delivery, billing và công nợ khi có hủy, trả hàng hoặc hoàn tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-management-and-service-005
+    title: Cấu hình loại case, mức ưu tiên, phân công, cam kết phản hồi và chuyển cấp trong chăm sóc khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-management-and-service-006
+    title: Liên kết khiếu nại với khách hàng, serial number, chứng từ bán và kết quả trả hàng hoặc credit memo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-management-and-service-007
+    title: Thiết lập service product, service contract, bảo hành và điều kiện tạo service order theo giải pháp dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-management-and-service-008
+    title: Kiểm chứng thực hiện tại hiện trường, xác nhận thời gian vật tư và billing cho dịch vụ giá cố định hoặc theo tiêu
+      hao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-management-and-service-009
+    title: Xác minh quyền bảo hành theo số máy, duyệt dự toán sửa chữa và lập hóa đơn phần khách phải trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-management-and-service-010
+    title: Giải thích khoản lỗ trên lệnh sửa chữa khi hóa đơn đã đúng nhưng doanh nghiệp chịu chi phí vật tư bảo hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ibp-demand-and-supply-planning
+  title: Kế hoạch cung cầu
+  childs:
+  - slug: ibp-demand-and-supply-planning-001
+    title: Phân định SAP IBP và chu kỳ S&OP với MRP hoặc thực thi giao dịch tại SAP S/4HANA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ibp-demand-and-supply-planning-002
+    title: Thiết lập planning area, planning level, key figure, time profile và master data theo mô hình IBP được chọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ibp-demand-and-supply-planning-003
+    title: Kiểm chứng dự báo, điều chỉnh theo sự kiện và nhu cầu đồng thuận từ dữ liệu sản phẩm, địa điểm và khách hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ibp-demand-and-supply-planning-004
+    title: Tổ chức demand review, supply review và phê duyệt phiên bản S&OP với các kịch bản thiếu cung hoặc năng lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ibp-demand-and-supply-planning-005
+    title: Kiểm tra nguồn cung, lead time, tồn kho mục tiêu và mức phục vụ trong phương án được mô hình hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ibp-demand-and-supply-planning-006
+    title: Ánh xạ phiên bản, kỳ kế hoạch, đơn vị đo và đối tượng trao đổi giữa IBP với hệ thống thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ibp-demand-and-supply-planning-007
+    title: Đối chiếu kế hoạch công bố với nhu cầu hoặc đề xuất cung ứng nhận tại S/4HANA theo mô hình thời gian hoặc đơn hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ibp-demand-and-supply-planning-008
+    title: Thực hành điều chỉnh kế hoạch khi nhà cung cấp giao chậm và truy sai lệch đến master data, phiên bản hoặc thời
+      điểm chuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-planning
+  title: Hoạch định sản xuất
+  childs:
+  - slug: production-planning-001
+    title: Liên kết nhu cầu bán hàng, dự báo và kế hoạch sản xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-002
+    title: Dữ liệu MRP trong material master và ảnh hưởng đến đề xuất cung ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-003
+    title: Thiết lập hoặc kiểm tra MRP type, lot size, safety stock và lead time
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-004
+    title: Phân biệt nhu cầu độc lập, nhu cầu phụ thuộc và chiến lược đáp ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-005
+    title: Chọn BOM, routing hoặc production version đúng hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-006
+    title: Đọc stock/requirements list và phân tích các đề xuất còn mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-007
+    title: Chuyển planned order thành production order hoặc đề xuất mua
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-008
+    title: Phân tích exception message, thiếu vật tư và thời điểm cung ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-009
+    title: Kiểm tra năng lực work center và tính khả thi của lịch sản xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-planning-010
+    title: Lập kế hoạch cho đơn sản xuất riêng gắn với đơn bán hoặc WBS khi ngày giao bị đẩy sớm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pp-ds-detailed-scheduling
+  title: Lập lịch chi tiết SAP PP/DS
+  childs:
+  - slug: pp-ds-detailed-scheduling-001
+    title: Xác định khi nào cần lập lịch chi tiết sau MRP và kiểm tra phạm vi PP/DS được cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-002
+    title: Đối chiếu vật tư, địa điểm và nguồn cung với cấu trúc dữ liệu sản xuất PDS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-003
+    title: Kiểm tra lịch ca, công suất, khoảng dừng máy và thời gian chuyển đổi giữa hai sản phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-004
+    title: Đọc quan hệ giữa nhu cầu và nguồn cung qua pegging để tìm đơn bị ảnh hưởng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-005
+    title: So sánh lịch hữu hạn và vô hạn khi hai công đoạn tranh cùng một nguồn lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-006
+    title: Chọn chiến lược lập lịch và đánh giá thứ tự lệnh do heuristic đề xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-007
+    title: Điều chỉnh trình tự trên bảng lập lịch và kiểm tra ràng buộc của công đoạn kế tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-008
+    title: Giữ nguyên lệnh đã cố định khi đưa đơn gấp vào phần thời gian còn trống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-009
+    title: Đánh giá cảnh báo trễ sau khi một máy dừng bảo trì ngoài kế hoạch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-010
+    title: Đối chiếu thời điểm bắt đầu và kết thúc sau khi chuyển lịch sang thực thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-ds-detailed-scheduling-011
+    title: Thực hành chọn thứ tự hai lệnh trên máy MX-01 để đáp ứng cả hai hạn giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-execution
+  title: Thực hiện sản xuất
+  childs:
+  - slug: production-execution-001
+    title: Order type và các tham số điều khiển production order
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-002
+    title: Kiểm tra cấu trúc vật tư, công đoạn và dữ liệu chi phí được sao chép vào lệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-003
+    title: Phát hành lệnh cùng kiểm tra khả dụng vật tư và trạng thái thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-004
+    title: Goods issue thủ công, backflush và ảnh hưởng đến tiêu hao vật tư
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-005
+    title: Confirmation về sản lượng, thời gian, scrap và hoạt động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-006
+    title: Goods receipt thành phẩm và tác động đến định giá tồn kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-007
+    title: Xử lý hủy confirmation, đảo xuất vật tư và đảo nhập thành phẩm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-008
+    title: Theo dõi chi phí thực tế, trạng thái kỹ thuật và điều kiện đóng lệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-009
+    title: Kiểm chứng WIP, variance và settlement liên quan lệnh sản xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-010
+    title: Đối chiếu PP, MM, CO và FI cho cùng một lệnh từ đầu đến cuối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-011
+    title: Đối chiếu xác nhận công đoạn từ MES đến trễ hoặc gửi lặp với tiêu hao vật tư và sản lượng đã ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-execution-012
+    title: Truy dòng đơn bán qua lệnh sản xuất theo đơn đến tồn riêng và kiểm tra khi giao nhầm cho đơn khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pp-pi-process-manufacturing
+  title: Sản xuất theo mẻ SAP PP-PI
+  childs:
+  - slug: pp-pi-process-manufacturing-001
+    title: Phân biệt production order và process order theo cách tổ chức sản xuất của nhà máy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-002
+    title: Kiểm tra phạm vi PP-PI, phiên bản sản xuất, master recipe và danh sách vật tư có hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-003
+    title: Gắn công đoạn và pha với nguồn lực rồi tính nhu cầu theo cỡ mẻ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-004
+    title: Kiểm tra lô nguyên liệu và lượng cấp khi nồng độ thực khác giá trị trong công thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-005
+    title: Tạo process order và xác minh các đầu ra dự kiến trước khi phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-006
+    title: Đối chiếu xuất vật tư, xác nhận pha và nhập nhiều lô từ cùng một mẻ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-007
+    title: Truy mối liên hệ giữa lô nguyên liệu, mẻ phối trộn và lô thành phẩm đang chờ QM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-008
+    title: Phân biệt đồng sản phẩm cần phân bổ chi phí với phụ phẩm được ghi giảm chi phí lệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-009
+    title: Kiểm chứng cơ sở phân bổ chi phí giữa các đầu ra và đối chiếu số dư trên lệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-010
+    title: Đảo phiếu nhập sai lô rồi xác nhận lại số lượng và giá trị trước khi quyết toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pp-pi-process-manufacturing-011
+    title: Thực hành truy từ mẻ ME-20 về chứng từ vật tư, kết quả kiểm tra và chi phí từng đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: qm-quality-management
+  title: Quản lý chất lượng SAP QM
+  childs:
+  - slug: qm-quality-management-001
+    title: Xác định điểm kiểm tra chất lượng trong mua hàng, sản xuất và giao bán theo phạm vi kích hoạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-002
+    title: Thiết lập loại kiểm tra cho vật tư và điều kiện phát sinh lô kiểm tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-003
+    title: Xác định đặc tính kiểm tra, giới hạn chấp nhận và phương pháp ghi kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-004
+    title: Chọn kế hoạch kiểm tra và cách lấy mẫu theo vật tư, nhà máy và thời điểm hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-005
+    title: Liên kết inspection lot với nhận hàng, sản xuất và dữ liệu kiểm tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-006
+    title: Ghi kết quả từng đặc tính và xử lý thiếu mẫu hoặc kết quả ngoài dung sai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-007
+    title: Usage decision và tác động đến stock type hoặc nghiệp vụ tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-008
+    title: Quản lý batch status, hàng bị chặn và xử lý chất lượng không đạt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-009
+    title: Lập thông báo chất lượng cho nhà cung cấp và theo dõi hành động khắc phục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-010
+    title: Kiểm tra lô tái kiểm và điều kiện đưa hàng trở lại tồn có thể sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-011
+    title: Đối chiếu chi phí kiểm tra, làm lại và trả hàng với chứng từ vật tư liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: qm-quality-management-012
+    title: Thực hành tách phần đạt và phần trả nhà cung cấp rồi đối chiếu số lượng với kho và mua hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stock-reconciliation
+  title: Đối chiếu tồn kho
+  childs:
+  - slug: stock-reconciliation-001
+    title: Xác định phạm vi Inventory Management, quản lý kho và giải pháp WM hoặc EWM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reconciliation-002
+    title: Phân biệt dữ liệu tồn theo storage location với tồn theo vị trí kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reconciliation-003
+    title: Ánh xạ warehouse cùng đơn vị tổ chức và điểm tích hợp phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reconciliation-004
+    title: Kiểm tra luồng nhận hàng, putaway, picking và xác nhận xử lý trong kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reconciliation-005
+    title: Đối chiếu trạng thái delivery giữa ERP và hệ thống kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reconciliation-006
+    title: Đối chiếu tồn kho giữa lớp quản lý số lượng, vị trí và giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reconciliation-007
+    title: Truy nguyên chênh lệch do thông điệp chưa xử lý hoặc bước kho chưa xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reconciliation-008
+    title: Điều tra vị trí kho đã đổi nhưng kho nguồn chưa giảm tồn sau một xác nhận bị thiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stock-reconciliation-009
+    title: Kiểm chứng chênh lệch giữa tồn theo lô và tồn theo đơn vị đóng gói sau khi tách kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ewm-warehouse-management
+  title: Quản lý kho SAP EWM
+  childs:
+  - slug: ewm-warehouse-management-001
+    title: Xác định phạm vi EWM nhúng hoặc phân tán, Transportation Management và điểm bàn giao với S/4HANA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-002
+    title: Thiết lập warehouse, storage type, bin, warehouse product và handling unit cho mô hình kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-003
+    title: Cấu hình warehouse process type, quy tắc cất lấy hàng và tạo warehouse task hoặc warehouse order
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-004
+    title: Xác định khu vực nhận, loại tồn và vị trí đích theo quy tắc cất hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-005
+    title: Truy inbound delivery qua nhận hàng, kiểm tra chất lượng, cất hàng và cập nhật tồn khi có sai lô hoặc thiếu số
+      lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-006
+    title: Ghi nhận thiếu hàng khi xác nhận warehouse task và kiểm tra số lượng còn mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-007
+    title: Tách handling unit có hàng đạt và hàng chờ kiểm tra mà vẫn giữ được thông tin lô
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-008
+    title: Theo dõi tác vụ bị treo trong Warehouse Monitor và xác định bước cần xác nhận lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-009
+    title: Kiểm chứng wave, picking, packing, bổ sung vị trí và xuất hàng khi delivery tách hoặc giao từng phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-010
+    title: Kiểm kê một vị trí đang có tác vụ mở và xác định thời điểm được phép ghi chênh lệch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-011
+    title: Đảo thao tác lấy hàng khi khách giảm số lượng trước lúc xuất kho
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-012
+    title: Đối chiếu tồn theo bin, handling unit, batch và stock type với storage location rồi xử lý lệch trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ewm-warehouse-management-013
+    title: Nghiệm thu hai lần nhập và một lần trả hàng bằng số lượng theo vị trí, kiện và chứng từ ERP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tm-transportation-management
+  title: Quản lý vận tải SAP TM
+  childs:
+  - slug: tm-transportation-management-001
+    title: Chọn phạm vi SAP TM và kiểm tra điều kiện tích hợp với đơn bán, delivery và kho EWM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-002
+    title: Phân biệt nhu cầu vận tải, freight unit, freight order và freight booking
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-003
+    title: Thiết lập điểm đi, điểm đến, tuyến và lịch nhận hàng để kiểm tra khả năng giao đúng hẹn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-004
+    title: Cấu hình quy tắc tạo freight unit, dữ liệu tuyến và lựa chọn nhà vận tải để lập freight order hoặc booking
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-005
+    title: Ghép hai đơn cùng tuyến rồi tách chuyến khi phương tiện vượt tải trọng cho phép
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-006
+    title: Kiểm chứng tender, xác nhận chuyến và mốc thực hiện khi đổi tải, đổi tuyến hoặc nhà vận tải từ chối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-007
+    title: Đối chiếu giờ xuất kho với mốc nhận hàng khi một điểm giao bị dời sang ngày sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-008
+    title: Thiết lập freight agreement, calculation sheet, rate table và phụ phí để kiểm chứng kết quả tính cước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-009
+    title: Tính lại cước theo khối lượng thực giao và xác định phụ phí chỉ tính một lần mỗi chuyến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-010
+    title: Lần theo chứng từ quyết toán cước đến đơn mua dịch vụ và biên bản nghiệm thu trong MM khi áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-011
+    title: Thực hành truy delivery qua EWM, lệnh vận tải và freight settlement đến hóa đơn nhà vận tải cùng chi phí FI hoặc
+      CO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-012
+    title: Dựng lại một chuyến tách tải và đối chiếu phụ phí thay đổi với số tiền trên hóa đơn cước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tm-transportation-management-013
+    title: Nghiệm thu hai chuyến khi nhà vận tải tính trùng phụ phí và gửi hóa đơn điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: eam-plant-maintenance
+  title: Quản lý bảo trì SAP EAM/PM
+  childs:
+  - slug: eam-plant-maintenance-001
+    title: Thiết lập functional location, equipment, work center và BOM phụ tùng cho nghiệp vụ bảo trì
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-002
+    title: Phân biệt thay thiết bị tại cùng vị trí với chuyển một thiết bị sang vị trí lắp đặt mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-003
+    title: Cấu hình task list, maintenance plan, chu kỳ hoặc counter rồi kiểm tra thời điểm sinh công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-004
+    title: Đối chiếu thời điểm gọi bảo trì theo bộ đếm khi chỉ số được ghi bù sau ngày dự kiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-005
+    title: Đối chiếu số đo cuối với ngưỡng bảo dưỡng và lịch dừng máy đã được sản xuất phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-006
+    title: Truy notification đến lệnh bảo trì, đặt vật tư, mua dịch vụ và xác nhận thời gian thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-007
+    title: Kiểm tra lượng phụ tùng đặt trước, đã xuất và hoàn trả khi lệnh kết thúc sớm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-008
+    title: Ghi nhận giờ công nội bộ và đối chiếu dịch vụ thuê ngoài với biên bản nghiệm thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-009
+    title: So sánh thời gian dừng thiết bị với thời gian nhân viên thực hiện công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-010
+    title: Phân biệt hoàn tất kỹ thuật, quyết toán và đóng nghiệp vụ của lệnh bảo trì
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-011
+    title: Kiểm tra quy tắc quyết toán lệnh và số tiền chuyển về trung tâm chi phí của thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-012
+    title: Kiểm chứng thiếu linh kiện, hủy xác nhận hoặc mở lại lệnh rồi đối chiếu settlement với chi phí và lịch sử thiết
+      bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eam-plant-maintenance-013
+    title: Nghiệm thu lệnh bảo trì khi chi phí dịch vụ đến sau thời điểm hoàn tất kỹ thuật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ps-project-management
+  title: Quản lý dự án SAP PS
+  childs:
+  - slug: ps-project-management-001
+    title: Thiết lập project profile, project definition, WBS và quan hệ tổ chức theo giải pháp dự án đang dùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-002
+    title: Phân biệt phần tử WBS dùng lập kế hoạch, tập hợp chi phí và lập hóa đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-003
+    title: Lập quan hệ phụ thuộc giữa các công việc và kiểm tra ảnh hưởng khi trễ mốc bàn giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-004
+    title: Cấu hình ngân sách, availability control và trạng thái cho phép phát sinh giao dịch theo cấp WBS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-005
+    title: Thử ngưỡng cảnh báo và ngưỡng chặn khi đơn mua mới vượt ngân sách còn khả dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-006
+    title: Truy mua ngoài, nhận hàng, xác nhận hoạt động và chi phí nhân lực đến cam kết hoặc thực tế dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-007
+    title: Đối chiếu cam kết còn mở khi dịch vụ được nghiệm thu một phần rồi đóng đơn mua
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-008
+    title: Kiểm chứng nghiệm thu milestone, billing và thay đổi phạm vi hoặc vượt ngân sách theo hợp đồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-009
+    title: Truy giờ công tính phí và chi phí còn phải thực hiện theo WBS khi khách lùi mốc nghiệm thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-010
+    title: Đối chiếu giá trị nghiệm thu, hóa đơn và doanh thu cùng kỳ theo từng phần tử WBS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-011
+    title: Chọn đối tượng nhận quyết toán theo loại dự án và kiểm tra quy tắc phân bổ chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-012
+    title: Quyết toán WBS về trung tâm chi phí hoặc tài sản đang hình thành theo loại dự án và đối chiếu số dư FI hoặc CO
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ps-project-management-013
+    title: Nghiệm thu đóng dự án khi còn giờ công bị trả lại, cam kết mở hoặc chi phí chưa quyết toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-module-integration
+  title: Tích hợp liên phân hệ
+  childs:
+  - slug: cross-module-integration-001
+    title: Thiết kế ma trận sự kiện nghiệp vụ với phân hệ nguồn và phân hệ nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-002
+    title: Đối chiếu luồng MM đến FI qua nhận hàng, hóa đơn và thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-003
+    title: Đối chiếu SD đến FI qua xuất hàng, billing và thu tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-004
+    title: Đối chiếu PP đến MM, CO và FI qua tiêu hao, sản lượng và quyết toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-005
+    title: Liên kết mua sắm tài sản với asset accounting và đối tượng chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-006
+    title: Kiểm chứng stock transport, intercompany sales hoặc giao dịch nội bộ theo kịch bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-007
+    title: Kiểm tra account assignment của chi phí vào cost center, order hoặc dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-008
+    title: Theo dõi đối tượng tổ chức, tiền tệ và ngày ghi sổ xuyên chuỗi chứng từ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-009
+    title: Xác định điểm kiểm soát để ngăn sai lệch lan từ vận hành sang kế toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-010
+    title: Tách lỗi cấu hình tích hợp khỏi lỗi dữ liệu chủ hoặc thao tác giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-module-integration-011
+    title: Đối chiếu chi phí lệnh, giá vốn xuất kho và billing theo dòng đơn bán trong quy trình Make-to-Order
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tax-and-foreign-currency
+  title: Thuế và ngoại tệ
+  childs:
+  - slug: tax-and-foreign-currency-001
+    title: Xác định quốc gia, phạm vi bản địa hóa và chính sách áp dụng trước khi cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-002
+    title: Kiểm tra tax code, điều kiện thuế và account determination liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-003
+    title: Liên kết thông tin thuế của đối tác, vật tư và giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-004
+    title: Kiểm thử giá có thuế, chưa thuế và các trường hợp điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-005
+    title: Thiết lập hoặc kiểm tra exchange rate type, tỷ giá và ngày quy đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-006
+    title: Phân biệt tiền tệ chứng từ, tiền tệ đơn vị và các tiền tệ bổ sung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-007
+    title: Phân tích chênh lệch tỷ giá khi thanh toán hoặc đánh giá cuối kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-008
+    title: Đối chiếu thuế và số tiền quy đổi giữa chứng từ nguồn với chứng từ kế toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-009
+    title: Lập chứng từ mẫu bằng VND và ngoại tệ rồi đối chiếu tỷ giá, cách làm tròn và bút toán theo yêu cầu đã duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-010
+    title: Đối chiếu từng trường dữ liệu và tổng tiền trên hóa đơn điện tử mô phỏng với mẫu đã duyệt cho tình huống Việt Nam
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-011
+    title: Tài liệu hóa giả định để tránh áp dụng cấu hình thuế hoặc tỷ giá chung cho mọi đơn vị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-012
+    title: Đối chiếu phiên bản yêu cầu địa phương với chức năng SAP và phần do nhà cung cấp hóa đơn đảm nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tax-and-foreign-currency-013
+    title: Thử tệp thanh toán VND có một dòng bị trả lại và xác nhận trạng thái sau khi gửi bù
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: financial-close-and-reconciliation
+  title: Đối chiếu và khóa sổ
+  childs:
+  - slug: financial-close-and-reconciliation-001
+    title: Lập lịch cuối kỳ theo phụ thuộc giữa FI, CO, MM, SD và PP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-close-and-reconciliation-002
+    title: Kiểm tra chứng từ chưa ghi sổ, chưa chuyển kế toán hoặc đang bị khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-close-and-reconciliation-003
+    title: Đối chiếu tồn kho định giá với tài khoản vật tư và các tài khoản trung gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-close-and-reconciliation-004
+    title: Phân tích GR/IR, khoản mở công nợ và tiền đang chuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-close-and-reconciliation-005
+    title: Hoàn tất khấu hao, phân bổ chi phí và quyết toán các đối tượng liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-close-and-reconciliation-006
+    title: Kiểm tra sản xuất dở dang, chênh lệch giá thành và kết quả settlement
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-close-and-reconciliation-007
+    title: Đối chiếu doanh thu, giá vốn và các giao dịch nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-close-and-reconciliation-008
+    title: Thực hiện đánh giá ngoại tệ hoặc bút toán điều chỉnh theo quy trình được duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-close-and-reconciliation-009
+    title: Kiểm soát posting period, mở lại kỳ và chứng từ ghi nhận quanh thời điểm chốt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: financial-close-and-reconciliation-010
+    title: Lưu bằng chứng đối chiếu cùng giải thích các chênh lệch còn tồn tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: group-reporting
+  title: Báo cáo tập đoàn
+  childs:
+  - slug: group-reporting-001
+    title: Xác định phạm vi SAP S/4HANA Group Reporting và dữ liệu nguồn của từng đơn vị hợp nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-002
+    title: Phân biệt company code, đơn vị hợp nhất, nhóm hợp nhất và đối tác nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-003
+    title: Ánh xạ tài khoản sổ cái vào chỉ tiêu báo cáo tập đoàn và chiều phân tích cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-004
+    title: Chuẩn bị kỳ, phiên bản và tiền tệ báo cáo cho bộ số liệu hợp nhất mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-005
+    title: Kiểm tra số liệu lấy từ hệ thống SAP và tệp nộp của đơn vị ngoài hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-006
+    title: Đối chiếu bảng cân đối của từng đơn vị trước khi chuyển đổi tiền tệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-007
+    title: Kiểm chứng tỷ giá áp dụng theo loại chỉ tiêu và truy nguyên chênh lệch quy đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-008
+    title: Đối chiếu công nợ và giao dịch nội bộ khi hai đơn vị ghi nhận khác kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-009
+    title: Theo dõi bút toán loại trừ và phân biệt điều chỉnh tập đoàn với điều chỉnh tại đơn vị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-010
+    title: Kiểm tra trạng thái các bước thu thập dữ liệu và hợp nhất trước khi phát hành báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: group-reporting-011
+    title: Thực hành truy một chỉ tiêu hợp nhất từ báo cáo cuối về số liệu thành viên và bút toán loại trừ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analytics-and-planning
+  title: Phân tích và kế hoạch
+  childs:
+  - slug: analytics-and-planning-001
+    title: Phân biệt báo cáo giao dịch, embedded analytics và SAP Analytics Cloud theo câu hỏi nghiệp vụ và nguồn số liệu
+      chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-planning-002
+    title: Chọn KPI hoặc báo cáo Fiori và truy từ chỉ tiêu đến chiều phân tích cùng chứng từ nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-planning-003
+    title: Thiết kế model SAC với dimension, measure, hierarchy và granularity để tránh nhân đôi số liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-planning-004
+    title: Kiểm tra dữ liệu nhập hoặc live connection, thời điểm cập nhật và phạm vi phân quyền tại nguồn cùng SAC
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-planning-005
+    title: Cấu hình story, filter, input control và drill theo đơn vị tổ chức, sản phẩm hoặc dự án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-planning-006
+    title: Thiết lập lịch tài chính, tiền tệ, đơn vị đo và calculated measure rồi kiểm chứng tổng cộng hoặc tỷ lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-planning-007
+    title: Phân định SAC Planning với IBP và thiết lập phiên bản actual, budget, forecast cùng quyền nhập kế hoạch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-planning-008
+    title: Kiểm chứng phân rã, phân bổ, data action, phê duyệt và khóa kế hoạch theo khả năng giải pháp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-planning-009
+    title: Đối chiếu story SAC với báo cáo S/4HANA theo cùng kỳ, tiền tệ, trạng thái chứng từ và phạm vi tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analytics-and-planning-010
+    title: Thực hành truy sai lệch báo cáo đến mapping, hierarchy, dữ liệu trùng, kỳ chưa chốt hoặc số liệu chưa cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: business-process-testing
+  title: Kiểm thử nghiệp vụ
+  childs:
+  - slug: business-process-testing-001
+    title: Chuyển yêu cầu thành kịch bản, dữ liệu đầu vào và kết quả mong đợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-process-testing-002
+    title: Phân biệt unit test cấu hình, integration test, regression test và UAT
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-process-testing-003
+    title: Chuẩn bị dữ liệu chủ đúng tổ chức, hiệu lực và trạng thái cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-process-testing-004
+    title: Kiểm thử luồng chuẩn cùng các biến thể giao từng phần hoặc xử lý nhiều lần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-process-testing-005
+    title: Kiểm thử ngoại lệ, dung sai, phê duyệt và điều kiện khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-process-testing-006
+    title: Kiểm chứng bút toán theo tài khoản, số tiền, tiền tệ và chiều phân tích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-process-testing-007
+    title: Kiểm tra đảo giao dịch cùng tác động lên chứng từ trước và sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-process-testing-008
+    title: Đo khả năng truy xuất từ chứng từ nguồn đến báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-process-testing-009
+    title: Ghi bằng chứng gồm dữ liệu cấu hình, số chứng từ, thông báo và kết quả đối chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-process-testing-010
+    title: Quản lý defect, mức độ ảnh hưởng và điều kiện nghiệm thu lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: discrepancy-analysis
+  title: Chẩn đoán sai lệch
+  childs:
+  - slug: discrepancy-analysis-001
+    title: Thu thập triệu chứng, bước tái hiện, người dùng và phạm vi tổ chức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-002
+    title: Đọc message cùng thông tin bổ sung trước khi thay đổi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-003
+    title: Truy document flow, lịch sử mua hàng và trạng thái chứng từ để xác định bước lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-004
+    title: So sánh giao dịch lỗi với trường hợp đúng có điều kiện tương đương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-005
+    title: Kiểm tra account determination, field status và dữ liệu ảnh hưởng ghi sổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-006
+    title: Phân tích sai giá, sai thuế, sai tiền tệ hoặc sai account assignment
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-007
+    title: Nhận diện lỗi do master data, cấu hình, quyền, tích hợp hoặc trình tự thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-008
+    title: Phối hợp nhóm kỹ thuật khi cần phân tích log, enhancement hoặc thông điệp tích hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-009
+    title: Xây dựng cách sửa giữ nguyên dấu vết và có khả năng kiểm thử lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-010
+    title: Đánh giá ảnh hưởng đến chứng từ đã phát sinh trước khi vận dụng giải pháp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: discrepancy-analysis-011
+    title: Phối hợp xử lý phiếu hỗ trợ khi billing đã hoàn tất nhưng chưa có chứng từ FI và người dùng yêu cầu chạy lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-changes-and-cutover
+  title: Thay đổi và chuyển đổi
+  childs:
+  - slug: configuration-changes-and-cutover-001
+    title: Phân tích phụ thuộc trước khi thay đổi cấu hình đã sử dụng trong giao dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-changes-and-cutover-002
+    title: Kiểm tra tác động đến chứng từ mở, số dư và dữ liệu chủ hiện hữu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-changes-and-cutover-003
+    title: Tổ chức chuyển cấu hình cùng kiểm thử sau chuyển theo môi trường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-changes-and-cutover-004
+    title: Chuẩn bị dữ liệu chủ, số dư đầu kỳ và chứng từ mở khi đưa hệ thống vào sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-changes-and-cutover-005
+    title: Đối chiếu dữ liệu chuyển đổi giữa nguồn, tệp trung gian và SAP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-changes-and-cutover-006
+    title: Lập trình tự cutover theo các mốc khóa giao dịch, nạp dữ liệu và xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-changes-and-cutover-007
+    title: Chuẩn bị phương án xử lý lỗi và tiêu chí quyết định tiếp tục hoặc dừng chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-changes-and-cutover-008
+    title: Hướng dẫn người dùng bằng quy trình, điều kiện kiểm soát và cách xử lý ngoại lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-changes-and-cutover-009
+    title: Theo dõi sau triển khai để phát hiện sai lệch liên phân hệ hoặc cấu hình còn thiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: migration-cockpit
+  title: Di chuyển dữ liệu với Migration Cockpit
+  childs:
+  - slug: migration-cockpit-001
+    title: Phân biệt nạp dữ liệu cho triển khai mới với chuyển đổi hệ thống SAP hiện hữu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-002
+    title: Kiểm tra đối tượng di chuyển và giới hạn hỗ trợ theo phiên bản nguồn và đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-003
+    title: Chọn bảng trung gian hoặc chuyển trực tiếp từ hệ thống SAP khi đủ điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-004
+    title: Tạo dự án thử và lập thứ tự nạp đối tác, vật tư, số dư cùng chứng từ mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-005
+    title: Đọc cấu trúc mẫu và xác định dữ liệu bắt buộc theo từng cấp của đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-006
+    title: Ánh xạ mã nguồn sang mã đích và xử lý giá trị chưa có trong cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-007
+    title: Mô phỏng nạp dữ liệu và phân loại thông báo lỗi theo đối tượng phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-008
+    title: Tách bản ghi bị từ chối khỏi bản ghi đã nạp để xác định phạm vi thử lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-009
+    title: Đối chiếu Business Partner, phạm vi tổ chức và khóa tham chiếu sau khi nạp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-010
+    title: So sánh số lượng tồn, giá trị và công nợ chi tiết với số kiểm soát tại giờ chốt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-011
+    title: Diễn tập nạp lại trên môi trường thử khi một nhóm đối tác thiếu dữ liệu bắt buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migration-cockpit-012
+    title: Lập biên bản xác nhận theo đối tượng và bàn giao danh sách ngoại lệ cho nhóm chuyển đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-labs
+  title: Thực hành cấu hình
+  childs:
+  - slug: configuration-labs-001
+    title: Cấu hình và kiểm chứng chu trình mua hàng từ yêu cầu đến thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-002
+    title: Cấu hình và kiểm chứng chu trình bán hàng từ đơn bán đến thu tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-003
+    title: Thực hiện một lệnh sản xuất và đối chiếu vật tư, sản lượng cùng chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-004
+    title: Kiểm thử mua tài sản qua MM và đối chiếu kết quả tại FI-AA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-005
+    title: Phân tích hóa đơn mua bị chặn do chênh lệch giá hoặc số lượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-006
+    title: Chẩn đoán billing không chuyển sang FI và kiểm chứng sau khi sửa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-007
+    title: Truy nguyên chênh lệch tồn kho giữa số lượng, định giá và tài khoản kế toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-008
+    title: Thực hiện đóng kỳ mẫu có GR/IR, WIP, phân bổ và settlement
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-009
+    title: Lập hồ sơ giải pháp gồm yêu cầu, cấu hình, dữ liệu, test case và bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-010
+    title: Rà soát một sai lệch liên phân hệ từ triệu chứng đến nguyên nhân và đối chiếu sau sửa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-011
+    title: Bảo vệ hồ sơ tư vấn với bảng giá trị trước và sau cấu hình, ca từ chối và xác nhận của chủ quy trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-012
+    title: Nghiệm thu công ty thương mại có hàng trả lại và giao dịch nội bộ lệch kỳ trên cùng bộ chứng từ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-013
+    title: Nghiệm thu nhà máy từ lệnh sản xuất qua kiểm tra chất lượng đến quyết toán giá thành và tồn cuối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-labs-014
+    title: Trình diễn hồ sơ tư vấn SAP theo phân hệ và trả lời phỏng vấn về phạm vi cấu hình, quyền thử và bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

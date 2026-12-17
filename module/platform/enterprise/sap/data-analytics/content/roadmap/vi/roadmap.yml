@@ -1,0 +1,67 @@
+roadmap:
+  - id: chi-tieu-va-chung-tu
+    title: "Chỉ tiêu và chứng từ"
+    purpose: "Thống nhất cách tính trước khi dựng báo cáo."
+    objectives:
+      - "Xác định cấp chi tiết, kỳ ghi nhận, tiền tệ và đơn vị tính."
+      - "Lần từ chỉ tiêu trên báo cáo nhúng về chứng từ SAP S/4HANA."
+      - "Xác định tác động của hóa đơn điều chỉnh và chứng từ đảo."
+      - "So sánh số người tại ngày chốt với phân bổ chi phí lương theo kỳ làm việc và kỳ ghi sổ."
+
+  - id: trich-xuat-du-lieu
+    title: "Trích xuất dữ liệu"
+    purpose: "Đưa dữ liệu nguồn vào hệ thống phân tích theo nhịp cập nhật phù hợp."
+    objectives:
+      - "Kiểm tra khả năng trích xuất của từng CDS view."
+      - "Phân biệt truy vấn trực tiếp, nạp ban đầu và nạp thay đổi."
+      - "Đối chiếu số dòng và tổng tiền để phát hiện bản ghi thiếu hoặc trùng."
+
+  - id: mo-hinh-datasphere
+    title: "Mô hình SAP Datasphere"
+    purpose: "Tổ chức dữ liệu thành mô hình phân tích có thể dùng lại."
+    objectives:
+      - "Chọn bảng từ xa hoặc bảng cục bộ theo độ trễ cho phép."
+      - "Kiểm tra khóa và quan hệ để tránh nhân doanh thu khi nối bảng."
+      - "Thiết lập quyền xem dữ liệu theo đơn vị và kiểm thử bằng hai vai trò."
+
+  - id: kho-du-lieu-bw
+    title: "Kho dữ liệu SAP BW/4HANA"
+    purpose: "Theo dõi dữ liệu từ nguồn đến truy vấn trong hệ thống BW."
+    objectives:
+      - "Lần theo quy tắc chuyển đổi và yêu cầu nạp vào đối tượng lưu trữ."
+      - "Kiểm tra số liệu qua CompositeProvider và truy vấn BW."
+      - "Khoanh vùng bước lỗi trong chuỗi xử lý và xác định phạm vi chạy bù."
+
+  - id: san-pham-du-lieu
+    title: "Sản phẩm dữ liệu"
+    purpose: "Đánh giá sản phẩm dữ liệu trong SAP Business Data Cloud trước khi sử dụng."
+    objectives:
+      - "Kiểm tra ngữ nghĩa, chủ sở hữu, phiên bản và quyền khai thác."
+      - "Đối chiếu sản phẩm với dữ liệu nguồn trước khi chia sẻ."
+      - "Đánh giá phương án tận dụng mô hình BW hiện có."
+
+  - id: bao-cao-sac
+    title: "Báo cáo SAP Analytics Cloud"
+    purpose: "Tạo báo cáo có thể giải thích được từng số tổng hợp."
+    objectives:
+      - "Chọn kết nối trực tiếp hoặc nhập dữ liệu theo nhu cầu phân tích."
+      - "Dựng trang phân tích doanh thu và biên lợi nhuận."
+      - "Kiểm tra tác động của bộ lọc, tỷ giá và quyền người xem."
+      - "So sánh kỳ lập hóa đơn với kỳ ghi nhận doanh thu và truy chứng từ tạo chênh lệch."
+
+  - id: lap-ke-hoach
+    title: "Lập kế hoạch"
+    purpose: "So sánh phương án kinh doanh trên cùng cơ sở số thực hiện."
+    objectives:
+      - "Tạo phiên bản kế hoạch và phân quyền nhập số."
+      - "Phân bổ chi phí bằng Data Action và đối chiếu tổng trước và sau phân bổ."
+      - "Kiểm tra chênh lệch rồi công bố phiên bản đã duyệt."
+
+  - id: doi-chieu-va-ban-giao
+    title: "Đối chiếu và bàn giao"
+    purpose: "Khôi phục báo cáo lệch số và xác nhận điều kiện nghiệm thu."
+    objectives:
+      - "Truy nguyên hóa đơn bị đảo và đợt nạp bị bỏ sót theo từng công ty."
+      - "Nạp bù đúng kỳ rồi kiểm tra từng chứng từ và tổng tiền của mỗi công ty."
+      - "Bàn giao kiểm tra độ mới, thời gian truy vấn và phạm vi truy cập."
+      - "Dùng nhật ký nạp để phân biệt kỳ hóa đơn khác kỳ nghiệm thu với doanh thu bị bỏ sót."

@@ -1,0 +1,43 @@
+roadmap:
+  - id: tao-kieu-tu-kieu-va-generic-rang-buoc
+    title: "Tạo kiểu từ kiểu và Ràng buộc"
+    purpose: "Xây dựng các biến thể kiểu từ kiểu sẵn có bằng toán tử truy vấn và generic có ràng buộc."
+    objectives:
+      - "Kết hợp keyof, typeof và indexed access type để suy dẫn kiểu tự động."
+      - "Thiết kế hàm và kiểu generic với ràng buộc extends và tham số mặc định."
+      - "Dùng satisfies và as const để giữ nguyên thông tin kiểu hẹp mà vẫn kiểm tra cấu trúc."
+  - id: kieu-anh-xa-va-bien-doi-thuoc-tinh
+    title: "Kiểu ánh xạ (Mapped Types)"
+    purpose: "Biến đổi hàng loạt thuộc tính của đối tượng theo quy tắc tĩnh và nhất quán."
+    objectives:
+      - "Dùng cú pháp ánh xạ [K in keyof T] để tạo phiên bản mới của kiểu đối tượng."
+      - "Thêm hoặc gỡ bỏ modifier readonly và optional (?) trên từng thuộc tính."
+      - "Đổi tên hoặc lọc khóa động bằng mệnh đề as và kiểu never trong key remapping."
+  - id: kieu-co-dieu-kien-va-infer
+    title: "Kiểu có điều kiện và infer"
+    purpose: "Rẽ nhánh và trích xuất kiểu thành phần bên trong biểu thức kiểu phức tạp."
+    objectives:
+      - "Viết nhánh điều kiện T extends U ? X : Y và kiểm soát tính phân phối trên union type."
+      - "Dùng từ khóa infer để bóc tách kiểu trả về, tham số hàm, phần tử mảng hoặc Promise."
+      - "Xây dựng các utility type tùy biến và kiểu đệ quy có điều kiện dừng rõ ràng."
+  - id: kieu-chuoi-mau-va-phan-tich-chuoi
+    title: "Kiểu chuỗi mẫu (Template Literal)"
+    purpose: "Ràng buộc định dạng chuỗi và tạo tên khóa API an toàn ở mức biên dịch."
+    objectives:
+      - "Kết hợp union type với template literal để sinh tổ hợp chuỗi hợp lệ."
+      - "Áp dụng kiểu nội tại Uppercase, Lowercase, Capitalize và Uncapitalize."
+      - "Phối hợp template literal với infer và mapped type để tách chuỗi hoặc định nghĩa route, event."
+  - id: thiet-ke-api-va-kiem-thu-kieu
+    title: "Thiết kế API và Kiểm thử kiểu"
+    purpose: "Đóng gói ràng buộc phức tạp thành API dễ dùng và kiểm chứng tính đúng đắn của kiểu."
+    objectives:
+      - "Thiết kế chữ ký hàm overload, generic hoặc builder giữ được suy luận kiểu chính xác cho người gọi."
+      - "Cải thiện thông báo lỗi và khả năng đọc kiểu trung gian khi dùng thư viện."
+      - "Viết bài kiểm thử cấp độ kiểu bằng @ts-expect-error hoặc công cụ như expectTypeOf."
+  - id: hieu-nang-kiem-tra-kieu
+    title: "Hiệu năng kiểm tra kiểu"
+    purpose: "Nhận diện điểm nghẽn trình biên dịch và giữ tốc độ kiểm tra kiểu ổn định cho dự án lớn."
+    objectives:
+      - "Tránh bùng nổ tổ hợp union, đệ quy sâu quá mức và kiểu lồng nhau khó cache."
+      - "Ưu tiên interface kế thừa đơn giản và type alias rõ ràng thay cho intersection phức tạp."
+      - "Đo lường chi phí kiểm tra kiểu bằng tsc --extendedDiagnostics và --generateTrace."

@@ -1,0 +1,4150 @@
+menu:
+- slug: contest-overview
+  title: Tổng quan thi đấu
+  childs:
+  - slug: contest-overview-001
+    title: Mục tiêu và đặc trưng của lập trình thi đấu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-overview-002
+    title: Các dạng bài, định dạng kỳ thi và cách tính kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-overview-003
+    title: Vai trò của thuật toán, chứng minh và kỹ năng cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-overview-004
+    title: Phân biệt bài chuẩn, bài tương tác, bài xuất kết quả và bài tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-overview-005
+    title: Lựa chọn ngôn ngữ, môi trường và bộ công cụ luyện tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-overview-006
+    title: Đọc quy định về tài liệu, mã nguồn và công cụ được sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-overview-007
+    title: Thiết lập mục tiêu học tập theo năng lực hiện tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-overview-008
+    title: Xây dựng thói quen luyện tập có phân tích và tổng kết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: problem-analysis
+  title: Phân tích đề bài
+  childs:
+  - slug: problem-analysis-001
+    title: Chuyển phát biểu thành mô hình đầu vào, đầu ra và điều kiện hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-analysis-002
+    title: Đọc kỹ ràng buộc, số bộ kiểm thử và tổng kích thước dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-analysis-003
+    title: Phân biệt điều được bảo đảm với điều cần tự kiểm tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-analysis-004
+    title: Phân tích ví dụ và tự tạo tình huống nhỏ để kiểm chứng hiểu biết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-analysis-005
+    title: Nhận diện đại lượng cần tính, đối tượng cần chọn và điều kiện tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-analysis-006
+    title: Khai thác cấu trúc đặc biệt, miền giá trị và tính đối xứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-analysis-007
+    title: Xây dựng lời giải vét cạn làm mốc trước khi tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-analysis-008
+    title: Lập kế hoạch từ mô hình đến thuật toán, chứng minh và cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-analysis-009
+    title: Phân tích các nhóm ràng buộc và cơ hội lấy điểm từng phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: complexity-analysis
+  title: Độ phức tạp
+  childs:
+  - slug: complexity-analysis-001
+    title: Phân tích thời gian và bộ nhớ theo kích thước đầu vào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complexity-analysis-002
+    title: Sử dụng ký hiệu tiệm cận và nhận diện thành phần chi phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complexity-analysis-003
+    title: Tính độ phức tạp vòng lặp, đệ quy và cấu trúc dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complexity-analysis-004
+    title: Phân biệt độ phức tạp xấu nhất, trung bình và khấu hao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complexity-analysis-005
+    title: Ước lượng tính khả thi trong giới hạn thời gian thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complexity-analysis-006
+    title: Tính chi phí theo tổng kích thước của nhiều bộ kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complexity-analysis-007
+    title: Đánh giá bộ nhớ mảng, bảng trạng thái, cạnh và ngăn xếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complexity-analysis-008
+    title: Nhận diện thuật toán giả đa thức và phụ thuộc miền giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: complexity-analysis-009
+    title: Cân bằng độ phức tạp, hằng số ẩn và độ an toàn cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: correctness-proofs
+  title: Chứng minh lời giải
+  childs:
+  - slug: correctness-proofs-001
+    title: Thiết lập bất biến và chứng minh bất biến được duy trì
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: correctness-proofs-002
+    title: Chứng minh bằng quy nạp và phân tích các trường hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: correctness-proofs-003
+    title: Xây dựng phản ví dụ để loại bỏ ý tưởng sai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: correctness-proofs-004
+    title: Sử dụng lập luận trao đổi trong thuật toán tham lam
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: correctness-proofs-005
+    title: Chứng minh cấu trúc con tối ưu và tính đầy đủ của trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: correctness-proofs-006
+    title: Chứng minh tính đơn điệu trước khi tìm kiếm nhị phân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: correctness-proofs-007
+    title: Biến đổi tương đương và quy bài toán về mô hình quen thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: correctness-proofs-008
+    title: Phân biệt kiểm chứng thực nghiệm với chứng minh tổng quát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: correctness-proofs-009
+    title: Viết giải thích ngắn gọn gắn với từng bước của thuật toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: implementation-techniques
+  title: Kỹ thuật cài đặt
+  childs:
+  - slug: implementation-techniques-001
+    title: Sử dụng kiểu số nguyên phù hợp và kiểm soát tràn số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-techniques-002
+    title: Phân biệt phép chia nguyên, chia làm tròn và phần dư
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-techniques-003
+    title: Quản lý chỉ số, khoảng đóng, khoảng nửa mở và giá trị sentinel
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-techniques-004
+    title: Lựa chọn mảng, vector, chuỗi và container theo bài toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-techniques-005
+    title: Viết hàm so sánh đúng và sử dụng thư viện chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-techniques-006
+    title: Quản lý đệ quy, giới hạn ngăn xếp và chuyển sang cách lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-techniques-007
+    title: Tổ chức mã nguồn, hằng số, kiểu dữ liệu và hàm tiện ích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-techniques-008
+    title: Xử lý nhiều bộ kiểm thử và làm sạch trạng thái giữa các lần chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-techniques-009
+    title: Nhận diện hành vi không xác định và giả định phụ thuộc ngôn ngữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: implementation-techniques-010
+    title: Đánh giá khác biệt hiệu năng và thư viện giữa các ngôn ngữ thi đấu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: input-and-output
+  title: Đọc ghi dữ liệu
+  childs:
+  - slug: input-and-output-001
+    title: Đọc theo token, theo dòng và đến cuối tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-output-002
+    title: Xử lý khoảng trắng, dòng rỗng và dữ liệu có cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-output-003
+    title: Tối ưu nhập xuất khi khối lượng dữ liệu lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-output-004
+    title: Quản lý bộ đệm và tránh thao tác flush không cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-output-005
+    title: In kết quả đúng định dạng, thứ tự và yêu cầu độ chính xác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-output-006
+    title: Xử lý số thực và sai số theo điều kiện chấm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-output-007
+    title: Phân biệt xuất thông tin gỡ lỗi với xuất kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-output-008
+    title: Kiểm tra mã hóa ký tự và giả định về bảng chữ cái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-and-output-009
+    title: Chuẩn bị chế độ chạy cục bộ và chế độ nộp bài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp-and-python
+  title: C++ và Python khi thi đấu
+  childs:
+  - slug: cpp-and-python-001
+    title: Chốt phiên bản trình biên dịch và trình thông dịch theo môi trường của hệ thống chấm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-and-python-002
+    title: So sánh đọc theo dòng với bộ đệm trong C++ và Python trên cùng dữ liệu nhiều truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-and-python-003
+    title: Đối chiếu vector, danh sách và mảng số khi ước lượng bộ nhớ trước khi nộp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-and-python-004
+    title: Dùng tổng tiền tố để kiểm tra tràn số trong C++ và chi phí số nguyên lớn trong Python
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-and-python-005
+    title: Thử duyệt cây dạng đường thẳng và thay đệ quy bằng ngăn xếp tường minh trong hai ngôn ngữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-and-python-006
+    title: Đo thời gian, bộ nhớ và kết quả trên cùng máy rồi giải thích chênh lệch với lần nộp thật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: online-judges
+  title: Hệ thống chấm
+  childs:
+  - slug: online-judges-001
+    title: Hiểu quy trình biên dịch, chạy chương trình và kiểm tra đầu ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-judges-002
+    title: Phân tích Accepted, Wrong Answer và Presentation Error khi được sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-judges-003
+    title: Chẩn đoán Compilation Error và khác biệt cấu hình biên dịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-judges-004
+    title: Phân tích Runtime Error, lỗi truy cập bộ nhớ và lỗi ngăn xếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-judges-005
+    title: Phân biệt Time Limit Exceeded với chương trình chờ dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-judges-006
+    title: Phân tích Memory Limit Exceeded và bộ nhớ cấp phát gián tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-judges-007
+    title: Hiểu checker, sai số cho phép và nhiều đáp án hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-judges-008
+    title: Đọc kết quả theo test, subtask và điểm từng phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: online-judges-009
+    title: Sử dụng phản hồi của hệ thống chấm để định hướng điều tra lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-and-debugging
+  title: Kiểm thử và gỡ lỗi
+  childs:
+  - slug: testing-and-debugging-001
+    title: Thiết kế test nhỏ nhất, lớn nhất và các trường hợp biên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-002
+    title: Tạo dữ liệu ngẫu nhiên với tham số và seed tái lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-003
+    title: Viết lời giải chậm đáng tin cậy để kiểm thử đối chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-004
+    title: Thực hiện stress test và dừng ở phản ví dụ đầu tiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-005
+    title: Thu nhỏ ca lỗi để tìm nguyên nhân cốt lõi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-006
+    title: Kiểm tra bất biến, thuộc tính và quan hệ giữa các bộ dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-007
+    title: Dùng assertion, debugger và công cụ phát hiện lỗi bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-008
+    title: Kiểm tra tràn số, chỉ số, trạng thái cũ và điều kiện dừng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-009
+    title: Đo thời gian, bộ nhớ trên trường hợp gây tải lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-010
+    title: Duy trì nhật ký lỗi và checklist trước khi nộp lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-011
+    title: Tách bộ sinh, lời giải chậm và chương trình cần kiểm tra để chạy lại đúng seed gây lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-012
+    title: Kiểm thử giao diện thư viện cây và đồ thị cá nhân qua nhiều bộ dữ liệu liên tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: brute-force-and-backtracking
+  title: Vét cạn và quay lui
+  childs:
+  - slug: brute-force-and-backtracking-001
+    title: Liệt kê tập con, hoán vị, tổ hợp và cấu hình hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: brute-force-and-backtracking-002
+    title: Thiết kế trạng thái đệ quy và thao tác khôi phục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: brute-force-and-backtracking-003
+    title: Cắt tỉa theo ràng buộc và loại bỏ cấu hình không thể hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: brute-force-and-backtracking-004
+    title: Khai thác thứ tự lựa chọn để tìm nghiệm sớm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: brute-force-and-backtracking-005
+    title: Sử dụng cận trong nhánh cận và đánh giá tính an toàn của cắt tỉa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: brute-force-and-backtracking-006
+    title: Loại bỏ đối xứng và tránh sinh trùng nghiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: brute-force-and-backtracking-007
+    title: Áp dụng meet in the middle cho không gian tìm kiếm lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: brute-force-and-backtracking-008
+    title: Mã hóa cấu hình và ghi nhớ trạng thái đã xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: brute-force-and-backtracking-009
+    title: Dùng vét cạn làm oracle cho kiểm thử thuật toán tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sorting-and-searching
+  title: Sắp xếp và tìm kiếm
+  childs:
+  - slug: sorting-and-searching-001
+    title: Sắp xếp theo nhiều khóa và thiết kế thứ tự so sánh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-002
+    title: Sử dụng lower bound, upper bound và tìm vị trí chèn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-003
+    title: Đếm nghịch thế và các ứng dụng của merge sort
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-004
+    title: Nén tọa độ và ánh xạ giữa giá trị với thứ hạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-005
+    title: Tìm kiếm nhị phân trên miền chỉ số và miền đáp án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-006
+    title: Thiết kế hàm kiểm tra có tính đơn điệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-007
+    title: Xử lý biên, tràn số và điều kiện dừng của binary search
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-008
+    title: Tìm kiếm trên miền số thực với yêu cầu sai số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-009
+    title: Đánh giá điều kiện áp dụng tìm kiếm tam phân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-and-searching-010
+    title: Lựa chọn sorting, hashing hoặc tìm kiếm theo cấu trúc dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: arrays-and-ranges
+  title: Mảng và đoạn
+  childs:
+  - slug: arrays-and-ranges-001
+    title: Tính tổng tiền tố và truy vấn đoạn một chiều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-and-ranges-002
+    title: Sử dụng mảng hiệu cho cập nhật hàng loạt trên đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-and-ranges-003
+    title: Mở rộng prefix sum và difference array sang hai chiều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-and-ranges-004
+    title: Đếm tần suất và xây dựng tiền xử lý theo miền giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-and-ranges-005
+    title: Đếm đoạn con bằng tổng tiền tố và cấu trúc tra cứu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-and-ranges-006
+    title: Sử dụng đóng góp của từng phần tử để tính tổng toàn cục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-and-ranges-007
+    title: Chuyển đổi giữa cập nhật điểm, cập nhật đoạn và truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-and-ranges-008
+    title: Xử lý đoạn rỗng, chỉ số biên và dữ liệu có giá trị âm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-and-ranges-009
+    title: Tối ưu bộ nhớ bằng lưu trạng thái cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: two-pointers
+  title: Hai con trỏ
+  childs:
+  - slug: two-pointers-001
+    title: Nhận diện tính đơn điệu cho kỹ thuật hai con trỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-pointers-002
+    title: Duyệt hai đầu trên dãy đã sắp xếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-pointers-003
+    title: Thiết kế cửa sổ trượt kích thước cố định và biến đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-pointers-004
+    title: Duy trì tần suất, tổng và số giá trị khác nhau trong cửa sổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-pointers-005
+    title: Đếm đoạn thỏa điều kiện bằng chênh lệch hai bài toán ngưỡng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-pointers-006
+    title: Kết hợp sliding window với multiset hoặc deque
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-pointers-007
+    title: Phân tích khấu hao khi mỗi con trỏ chỉ di chuyển một chiều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-pointers-008
+    title: Nhận diện trường hợp giá trị âm làm mất điều kiện áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-pointers-009
+    title: Kết hợp hai con trỏ với tiền xử lý và tìm kiếm nhị phân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: greedy-and-sweep-line
+  title: Tham lam và quét
+  childs:
+  - slug: greedy-and-sweep-line-001
+    title: Nhận diện lựa chọn cục bộ có thể dẫn đến tối ưu toàn cục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: greedy-and-sweep-line-002
+    title: Chứng minh tham lam bằng trao đổi và bất biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: greedy-and-sweep-line-003
+    title: Giải bài chọn đoạn, xếp lịch và ghép cặp theo thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: greedy-and-sweep-line-004
+    title: Kết hợp sắp xếp, heap và lựa chọn phần tử tốt nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: greedy-and-sweep-line-005
+    title: Thiết kế sự kiện cho sweep line trên trục số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: greedy-and-sweep-line-006
+    title: Xử lý thứ tự sự kiện khi nhiều điểm có cùng tọa độ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: greedy-and-sweep-line-007
+    title: Phân tích các dạng tối ưu chi phí và phân bổ tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: greedy-and-sweep-line-008
+    title: Tìm phản ví dụ cho tiêu chí tham lam chưa được chứng minh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: greedy-and-sweep-line-009
+    title: So sánh tham lam với quy hoạch động và tìm kiếm đáp án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: divide-and-conquer
+  title: Chia để trị
+  childs:
+  - slug: divide-and-conquer-001
+    title: Phân rã bài toán, giải các phần và kết hợp kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: divide-and-conquer-002
+    title: Phân tích độ phức tạp bằng truy hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: divide-and-conquer-003
+    title: Ứng dụng chia để trị trong đếm cặp và xử lý thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: divide-and-conquer-004
+    title: Phân biệt chia để trị độc lập với quy hoạch động có trạng thái lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: divide-and-conquer-005
+    title: Sử dụng chia để trị theo miền giá trị hoặc miền thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: divide-and-conquer-006
+    title: Làm quen với CDQ divide and conquer và xử lý quan hệ nhiều chiều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: divide-and-conquer-007
+    title: Quản lý bộ đệm, thứ tự và chi phí kết hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: divide-and-conquer-008
+    title: Kiểm thử các trường hợp kích thước lẻ và khoảng rỗng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bitmasks-and-subsets
+  title: Bit và tập con
+  childs:
+  - slug: bitmasks-and-subsets-001
+    title: Biểu diễn nhị phân và các phép AND, OR, XOR, NOT
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bitmasks-and-subsets-002
+    title: Thao tác bật, tắt, đảo và kiểm tra một bit
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bitmasks-and-subsets-003
+    title: Đếm bit, tìm bit thấp nhất và sử dụng hàm hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bitmasks-and-subsets-004
+    title: Mã hóa tập hợp bằng bitmask và duyệt mọi tập con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bitmasks-and-subsets-005
+    title: Duyệt submask, supermask và phân tích số lần lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bitmasks-and-subsets-006
+    title: Khai thác tính chất XOR trong ghép cặp và tiền tố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bitmasks-and-subsets-007
+    title: Sử dụng bitset để tăng tốc thao tác trên nhiều trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bitmasks-and-subsets-008
+    title: Kiểm soát dịch bit, độ rộng kiểu và số có dấu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bitmasks-and-subsets-009
+    title: Xây dựng cơ sở tuyến tính XOR cho các bài toán tập giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dynamic-programming
+  title: Quy hoạch động
+  childs:
+  - slug: dynamic-programming-001
+    title: Xác định trạng thái đủ thông tin và tránh lưu dữ liệu dư thừa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-programming-002
+    title: Thiết kế chuyển trạng thái, điều kiện đầu và thứ tự tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-programming-003
+    title: Phân biệt memoization và tabulation
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-programming-004
+    title: Giải bài toán dãy con, đường đi và tối ưu theo tiền tố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-programming-005
+    title: Phân tích ba lô 0/1, không giới hạn và có số lượng giới hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-programming-006
+    title: Giải LIS, LCS và các bài toán biến đổi dãy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-programming-007
+    title: Đếm phương án, tìm tối ưu và kiểm tra khả năng đạt trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-programming-008
+    title: Khôi phục nghiệm từ bảng trạng thái hoặc thông tin truy vết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-programming-009
+    title: Tối ưu bộ nhớ bằng cuộn mảng và cập nhật tại chỗ đúng thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamic-programming-010
+    title: Kiểm tra tính đầy đủ và không đếm trùng trong quy hoạch động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: specialized-dp
+  title: DP chuyên biệt
+  childs:
+  - slug: specialized-dp-001
+    title: Thiết kế quy hoạch động trên đoạn và thứ tự tăng độ dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-dp-002
+    title: Quy hoạch động bitmask cho tập đã chọn và phần tử cuối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-dp-003
+    title: Sử dụng SOS DP để tổng hợp thông tin trên các tập con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-dp-004
+    title: Thiết kế digit DP với trạng thái giới hạn và chữ số dẫn đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-dp-005
+    title: Quy hoạch động theo cấu hình biên cho lưới hẹp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-dp-006
+    title: Quy hoạch động trên DAG và quan hệ thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-dp-007
+    title: Kết hợp automaton với DP cho bài toán chuỗi bị ràng buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-dp-008
+    title: Phân tích số trạng thái khả đạt và cắt bỏ trạng thái dư thừa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-dp-009
+    title: Lựa chọn mô hình DP từ ràng buộc thay vì chỉ nhận diện tên dạng bài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dp-optimization
+  title: Tối ưu DP
+  childs:
+  - slug: dp-optimization-001
+    title: Tối ưu chuyển trạng thái bằng prefix sum và suffix sum
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dp-optimization-002
+    title: Sử dụng deque đơn điệu cho chuyển trạng thái theo cửa sổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dp-optimization-003
+    title: Kết hợp Fenwick tree hoặc segment tree để truy vấn trạng thái tốt nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dp-optimization-004
+    title: Nhận diện điều kiện áp dụng divide and conquer optimization
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dp-optimization-005
+    title: Kiểm tra điều kiện và chỉ số trong Knuth optimization
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dp-optimization-006
+    title: Biến đổi công thức để áp dụng convex hull trick
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dp-optimization-007
+    title: Sử dụng Li Chao tree khi tập đường thẳng không có thứ tự thuận lợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dp-optimization-008
+    title: Tối ưu theo tham số phạt và tìm kiếm giá trị điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dp-optimization-009
+    title: Đánh giá hiệu quả của bitset và tiền xử lý trong DP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dp-optimization-010
+    title: Kiểm chứng thuật toán tối ưu với phiên bản DP cơ sở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: basic-data-structures
+  title: Cấu trúc cơ bản
+  childs:
+  - slug: basic-data-structures-001
+    title: Sử dụng stack, queue và deque theo thứ tự xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-data-structures-002
+    title: Áp dụng monotonic stack cho phần tử lớn hơn hoặc nhỏ hơn gần nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-data-structures-003
+    title: Sử dụng monotonic queue cho cực trị trong cửa sổ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-data-structures-004
+    title: Quản lý phần tử ưu tiên bằng heap và priority queue
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-data-structures-005
+    title: Sử dụng set, multiset, map và cấu trúc băm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-data-structures-006
+    title: Đánh giá độ phức tạp, invalidation và chi phí cấp phát của container
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-data-structures-007
+    title: Xử lý phần tử trùng, xóa trễ và trạng thái không còn hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-data-structures-008
+    title: Duy trì trung vị và các đại lượng theo thứ tự bằng nhiều cấu trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-data-structures-009
+    title: Lựa chọn cấu trúc theo thao tác cập nhật và truy vấn thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: disjoint-sets
+  title: Tập hợp rời nhau
+  childs:
+  - slug: disjoint-sets-001
+    title: Mô hình hóa thành phần liên thông bằng Disjoint Set Union
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disjoint-sets-002
+    title: Cài đặt path compression và hợp theo kích thước hoặc độ cao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disjoint-sets-003
+    title: Duy trì kích thước và thông tin tổng hợp của từng thành phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disjoint-sets-004
+    title: Ứng dụng DSU trong kết nối, ghép nhóm và xử lý offline
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disjoint-sets-005
+    title: Bổ sung trọng số, khoảng cách hoặc quan hệ chẵn lẻ giữa các nút
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disjoint-sets-006
+    title: Thiết kế DSU rollback và ghi lại thay đổi để hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disjoint-sets-007
+    title: Kết hợp DSU với xử lý truy vấn theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disjoint-sets-008
+    title: Kiểm tra trường hợp hợp cùng thành phần và phụ thuộc thứ tự
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fenwick-and-segment-trees
+  title: Fenwick và segment tree
+  childs:
+  - slug: fenwick-and-segment-trees-001
+    title: Cài đặt Fenwick tree cho cập nhật điểm và tổng tiền tố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fenwick-and-segment-trees-002
+    title: Biến đổi để hỗ trợ cập nhật đoạn và các dạng truy vấn tổng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fenwick-and-segment-trees-003
+    title: Tìm phần tử theo thứ tự bằng thông tin tích lũy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fenwick-and-segment-trees-004
+    title: Thiết kế segment tree với phép gộp và phần tử đơn vị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fenwick-and-segment-trees-005
+    title: Cập nhật điểm, truy vấn đoạn và tìm vị trí thỏa điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fenwick-and-segment-trees-006
+    title: Thiết kế lazy propagation với phép gộp và thứ tự hợp thành cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fenwick-and-segment-trees-007
+    title: Kết hợp cộng, gán và các phép biến đổi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fenwick-and-segment-trees-008
+    title: Xử lý miền tọa độ lớn bằng cây động hoặc nén tọa độ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fenwick-and-segment-trees-009
+    title: Lưu phiên bản bằng persistent segment tree
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fenwick-and-segment-trees-010
+    title: Kiểm thử biên, phép gộp không giao hoán và trạng thái lazy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-range-queries
+  title: Truy vấn nâng cao
+  childs:
+  - slug: advanced-range-queries-001
+    title: Sử dụng sparse table cho dữ liệu tĩnh và phép toán phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-range-queries-002
+    title: Phân rã căn bậc hai cho cập nhật và truy vấn đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-range-queries-003
+    title: Sắp xếp truy vấn bằng thuật toán Mo và thiết kế thao tác thêm bớt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-range-queries-004
+    title: Mở rộng Mo cho cập nhật hoặc truy vấn trên cây
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-range-queries-005
+    title: Kết hợp thứ tự xử lý offline với Fenwick tree và segment tree
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-range-queries-006
+    title: Sử dụng parallel binary search cho nhiều truy vấn đáp án
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-range-queries-007
+    title: Áp dụng merge sort tree và cấu trúc theo phân bố giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-range-queries-008
+    title: Làm quen với wavelet tree cho truy vấn thứ tự trên đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-range-queries-009
+    title: Phân tích đánh đổi giữa tiền xử lý, cập nhật, truy vấn và bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: graph-traversal
+  title: Duyệt đồ thị
+  childs:
+  - slug: graph-traversal-001
+    title: Chọn danh sách kề, ma trận kề hoặc danh sách cạnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-traversal-002
+    title: Mô hình hóa đồ thị ẩn từ trạng thái và phép chuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-traversal-003
+    title: Sử dụng BFS cho khoảng cách không trọng số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-traversal-004
+    title: Sử dụng DFS cho cấu trúc liên thông và quan hệ tổ tiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-traversal-005
+    title: Phân biệt đỉnh đã thăm, đang xử lý và đã hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-traversal-006
+    title: Duyệt nhiều nguồn, nhiều thành phần và lưới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-traversal-007
+    title: Áp dụng 0-1 BFS cho trọng số phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-traversal-008
+    title: Phát hiện chu trình và kiểm tra đồ thị hai phía
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-traversal-009
+    title: Khôi phục đường đi và lưu thông tin phục vụ truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-traversal-010
+    title: Cài đặt DFS lặp để tránh giới hạn ngăn xếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shortest-paths
+  title: Đường đi ngắn nhất
+  childs:
+  - slug: shortest-paths-001
+    title: Lựa chọn thuật toán theo trọng số, số đỉnh và số truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shortest-paths-002
+    title: Cài đặt Dijkstra với heap và bỏ trạng thái khoảng cách cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shortest-paths-003
+    title: Sử dụng Bellman-Ford và phát hiện ảnh hưởng của chu trình âm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shortest-paths-004
+    title: Áp dụng Floyd-Warshall cho mọi cặp đỉnh trên đồ thị phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shortest-paths-005
+    title: Tính đường đi ngắn nhất trên DAG
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shortest-paths-006
+    title: Mở rộng trạng thái theo số bước, tài nguyên hoặc điều kiện đã sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shortest-paths-007
+    title: Tách lớp đồ thị để mô hình hóa lựa chọn đặc biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shortest-paths-008
+    title: Khôi phục nghiệm và xử lý nhiều đường đi tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shortest-paths-009
+    title: Kiểm soát giá trị vô cùng, tràn số và đỉnh không thể tới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shortest-paths-010
+    title: Nhận diện điều kiện áp dụng và giới hạn của các biến thể tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: graph-structure
+  title: Cấu trúc đồ thị
+  childs:
+  - slug: graph-structure-001
+    title: Sắp xếp topo và phát hiện điều kiện không có thứ tự hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-structure-002
+    title: Tìm thành phần liên thông mạnh bằng Tarjan hoặc Kosaraju
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-structure-003
+    title: Nén thành phần mạnh thành DAG để giải bài toán tổng hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-structure-004
+    title: Tìm cầu và đỉnh khớp bằng thời điểm duyệt và low link
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-structure-005
+    title: Xử lý cạnh song song và cạnh tới chính đỉnh trong DFS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-structure-006
+    title: Mô hình hóa ràng buộc logic bằng 2-SAT
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-structure-007
+    title: Tìm đường đi Euler và kiểm tra điều kiện tồn tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-structure-008
+    title: Làm quen với thành phần song liên thông và cây khối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-structure-009
+    title: Phân tích đồ thị hàm và chu trình kèm cây đi vào
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graph-structure-010
+    title: Sử dụng cấu trúc đặc biệt để giảm bài toán đồ thị tổng quát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spanning-trees-and-connectivity
+  title: Cây khung và kết nối
+  childs:
+  - slug: spanning-trees-and-connectivity-001
+    title: Mô hình hóa chi phí kết nối bằng cây khung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spanning-trees-and-connectivity-002
+    title: Cài đặt Kruskal với DSU
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spanning-trees-and-connectivity-003
+    title: Cài đặt Prim theo cách biểu diễn đồ thị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spanning-trees-and-connectivity-004
+    title: Chứng minh tính đúng bằng tính chất lát cắt và chu trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spanning-trees-and-connectivity-005
+    title: Xử lý đồ thị không liên thông và các cạnh cùng trọng số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spanning-trees-and-connectivity-006
+    title: Phân tích cạnh bắt buộc, cạnh có thể chọn và cây khung thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spanning-trees-and-connectivity-007
+    title: Kết hợp cây khung với truy vấn đường đi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spanning-trees-and-connectivity-008
+    title: Xử lý truy vấn kết nối theo ngưỡng bằng sắp xếp offline
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spanning-trees-and-connectivity-009
+    title: Phân tích kết nối động với xóa cạnh và hoàn tác theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tree-algorithms
+  title: Thuật toán trên cây
+  childs:
+  - slug: tree-algorithms-001
+    title: Gốc hóa cây, tính cha, độ sâu và kích thước cây con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-algorithms-002
+    title: Đánh số Euler để chuyển cây con thành đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-algorithms-003
+    title: Tìm đường kính, tâm và khoảng cách trên cây
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-algorithms-004
+    title: Sử dụng binary lifting để tìm tổ tiên và LCA
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-algorithms-005
+    title: Kết hợp LCA với tổng tiền tố và truy vấn đường đi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-algorithms-006
+    title: Phân rã heavy-light cho cập nhật và truy vấn trên đường đi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-algorithms-007
+    title: Sử dụng centroid decomposition để chia bài toán theo tâm tách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-algorithms-008
+    title: Xây dựng virtual tree cho tập đỉnh truy vấn nhỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-algorithms-009
+    title: Sử dụng small to large và DSU on tree cho thông tin cây con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-algorithms-010
+    title: Kiểm tra cây dây, cây sao và độ sâu lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tree-dp
+  title: DP trên cây
+  childs:
+  - slug: tree-dp-001
+    title: Thiết kế trạng thái theo gốc và thông tin từ các cây con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-dp-002
+    title: Gộp kết quả cây con cho đếm và tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-dp-003
+    title: Giải bài chọn đỉnh, phủ đỉnh và ràng buộc trạng thái cha con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-dp-004
+    title: Tối ưu theo số phần tử bằng tree knapsack
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-dp-005
+    title: Tính đóng góp của cạnh hoặc đỉnh vào tổng toàn cây
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-dp-006
+    title: Chuyển gốc bằng rerooting và thông tin từ phía cha
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-dp-007
+    title: Dùng prefix và suffix để loại đóng góp một cây con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-dp-008
+    title: Khôi phục nghiệm từ quyết định của các trạng thái trên cây
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tree-dp-009
+    title: Phân tích chi phí gộp để tránh độ phức tạp vượt giới hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: network-flow-and-matching
+  title: Luồng và ghép cặp
+  childs:
+  - slug: network-flow-and-matching-001
+    title: Chuyển bài toán phân bổ và chia nhóm thành mạng luồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-flow-and-matching-002
+    title: Hiểu cạnh dư, luồng tăng và lát cắt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-flow-and-matching-003
+    title: Cài đặt max flow và thuật toán Dinic
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-flow-and-matching-004
+    title: Sử dụng min cut để mô hình hóa lựa chọn với chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-flow-and-matching-005
+    title: Xử lý cạnh có cận dưới và điều kiện cân bằng luồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-flow-and-matching-006
+    title: Áp dụng min cost flow cho phân bổ có chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-flow-and-matching-007
+    title: Tìm ghép cặp trên đồ thị hai phía và sử dụng Hopcroft-Karp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-flow-and-matching-008
+    title: Liên hệ ghép cặp với phủ đỉnh và các bài toán chọn tập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-flow-and-matching-009
+    title: Giải bài toán phân công bằng mô hình thích hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: network-flow-and-matching-010
+    title: Phân tích kích thước mạng và độ phức tạp trước khi cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: string-algorithms
+  title: Chuỗi cơ bản
+  childs:
+  - slug: string-algorithms-001
+    title: Mô hình hóa chuỗi, đoạn con, tiền tố, hậu tố và chu kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-algorithms-002
+    title: Tìm mẫu bằng prefix function và KMP
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-algorithms-003
+    title: Sử dụng Z function cho so khớp và phân tích tiền tố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-algorithms-004
+    title: Tìm palindrome bằng thuật toán Manacher
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-algorithms-005
+    title: Xây dựng rolling hash và truy vấn hash đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-algorithms-006
+    title: Phân tích va chạm và cách kiểm chứng kết quả dùng hashing
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-algorithms-007
+    title: So sánh đoạn, tìm chu kỳ và nhận diện chuỗi lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-algorithms-008
+    title: Xử lý bảng chữ cái, ký tự đặc biệt và chuỗi rỗng theo đề
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: string-algorithms-009
+    title: Kết hợp thuật toán chuỗi với tìm kiếm nhị phân và đếm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tries-and-automata
+  title: Trie và automaton
+  childs:
+  - slug: tries-and-automata-001
+    title: Xây dựng trie cho tiền tố và từ điển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tries-and-automata-002
+    title: Duy trì số lượng và truy vấn thứ tự trong trie
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tries-and-automata-003
+    title: Sử dụng binary trie cho truy vấn XOR
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tries-and-automata-004
+    title: Xây dựng Aho-Corasick cho nhiều mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tries-and-automata-005
+    title: Hiểu failure link, output link và lan truyền thông tin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tries-and-automata-006
+    title: Kết hợp automaton với quy hoạch động và ma trận chuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tries-and-automata-007
+    title: Làm quen với suffix automaton và ý nghĩa trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tries-and-automata-008
+    title: Ứng dụng đếm chuỗi con khác nhau và thông tin xuất hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tries-and-automata-009
+    title: Quản lý bộ nhớ nút và lựa chọn biểu diễn cạnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: suffix-structures
+  title: Cấu trúc hậu tố
+  childs:
+  - slug: suffix-structures-001
+    title: Xây dựng suffix array bằng phương pháp phù hợp ràng buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suffix-structures-002
+    title: Tính LCP và hiểu quan hệ giữa các hậu tố kề nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suffix-structures-003
+    title: Kết hợp LCP với RMQ để so sánh các đoạn chuỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suffix-structures-004
+    title: Tìm mẫu và đếm lần xuất hiện bằng thứ tự hậu tố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suffix-structures-005
+    title: Đếm chuỗi con khác nhau và giải bài toán lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suffix-structures-006
+    title: Xử lý nhiều chuỗi bằng ký tự phân cách an toàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suffix-structures-007
+    title: So sánh suffix array, suffix automaton và hashing theo thao tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: suffix-structures-008
+    title: Kiểm tra sentinel, bảng chữ cái và chi phí bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: modular-arithmetic
+  title: Số học và modulo
+  childs:
+  - slug: modular-arithmetic-001
+    title: Tính gcd, lcm và sử dụng thuật toán Euclid mở rộng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modular-arithmetic-002
+    title: Lũy thừa nhanh và biến đổi lặp bằng bình phương
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modular-arithmetic-003
+    title: Chuẩn hóa phép cộng, trừ, nhân trong số học modulo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modular-arithmetic-004
+    title: Tìm nghịch đảo modulo và kiểm tra điều kiện tồn tại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modular-arithmetic-005
+    title: Giải phương trình đồng dư và phương trình Diophantine tuyến tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modular-arithmetic-006
+    title: Sử dụng Chinese Remainder Theorem với các mô đun phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modular-arithmetic-007
+    title: Kiểm soát tràn khi nhân và tính lũy thừa modulo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modular-arithmetic-008
+    title: Phân biệt phép chia số nguyên với phép chia trong modulo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modular-arithmetic-009
+    title: Xử lý số lớn khi vượt khả năng kiểu dữ liệu chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: number-theory
+  title: Lý thuyết số
+  childs:
+  - slug: number-theory-001
+    title: Kiểm tra nguyên tố và phân tích thừa số bằng chia thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: number-theory-002
+    title: Sử dụng sàng Eratosthenes, sàng tuyến tính và sàng phân đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: number-theory-003
+    title: Tiền xử lý ước nguyên tố nhỏ nhất cho nhiều truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: number-theory-004
+    title: Đếm ước, tính tổng ước và khai thác biểu diễn thừa số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: number-theory-005
+    title: Sử dụng hàm Euler, hàm Mobius và quan hệ chia hết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: number-theory-006
+    title: Áp dụng bao hàm loại trừ trong đếm theo ước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: number-theory-007
+    title: Nhóm các đoạn có cùng thương nguyên trong tổng lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: number-theory-008
+    title: Làm quen với Miller-Rabin và Pollard Rho cho miền số lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: number-theory-009
+    title: Lựa chọn thuật toán theo số truy vấn và giới hạn giá trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: number-theory-010
+    title: Kiểm thử số 1, số nguyên tố, lũy thừa nguyên tố và tích lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: combinatorics-and-probability
+  title: Tổ hợp và xác suất
+  childs:
+  - slug: combinatorics-and-probability-001
+    title: Áp dụng quy tắc cộng, nhân và đếm theo phần bù
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-002
+    title: Tính hoán vị, chỉnh hợp, tổ hợp và các biến thể chọn lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-003
+    title: Tiền xử lý giai thừa và nghịch đảo giai thừa với điều kiện phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-004
+    title: Sử dụng nguyên lý bao hàm loại trừ và nguyên lý ngăn kéo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-005
+    title: Đếm đường đi, phân hoạch và các cấu trúc tổ hợp quen thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-006
+    title: Sử dụng số Catalan, số Stirling và truy hồi khi phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-007
+    title: Phân tích xác suất có điều kiện và biến ngẫu nhiên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-008
+    title: Áp dụng tính tuyến tính của kỳ vọng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-009
+    title: Thiết kế DP xác suất và kỳ vọng theo trạng thái
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-010
+    title: Phân biệt biểu diễn xác suất bằng số thực và modulo theo đề
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorics-and-probability-011
+    title: Đánh giá sai số và kiểm chứng bằng liệt kê trường hợp nhỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: algebra-and-matrices
+  title: Đại số và ma trận
+  childs:
+  - slug: algebra-and-matrices-001
+    title: Biểu diễn hệ truy hồi bằng trạng thái và ma trận chuyển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algebra-and-matrices-002
+    title: Lũy thừa ma trận cho số bước lớn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algebra-and-matrices-003
+    title: Tối ưu phép nhân theo kích thước và cấu trúc ma trận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algebra-and-matrices-004
+    title: Giải hệ tuyến tính bằng khử Gauss
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algebra-and-matrices-005
+    title: Xử lý hệ vô nghiệm, vô số nghiệm và suy biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algebra-and-matrices-006
+    title: Khử Gauss trên số thực, modulo nguyên tố và trường nhị phân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algebra-and-matrices-007
+    title: Ứng dụng cơ sở tuyến tính trong quan hệ phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algebra-and-matrices-008
+    title: Nội suy đa thức và nhận diện điều kiện áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: algebra-and-matrices-009
+    title: Kiểm soát sai số số thực và phép chia hợp lệ trong trường số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transforms-and-convolution
+  title: Biến đổi và tích chập
+  childs:
+  - slug: transforms-and-convolution-001
+    title: Nhận diện bài toán tích chập từ ghép chỉ số và đếm cặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-convolution-002
+    title: Nhân đa thức bằng FFT và phân tích sai số làm tròn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-convolution-003
+    title: Sử dụng NTT với mô đun và độ dài phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-convolution-004
+    title: Kết hợp nhiều mô đun khi miền kết quả vượt giới hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-convolution-005
+    title: Áp dụng tích chập trong đếm, so khớp và tổng hợp phân bố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-convolution-006
+    title: Phân biệt tích chập thường với tích chập theo XOR, AND và OR
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-convolution-007
+    title: Làm quen với Walsh-Hadamard transform và phép biến đổi nghịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-convolution-008
+    title: Đánh giá ngưỡng nên dùng phép nhân trực tiếp thay cho biến đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-convolution-009
+    title: Kiểm thử padding, chỉ số đầu ra và chuẩn hóa kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: computational-geometry
+  title: Hình học tính toán
+  childs:
+  - slug: computational-geometry-001
+    title: Biểu diễn điểm, vector và lựa chọn kiểu số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-002
+    title: Sử dụng tích vô hướng, tích có hướng và kiểm tra hướng quay
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-003
+    title: Kiểm tra giao đoạn, thẳng hàng và điểm nằm trên đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-004
+    title: Tính khoảng cách, hình chiếu và giao của các đối tượng cơ bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-005
+    title: Tính diện tích và xác định vị trí điểm với đa giác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-006
+    title: Xây dựng bao lồi và xử lý điểm trùng hoặc thẳng hàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-007
+    title: Sử dụng rotating calipers cho các bài toán trên bao lồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-008
+    title: Áp dụng sweep line cho bài toán hình học phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-009
+    title: Làm quen với giao nửa mặt phẳng và các bài toán miền khả thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-010
+    title: Kiểm soát tràn số nguyên, epsilon và sai số hình học
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computational-geometry-011
+    title: Thiết kế test suy biến, tiếp xúc và tọa độ cực trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: combinatorial-game-theory
+  title: Lý thuyết trò chơi
+  childs:
+  - slug: combinatorial-game-theory-001
+    title: Mô hình hóa trạng thái, lượt đi và điều kiện thắng thua
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorial-game-theory-002
+    title: Phân tích trạng thái thắng và thua bằng quy hoạch động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorial-game-theory-003
+    title: Nhận diện bất biến và chiến lược đối xứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorial-game-theory-004
+    title: Giải Nim và các biến thể theo luật đề bài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorial-game-theory-005
+    title: Tính mex và giá trị Sprague-Grundy trong điều kiện phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorial-game-theory-006
+    title: Kết hợp các trò chơi độc lập bằng phép XOR
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorial-game-theory-007
+    title: Phân tích trò chơi trên đồ thị và các trạng thái có chu trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorial-game-theory-008
+    title: Phân biệt luật kết thúc thông thường với luật đảo điều kiện thắng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: combinatorial-game-theory-009
+    title: Kiểm chứng quy luật quan sát bằng chứng minh hoặc mô hình đầy đủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: randomization-and-heuristics
+  title: Ngẫu nhiên và heuristic
+  childs:
+  - slug: randomization-and-heuristics-001
+    title: Phân biệt thuật toán ngẫu nhiên với lời giải gần đúng bằng heuristic
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomization-and-heuristics-002
+    title: Sử dụng sampling, shuffle và thứ tự ngẫu nhiên có mục đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomization-and-heuristics-003
+    title: Phân tích xác suất sai và khả năng lặp lại của kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomization-and-heuristics-004
+    title: Quản lý seed để tái hiện lỗi và so sánh thuật toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomization-and-heuristics-005
+    title: Thiết kế local search và simulated annealing cho bài chấm điểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomization-and-heuristics-006
+    title: Xây dựng hàm đánh giá, phép chuyển và chiến lược khởi tạo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomization-and-heuristics-007
+    title: Phân bổ ngân sách thời gian và giữ nghiệm tốt nhất đã tìm được
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomization-and-heuristics-008
+    title: So sánh với baseline trên nhiều bộ dữ liệu và nhiều seed
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: randomization-and-heuristics-009
+    title: Nhận diện giới hạn của heuristic trong bài yêu cầu đáp án chính xác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interactive-problems
+  title: Bài tương tác
+  childs:
+  - slug: interactive-problems-001
+    title: Đọc giao thức hỏi đáp và giới hạn số truy vấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-problems-002
+    title: Thiết kế chiến lược khai thác thông tin sau mỗi phản hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-problems-003
+    title: Sử dụng tìm kiếm nhị phân và chia nhóm theo mô hình tương tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-problems-004
+    title: Flush đúng thời điểm và xử lý phản hồi kết thúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-problems-005
+    title: Nhận diện truy vấn không hợp lệ và điều kiện dừng bắt buộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-problems-006
+    title: Xây dựng interactor cục bộ để mô phỏng hệ thống chấm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-problems-007
+    title: Ghi log trao đổi riêng để điều tra lỗi giao thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-problems-008
+    title: Phân tích đối thủ thích nghi và giả định về dữ liệu ẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interactive-problems-009
+    title: Kiểm thử số truy vấn tối đa và trường hợp trả lời bất lợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-optimization
+  title: Tối ưu tài nguyên
+  childs:
+  - slug: resource-optimization-001
+    title: Xác định nút thắt bằng đo đạc thay vì phỏng đoán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-002
+    title: Loại bỏ công việc lặp, cấp phát dư thừa và sao chép dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-003
+    title: Tối ưu cách bố trí dữ liệu và truy cập bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-004
+    title: Tiền cấp phát, tái sử dụng bộ đệm và lưu cạnh gọn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-005
+    title: Thay đổi biểu diễn trạng thái để giảm bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-006
+    title: Đánh giá cấu trúc băm, cây cân bằng và mảng theo hằng số thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-007
+    title: Giảm độ sâu đệ quy và tránh nổ bộ nhớ tạm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-008
+    title: Phân tích input xấu nhất cho thuật toán và cấu trúc dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-optimization-009
+    title: Đo lại sau tối ưu và bảo đảm không làm thay đổi tính đúng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contest-strategy
+  title: Chiến thuật thi đấu
+  childs:
+  - slug: contest-strategy-001
+    title: Đọc nhanh toàn bộ đề và chọn thứ tự giải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-strategy-002
+    title: Ước lượng độ khó theo mô hình, kỹ thuật và thời gian cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-strategy-003
+    title: Phân bổ thời gian giữa suy nghĩ, chứng minh, viết mã và kiểm thử
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-strategy-004
+    title: Đặt ngưỡng chuyển bài khi ý tưởng chưa tiến triển
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-strategy-005
+    title: Tận dụng subtask và lời giải từng phần trong thể thức phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-strategy-006
+    title: Quản lý rủi ro nộp sai, sửa gấp và thay đổi gần giờ kết thúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-strategy-007
+    title: Phân công, trao đổi và rà soát chéo trong thi đấu đội
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-strategy-008
+    title: Quản lý thư viện cá nhân theo quy định kỳ thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-strategy-009
+    title: Giữ trạng thái tập trung và ghi lại việc cần kiểm tra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contest-strategy-010
+    title: Tổng kết quyết định chiến thuật sau mỗi kỳ thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practice-plan
+  title: Lộ trình luyện tập
+  childs:
+  - slug: practice-plan-001
+    title: Đánh giá năng lực qua lỗi về mô hình, thuật toán, chứng minh và cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-plan-002
+    title: Chọn bài vừa sức và tăng độ khó có chủ đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-plan-003
+    title: Kết hợp luyện theo chủ đề với bộ đề trộn kỹ thuật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-plan-004
+    title: Tự giải trước khi đọc gợi ý và sử dụng gợi ý theo mức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-plan-005
+    title: Đọc editorial rồi tự chứng minh và cài đặt lại lời giải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-plan-006
+    title: Upsolve bài chưa hoàn thành sau kỳ thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-plan-007
+    title: Tổ chức virtual contest và luyện trong điều kiện giới hạn thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-plan-008
+    title: Xây dựng sổ tay mẫu tư duy, phản ví dụ và lỗi thường gặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-plan-009
+    title: Ôn lại bài cũ và kiểm tra khả năng vận dụng sang bài mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-plan-010
+    title: Đánh giá tiến bộ bằng chất lượng giải bài và độ ổn định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: problem-set-practice
+  title: Luyện đề theo mã bài
+  childs:
+  - slug: problem-set-practice-001
+    title: Tìm phản ví dụ nhỏ nhất khi chỉ kiểm tra tổng chẵn trong bài chia dưa Codeforces 4A
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-set-practice-002
+    title: So sánh hai cách tính chi phí tối thiểu và khôi phục một đường nhảy trong AtCoder DP A
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-set-practice-003
+    title: Giải CSES 1646 bằng tổng tiền tố và thử truy vấn một phần tử ở hai đầu mảng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-set-practice-004
+    title: Chuyển từ CSES 1646 sang CSES 1648 khi xuất hiện phép gán giá trị tại một vị trí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-set-practice-005
+    title: Đối chiếu hai thứ tự vòng lặp trong CSES 1635 và 1636 bằng bộ tiền có nhiều cách sắp xếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-set-practice-006
+    title: Dùng BFS cho CSES 1193 và viết bộ kiểm tra chấp nhận nhiều đường đi ngắn nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-set-practice-007
+    title: Giải CSES 1666 bằng thành phần liên thông rồi kiểm tra số cạnh bổ sung tối thiểu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: problem-set-practice-008
+    title: Phân tích nhật ký nộp để chọn bài cần giải lại mà không đọc lời giải mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mock-contests-and-interviews
+  title: Thi thử và phỏng vấn
+  childs:
+  - slug: mock-contests-and-interviews-001
+    title: Tổ chức lượt thi 90 phút với ba đề chưa xem lời giải và ghi thời điểm chuyển bài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-contests-and-interviews-002
+    title: Đọc kết quả theo từng lần nộp rồi tách thời gian tìm ý tưởng khỏi thời gian sửa lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-contests-and-interviews-003
+    title: Tự dựng lại lời giải cho bài bỏ dở và kiểm chứng bằng ca nhỏ sau kỳ thi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-contests-and-interviews-004
+    title: Thực hành phỏng vấn với một đề truy vấn từ làm rõ giới hạn đến giải thích bất biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-contests-and-interviews-005
+    title: Đổi vai người giải và người phản biện để kiểm tra cách trình bày độ phức tạp và phản ví dụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mock-contests-and-interviews-006
+    title: Lập lịch giải lại sau một tuần và so tỷ lệ tự giải theo chủ đề với thời gian tới lần nộp đúng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mixed-practice
+  title: Thực hành tổng hợp
+  childs:
+  - slug: mixed-practice-001
+    title: Chọn thuật toán từ nhiều mức ràng buộc của cùng một bài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-002
+    title: Biến lời giải vét cạn thành oracle và xây dựng stress test
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-003
+    title: Giải bài kết hợp tìm kiếm đáp án, tham lam và cấu trúc dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-004
+    title: Giải bài truy vấn bằng offline, nén tọa độ và Fenwick tree
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-005
+    title: Giải bài trên cây bằng Euler tour, LCA và quy hoạch động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-006
+    title: Mô hình hóa bài toán phân bổ bằng ghép cặp hoặc luồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-007
+    title: Kết hợp thuật toán chuỗi với DP và đếm tổ hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-008
+    title: Sửa lời giải Wrong Answer bằng thu nhỏ phản ví dụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-009
+    title: Tối ưu lời giải vượt thời gian hoặc bộ nhớ bằng phân tích nút thắt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-010
+    title: Xây dựng bộ kiểm thử cho bài hình học và số học có biên khó
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-011
+    title: Hoàn thành virtual contest rồi tổng kết và upsolve toàn bộ bài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-012
+    title: Hoàn thiện hồ sơ một bài thi với mã nguồn, bộ sinh, phản ví dụ và hai phương án đã đo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mixed-practice-013
+    title: Bảo vệ lựa chọn thuật toán khi giới hạn bộ nhớ giảm một nửa hoặc dữ liệu chuyển sang cập nhật trực tuyến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

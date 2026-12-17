@@ -1,0 +1,3 @@
+menuLevel1: Thuộc tính động
+menuLevel2: __getattribute__ cho mọi lần truy cập và __getattr__ khi không tìm thấy
+status: ""

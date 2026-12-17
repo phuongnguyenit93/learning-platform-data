@@ -1,0 +1,3 @@
+menuLevel1: Kiểm tra kiểu tĩnh
+menuLevel2: assert_never để kiểm tra đủ nhánh của Literal, enum và union phân biệt
+status: ""

@@ -1,0 +1,38 @@
+roadmap:
+  - id: ton-kha-dung
+    title: "Tồn khả dụng"
+    purpose: "Khôi phục lượng có thể bán theo mã hàng và điểm lưu kho."
+    objectives:
+      - "Đối chiếu nhập, xuất, giữ chỗ và điều chỉnh."
+      - "Khoanh khoảng hết hàng trong giờ phục vụ."
+  - id: nhu-cau-bi-che-khuat
+    title: "Nhu cầu bị che khuất"
+    purpose: "Ước tính nhu cầu chưa được ghi nhận trong số bán."
+    objectives:
+      - "Tách đơn còn chờ khỏi nhu cầu mất hẳn."
+      - "Kiểm chứng bằng cách giả lập thiếu hàng trên ngày đủ hàng."
+  - id: do-tin-cay-nguon-cung
+    title: "Độ tin cậy nguồn cung"
+    purpose: "Đo thời gian chờ khi nhà cung cấp giao nhiều đợt."
+    objectives:
+      - "So mốc nhận đầu tiên với mốc nhận đủ."
+      - "Đánh giá đúng hẹn theo cam kết ban đầu."
+  - id: chinh-sach-dat-hang
+    title: "Chính sách đặt hàng"
+    purpose: "Chọn khi nào đặt và đặt bao nhiêu."
+    objectives:
+      - "Chọn điểm đặt hàng theo xác suất không thiếu trong chu kỳ."
+      - "Ước tính lượng thiếu để kiểm tra mức đáp ứng theo số lượng."
+      - "Xét lô tối thiểu, hạn dùng và lịch kiểm tra tồn."
+  - id: mang-luoi-kho
+    title: "Mạng lưới kho"
+    purpose: "Phân bổ lượng có hạn giữa các điểm lưu kho."
+    objectives:
+      - "Tính lượng đang chuyển để tránh tính trùng."
+      - "So sánh điều chuyển nội bộ với đặt thêm."
+  - id: kiem-chung-chinh-sach
+    title: "Kiểm chứng chính sách"
+    purpose: "Đo lợi ích của thay đổi trên lịch sử và kịch bản gián đoạn."
+    objectives:
+      - "Đối chiếu mức đáp ứng theo đơn và theo số lượng."
+      - "So chi phí giữ hàng, thiếu hàng và tồn cuối kỳ."

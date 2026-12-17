@@ -1,0 +1,3 @@
+menuLevel1: Trạng thái với Riverpod
+menuLevel2: Dùng ref.watch để dựng danh sách và ref.read để gửi lệnh sửa ghi chú
+status: ""

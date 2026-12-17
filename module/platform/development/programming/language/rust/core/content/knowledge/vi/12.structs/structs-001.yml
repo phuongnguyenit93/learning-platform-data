@@ -1,0 +1,3 @@
+menuLevel1: Struct
+menuLevel2: Struct có tên trường, tuple struct và unit-like struct
+status: ""

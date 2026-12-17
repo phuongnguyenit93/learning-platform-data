@@ -1,0 +1,121 @@
+menu:
+  - title: "Mô hình kinh doanh"
+    slug: online-business-models
+    index: 0
+  - title: "Hành trình mua hàng"
+    slug: shopping-journey
+    index: 1
+  - title: "Khách mua và tài khoản"
+    slug: buyer-accounts
+    index: 2
+  - title: "Danh mục sản phẩm"
+    slug: product-catalog
+    index: 3
+  - title: "Biến thể và quy cách"
+    slug: product-variants-and-specifications
+    index: 4
+  - title: "Thông tin bán hàng"
+    slug: product-detail-pages
+    index: 5
+  - title: "Điều kiện mở bán"
+    slug: sales-eligibility
+    index: 6
+  - title: "Tìm kiếm sản phẩm"
+    slug: product-search
+    index: 7
+  - title: "Chính sách giá"
+    slug: online-pricing-policies
+    index: 8
+  - title: "Tính tiền giỏ hàng"
+    slug: cart-totals
+    index: 9
+  - title: "Luật khuyến mãi"
+    slug: promotion-rules
+    index: 10
+  - title: "Mã ưu đãi"
+    slug: coupon-codes
+    index: 11
+  - title: "Combo và quà tặng"
+    slug: bundles-and-gifts
+    index: 12
+  - title: "Quyền lợi mua hàng"
+    slug: shopper-benefits-and-loyalty
+    index: 13
+  - title: "Giỏ hàng"
+    slug: shopping-cart
+    index: 14
+  - title: "Cập nhật giỏ hàng"
+    slug: cart-updates
+    index: 15
+  - title: "Chốt đơn"
+    slug: checkout
+    index: 16
+  - title: "Dữ liệu đơn hàng"
+    slug: order-data
+    index: 17
+  - title: "Trạng thái đơn hàng"
+    slug: order-statuses
+    index: 18
+  - title: "Yêu cầu tạo đơn"
+    slug: order-creation-and-idempotency
+    index: 19
+  - title: "Tồn kho khả dụng"
+    slug: available-inventory
+    index: 20
+  - title: "Giữ chỗ hàng"
+    slug: stock-reservations
+    index: 21
+  - title: "Mua hàng đồng thời"
+    slug: concurrent-purchases
+    index: 22
+  - title: "Thu tiền đơn hàng"
+    slug: order-payments
+    index: 23
+  - title: "Ngoại lệ thanh toán"
+    slug: checkout-payment-exceptions
+    index: 24
+  - title: "Phân bổ tiền đơn"
+    slug: order-amount-allocation
+    index: 25
+  - title: "Tách và xử lý đơn"
+    slug: order-splitting-and-fulfillment
+    index: 26
+  - title: "Phí và hẹn giao"
+    slug: shipping-fees-and-delivery-slots
+    index: 27
+  - title: "Giao hàng và thu hộ"
+    slug: delivery-and-cod
+    index: 28
+  - title: "Hủy đơn"
+    slug: order-cancellation
+    index: 29
+  - title: "Điều chỉnh đơn"
+    slug: order-amendments
+    index: 30
+  - title: "Chính sách đổi trả"
+    slug: return-and-exchange-policies
+    index: 31
+  - title: "Quy trình trả hàng"
+    slug: return-processing
+    index: 32
+  - title: "Đổi sản phẩm"
+    slug: product-exchanges
+    index: 33
+  - title: "Hoàn tiền"
+    slug: order-refunds
+    index: 34
+  - title: "Nhiều nhà bán"
+    slug: marketplace-sellers
+    index: 35
+  - title: "Nhiều kênh bán"
+    slug: multichannel-sales
+    index: 36
+  - title: "Chăm sóc sau mua"
+    slug: post-purchase-support
+    index: 37
+  - title: "Đối soát nghiệp vụ"
+    slug: order-reconciliation
+    index: 38
+  - title: "Kịch bản xuyên suốt"
+    slug: order-lifecycle-scenarios
+    index: 39

@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ chuỗi cung ứng. Dùng dự báo, đơn mua, thời gian cung ứng, tồn kho an toàn và năng lực nhà cung cấp để so sánh phương án đáp ứng nhu cầu. Kiểm chứng thiếu hàng, giao trễ, thay nguồn và phân bổ lại khi nhu cầu tăng đột biến. Phân biệt quyết định cần mua, sản xuất và phân bổ bao nhiêu với thao tác kho vận đã có trong BUSINESS_DOMAIN_LOGISTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_SUPPLY_CHAIN"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích chuỗi cung ứng từ dự báo nhu cầu và cân đối cung cầu đến lựa chọn nguồn cung, hoạch định tồn kho, bổ sung hàng và phân bổ nguồn lực giữa các điểm trong mạng lưới."
+  }
+}

@@ -1,0 +1,3 @@
+menuLevel1: Môi trường dự án
+menuLevel2: Chạy kiểm tra định dạng, lint, vue-tsc và build Vite trong CI
+status: ""

@@ -1,0 +1,3 @@
+menuLevel1: Bảo vệ bằng khóa
+menuLevel2: Dùng RWMutex để cho phép nhiều lượt đọc trạng thái cùng lúc
+status: ""

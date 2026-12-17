@@ -1,0 +1,112 @@
+menu:
+  - title: "Khung quyết định"
+    slug: decision-framework
+    index: 0
+  - title: "Quan hệ khách hàng"
+    slug: customer-account-relationships
+    index: 1
+  - title: "Tài khoản chung"
+    slug: joint-accounts
+    index: 2
+  - title: "Số dư ngày"
+    slug: daily-balances
+    index: 3
+  - title: "Dòng giao dịch"
+    slug: transaction-flows
+    index: 4
+  - title: "Đối soát ngân hàng"
+    slug: bank-level-reconciliation
+    index: 5
+  - title: "Tiền mới"
+    slug: new-money
+    index: 6
+  - title: "Luân chuyển nội bộ"
+    slug: internal-fund-transfers
+    index: 7
+  - title: "Ngoại tệ và quy đổi"
+    slug: foreign-currency-conversion
+    index: 8
+  - title: "Kênh thu hút và phục vụ"
+    slug: acquisition-and-service-channels
+    index: 9
+  - title: "Biến động trong tháng"
+    slug: intramonth-balance-dynamics
+    index: 10
+  - title: "Chất lượng tăng trưởng"
+    slug: deposit-growth-quality
+    index: 11
+  - title: "Phân khúc nguồn vốn"
+    slug: funding-segmentation
+    index: 12
+  - title: "Mức tập trung"
+    slug: deposit-concentration
+    index: 13
+  - title: "Cơ cấu kỳ hạn"
+    slug: deposit-term-structure
+    index: 14
+  - title: "Lịch đáo hạn"
+    slug: maturity-calendar
+    index: 15
+  - title: "Chuỗi tái tục"
+    slug: rollover-chains
+    index: 16
+  - title: "Theo dấu tiền gốc"
+    slug: principal-tracing
+    index: 17
+  - title: "Giữ tiền sau đáo hạn"
+    slug: post-maturity-retention
+    index: 18
+  - title: "Rút trước và rời bỏ"
+    slug: early-withdrawal-and-attrition
+    index: 19
+  - title: "Đoàn hệ tiền gửi"
+    slug: deposit-cohorts
+    index: 20
+  - title: "Độ ổn định nguồn tiền"
+    slug: funding-stability
+    index: 21
+  - title: "Chi phí nguồn vốn"
+    slug: funding-costs
+    index: 22
+  - title: "Phản ứng lãi suất"
+    slug: interest-rate-response
+    index: 23
+  - title: "Ưu đãi giữ tiền"
+    slug: deposit-retention-incentives
+    index: 24
+  - title: "Kinh tế theo kênh"
+    slug: channel-economics
+    index: 25
+  - title: "Thử nghiệm giữ tiền"
+    slug: deposit-retention-experiments
+    index: 26
+  - title: "So sánh có đối chứng"
+    slug: controlled-comparisons
+    index: 27
+  - title: "Kịch bản rút tiền"
+    slug: withdrawal-scenarios
+    index: 28
+  - title: "Kế hoạch nguồn tiền"
+    slug: funding-plans
+    index: 29
+  - title: "Dữ liệu hạn chế"
+    slug: data-limitations
+    index: 30
+  - title: "Báo cáo quyết định"
+    slug: decision-reporting
+    index: 31
+  - title: "Giám sát và hành động"
+    slug: monitoring-and-actions
+    index: 32
+  - title: "Quản trị phép đo"
+    slug: measurement-governance
+    index: 33
+  - title: "Dự án tăng trưởng tiền gửi"
+    slug: deposit-growth-project
+    index: 34
+  - title: "Dự án gốc đáo hạn và tập trung"
+    slug: maturity-and-concentration-project
+    index: 35
+  - title: "Dự án ưu đãi giữ nguồn vốn"
+    slug: funding-retention-incentives-project
+    index: 36

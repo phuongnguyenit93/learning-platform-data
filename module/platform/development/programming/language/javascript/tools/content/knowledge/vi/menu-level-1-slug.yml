@@ -1,0 +1,79 @@
+menu:
+  - title: "Dự án JavaScript"
+    slug: javascript-projects
+    index: 0
+  - title: "Trình quản lý gói"
+    slug: package-managers
+    index: 1
+  - title: "Phụ thuộc và lockfile"
+    slug: dependencies-and-lockfiles
+    index: 2
+  - title: "npm scripts"
+    slug: npm-scripts
+    index: 3
+  - title: "ESLint"
+    slug: eslint
+    index: 4
+  - title: "Prettier và EditorConfig"
+    slug: prettier-and-editorconfig
+    index: 5
+  - title: "JSDoc"
+    slug: jsdoc
+    index: 6
+  - title: "Git hooks"
+    slug: git-hooks
+    index: 7
+  - title: "Vitest và Jest"
+    slug: vitest-and-jest
+    index: 8
+  - title: "Kiểm thử đơn vị và mock"
+    slug: unit-tests-and-mocks
+    index: 9
+  - title: "DOM Testing Library"
+    slug: dom-testing-library
+    index: 10
+  - title: "Vite"
+    slug: vite
+    index: 11
+  - title: "Rollup"
+    slug: rollup
+    index: 12
+  - title: "webpack"
+    slug: webpack
+    index: 13
+  - title: "esbuild"
+    slug: esbuild
+    index: 14
+  - title: "Babel và SWC"
+    slug: babel-and-swc
+    index: 15
+  - title: "Môi trường đích"
+    slug: target-environments
+    index: 16
+  - title: "Tối ưu bundle"
+    slug: bundle-optimization
+    index: 17
+  - title: "Phân giải mô-đun"
+    slug: module-resolution
+    index: 18
+  - title: "Thư viện đa môi trường"
+    slug: cross-runtime-libraries
+    index: 19
+  - title: "Workspaces"
+    slug: workspaces
+    index: 20
+  - title: "Nx và Turborepo"
+    slug: nx-and-turborepo
+    index: 21
+  - title: "CI"
+    slug: continuous-integration
+    index: 22
+  - title: "Phát hành và CD"
+    slug: releases-and-delivery
+    index: 23
+  - title: "Nâng cấp và chuyển đổi"
+    slug: upgrades-and-migrations
+    index: 24
+  - title: "Thực hành tổng hợp"
+    slug: practice-projects
+    index: 25

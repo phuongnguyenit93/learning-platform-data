@@ -1,0 +1,3 @@
+menuLevel1: Cổng quản trị hoàn chỉnh
+menuLevel2: Áp dụng transaction.atomic cho thao tác ghi nhiều bước và on_commit cho tác dụng phụ
+status: ""

@@ -1,0 +1,2410 @@
+menu:
+- slug: api-foundations
+  title: Nền tảng FastAPI
+  childs:
+  - slug: api-foundations-001
+    title: Vai trò của FastAPI trong xây dựng API và dịch vụ Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-foundations-002
+    title: Quan hệ giữa FastAPI, Starlette, Pydantic và máy chủ ASGI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-foundations-003
+    title: Luồng xử lý từ yêu cầu HTTP đến dữ liệu phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-foundations-004
+    title: Khai báo kiểu như hợp đồng cho kiểm tra dữ liệu và tài liệu API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-foundations-005
+    title: Phân biệt công việc của framework, máy chủ và reverse proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-foundations-006
+    title: Lựa chọn xử lý đồng bộ hoặc bất đồng bộ theo loại tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-foundations-007
+    title: Xây dựng ứng dụng tối thiểu và kiểm tra tài liệu tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-foundations-008
+    title: Xác định phạm vi ứng dụng và yêu cầu phi chức năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: environment-and-configuration
+  title: Môi trường và cấu hình
+  childs:
+  - slug: environment-and-configuration-001
+    title: Tạo môi trường Python và quản lý phụ thuộc có phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-configuration-002
+    title: Tổ chức điểm vào ứng dụng và cấu hình máy chủ phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-configuration-003
+    title: Phân biệt chế độ tự tải lại với cấu hình chạy sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-configuration-004
+    title: Quản lý cấu hình bằng biến môi trường và pydantic-settings
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-configuration-005
+    title: Kiểm tra cấu hình bắt buộc ngay khi khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-configuration-006
+    title: Tách cấu hình phát triển, kiểm thử và sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-configuration-007
+    title: Quản lý bí mật và ngăn thông tin nhạy cảm xuất hiện trong log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environment-and-configuration-008
+    title: Thiết lập kiểm tra kiểu, định dạng mã và phân tích tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-and-routing
+  title: HTTP và định tuyến
+  childs:
+  - slug: http-and-routing-001
+    title: Khai báo path operation cho các phương thức HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-routing-002
+    title: Thiết kế đường dẫn tài nguyên và ngữ nghĩa phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-routing-003
+    title: Sử dụng path parameter với kiểu dữ liệu và giới hạn giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-routing-004
+    title: Xử lý thứ tự route, đường dẫn động và xung đột định tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-routing-005
+    title: Chọn status code phù hợp cho tạo, sửa, xóa và xử lý bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-routing-006
+    title: Tổ chức route bằng APIRouter, prefix và tags
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-routing-007
+    title: Phân biệt include router với mount ứng dụng con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-routing-008
+    title: Thiết kế phân trang, lọc và sắp xếp nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-and-routing-009
+    title: Quản lý phiên bản API và tương thích hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: request-parameters
+  title: Tham số yêu cầu
+  childs:
+  - slug: request-parameters-001
+    title: Khai báo và kiểm tra query parameter bằng kiểu Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-parameters-002
+    title: Phân biệt tham số bắt buộc, có giá trị mặc định và cho phép null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-parameters-003
+    title: Sử dụng Annotated để kết hợp kiểu dữ liệu với metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-parameters-004
+    title: Đọc header và cookie với tên ánh xạ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-parameters-005
+    title: Khai báo request body đơn, nhiều trường và cấu trúc lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-parameters-006
+    title: Xử lý danh sách, tập hợp, enum và kiểu định danh trong yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-parameters-007
+    title: Nhận biểu mẫu và dữ liệu multipart theo hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-parameters-008
+    title: Sử dụng Request trực tiếp khi cần dữ liệu ngoài khai báo thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-parameters-009
+    title: Phân biệt dữ liệu thiếu, chuỗi rỗng và giá trị không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pydantic-models
+  title: Mô hình Pydantic
+  childs:
+  - slug: pydantic-models-001
+    title: Thiết kế BaseModel cho dữ liệu đầu vào và đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pydantic-models-002
+    title: Tách mô hình tạo mới, cập nhật, phản hồi và dữ liệu lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pydantic-models-003
+    title: Khai báo Field, ràng buộc và mô tả dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pydantic-models-004
+    title: Thiết kế mô hình lồng nhau, kiểu union và discriminated union
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pydantic-models-005
+    title: Quản lý alias và quy tắc ánh xạ tên trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pydantic-models-006
+    title: Sử dụng kiểu ngày giờ, UUID, Decimal và enum phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pydantic-models-007
+    title: Phân biệt chuyển đổi kiểu tự động với kiểm tra nghiêm ngặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pydantic-models-008
+    title: Quy định xử lý trường thừa và tính bất biến khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pydantic-models-009
+    title: Tạo mô hình từ đối tượng dữ liệu với cấu hình phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pydantic-models-010
+    title: Thiết kế mô hình tổng quát cho phân trang và kết quả có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-validation
+  title: Xác thực dữ liệu
+  childs:
+  - slug: data-validation-001
+    title: Xây dựng validator cho từng trường và quan hệ giữa các trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-002
+    title: Tách kiểm tra hình dạng dữ liệu khỏi quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-003
+    title: Chuẩn hóa chuỗi, ngày giờ và dữ liệu có đơn vị rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-004
+    title: Kiểm tra dữ liệu cập nhật một phần mà không ghi đè trường bị bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-005
+    title: Thiết kế thông báo lỗi theo vị trí trường và nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-006
+    title: Xử lý đầu vào không tin cậy với giới hạn kích thước và độ phức tạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-007
+    title: Tránh truy vấn cơ sở dữ liệu hoặc gọi mạng trong validator thuần dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-validation-008
+    title: Kiểm thử các giá trị biên, dữ liệu lồng nhau và trường hợp sai kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: responses-and-serialization
+  title: Phản hồi và tuần tự hóa
+  childs:
+  - slug: responses-and-serialization-001
+    title: Khai báo response model và kiểu trả về của path operation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responses-and-serialization-002
+    title: Lọc trường phản hồi để bảo vệ dữ liệu nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responses-and-serialization-003
+    title: Tuần tự hóa mô hình bằng các API Pydantic phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responses-and-serialization-004
+    title: Phân biệt trường chưa thiết lập, giá trị mặc định và giá trị null khi xuất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responses-and-serialization-005
+    title: Chuyển đổi dữ liệu sang dạng tương thích JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responses-and-serialization-006
+    title: Tùy chỉnh serializer cho kiểu dữ liệu đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responses-and-serialization-007
+    title: Trả Response trực tiếp và hiểu phần kiểm tra được bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responses-and-serialization-008
+    title: Thiết lập header, cookie, status code và redirect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responses-and-serialization-009
+    title: Thiết kế phản hồi không có nội dung và phản hồi nhiều kiểu có tài liệu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-exceptions
+  title: Lỗi và ngoại lệ
+  childs:
+  - slug: errors-and-exceptions-001
+    title: Sử dụng HTTPException cho lỗi có ngữ nghĩa HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-exceptions-002
+    title: Thiết kế cấu trúc lỗi nhất quán giữa các endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-exceptions-003
+    title: Tùy chỉnh xử lý lỗi xác thực yêu cầu và ngoại lệ ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-exceptions-004
+    title: Ánh xạ lỗi nghiệp vụ sang status code có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-exceptions-005
+    title: Phân biệt lỗi đầu vào với lỗi hợp đồng phản hồi phía máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-exceptions-006
+    title: Xử lý lỗi phụ thuộc bên ngoài và tránh lộ thông tin nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-exceptions-007
+    title: Gắn mã lỗi và mã yêu cầu để hỗ trợ điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-exceptions-008
+    title: Kiểm thử hợp đồng lỗi và tài liệu hóa các phản hồi thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dependency-injection
+  title: Dependency injection
+  childs:
+  - slug: dependency-injection-001
+    title: Khai báo dependency bằng Depends và Annotated
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-002
+    title: Thiết kế đồ thị phụ thuộc và dependency lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-003
+    title: Sử dụng dependency để chia sẻ kiểm tra, cấu hình và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-004
+    title: Phân tích phạm vi cache dependency trong một yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-005
+    title: Quản lý tài nguyên bằng dependency có yield và cleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-006
+    title: Xác định thời điểm giải phóng tài nguyên với streaming theo phiên bản sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-007
+    title: Kết hợp dependency đồng bộ với dependency bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-008
+    title: Khai báo dependency ở mức route, router và toàn ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-009
+    title: Xây dựng dependency có tham số hoặc đối tượng callable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dependency-injection-010
+    title: Thay thế dependency trong kiểm thử và tránh phụ thuộc ẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-lifespan
+  title: Vòng đời ứng dụng
+  childs:
+  - slug: application-lifespan-001
+    title: Thiết kế lifespan để khởi tạo và giải phóng tài nguyên dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifespan-002
+    title: Quản lý pool kết nối, HTTP client và mô hình trong vòng đời ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifespan-003
+    title: Sử dụng context manager bất đồng bộ cho startup và shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifespan-004
+    title: Xử lý khởi động thất bại và dọn tài nguyên đã tạo một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifespan-005
+    title: Chia sẻ tài nguyên qua application state với hợp đồng rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifespan-006
+    title: Phân biệt tài nguyên theo ứng dụng, theo worker và theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifespan-007
+    title: Di chuyển cơ chế startup và shutdown cũ sang lifespan có kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifespan-008
+    title: Thiết kế readiness dựa trên tài nguyên thực sự sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-lifespan-009
+    title: Kiểm thử vòng đời ứng dụng và việc giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sync-and-async-processing
+  title: Đồng bộ và bất đồng bộ
+  childs:
+  - slug: sync-and-async-processing-001
+    title: Hiểu event loop, coroutine và cơ chế await trong Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-and-async-processing-002
+    title: Chọn def hoặc async def theo thư viện và tác vụ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-and-async-processing-003
+    title: Phân tích việc thực thi hàm đồng bộ qua thread pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-and-async-processing-004
+    title: Tránh chặn event loop bằng I/O đồng bộ hoặc tính toán nặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-and-async-processing-005
+    title: Phối hợp nhiều tác vụ I/O với giới hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-and-async-processing-006
+    title: Thiết lập timeout, truyền tín hiệu hủy và xử lý cleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-and-async-processing-007
+    title: Quản lý HTTP client bất đồng bộ và tái sử dụng kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-and-async-processing-008
+    title: Xử lý dữ liệu dùng chung, race condition và khóa phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-and-async-processing-009
+    title: Tách tác vụ CPU nặng sang tiến trình hoặc hệ thống công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sync-and-async-processing-010
+    title: Đo khả năng phục vụ thay vì mặc định bất đồng bộ luôn nhanh hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-architecture
+  title: Kiến trúc dự án
+  childs:
+  - slug: project-architecture-001
+    title: Phân chia router, service, repository và mô hình dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-architecture-002
+    title: Tổ chức mã theo miền nghiệp vụ hoặc tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-architecture-003
+    title: Giữ nghiệp vụ độc lập với Request, Response và HTTPException
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-architecture-004
+    title: Tạo application factory để hỗ trợ cấu hình và kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-architecture-005
+    title: Quản lý quan hệ import và ngăn vòng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-architecture-006
+    title: Thiết kế interface cho phụ thuộc cơ sở dữ liệu và API bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-architecture-007
+    title: Dùng router và dependency để áp dụng chính sách dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-architecture-008
+    title: Lập quy ước hợp đồng API, kiểu dữ liệu và trách nhiệm từng lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: database-integration
+  title: Cơ sở dữ liệu
+  childs:
+  - slug: database-integration-001
+    title: Lựa chọn lớp truy cập dữ liệu đồng bộ hoặc bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-002
+    title: Quản lý engine, connection pool và session theo vòng đời phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-003
+    title: Cung cấp session qua dependency và bảo đảm đóng đúng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-004
+    title: Thiết kế transaction, commit, rollback và ranh giới nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-005
+    title: Tách mô hình ORM khỏi schema API để kiểm soát hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-006
+    title: Xử lý quan hệ, tải dữ liệu và tránh truy vấn N+1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-007
+    title: Thiết kế phân trang và tối ưu truy vấn theo mẫu truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-008
+    title: Xử lý tranh chấp cập nhật, ràng buộc duy nhất và yêu cầu lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-009
+    title: Quản lý migration schema ngoài luồng xử lý yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-010
+    title: Kiểm thử repository và transaction bằng cơ sở dữ liệu tách biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-and-authorization
+  title: Xác thực và phân quyền
+  childs:
+  - slug: authentication-and-authorization-001
+    title: Phân biệt xác thực danh tính, phân quyền và quản lý phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-002
+    title: Khai báo cơ chế HTTP Basic, bearer token hoặc API key
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-003
+    title: Tích hợp OAuth2 hoặc OpenID Connect theo kiến trúc nhận dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-004
+    title: Xác minh chữ ký token, issuer, audience và thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-005
+    title: Lưu mật khẩu bằng hàm băm phù hợp khi ứng dụng quản lý tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-006
+    title: Xây dựng dependency lấy người dùng hiện tại và kiểm tra trạng thái tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-007
+    title: Áp dụng quyền theo vai trò, scope và quyền sở hữu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-008
+    title: Thiết kế thu hồi, làm mới và luân chuyển thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-authorization-009
+    title: Kiểm thử truy cập trái phép ở từng endpoint và từng đối tượng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-security
+  title: Bảo mật API
+  childs:
+  - slug: api-security-001
+    title: Thiết lập HTTPS và quản lý ranh giới tin cậy với reverse proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-security-002
+    title: Cấu hình CORS theo origin và nhu cầu gửi thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-security-003
+    title: Bảo vệ cookie và đánh giá CSRF khi dùng xác thực dựa trên cookie
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-security-004
+    title: Giới hạn tốc độ, kích thước yêu cầu và thời gian xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-security-005
+    title: Ngăn truy cập đối tượng ngoài quyền và cập nhật trường không được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-security-006
+    title: Ngăn SQL injection, chèn lệnh và xử lý URL không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-security-007
+    title: Kiểm soát tải tệp, đường dẫn và nội dung đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-security-008
+    title: Bảo vệ endpoint quản trị, health check và tài liệu API theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-security-009
+    title: Rà soát phụ thuộc và che bí mật trong log hoặc thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: middleware-and-asgi
+  title: Middleware và giao thức
+  childs:
+  - slug: middleware-and-asgi-001
+    title: Phân tích thứ tự middleware khi nhận yêu cầu và trả phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: middleware-and-asgi-002
+    title: Bổ sung mã yêu cầu, thời gian xử lý và header dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: middleware-and-asgi-003
+    title: Lựa chọn middleware hoặc dependency theo phạm vi trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: middleware-and-asgi-004
+    title: Quản lý context theo yêu cầu và tránh trạng thái dùng chung không an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: middleware-and-asgi-005
+    title: Hiểu hợp đồng ASGI cho HTTP, WebSocket và lifespan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: middleware-and-asgi-006
+    title: Viết middleware ASGI khi cần kiểm soát luồng thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: middleware-and-asgi-007
+    title: Xử lý ngoại lệ và giới hạn can thiệp sau khi phản hồi đã bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: middleware-and-asgi-008
+    title: Đánh giá ảnh hưởng của middleware tới streaming và hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: openapi-and-documentation
+  title: OpenAPI và tài liệu
+  childs:
+  - slug: openapi-and-documentation-001
+    title: Hiểu cách kiểu Python và mô hình dữ liệu hình thành OpenAPI schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-and-documentation-002
+    title: Bổ sung summary, description, tags và ví dụ đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-and-documentation-003
+    title: Tài liệu hóa status code, response model và phản hồi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-and-documentation-004
+    title: Khai báo cơ chế bảo mật và yêu cầu scope trong đặc tả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-and-documentation-005
+    title: Quản lý operation ID ổn định cho mã client được sinh tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-and-documentation-006
+    title: Tùy chỉnh schema khi có yêu cầu vượt ngoài khai báo thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-and-documentation-007
+    title: Xuất đặc tả và kiểm tra thay đổi hợp đồng trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-and-documentation-008
+    title: Sinh client và kiểm chứng tính tương thích với API thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-and-documentation-009
+    title: Quản lý hiển thị tài liệu và endpoint schema theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-streaming
+  title: Tệp và streaming
+  childs:
+  - slug: files-and-streaming-001
+    title: Nhận tệp bằng UploadFile và xử lý dữ liệu theo từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-streaming-002
+    title: Giới hạn kích thước, xác minh loại tệp và đặt tên lưu trữ an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-streaming-003
+    title: Trả tệp với header tải xuống và kiểm tra quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-streaming-004
+    title: Sử dụng StreamingResponse cho dữ liệu lớn hoặc kết quả sinh dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-streaming-005
+    title: Thiết kế iterator đồng bộ hoặc bất đồng bộ phù hợp nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-streaming-006
+    title: Dọn tài nguyên khi client ngắt kết nối hoặc generator lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-streaming-007
+    title: Kiểm soát bộ nhớ và backpressure trên đường truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-streaming-008
+    title: Kiểm thử streaming qua proxy và điều kiện mạng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: server-sent-events
+  title: Server-Sent Events
+  childs:
+  - slug: server-sent-events-001
+    title: Khi nào dùng SSE để gửi cập nhật một chiều từ máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-sent-events-002
+    title: Phân biệt SSE với WebSocket theo chiều truyền và kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-sent-events-003
+    title: Khai báo EventSourceResponse từ fastapi.sse trên FastAPI 0.135.0 trở lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-sent-events-004
+    title: Dùng yield để phát dữ liệu và ServerSentEvent để định dạng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-sent-events-005
+    title: Thiết lập id, data, event và retry cho từng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-sent-events-006
+    title: Đọc Last-Event-ID và phát lại sự kiện với giới hạn lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-sent-events-007
+    title: Duy trì heartbeat và cấu hình proxy không giữ bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-sent-events-008
+    title: Giới hạn hàng đợi cho client chậm và dọn tài nguyên khi ngắt kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-sent-events-009
+    title: Kiểm thử luồng SSE, tái kết nối và thứ tự sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-sent-events-010
+    title: Xây dựng báo tiến độ công việc với phân quyền theo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: background-tasks
+  title: Tác vụ nền
+  childs:
+  - slug: background-tasks-001
+    title: Sử dụng BackgroundTasks cho công việc ngắn sau phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-002
+    title: Phân biệt tác vụ trong tiến trình với công việc bền vững ngoài tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-003
+    title: Tách dữ liệu cần thiết khỏi tài nguyên theo yêu cầu đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-004
+    title: Xử lý lỗi tác vụ nền và khả năng phản hồi HTTP đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-005
+    title: Đưa tác vụ dài hoặc CPU nặng vào hệ thống hàng đợi công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-006
+    title: Thiết kế mã công việc, trạng thái và endpoint theo dõi tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-007
+    title: Bảo đảm xử lý lũy đẳng và retry có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: background-tasks-008
+    title: Đối soát công việc khi worker hoặc ứng dụng khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: websockets
+  title: WebSocket
+  childs:
+  - slug: websockets-001
+    title: Thiết lập endpoint, chấp nhận kết nối và trao đổi thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-002
+    title: Xác thực khi kết nối và phân quyền theo kênh hoặc phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-003
+    title: Thiết kế schema, phiên bản và giới hạn kích thước thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-004
+    title: Xử lý đóng kết nối, timeout và dọn trạng thái phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-005
+    title: Quản lý client chậm, hàng đợi gửi và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-006
+    title: Tổ chức broadcast và hiểu giới hạn bộ nhớ trong một worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-007
+    title: Phối hợp nhiều worker bằng hệ thống truyền thông điệp bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-008
+    title: Kiểm thử kết nối đồng thời và hành vi khi gián đoạn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-testing
+  title: Kiểm thử API
+  childs:
+  - slug: api-testing-001
+    title: Xây dựng bộ kiểm thử bằng pytest và TestClient
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-testing-002
+    title: Thiết kế fixture cho ứng dụng, cấu hình và dữ liệu thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-testing-003
+    title: Thay thế dependency để cô lập API khỏi dịch vụ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-testing-004
+    title: Kiểm thử đường dẫn thành công cùng status code và response schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-testing-005
+    title: Kiểm thử tham số sai, dữ liệu thiếu và quy tắc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-testing-006
+    title: Kiểm thử xác thực, phân quyền và truy cập dữ liệu chéo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-testing-007
+    title: Kiểm thử transaction, rollback và tính độc lập của dữ liệu giữa test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-testing-008
+    title: Kiểm thử upload, cookie, header và thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-testing-009
+    title: Kiểm thử hợp đồng OpenAPI và thay đổi tương thích ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-testing-010
+    title: Phân chia kiểm thử đơn vị, tích hợp và đầu cuối theo rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-testing
+  title: Kiểm thử bất đồng bộ
+  childs:
+  - slug: async-testing-001
+    title: Sử dụng HTTP client bất đồng bộ với ASGI transport
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-002
+    title: Quản lý event loop và backend bất đồng bộ của bộ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-003
+    title: Khởi chạy lifespan rõ ràng trong cấu hình kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-004
+    title: Kiểm thử dependency yield và việc dọn tài nguyên khi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-005
+    title: Mô phỏng timeout, hủy yêu cầu và dịch vụ phụ thuộc không khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-006
+    title: Kiểm thử giới hạn đồng thời và race condition có thể quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-007
+    title: Kiểm thử BackgroundTasks, streaming và WebSocket theo vòng đời thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-testing-008
+    title: Phát hiện task còn treo, kết nối chưa đóng và tài nguyên bị rò rỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observability-and-diagnostics
+  title: Quan sát và chẩn đoán
+  childs:
+  - slug: observability-and-diagnostics-001
+    title: Thiết kế log có cấu trúc với mã yêu cầu và ngữ cảnh nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-002
+    title: Kết hợp access log máy chủ với log ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-003
+    title: Thu thập độ trễ, lưu lượng, mã lỗi và số yêu cầu đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-004
+    title: Theo dõi connection pool, thread pool và độ trễ event loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-005
+    title: Truy vết phân tán qua API, cơ sở dữ liệu và dịch vụ bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-006
+    title: Tách liveness, readiness và kiểm tra phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-007
+    title: Che dữ liệu nhạy cảm và kiểm soát nội dung request được ghi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-008
+    title: Thiết lập dashboard, SLO và cảnh báo có hành động cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-009
+    title: Điều tra lỗi bằng trace, phiên bản triển khai và dữ liệu chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-optimization
+  title: Tối ưu hiệu năng
+  childs:
+  - slug: performance-optimization-001
+    title: Đo thông lượng và phân vị độ trễ bằng tải đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-002
+    title: Phân rã thời gian kiểm tra dữ liệu, nghiệp vụ, truy vấn và tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-003
+    title: Phát hiện lời gọi blocking trong endpoint bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-004
+    title: Tái sử dụng HTTP client và pool kết nối cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-005
+    title: Tối ưu truy vấn, phân trang và kích thước payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-006
+    title: Thiết kế cache với khóa, TTL và quy tắc vô hiệu hóa rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-007
+    title: Giới hạn đồng thời để bảo vệ tài nguyên và dịch vụ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-008
+    title: Đánh giá số worker, bộ nhớ và tài nguyên CPU theo tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-009
+    title: Kiểm chứng tối ưu bằng benchmark trước và sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asgi-servers
+  title: Máy chủ ASGI
+  childs:
+  - slug: asgi-servers-001
+    title: Khởi chạy ứng dụng qua máy chủ ASGI như Uvicorn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asgi-servers-002
+    title: Quản lý địa chỉ lắng nghe, cổng và đường dẫn import ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asgi-servers-003
+    title: Phân biệt reload, nhiều worker và cơ chế quản lý tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asgi-servers-004
+    title: Hiểu việc mỗi worker có trạng thái và tài nguyên riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asgi-servers-005
+    title: Thiết kế graceful shutdown và thời hạn hoàn tất yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asgi-servers-006
+    title: Cấu hình reverse proxy, forwarded header và proxy được tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asgi-servers-007
+    title: Triển khai sau prefix đường dẫn và cấu hình root path phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asgi-servers-008
+    title: Quản lý giới hạn kết nối, timeout và yêu cầu quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asgi-servers-009
+    title: Xử lý WebSocket và streaming qua máy chủ cùng proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asgi-servers-010
+    title: Kiểm tra cấu hình sản xuất bằng yêu cầu đầu cuối thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment-and-operations
+  title: Triển khai và vận hành
+  childs:
+  - slug: deployment-and-operations-001
+    title: Đóng gói ứng dụng và phụ thuộc thành artifact có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-002
+    title: Xây dựng container với tài khoản chạy và quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-003
+    title: Cung cấp cấu hình, bí mật và kết nối dịch vụ theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-004
+    title: Chạy migration dữ liệu theo quy trình triển khai riêng có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-005
+    title: Thiết lập health check và chỉ nhận lưu lượng khi ứng dụng sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-006
+    title: Triển khai nhiều instance với trạng thái dùng chung nằm ngoài tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-007
+    title: Phát hành theo đợt và theo dõi lỗi, độ trễ sau triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-008
+    title: Rollback ứng dụng với kiểm tra tương thích schema cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-009
+    title: Xây dựng runbook cho sự cố kết nối, quá tải và khởi động thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: maintenance-and-upgrades
+  title: Bảo trì và nâng cấp
+  childs:
+  - slug: maintenance-and-upgrades-001
+    title: Quản lý tương thích giữa Python, FastAPI, Starlette và Pydantic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-002
+    title: Rà soát thay đổi API và hành vi dependency theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-003
+    title: Di chuyển mô hình, validator và serializer giữa các phiên bản Pydantic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-004
+    title: Đối chiếu OpenAPI schema và phản hồi sau nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-005
+    title: Kiểm tra tương thích công cụ kiểm thử và thư viện HTTP client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-006
+    title: Duy trì lockfile, cập nhật bảo mật và kiểm tra phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-007
+    title: Lập kế hoạch loại bỏ endpoint hoặc trường dữ liệu đã deprecated
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maintenance-and-upgrades-008
+    title: Nâng cấp theo mốc nhỏ với kiểm thử hồi quy và phương án quay lui
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-practice
+  title: Thực hành tổng hợp
+  childs:
+  - slug: integrated-practice-001
+    title: Xây dựng API CRUD có mô hình Pydantic và hợp đồng lỗi nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-002
+    title: Tổ chức dự án nhiều router với lớp nghiệp vụ và dependency có thể thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-003
+    title: Tích hợp cơ sở dữ liệu với transaction và migration có kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-004
+    title: Bổ sung xác thực token và phân quyền theo chủ sở hữu tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-005
+    title: Tạo endpoint tổng hợp nhiều API bất đồng bộ với timeout và giới hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-006
+    title: Xử lý tải tệp lớn và trả kết quả dạng streaming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-007
+    title: Thiết kế công việc nền có theo dõi trạng thái và chống xử lý trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-008
+    title: Xây dựng bộ kiểm thử HTTP, lifespan và tình huống lỗi bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-009
+    title: Đóng gói và triển khai qua ASGI sau reverse proxy với quan sát đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-practice-010
+    title: Đo tải, tối ưu điểm nghẽn và hoàn thiện tài liệu vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

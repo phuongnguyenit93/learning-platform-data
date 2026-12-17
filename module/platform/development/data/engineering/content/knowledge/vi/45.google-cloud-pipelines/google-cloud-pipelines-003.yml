@@ -1,0 +1,3 @@
+menuLevel1: Pipeline trên Google Cloud
+menuLevel2: Dùng dbt trên BigQuery để xây fact, dimension và mart có partition, clustering theo truy vấn tiêu thụ
+status: WRITTEN

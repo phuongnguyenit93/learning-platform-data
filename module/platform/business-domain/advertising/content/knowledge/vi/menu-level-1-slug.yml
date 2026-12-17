@@ -1,0 +1,115 @@
+menu:
+  - title: "Hệ sinh thái quảng cáo"
+    slug: advertising-ecosystem
+    index: 0
+  - title: "Mục tiêu và chỉ số"
+    slug: campaign-goals-and-metrics
+    index: 1
+  - title: "Tài khoản quảng cáo"
+    slug: ad-accounts
+    index: 2
+  - title: "Cấu trúc chiến dịch"
+    slug: campaign-structure
+    index: 3
+  - title: "Kế hoạch đa kênh"
+    slug: multichannel-media-planning
+    index: 4
+  - title: "Đối tượng và ngữ cảnh"
+    slug: audience-and-contextual-targeting
+    index: 5
+  - title: "Mẫu quảng cáo"
+    slug: ad-creatives
+    index: 6
+  - title: "Nguồn cung quảng cáo"
+    slug: ad-inventory
+    index: 7
+  - title: "Thỏa thuận và tính phí"
+    slug: ad-deals-and-pricing
+    index: 8
+  - title: "Ngân sách chiến dịch"
+    slug: campaign-budgets
+    index: 9
+  - title: "Tiến độ chi tiêu"
+    slug: budget-pacing
+    index: 10
+  - title: "Giá thầu và đấu giá"
+    slug: bids-and-auctions
+    index: 11
+  - title: "Mua quảng cáo tự động"
+    slug: programmatic-buying
+    index: 12
+  - title: "Quyết định phân phối"
+    slug: ad-serving-decisions
+    index: 13
+  - title: "Tần suất và độ phủ"
+    slug: frequency-and-reach
+    index: 14
+  - title: "Quảng cáo tìm kiếm"
+    slug: search-advertising
+    index: 15
+  - title: "Quảng cáo hiển thị"
+    slug: display-advertising
+    index: 16
+  - title: "Video và âm thanh"
+    slug: video-and-audio-ads
+    index: 17
+  - title: "Quảng cáo mạng xã hội"
+    slug: social-media-ads
+    index: 18
+  - title: "Quảng cáo ứng dụng"
+    slug: app-advertising
+    index: 19
+  - title: "Quảng cáo thương mại"
+    slug: shopping-ads-and-retail-media
+    index: 20
+  - title: "Nhật ký sự kiện"
+    slug: ad-event-logs
+    index: 21
+  - title: "Đo hiển thị và xem"
+    slug: impressions-and-viewability
+    index: 22
+  - title: "Lượt nhấp và truy cập"
+    slug: clicks-and-visits
+    index: 23
+  - title: "Chất lượng lưu lượng"
+    slug: traffic-quality
+    index: 24
+  - title: "Định danh và đồng ý"
+    slug: identity-and-consent
+    index: 25
+  - title: "Chuyển đổi kinh doanh"
+    slug: conversion-tracking
+    index: 26
+  - title: "Cửa sổ và độ trễ"
+    slug: conversion-windows-and-latency
+    index: 27
+  - title: "Phân bổ đóng góp"
+    slug: attribution-models
+    index: 28
+  - title: "Đo lường đa kênh"
+    slug: cross-channel-measurement
+    index: 29
+  - title: "Báo cáo chiến dịch"
+    slug: campaign-reporting
+    index: 30
+  - title: "Đối soát số liệu"
+    slug: ad-metric-reconciliation
+    index: 31
+  - title: "Công nợ quảng cáo"
+    slug: ad-billing-and-settlement
+    index: 32
+  - title: "Tối ưu và thử nghiệm"
+    slug: campaign-optimization-and-experiments
+    index: 33
+  - title: "Nội dung và an toàn"
+    slug: content-policy-and-brand-safety
+    index: 34
+  - title: "Vận hành và sự cố"
+    slug: ad-operations-and-incidents
+    index: 35
+  - title: "Nghiệm thu nghiệp vụ"
+    slug: ad-campaign-acceptance
+    index: 36
+  - title: "Thực hành xuyên suốt"
+    slug: campaign-case-study
+    index: 37

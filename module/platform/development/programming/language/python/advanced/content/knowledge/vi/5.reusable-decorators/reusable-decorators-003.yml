@@ -1,0 +1,3 @@
+menuLevel1: Decorator dùng lại
+menuLevel2: Cache với lru_cache, yêu cầu hash và giới hạn vòng đời kết quả
+status: ""

@@ -1,0 +1,3820 @@
+menu:
+- slug: game-operations
+  title: Bản đồ vận hành game
+  childs:
+  - slug: game-operations-001
+    title: Vòng chơi và các hoạt động tạo giá trị cho người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-002
+    title: Quan hệ giữa tài khoản, nhân vật, máy chủ và mùa giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-003
+    title: Phân biệt luật chiến đấu, luật tiến trình và luật kinh tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-004
+    title: Quyền quyết định của thiết kế game, vận hành và hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-005
+    title: Nguồn dữ liệu có thẩm quyền về tài sản và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-006
+    title: Ranh giới giữa tài sản trong game và tiền thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-007
+    title: Phân vùng người chơi theo nền tảng và khu vực phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-008
+    title: Luật áp dụng theo chế độ chơi và phiên bản nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-009
+    title: Cam kết trải nghiệm khi người chơi mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-010
+    title: Các bất biến về sở hữu, số dư và quyền nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: player-accounts
+  title: Tài khoản người chơi
+  childs:
+  - slug: player-accounts-001
+    title: Vòng đời tài khoản từ chơi thử đến ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-accounts-002
+    title: Chuyển tài khoản khách thành tài khoản đã liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-accounts-003
+    title: Liên kết nhiều phương thức đăng nhập vào cùng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-accounts-004
+    title: Xử lý hai hồ sơ game khi liên kết trùng danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-accounts-005
+    title: Quyền truy cập tài sản khi đăng nhập trên thiết bị mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-accounts-006
+    title: Giới hạn phiên đồng thời trên nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-accounts-007
+    title: Khôi phục tài khoản và chứng cứ quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-accounts-008
+    title: Đóng băng tài khoản khi có tranh chấp tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-accounts-009
+    title: Khóa tài khoản có thời hạn và ảnh hưởng đến quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-accounts-010
+    title: Xóa tài khoản với nhiệm vụ, vật phẩm và giao dịch còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: characters-and-servers
+  title: Nhân vật và máy chủ
+  childs:
+  - slug: characters-and-servers-001
+    title: Giới hạn tạo nhân vật và chọn máy chủ khởi đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-servers-002
+    title: Phạm vi chia sẻ tài sản giữa các nhân vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-servers-003
+    title: Quyền lợi dùng chung tài khoản và quyền lợi riêng nhân vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-servers-004
+    title: Đổi tên nhân vật và bảo toàn lịch sử thành tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-servers-005
+    title: Xóa rồi khôi phục nhân vật đang sở hữu vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-servers-006
+    title: Chuyển máy chủ với số dư và nhiệm vụ đang thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-servers-007
+    title: Gộp máy chủ và xử lý trùng tên, bang hội, thứ hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-servers-008
+    title: Đồng bộ tiến trình giữa các nền tảng có quyền lợi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-servers-009
+    title: Tách dữ liệu thử nghiệm khỏi tài sản của người chơi thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: characters-and-servers-010
+    title: Nghiệm thu chuyển nhân vật không nhân đôi tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: play-sessions-and-match-results
+  title: Phiên chơi và kết quả trận
+  childs:
+  - slug: play-sessions-and-match-results-001
+    title: Điều kiện vào trận và thời điểm tiêu hao vé tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: play-sessions-and-match-results-002
+    title: Trạng thái trận từ chuẩn bị đến kết quả được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: play-sessions-and-match-results-003
+    title: Xác định người tham gia hợp lệ và thời lượng đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: play-sessions-and-match-results-004
+    title: Luật thắng, thua, hòa và kết thúc trận sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: play-sessions-and-match-results-005
+    title: Thoát trận, vắng mặt và hình phạt bỏ cuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: play-sessions-and-match-results-006
+    title: Mất kết nối rồi tham gia lại cùng trận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: play-sessions-and-match-results-007
+    title: Phân xử kết quả trận bị gián đoạn toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: play-sessions-and-match-results-008
+    title: Tiếp nhận kết quả đến muộn hoặc gửi nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: play-sessions-and-match-results-009
+    title: Hủy kết quả trận và các quyền thưởng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: play-sessions-and-match-results-010
+    title: Nghiệm thu một trận chỉ tạo một kết quả kinh tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: progression-and-unlocks
+  title: Tiến trình và mở khóa
+  childs:
+  - slug: progression-and-unlocks-001
+    title: Điểm kinh nghiệm, cấp độ và ngưỡng tăng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-unlocks-002
+    title: Thứ tự mở tính năng theo tiến trình người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-unlocks-003
+    title: Điều kiện mở bản đồ, chế độ chơi và độ khó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-unlocks-004
+    title: Tiến trình chung tài khoản và tiến trình từng nhân vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-unlocks-005
+    title: Ghi nhận mốc hoàn thành chỉ được hưởng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-unlocks-006
+    title: Xử lý vượt nhiều cấp trong cùng một lần nhận kinh nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-unlocks-007
+    title: Hạ cấp hoặc đặt lại tiến trình theo thể lệ game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-unlocks-008
+    title: Điều chỉnh đường cong kinh nghiệm cho người chơi hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-unlocks-009
+    title: Cơ chế bắt kịp cho người chơi mới và quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: progression-and-unlocks-010
+    title: Nghiệm thu mở khóa khi kết quả trận bị điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quests-and-achievements
+  title: Nhiệm vụ và thành tựu
+  childs:
+  - slug: quests-and-achievements-001
+    title: Điều kiện nhận và kích hoạt một nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-002
+    title: Mục tiêu đếm lượt, tích lũy và đạt ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-003
+    title: Chuỗi nhiệm vụ với bước phụ thuộc và nhánh lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-004
+    title: Ghi nhận cùng hành động vào nhiều nhiệm vụ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-005
+    title: Phân biệt hoàn thành nhiệm vụ và nhận phần thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-006
+    title: Nhiệm vụ hằng ngày với giới hạn theo tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-007
+    title: Nhiệm vụ lặp lại và quy tắc tạo lượt mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-008
+    title: Hủy, đổi hoặc hết hạn nhiệm vụ đang thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-009
+    title: Thành tựu trọn đời và thành tựu giới hạn theo mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-010
+    title: Sửa tiến độ nhiệm vụ khi sự kiện gốc bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quests-and-achievements-011
+    title: Nghiệm thu sự kiện lặp không tăng tiến độ hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: playtime-and-attempts
+  title: Thời gian và lượt chơi
+  childs:
+  - slug: playtime-and-attempts-001
+    title: Ngày nghiệp vụ và múi giờ dùng để đặt lại lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtime-and-attempts-002
+    title: Mốc mở, đóng và khoảng thời gian được phép hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtime-and-attempts-003
+    title: Năng lượng tự hồi với giới hạn tích trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtime-and-attempts-004
+    title: Năng lượng tặng thêm và thứ tự tiêu hao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtime-and-attempts-005
+    title: Vé vào lượt chơi và quyền hoàn vé khi hủy trận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtime-and-attempts-006
+    title: Giới hạn lượt miễn phí và lượt mua bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtime-and-attempts-007
+    title: Thời gian chờ giữa hai lần sử dụng quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtime-and-attempts-008
+    title: Hoạt động đang diễn ra khi sang ngày nghiệp vụ mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtime-and-attempts-009
+    title: Bù thời gian quyền lợi khi game bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: playtime-and-attempts-010
+    title: Nghiệm thu thay đổi giờ thiết bị không tạo thêm lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-economy-models
+  title: Mô hình kinh tế game
+  childs:
+  - slug: game-economy-models-001
+    title: Bản đồ nguồn phát sinh và nơi tiêu hao tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-models-002
+    title: Tiền phổ thông, tiền cao cấp và tài nguyên giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-models-003
+    title: Kinh tế khép kín và kinh tế có trao đổi giữa người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-models-004
+    title: Liên kết thời gian chơi, độ khó và giá trị phần thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-models-005
+    title: Giá trị công dụng và độ khan hiếm của vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-models-006
+    title: Tài nguyên tự sinh và tài nguyên do người chơi chuyển giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-models-007
+    title: Cân bằng cơ hội giữa người chơi trả tiền và miễn phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-models-008
+    title: Ngân sách phát hành tài nguyên theo vòng chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-models-009
+    title: Giả định kinh tế cho nhóm người chơi mới và lâu năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-economy-models-010
+    title: Rủi ro vòng chuyển đổi tài nguyên tạo lợi nhuận vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: virtual-currencies-and-balances
+  title: Tiền tệ và số dư
+  childs:
+  - slug: virtual-currencies-and-balances-001
+    title: Đơn vị tính và quy tắc làm tròn tiền trong game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-002
+    title: Số dư sở hữu, khả dụng và đang được giữ chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-003
+    title: Tách số dư mua bằng tiền thật và số dư được tặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-004
+    title: Ưu tiên tiêu tiền ảo mua bằng tiền thật hay tiền thưởng sắp hết hạn theo luật chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-005
+    title: Giới hạn số dư và xử lý khoản nhận vượt trần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-006
+    title: Tiền có hạn dùng và thời điểm ngừng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-007
+    title: Quy đổi giữa các loại tiền theo tỷ lệ có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-008
+    title: Số dư bị phong tỏa do điều tra giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-009
+    title: Chính sách thiếu số dư khi cần thu hồi khoản đã cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-010
+    title: Biến động số dư theo người chơi và mã nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-currencies-and-balances-011
+    title: Nghiệm thu số dư sau mua, thưởng, hoàn và thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-game-resource-generation
+  title: Nguồn phát sinh tài nguyên
+  childs:
+  - slug: in-game-resource-generation-001
+    title: Tài nguyên từ kết quả trận và mức đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-resource-generation-002
+    title: Tài nguyên từ nhiệm vụ và mốc tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-resource-generation-003
+    title: Thu nhập thụ động trong thời gian không đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-resource-generation-004
+    title: Giới hạn tích lũy và nhận thu nhập thụ động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-resource-generation-005
+    title: Tài nguyên từ quảng cáo có thưởng đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-resource-generation-006
+    title: Quà giới thiệu người chơi với điều kiện hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-resource-generation-007
+    title: Mã quà tặng và giới hạn sử dụng theo chiến dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-resource-generation-008
+    title: Quà do vận hành cấp theo danh sách đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-resource-generation-009
+    title: Trần nhận tài nguyên theo ngày và theo hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-resource-generation-010
+    title: Truy ngược mỗi khoản cấp về nguồn phát sinh ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resource-sinks-and-balance
+  title: Tiêu hao và cân bằng
+  childs:
+  - slug: resource-sinks-and-balance-001
+    title: Chi phí vào trận, sửa chữa và sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-002
+    title: Đường cong chi phí theo cấp và độ hiếm vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-003
+    title: Nơi tiêu hao bắt buộc và lựa chọn tiêu hao tự nguyện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-004
+    title: Phí giao dịch và tác động đến tiền lưu hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-005
+    title: Tỷ lệ tài nguyên phát sinh so với tài nguyên bị tiêu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-006
+    title: Tốc độ tích lũy và thời gian đạt mục tiêu mua sắm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-007
+    title: Phân biệt lạm phát giá với thay đổi cơ cấu vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-008
+    title: Dư thừa tài nguyên ở nhóm người chơi cuối tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-009
+    title: Tác động kinh tế khi giảm chi phí nâng cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-010
+    title: Mô phỏng thay đổi phần thưởng với ba nhóm người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resource-sinks-and-balance-011
+    title: Ngưỡng can thiệp khi nguồn tài nguyên tăng bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: item-catalog
+  title: Danh mục vật phẩm
+  childs:
+  - slug: item-catalog-001
+    title: Phân biệt loại vật phẩm và từng bản thể được sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-catalog-002
+    title: Thuộc tính công dụng, phẩm chất và độ hiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-catalog-003
+    title: Vật phẩm cộng dồn và vật phẩm có định danh riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-catalog-004
+    title: Vật phẩm tiêu hao, trang bị và ngoại hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-catalog-005
+    title: Vật phẩm khóa theo tài khoản hoặc nhân vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-catalog-006
+    title: Điều kiện cấp độ và chế độ chơi được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-catalog-007
+    title: Gói vật phẩm cố định và quyền chọn thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-catalog-008
+    title: Vật phẩm tạm thời và thời hạn tính từ lúc kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-catalog-009
+    title: Phiên bản thuộc tính khi điều chỉnh vật phẩm đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-catalog-010
+    title: Ngừng bán vật phẩm nhưng duy trì quyền sở hữu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-and-item-ownership
+  title: Kho và quyền sở hữu
+  childs:
+  - slug: inventory-and-item-ownership-001
+    title: Phạm vi kho tài khoản, nhân vật và máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-002
+    title: Sức chứa kho theo ô, loại và số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-003
+    title: Gộp và tách chồng vật phẩm có thuộc tính khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-004
+    title: Vật phẩm đang trang bị và vật phẩm nằm trong kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-005
+    title: Khóa bảo vệ vật phẩm khỏi bán hoặc phân rã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-006
+    title: Giữ chỗ vật phẩm khi giao dịch chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-007
+    title: Nhận vật phẩm khi kho không còn chỗ trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-008
+    title: Quyền sử dụng vật phẩm dùng chung giữa nhân vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-009
+    title: Lịch sử sở hữu qua các lần chuyển giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-010
+    title: Xử lý vật phẩm thất lạc khi thay đổi cấu trúc kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-item-ownership-011
+    title: Nghiệm thu cùng một vật phẩm không thuộc hai chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: item-lifecycle
+  title: Vòng đời vật phẩm
+  childs:
+  - slug: item-lifecycle-001
+    title: Tạo vật phẩm với nguồn gốc và thời điểm phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-lifecycle-002
+    title: Kích hoạt vật phẩm và thời điểm bắt đầu hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-lifecycle-003
+    title: Tiêu dùng một phần vật phẩm có nhiều lượt sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-lifecycle-004
+    title: Trang bị và tháo vật phẩm đang có hiệu ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-lifecycle-005
+    title: Độ bền, hỏng hóc và quyền sửa chữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-lifecycle-006
+    title: Bán lại vật phẩm cho cửa hàng trong game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-lifecycle-007
+    title: Phân rã và chuyển vật phẩm thành nguyên liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-lifecycle-008
+    title: Hết hạn vật phẩm đang trang bị hoặc đang rao bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-lifecycle-009
+    title: Tiêu hủy tự nguyện và điều kiện khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-lifecycle-010
+    title: Chuyển đổi vật phẩm lỗi thời sang tài nguyên thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: crafting-and-upgrades
+  title: Chế tạo và nâng cấp
+  childs:
+  - slug: crafting-and-upgrades-001
+    title: Công thức chế tạo và điều kiện sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crafting-and-upgrades-002
+    title: Chọn nguyên liệu hợp lệ theo phẩm chất và trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crafting-and-upgrades-003
+    title: Tiêu hao nguyên liệu gắn với tạo vật phẩm đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crafting-and-upgrades-004
+    title: Hàng đợi chế tạo và thời gian hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crafting-and-upgrades-005
+    title: Hủy chế tạo với phần nguyên liệu được hoàn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crafting-and-upgrades-006
+    title: Nâng cấp bảo đảm thành công và chi phí theo cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crafting-and-upgrades-007
+    title: Nâng cấp xác suất với kết quả thất bại cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crafting-and-upgrades-008
+    title: Bảo vệ vật phẩm và tích lũy bảo đảm sau thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crafting-and-upgrades-009
+    title: Kế thừa thuộc tính khi hợp nhất nhiều vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: crafting-and-upgrades-010
+    title: Nghiệm thu hai yêu cầu nâng cấp cùng chọn một nguyên liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-game-store-and-pricing
+  title: Cửa hàng và giá bán
+  childs:
+  - slug: in-game-store-and-pricing-001
+    title: Phạm vi hiển thị cửa hàng theo đối tượng người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-store-and-pricing-002
+    title: Giá bán bằng một hoặc nhiều loại tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-store-and-pricing-003
+    title: Giá theo gói và giá trị của từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-store-and-pricing-004
+    title: Khuyến mại có thời hạn và thời điểm xác nhận giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-store-and-pricing-005
+    title: Giới hạn mua theo ngày, mùa và tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-store-and-pricing-006
+    title: Số lượng hàng chung và hàng riêng từng người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-store-and-pricing-007
+    title: Làm mới danh sách hàng với điều kiện miễn phí hoặc trả phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-store-and-pricing-008
+    title: Ưu đãi cá nhân hóa và điều kiện được hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-store-and-pricing-009
+    title: Đổi giá trong lúc người chơi đang xác nhận mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-game-store-and-pricing-010
+    title: Nghiệm thu mua sát giờ đóng cửa hàng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: virtual-asset-transactions
+  title: Giao dịch tài sản
+  childs:
+  - slug: virtual-asset-transactions-001
+    title: Định danh một ý định mua hoặc chuyển tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-002
+    title: Trạng thái giao dịch từ tiếp nhận đến hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-003
+    title: Kiểm tra điều kiện và giữ chỗ tài nguyên trước giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-004
+    title: Ràng buộc trừ tiền và cấp vật phẩm thành một kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-005
+    title: Thử lại cùng giao dịch sau khi không nhận được phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-006
+    title: Phân biệt giao dịch mới với lần gửi lại yêu cầu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-007
+    title: Hai giao dịch dùng chung số dư 150 vàng để mua món 100 vàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-008
+    title: Hai giao dịch tranh chấp vật phẩm cuối cùng trong kho
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-009
+    title: Hủy giao dịch đang chờ và giải phóng tài nguyên giữ chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-010
+    title: Giao dịch hoàn tất nhưng màn hình người chơi chưa cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-transactions-011
+    title: Chứng cứ hoàn tất và liên kết các biến động tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: real-money-purchases
+  title: Mua bằng tiền thật
+  childs:
+  - slug: real-money-purchases-001
+    title: Phân biệt đơn mua, xác nhận thanh toán và quyền nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-money-purchases-002
+    title: Liên kết đơn thanh toán với đúng tài khoản game
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-money-purchases-003
+    title: Gói tiền cao cấp và quà thưởng của lần mua đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-money-purchases-004
+    title: Mua hộ hoặc tặng gói khi game cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-money-purchases-005
+    title: Đơn chờ thanh toán và thời gian giữ ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-money-purchases-006
+    title: Thanh toán thành công nhưng tài sản chưa được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-money-purchases-007
+    title: Thông báo thanh toán lặp và giới hạn cấp hàng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-money-purchases-008
+    title: Đổi thiết bị khi đơn mua đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-money-purchases-009
+    title: Đối chiếu đơn hàng và trạng thái cửa hàng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-money-purchases-010
+    title: Quyền lợi xuyên nền tảng theo điều khoản từng kênh bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: player-to-player-trading
+  title: Trao đổi giữa người chơi
+  childs:
+  - slug: player-to-player-trading-001
+    title: Điều kiện được phép trao đổi tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-to-player-trading-002
+    title: Vật phẩm bị cấm chuyển giao và thời gian chờ sau nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-to-player-trading-003
+    title: Đề nghị trao đổi với hai bên cùng xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-to-player-trading-004
+    title: Thay đổi nội dung trao đổi trước lúc chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-to-player-trading-005
+    title: Ký gửi vật phẩm và giữ chỗ tài sản rao bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-to-player-trading-006
+    title: Khớp lệnh mua với giá và số lượng đã cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-to-player-trading-007
+    title: Phí, khoản nhận ròng và thời điểm ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-to-player-trading-008
+    title: Rút tin bán khi đã có người mua đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-to-player-trading-009
+    title: Trao đổi bị gián đoạn và hoàn trả tài sản giữ chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-to-player-trading-010
+    title: Truy nguyên vật phẩm gian lận qua chuỗi chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reward-eligibility
+  title: Quyền nhận phần thưởng
+  childs:
+  - slug: reward-eligibility-001
+    title: Nguồn phát sinh quyền thưởng và đối tượng thụ hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-002
+    title: Điều kiện đủ, được cấp quyền và đã nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-003
+    title: Thưởng một lần theo tài khoản, nhân vật hoặc mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-004
+    title: Thưởng theo thành tích cá nhân và theo đóng góp nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-005
+    title: Thưởng chọn một trong nhiều vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-006
+    title: Thưởng cố định và thưởng tính theo kết quả thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-007
+    title: Quyền thưởng chồng lấn từ nhiều chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-008
+    title: Mốc khóa đối tượng và phiên bản quy tắc phần thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-009
+    title: Thời hạn nhận quyền thưởng đã được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-010
+    title: Chuyển nhân vật hoặc máy chủ trước lúc nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-eligibility-011
+    title: Hủy điều kiện gốc khi quyền thưởng chưa được nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reward-delivery-and-claims
+  title: Phân phối và nhận thưởng
+  childs:
+  - slug: reward-delivery-and-claims-001
+    title: Phát thưởng tự động và người chơi chủ động nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-002
+    title: Hòm thư phần thưởng với trạng thái chưa nhận và đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-003
+    title: Định danh lần nhận theo người chơi và quyền thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-004
+    title: Nhận lại 100 vàng sau mất kết nối không tạo thêm vàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-005
+    title: Bấm nhận đồng thời trên hai thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-006
+    title: Nhận cả gói khi một thành phần vượt sức chứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-007
+    title: Phát thưởng hàng loạt với người nhận thành công từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-008
+    title: Phát bù cho đối tượng bị bỏ sót trong đợt trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-009
+    title: Thư thưởng hết hạn trong khi yêu cầu nhận đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-010
+    title: Đối soát danh sách đủ điều kiện với tài sản thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reward-delivery-and-claims-011
+    title: Kết thúc đợt phát khi còn quyền thưởng chưa xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: random-rewards
+  title: Phần thưởng ngẫu nhiên
+  childs:
+  - slug: random-rewards-001
+    title: Bảng rơi vật phẩm và phạm vi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-rewards-002
+    title: Xác suất độc lập và xác suất thay đổi theo lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-rewards-003
+    title: Giới hạn nhận vật phẩm hiếm theo người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-rewards-004
+    title: Cơ chế bảo đảm sau số lần chưa nhận vật phẩm mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-rewards-005
+    title: Phân biệt lượt mở miễn phí và lượt mở trả phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-rewards-006
+    title: Chuyển vật phẩm trùng thành tài nguyên bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-rewards-007
+    title: Chốt kết quả ngẫu nhiên trước khi hiển thị cho người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-rewards-008
+    title: Mất kết nối khi mở rương và truy lại kết quả đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-rewards-009
+    title: Công bố xác suất theo thị trường và phiên bản áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-rewards-010
+    title: Đối chiếu phân phối thực tế với bảng xác suất công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: live-events
+  title: Sự kiện vận hành
+  childs:
+  - slug: live-events-001
+    title: Vòng đời sự kiện từ công bố đến kết thúc nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-events-002
+    title: Điều kiện tham gia theo tiến trình và thời điểm đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-events-003
+    title: Lịch sự kiện toàn máy chủ và lịch riêng từng người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-events-004
+    title: Nhiệm vụ và cửa hàng chỉ tồn tại trong sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-events-005
+    title: Tài nguyên sự kiện và quy tắc chuyển đổi khi kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-events-006
+    title: Nhiều sự kiện cùng tăng thưởng cho một hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-events-007
+    title: Gia hạn sự kiện với người đã hoàn thành trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-events-008
+    title: Dừng khẩn sự kiện có lỗi phát tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-events-009
+    title: Mở lại sự kiện và bảo toàn tiến độ đã được công nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: live-events-010
+    title: Nghiệm thu sự kiện kết thúc trước lúc trao vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: daily-check-ins-and-benefit-packs
+  title: Điểm danh và gói quyền lợi
+  childs:
+  - slug: daily-check-ins-and-benefit-packs-001
+    title: Điểm danh theo ngày lịch và theo chuỗi đăng nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-check-ins-and-benefit-packs-002
+    title: Bỏ lỡ ngày điểm danh và điều kiện điểm danh bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-check-ins-and-benefit-packs-003
+    title: Quà người chơi mới với mốc tính từ lần đăng nhập đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-check-ins-and-benefit-packs-004
+    title: Quà quay lại và thời gian không hoạt động hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-check-ins-and-benefit-packs-005
+    title: Gói tháng với quyền nhận quà theo ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-check-ins-and-benefit-packs-006
+    title: Gia hạn gói quyền lợi trước và sau ngày hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-check-ins-and-benefit-packs-007
+    title: Quà chưa nhận khi gói tháng đã hết hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-check-ins-and-benefit-packs-008
+    title: Quyền lợi hội viên theo cấp và thời gian tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-check-ins-and-benefit-packs-009
+    title: Đóng băng tài khoản trong thời gian gói còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-check-ins-and-benefit-packs-010
+    title: Nghiệm thu nhận quà ngày trên nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seasons-and-season-passes
+  title: Mùa giải và vé mùa
+  childs:
+  - slug: seasons-and-season-passes-001
+    title: Lịch mùa với giai đoạn chơi và giai đoạn nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-season-passes-002
+    title: Điều kiện gia nhập mùa đang diễn ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-season-passes-003
+    title: Điểm tiến trình mùa và giới hạn tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-season-passes-004
+    title: Nhánh thưởng miễn phí và nhánh thưởng trả phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-season-passes-005
+    title: Mua vé mùa sau khi đã đạt nhiều mốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-season-passes-006
+    title: Mua cấp vé mùa và xử lý vượt cấp tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-season-passes-007
+    title: Nhiệm vụ mùa với thời gian mở theo từng tuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-season-passes-008
+    title: Chuyển tiếp tiền, vật phẩm và tiến trình sang mùa mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-season-passes-009
+    title: Đổi luật vé mùa với quyền đã mua còn hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasons-and-season-passes-010
+    title: Nghiệm thu hết mùa khi đơn mua vé chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scoring-and-leaderboards
+  title: Điểm và bảng xếp hạng
+  childs:
+  - slug: scoring-and-leaderboards-001
+    title: Đối tượng xếp hạng là cá nhân, đội hay bang hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-002
+    title: Điểm cộng dồn, điểm cao nhất và điểm gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-003
+    title: Tiêu chí hợp lệ để xuất hiện trên bảng xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-004
+    title: Phân bảng theo khu vực, máy chủ và nhóm trình độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-005
+    title: Điểm âm, trừ điểm và giới hạn điểm theo thể lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-006
+    title: Đồng điểm với thứ tự ưu tiên nhiều tiêu chí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-007
+    title: Xếp cùng hạng và tác động đến các vị trí kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-008
+    title: Thời điểm đạt điểm dùng để phân định đồng điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-009
+    title: Kết quả đến muộn làm thay đổi thứ hạng hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-010
+    title: Ẩn người đang bị điều tra khỏi bảng công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scoring-and-leaderboards-011
+    title: Nghiệm thu tính thứ hạng ở ranh giới nhóm nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: season-close-and-rank-rewards
+  title: Chốt mùa và phát thưởng hạng
+  childs:
+  - slug: season-close-and-rank-rewards-001
+    title: Thời điểm ngừng nhận điểm cho mùa đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-002
+    title: Khoảng chờ xác minh kết quả trận sát giờ chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-003
+    title: Đồng điểm ở vị trí cuối cùng được nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-004
+    title: Chụp danh sách kết quả và phiên bản thể lệ dùng chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-005
+    title: Xác định bậc thưởng từ hạng tuyệt đối và tỷ lệ phần trăm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-006
+    title: Loại người không đủ điều kiện trước khi khóa danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-007
+    title: Phát thưởng theo danh sách đã duyệt thay vì hạng đang đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-008
+    title: Điều chỉnh điểm sau khi danh sách thưởng đã bị khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-009
+    title: Tước hạng sau phát thưởng và xác định người được bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-010
+    title: Mở mùa mới khi khiếu nại mùa cũ chưa giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-close-and-rank-rewards-011
+    title: Nghiệm thu chạy lại đợt phát thưởng không cấp thêm lần nữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: guilds-and-group-activities
+  title: Bang hội và hoạt động nhóm
+  childs:
+  - slug: guilds-and-group-activities-001
+    title: Gia nhập, rời và thay đổi quyền trong bang hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guilds-and-group-activities-002
+    title: Điều kiện tham gia hoạt động theo thời gian gắn bó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guilds-and-group-activities-003
+    title: Đóng góp tài nguyên vào quỹ bang hội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guilds-and-group-activities-004
+    title: Quyền chi quỹ và giới hạn theo vai trò thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guilds-and-group-activities-005
+    title: Điểm đóng góp cá nhân trong kết quả tập thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guilds-and-group-activities-006
+    title: Chia chiến lợi phẩm theo cơ chế đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guilds-and-group-activities-007
+    title: Rời nhóm sau trận nhưng trước lúc phân phối thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guilds-and-group-activities-008
+    title: Thay đội hình trong một đợt hoạt động nhiều lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guilds-and-group-activities-009
+    title: Giải thể bang hội khi còn quỹ và quyền thưởng chưa chia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guilds-and-group-activities-010
+    title: Nghiệm thu cùng đóng góp không được tính cho hai nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: matchmaking-and-competition
+  title: Ghép trận và cạnh tranh
+  childs:
+  - slug: matchmaking-and-competition-001
+    title: Điều kiện vào hàng chờ theo chế độ và đội hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matchmaking-and-competition-002
+    title: Mục tiêu cân bằng trình độ với thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matchmaking-and-competition-003
+    title: Điểm kỹ năng và điểm hiển thị cho người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matchmaking-and-competition-004
+    title: Trận phân hạng và điều kiện được xếp bậc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matchmaking-and-competition-005
+    title: Thăng hạng, xuống hạng và vùng bảo vệ theo thể lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matchmaking-and-competition-006
+    title: Ghép đội có thành viên chênh lệch trình độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matchmaking-and-competition-007
+    title: Từ chối trận đã ghép và thời gian hạn chế tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matchmaking-and-competition-008
+    title: Hủy trận do thiếu người với điểm và vé đã giữ chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matchmaking-and-competition-009
+    title: Hạn chế gặp lặp cùng đối thủ để bảo vệ tính cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matchmaking-and-competition-010
+    title: Nghiệm thu trận bị hủy không đồng thời cộng và trừ hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cheating-and-abuse
+  title: Gian lận và lạm dụng
+  childs:
+  - slug: cheating-and-abuse-001
+    title: Phân biệt bất thường, nghi vấn và kết luận vi phạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-002
+    title: Nhận diện tài nguyên phát sinh ngoài vòng chơi cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-003
+    title: Lạm dụng nhiều tài khoản để nhận quà giới thiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-004
+    title: Tự động chơi và khai thác phần thưởng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-005
+    title: Dàn xếp trận để chuyển điểm hoặc tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-006
+    title: Chuyển tài sản qua trung gian nhằm che nguồn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-007
+    title: Tạm giữ tài sản và quyền thưởng đang bị điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-008
+    title: Phạm vi xử lý theo trận, nhân vật và tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-009
+    title: Chứng cứ vi phạm gắn với kết quả và giao dịch cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-010
+    title: Khôi phục quyền lợi khi kết luận vi phạm bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cheating-and-abuse-011
+    title: Nghiệm thu xử phạt không thu hồi nhầm tài sản hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: refunds-and-asset-revocation
+  title: Hoàn tiền và thu hồi
+  childs:
+  - slug: refunds-and-asset-revocation-001
+    title: Phân biệt hoàn thanh toán, hoàn tài nguyên và hủy thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-002
+    title: Xác định tài sản đã cấp từ một đơn thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-003
+    title: Hoàn tiền toàn phần và hoàn từng thành phần gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-004
+    title: Thu hồi tiền cao cấp còn nguyên trong số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-005
+    title: Thu hồi khi tiền đã dùng mua vật phẩm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-006
+    title: Xử lý vật phẩm đã tiêu dùng hoặc đã chuyển chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-007
+    title: Khoản cần thu hồi vượt tài sản khả dụng của người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-008
+    title: Thu hồi quà kèm theo đơn mua đã bị hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-009
+    title: Điều chỉnh thưởng mùa đã dùng để nâng cấp trang bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-010
+    title: Thông báo hoàn tiền đến nhiều lần hoặc sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: refunds-and-asset-revocation-011
+    title: Đối soát tài sản trước và sau chuỗi thu hồi liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: player-support-and-compensation
+  title: Hỗ trợ và bồi hoàn
+  childs:
+  - slug: player-support-and-compensation-001
+    title: Tra cứu phản ánh mất tiền nhưng chưa nhận vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-support-and-compensation-002
+    title: Tra cứu phản ánh mất thưởng sau khi đổi thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-support-and-compensation-003
+    title: Bằng chứng người chơi với lịch sử biến động tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-support-and-compensation-004
+    title: Phạm vi quyền sửa tài sản của nhân viên hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-support-and-compensation-005
+    title: Phê duyệt cấp bù theo giá trị và nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-support-and-compensation-006
+    title: Tách khôi phục tài sản gốc khỏi quà xin lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-support-and-compensation-007
+    title: Bồi hoàn diện rộng theo khoảng thời gian bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-support-and-compensation-008
+    title: Loại người đã được xử lý riêng khỏi danh sách cấp bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-support-and-compensation-009
+    title: Thu hồi khoản cấp bù sai mà vẫn giữ lịch sử xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: player-support-and-compensation-010
+    title: Nghiệm thu đóng yêu cầu hỗ trợ sau khi tài sản đã khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rule-changes-and-game-balance
+  title: Thay đổi luật và cân bằng
+  childs:
+  - slug: rule-changes-and-game-balance-001
+    title: Phiên bản luật kinh tế và mốc bắt đầu hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rule-changes-and-game-balance-002
+    title: Điều chỉnh chỉ số vật phẩm đang có người sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rule-changes-and-game-balance-003
+    title: Thay giá vật phẩm với đơn mua còn đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rule-changes-and-game-balance-004
+    title: Thay nhiệm vụ với tiến độ người chơi đã tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rule-changes-and-game-balance-005
+    title: Thay bảng thưởng với quyền nhận đã được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rule-changes-and-game-balance-006
+    title: Giới hạn tác động khi thử cân bằng trên một nhóm người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rule-changes-and-game-balance-007
+    title: So sánh hiệu quả thay đổi theo cùng giai đoạn tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rule-changes-and-game-balance-008
+    title: Điều kiện dừng thử nghiệm khi kinh tế mất cân đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rule-changes-and-game-balance-009
+    title: Khôi phục luật cũ với giao dịch phát sinh dưới luật mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rule-changes-and-game-balance-010
+    title: Nghiệm thu khách chơi phiên bản cũ trong đợt cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: economy-and-player-behavior-metrics
+  title: Đo lường kinh tế và hành vi
+  childs:
+  - slug: economy-and-player-behavior-metrics-001
+    title: Người chơi hoạt động theo ngày nghiệp vụ và nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-002
+    title: Giữ chân theo nhóm ngày gia nhập và mốc tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-003
+    title: Tỷ lệ hoàn thành nhiệm vụ và điểm rơi rời bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-004
+    title: Phân phối số dư theo nhóm người chơi thay vì số trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-005
+    title: Tốc độ phát sinh và tiêu hao từng loại tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-006
+    title: Sức mua và thời gian cần để đạt một vật phẩm mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-007
+    title: Tỷ lệ nhận thưởng thành công theo nguồn và kênh nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-008
+    title: Chuyển đổi mua hàng với hoàn tiền và đơn chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-009
+    title: Tập trung sở hữu vật phẩm hiếm và chênh lệch tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-010
+    title: Dấu hiệu tác động của sự kiện lên kinh tế thường kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: economy-and-player-behavior-metrics-011
+    title: Phân biệt tăng trưởng kinh tế thật với dữ liệu ghi nhận trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: virtual-asset-reconciliation
+  title: Dữ liệu và đối soát tài sản
+  childs:
+  - slug: virtual-asset-reconciliation-001
+    title: Khóa nghiệp vụ liên kết người chơi, quyền thưởng và giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-002
+    title: Sổ biến động với số lượng trước, tăng giảm và số lượng sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-003
+    title: Mã nguồn phát sinh, nơi tiêu dùng và nguyên nhân thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-004
+    title: Theo dõi một vật phẩm qua tạo, chuyển, dùng và tiêu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-005
+    title: Đối chiếu số dư đầu kỳ với toàn bộ biến động trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-006
+    title: Tách chuyển giao nội bộ khỏi phát hành tài nguyên mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-007
+    title: Đối chiếu quyền nhận, lượt nhận và tài sản thực cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-008
+    title: Đối chiếu danh sách thưởng hạng với kết quả mùa đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-009
+    title: Xác định biến động đến muộn khi đối soát theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-010
+    title: Sửa chênh lệch bằng giao dịch điều chỉnh có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtual-asset-reconciliation-011
+    title: Nghiệm thu truy nguyên một khoản bồi hoàn đến sự cố gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-service-incidents
+  title: Sự cố dịch vụ game
+  childs:
+  - slug: game-service-incidents-001
+    title: Phân loại sự cố theo mất quyền chơi và sai lệch tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-service-incidents-002
+    title: Tạm dừng cửa hàng khi phát hiện trừ tiền sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-service-incidents-003
+    title: Tạm dừng nhận thưởng khi xuất hiện cấp trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-service-incidents-004
+    title: Bảo trì giữa trận và chính sách hoàn vé
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-service-incidents-005
+    title: Khôi phục dữ liệu với giao dịch hợp lệ đã xảy ra sau bản lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-service-incidents-006
+    title: Sự cố một máy chủ trong hoạt động có xếp hạng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-service-incidents-007
+    title: Ngừng thanh toán nhưng duy trì quyền dùng tài sản đã mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-service-incidents-008
+    title: Mở dịch vụ lại với các giao dịch còn ở trạng thái chưa rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-service-incidents-009
+    title: Kéo dài thời hạn nhận thưởng sau khi dịch vụ bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-service-incidents-010
+    title: Ngừng vận hành game và xử lý quyền lợi còn tồn đọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-operations-acceptance
+  title: Nghiệm thu vận hành game
+  childs:
+  - slug: game-operations-acceptance-001
+    title: Bộ dữ liệu người chơi ở đầu, giữa và cuối tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-acceptance-002
+    title: Kiểm chứng vòng tài nguyên từ phát sinh đến tiêu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-acceptance-003
+    title: Kiểm chứng nhận thưởng lặp tại từng điểm mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-acceptance-004
+    title: Kiểm chứng mua đồng thời bằng số dư sát mức yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-acceptance-005
+    title: Kiểm chứng kho đầy khi cấp gói nhiều loại tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-acceptance-006
+    title: Kiểm chứng hết hạn cùng lúc sử dụng hoặc chuyển vật phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-acceptance-007
+    title: Kiểm chứng đồng điểm với các tiêu chí phân hạng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-acceptance-008
+    title: Kiểm chứng chốt mùa khi còn kết quả đang tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-acceptance-009
+    title: Kiểm chứng thu hồi sau khi thưởng đã được chuyển hoặc dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-operations-acceptance-010
+    title: Đánh giá sẵn sàng vận hành qua tài sản và kết quả đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: game-rules-and-test-cases
+  title: Hồ sơ quy tắc và ca kiểm thử
+  childs:
+  - slug: game-rules-and-test-cases-001
+    title: Lập từ điển phân biệt mã trận, mã yêu cầu, quyền nhận thưởng và bút toán cấp tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-and-test-cases-002
+    title: Vẽ luồng nhận thưởng nhiệm vụ từ kết quả trận đến số dư hiển thị và đánh dấu nơi có thể mất phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-and-test-cases-003
+    title: Lập bảng quyết định cho yêu cầu gửi lại cùng mã và hai lần mua độc lập cùng số tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-and-test-cases-004
+    title: Mô tả các trạng thái của gói vật phẩm từ lúc phát đến khi lấy trọn gói khỏi hộp thư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-and-test-cases-005
+    title: Viết ca kiểm thử tại đúng thời điểm chốt mùa theo múi giờ và quy tắc xử lý đồng điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-and-test-cases-006
+    title: Nối mỗi quy tắc với dữ liệu đầu vào, trạng thái mong đợi và bằng chứng dùng để nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: game-rules-and-test-cases-007
+    title: Rà soát quy tắc chưa có ca kiểm thử và ca kiểm thử chưa có căn cứ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: star-journey-case-study
+  title: Thực hành Hành Trình Sao
+  childs:
+  - slug: star-journey-case-study-001
+    title: Xác định vòng chơi và tài nguyên của game giả lập Hành Trình Sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-002
+    title: Lập tài khoản P01, P02, P03 với nhân vật trên máy chủ Sông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-003
+    title: Đặt mùa M01 từ 01/04 đến 30/04/2027 theo UTC+7
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-004
+    title: Khởi tạo P01 có 50 vàng, 20 ngọc và hai vé vào trận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-005
+    title: Thiết kế nhiệm vụ Q01 thưởng 100 vàng một lần mỗi tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-006
+    title: Ghi nhận trận T01 hoàn thành Q01 nhưng mất phản hồi nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-007
+    title: Gửi lại lượt nhận Q01 và đối chiếu đúng một khoản 100 vàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-008
+    title: Kiểm tra hai yêu cầu mua đồng thời giá 100 vàng mỗi món khi P01 chỉ có 150 vàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-009
+    title: Phát gói ba vật phẩm cho P02 khi kho chỉ còn một ô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-010
+    title: Xét hạng hai cho P02 và P03 theo thời điểm đạt cùng 1.200 điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-011
+    title: Trao 50 ngọc cho P02 theo kết quả xếp hạng đã chốt của mùa M01
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-012
+    title: Hủy kết quả trận của P02 sau khi người chơi đã dùng hết 50 ngọc thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-013
+    title: Lập khoản thu hồi của P02 và khoản bù cho người được nâng hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: star-journey-case-study-014
+    title: Đối soát sổ vàng, ngọc, vật phẩm và quyền thưởng của ba người chơi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: season-m01-incident-reconciliation
+  title: Đối soát sự cố mùa M01
+  childs:
+  - slug: season-m01-incident-reconciliation-001
+    title: Lập dòng thời gian P01 dùng một vé vào trận T01 rồi gửi lại yêu cầu nhận 100 vàng của Q01 sau khi mất phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-m01-incident-reconciliation-002
+    title: Đối chiếu hai yêu cầu mua đồng thời giá 100 vàng mỗi món khi P01 có 150 vàng và không được chi âm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-m01-incident-reconciliation-003
+    title: Kiểm tra gói ba vật phẩm không xếp chồng của P02 được giữ nguyên trong hộp thư khi kho chỉ còn một ô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-m01-incident-reconciliation-004
+    title: Xếp lại hạng khi P02 đạt 1.200 điểm trước P03 cùng điểm nhưng sau đó bị hủy trận cộng 100 điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-m01-incident-reconciliation-005
+    title: Lập phiếu thu hồi riêng khi P02 mất hạng hai sau khi đã dùng hết 50 ngọc thưởng và không được ghi âm số dư
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-m01-incident-reconciliation-006
+    title: Kiểm tra P03 chỉ được bù 50 ngọc một lần khi quyết định chuyển hạng hai được xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: season-m01-incident-reconciliation-007
+    title: Soạn phản hồi cho từng người chơi và lập biên bản đóng sự cố kèm các khoản còn phải theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

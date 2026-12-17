@@ -1,0 +1,3 @@
+menuLevel1: Tác vụ và thread pool
+menuLevel2: Tránh deadlock khi worker chờ tác vụ trong cùng pool
+status: ""

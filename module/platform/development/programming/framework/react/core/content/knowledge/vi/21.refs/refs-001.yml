@@ -1,0 +1,3 @@
+menuLevel1: Ref
+menuLevel2: Sử dụng useRef để giữ giá trị không phục vụ trực tiếp cho render
+status: ""

@@ -1,0 +1,3 @@
+menuLevel1: Dừng có kiểm soát
+menuLevel2: Phân biệt stoppingToken của worker với token thời hạn của StopAsync
+status: ""

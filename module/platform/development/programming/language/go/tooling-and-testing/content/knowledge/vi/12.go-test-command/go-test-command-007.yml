@@ -1,0 +1,3 @@
+menuLevel1: Lệnh go test
+menuLevel2: Trộn thứ tự test bằng -shuffle để tìm phụ thuộc ngầm
+status: ""

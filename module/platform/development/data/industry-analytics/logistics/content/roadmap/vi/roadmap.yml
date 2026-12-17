@@ -1,0 +1,31 @@
+roadmap:
+  - id: don-kien-va-chang
+    title: "Đơn, kiện và chặng"
+    purpose: "Dựng hành trình thực từ các mốc quét kiện."
+    objectives:
+      - "Ghép đơn nhiều kiện với từng chuyến."
+      - "Xử lý quét lặp, thiếu mốc và đổi tuyến."
+  - id: tre-lan-truyen
+    title: "Trễ lan truyền"
+    purpose: "Tìm thời điểm kiện hàng bắt đầu mất kết nối."
+    objectives:
+      - "So sánh lịch dự kiến với giờ đến và rời thực tế."
+      - "Tách trễ mang sang khỏi trễ phát sinh tại điểm trung chuyển."
+  - id: gio-chot-va-suc-cho
+    title: "Giờ chốt và sức chở"
+    purpose: "Đánh giá khả năng giảm lỡ chuyến."
+    objectives:
+      - "Tái hiện luồng kiện trước và sau giờ chốt."
+      - "Thử đổi lịch khi chuyến kế tiếp bị giới hạn tải."
+  - id: giao-chang-cuoi
+    title: "Giao chặng cuối"
+    purpose: "So sánh hiệu quả giữa các địa bàn."
+    objectives:
+      - "Đo số kiện, điểm dừng và lần đến giao."
+      - "Chuẩn hóa cự ly và mật độ điểm giao."
+  - id: chi-phi-phuc-vu
+    title: "Chi phí phục vụ"
+    purpose: "Lượng hóa ảnh hưởng của giao lại và hoàn về."
+    objectives:
+      - "Quy chi phí theo kiện về đúng đơn gốc."
+      - "Đối chiếu tiết kiệm chi phí với số đơn giao đủ đúng hẹn."

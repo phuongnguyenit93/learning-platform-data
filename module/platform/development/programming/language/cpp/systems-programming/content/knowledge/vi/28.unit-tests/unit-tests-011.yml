@@ -1,0 +1,3 @@
+menuLevel1: Kiểm thử đơn vị
+menuLevel2: Tổ chức test case và section trong Catch2 rồi đưa kết quả vào CTest bằng catch_discover_tests
+status: ""

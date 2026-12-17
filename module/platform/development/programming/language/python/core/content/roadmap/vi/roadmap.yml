@@ -1,0 +1,49 @@
+roadmap:
+  - id: kieu-du-lieu-va-dieu-khien
+    title: "Kiểu dữ liệu và luồng điều khiển"
+    purpose: "Nắm vững các kiểu dữ liệu cơ bản của Python và cách điều hướng luồng thực thi."
+    objectives:
+      - "Sử dụng biến, kiểu số, chuỗi, boolean và ép kiểu tường minh trong Python."
+      - "Viết cấu trúc rẽ nhánh if/elif/else và các vòng lặp for, while."
+      - "Kiểm soát phạm vi lặp với range, break, continue và quy tắc thụt lề."
+
+  - id: ham-va-pham-vi-bien
+    title: "Hàm và phạm vi biến"
+    purpose: "Đóng gói các bước xử lý thành hàm rõ ràng, có tham số và giá trị trả về."
+    objectives:
+      - "Định nghĩa hàm với def, tham số vị trí, từ khóa và giá trị mặc định."
+      - "Trả về kết quả qua return và phân biệt biến cục bộ với biến toàn cục."
+      - "Thiết kế hàm nhỏ, đơn nhiệm để dễ đọc và tái sử dụng."
+
+  - id: danh-sach-va-tu-dien
+    title: "Danh sách và từ điển"
+    purpose: "Lưu trữ, truy vấn và biến đổi tập hợp dữ liệu có thứ tự và ánh xạ khóa–giá trị."
+    objectives:
+      - "Thao tác thêm, sửa, xóa, cắt lát và duyệt trên list (phân biệt với tuple)."
+      - "Tra cứu, cập nhật và lặp qua cặp khóa–giá trị trong dict và tập hợp set."
+      - "Vận dụng list comprehension và dict comprehension cho biểu thức xử lý gọn gàng."
+
+  - id: lap-trinh-lop-co-ban
+    title: "Lớp và đối tượng"
+    purpose: "Mô hình hóa thực thể và hành vi bằng lớp, thuộc tính và phương thức trong Python."
+    objectives:
+      - "Định nghĩa lớp bằng class, hàm khởi tạo __init__ và tham số self."
+      - "Phân biệt thuộc tính thực thể với thuộc tính lớp và phương thức của đối tượng."
+      - "Gom dữ liệu và hành vi liên quan vào một cấu trúc lớp thống nhất."
+
+  - id: to-chuc-mo-dun-va-ngoai-le
+    title: "Tổ chức mô-đun và xử lý ngoại lệ"
+    purpose: "Chia tách chương trình thành các mô-đun gọn gàng và xử lý lỗi thời gian chạy an toàn."
+    objectives:
+      - "Nhập và tái sử dụng mã giữa các tệp với import, package và __name__ == '__main__'."
+      - "Bắt và xử lý lỗi có kiểm soát bằng try, except, else và finally."
+      - "Chủ động phát sinh ngoại lệ (raise) với thông điệp rõ ràng khi dữ liệu không hợp lệ."
+
+  - id: kiem-tra-hanh-vi-chuong-trinh
+    title: "Kiểm tra hành vi qua bài toán nhỏ"
+    purpose: "Xác minh tính đúng đắn của hàm, lớp và mô-đun bằng các ca kiểm thử nhỏ."
+    objectives:
+      - "Viết ca kiểm thử đơn giản với assert và mô-đun chuẩn unittest."
+      - "Kiểm tra cả trường hợp bình thường, giá trị biên và tình huống phát sinh ngoại lệ."
+      - "Đọc dấu vết lỗi (traceback) để khoanh vùng và sửa lỗi logic nhanh chóng."
+      - "Dự đoán hành vi của từng đoạn mã, chạy kiểm chứng và giải thích kết quả khác dự đoán."

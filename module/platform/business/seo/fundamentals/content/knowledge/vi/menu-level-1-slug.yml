@@ -1,0 +1,178 @@
+menu:
+  - title: "Tổng quan SEO"
+    slug: seo-overview
+    index: 0
+  - title: "Nền tảng web"
+    slug: web-foundations
+    index: 1
+  - title: "Cơ chế tìm kiếm"
+    slug: how-search-works
+    index: 2
+  - title: "Truy xuất thông tin"
+    slug: information-retrieval
+    index: 3
+  - title: "Khách hàng và thị trường"
+    slug: customers-and-markets
+    index: 4
+  - title: "Nghiên cứu từ khóa"
+    slug: keyword-research
+    index: 5
+  - title: "Ý định và SERP"
+    slug: search-intent-and-serps
+    index: 6
+  - title: "Phân tích đối thủ"
+    slug: competitor-analysis
+    index: 7
+  - title: "Chiến lược và lộ trình"
+    slug: strategy-and-roadmap
+    index: 8
+  - title: "Kiến trúc website"
+    slug: website-architecture
+    index: 9
+  - title: "Kế hoạch nội dung"
+    slug: content-planning
+    index: 10
+  - title: "Biên tập và xuất bản"
+    slug: editing-and-publishing
+    index: 11
+  - title: "Chất lượng nội dung"
+    slug: content-quality
+    index: 12
+  - title: "Tối ưu trên trang"
+    slug: on-page-optimization
+    index: 13
+  - title: "Liên kết nội bộ"
+    slug: internal-linking
+    index: 14
+  - title: "Thu thập dữ liệu"
+    slug: crawling
+    index: 15
+  - title: "Robots và sitemap"
+    slug: robots-and-sitemaps
+    index: 16
+  - title: "Lập chỉ mục"
+    slug: indexing
+    index: 17
+  - title: "Canonical và trùng lặp"
+    slug: canonicalization-and-duplicates
+    index: 18
+  - title: "JavaScript và render"
+    slug: javascript-and-rendering
+    index: 19
+  - title: "HTTP và hạ tầng"
+    slug: http-and-infrastructure
+    index: 20
+  - title: "Hiệu năng trang"
+    slug: page-performance
+    index: 21
+  - title: "Di động và trải nghiệm"
+    slug: mobile-and-user-experience
+    index: 22
+  - title: "Dữ liệu có cấu trúc"
+    slug: structured-data
+    index: 23
+  - title: "SEO hình ảnh"
+    slug: image-seo
+    index: 24
+  - title: "Video và đa phương tiện"
+    slug: video-and-multimedia
+    index: 25
+  - title: "Kiến trúc SEO thương mại điện tử"
+    slug: ecommerce-seo-architecture
+    index: 26
+  - title: "Nội dung sản phẩm"
+    slug: product-content
+    index: 27
+  - title: "Dữ liệu sản phẩm"
+    slug: product-data
+    index: 28
+  - title: "SEO địa phương"
+    slug: local-seo
+    index: 29
+  - title: "Chiến lược theo thị trường"
+    slug: market-specific-strategy
+    index: 30
+  - title: "Website đa ngôn ngữ"
+    slug: multilingual-websites
+    index: 31
+  - title: "Phân tích liên kết ngoài"
+    slug: backlink-analysis
+    index: 32
+  - title: "Phát triển uy tín"
+    slug: authority-building
+    index: 33
+  - title: "Chính sách và an toàn"
+    slug: search-policies-and-safety
+    index: 34
+  - title: "Kiểm toán SEO"
+    slug: seo-audits
+    index: 35
+  - title: "Search Console"
+    slug: search-console
+    index: 36
+  - title: "Đo lường hiệu quả"
+    slug: seo-performance-measurement
+    index: 37
+  - title: "Thử nghiệm và báo cáo"
+    slug: experimentation-and-reporting
+    index: 38
+  - title: "Giám sát tìm kiếm"
+    slug: search-monitoring
+    index: 39
+  - title: "Chẩn đoán sụt giảm"
+    slug: traffic-drop-diagnosis
+    index: 40
+  - title: "Di chuyển website"
+    slug: website-migration
+    index: 41
+  - title: "SEO trong CMS"
+    slug: cms-seo
+    index: 42
+  - title: "SEO theo mẫu dữ liệu"
+    slug: programmatic-seo
+    index: 43
+  - title: "SEO tin tức"
+    slug: news-seo
+    index: 44
+  - title: "SEO cộng đồng"
+    slug: community-seo
+    index: 45
+  - title: "SEO dịch vụ và SaaS"
+    slug: services-and-saas-seo
+    index: 46
+  - title: "SEO tin đăng"
+    slug: listing-seo
+    index: 47
+  - title: "SEO và tìm kiếm AI"
+    slug: seo-and-ai-search
+    index: 48
+  - title: "Phối hợp và vận hành"
+    slug: collaboration-and-operations
+    index: 49
+  - title: "Bài tập nền tảng"
+    slug: foundational-exercises
+    index: 50
+  - title: "Dự án website cá nhân"
+    slug: personal-website-project
+    index: 51
+  - title: "Dự án Content Hub"
+    slug: content-hub-project
+    index: 52
+  - title: "Dự án thương mại điện tử"
+    slug: ecommerce-project
+    index: 53
+  - title: "Dự án SEO địa phương"
+    slug: local-seo-project
+    index: 54
+  - title: "Dự án đa ngôn ngữ"
+    slug: multilingual-website-project
+    index: 55
+  - title: "Bài tập vận hành"
+    slug: operations-exercises
+    index: 56
+  - title: "Dự án di chuyển website"
+    slug: website-migration-project
+    index: 57
+  - title: "Dự án SEO tổng hợp"
+    slug: seo-capstone-project
+    index: 58

@@ -1,0 +1,57 @@
+roadmap:
+  - id: nen-tang-chuyen-dong
+    title: "Nền tảng chuyển động"
+    purpose: "Mô tả chuyển động robot bằng hình học và lực."
+    objectives:
+      - "Biểu diễn vị trí và hướng trong các hệ tọa độ."
+      - "Phân biệt động học và động lực học."
+      - "Nhận diện chu trình cảm nhận, lập kế hoạch và điều khiển."
+  - id: ros-2-va-mo-phong
+    title: "ROS 2 và mô phỏng"
+    purpose: "Xây dựng môi trường thử nghiệm có thể chạy lại."
+    objectives:
+      - "Kết nối cảm biến và lệnh chuyển động qua ROS 2."
+      - "Chạy robot di động và tay máy đơn giản trong mô phỏng."
+      - "Ghi dữ liệu mẫu kèm cấu hình và thời gian."
+  - id: cam-nhan-va-dinh-vi
+    title: "Cảm nhận và định vị"
+    purpose: "Ước lượng trạng thái robot từ dữ liệu có nhiễu."
+    objectives:
+      - "Giải thích ảnh hưởng của nhiễu và sai lệch cảm biến."
+      - "Kết hợp quan sát để ước lượng vị trí và vận tốc."
+      - "Thực hành định vị và lập bản đồ đồng thời với SLAM."
+  - id: lap-ke-hoach-va-dieu-khien
+    title: "Lập kế hoạch và điều khiển"
+    purpose: "Đưa robot đến mục tiêu trong các ràng buộc chuyển động."
+    objectives:
+      - "Tìm đường và tạo quỹ đạo tránh vật cản."
+      - "Dùng điều khiển phản hồi để bám quỹ đạo."
+      - "Áp dụng động học và giới hạn khớp cho gắp đặt."
+  - id: hoc-hanh-vi
+    title: "Học hành vi"
+    purpose: "Xây dựng chính sách hành động từ dữ liệu hoặc phần thưởng."
+    objectives:
+      - "Chuẩn bị dữ liệu minh họa và tách kịch bản đánh giá."
+      - "Phân biệt học bắt chước và học tăng cường."
+      - "Huấn luyện chính sách cho một nhiệm vụ mô phỏng nhỏ."
+  - id: robot-hieu-chi-dan
+    title: "Robot hiểu chỉ dẫn"
+    purpose: "Hiểu cách mô hình thị giác–ngôn ngữ–hành động tạo lệnh robot."
+    objectives:
+      - "Xác định đầu vào hình ảnh, chỉ dẫn và đầu ra hành động."
+      - "Đánh giá khả năng làm việc với vật thể và chỉ dẫn mới."
+      - "Kiểm tra hành động dự đoán theo giới hạn của robot."
+  - id: danh-gia-va-phuc-hoi
+    title: "Đánh giá và phục hồi"
+    purpose: "So sánh các phương án điều khiển qua thực nghiệm."
+    objectives:
+      - "So sánh bộ điều khiển cổ điển và chính sách học trên cùng kịch bản."
+      - "Đo sai số định vị, sai số bám quỹ đạo và tỷ lệ hoàn thành."
+      - "Thử lỗi cảm biến, vật cản bất ngờ và khả năng phục hồi."
+  - id: tu-mo-phong-den-thuc-te
+    title: "Từ mô phỏng đến thực tế"
+    purpose: "Xác định điều kiện chuyển sang thử nghiệm trên thiết bị."
+    objectives:
+      - "Đánh giá ảnh hưởng của độ trễ, ma sát và sai lệch cảm biến."
+      - "Đặt tiêu chí đạt cho từng giai đoạn thử nghiệm."
+      - "Xác định giới hạn vận hành và điểm con người can thiệp."

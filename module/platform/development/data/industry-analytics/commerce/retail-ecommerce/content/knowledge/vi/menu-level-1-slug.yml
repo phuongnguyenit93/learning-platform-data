@@ -1,0 +1,115 @@
+menu:
+  - title: "Khung quyết định"
+    slug: decision-framework
+    index: 0
+  - title: "Dòng bán đa kênh"
+    slug: omnichannel-sales-records
+    index: 1
+  - title: "Mã hàng và quy cách"
+    slug: product-codes-and-units
+    index: 2
+  - title: "Vai trò điểm bán"
+    slug: store-roles
+    index: 3
+  - title: "Đối soát doanh số"
+    slug: sales-reconciliation
+    index: 4
+  - title: "Cửa hàng so sánh"
+    slug: comparable-stores
+    index: 5
+  - title: "Phân rã tăng trưởng"
+    slug: growth-decomposition
+    index: 6
+  - title: "Sức bán và độ sẵn hàng"
+    slug: sales-velocity-and-availability
+    index: 7
+  - title: "Hết hàng và thay thế"
+    slug: stockouts-and-substitution
+    index: 8
+  - title: "Lưu lượng và chuyển đổi"
+    slug: traffic-and-conversion
+    index: 9
+  - title: "Giỏ hàng"
+    slug: market-baskets
+    index: 10
+  - title: "Quan hệ sản phẩm"
+    slug: product-relationships
+    index: 11
+  - title: "Giá và cơ cấu bán"
+    slug: prices-and-sales-mix
+    index: 12
+  - title: "Khuyến mãi sản phẩm"
+    slug: product-promotions
+    index: 13
+  - title: "Khuyến mãi theo giỏ"
+    slug: basket-promotions
+    index: 14
+  - title: "Hiệu ứng sau khuyến mãi"
+    slug: post-promotion-effects
+    index: 15
+  - title: "Danh mục và trưng bày"
+    slug: assortment-and-merchandising
+    index: 16
+  - title: "Hiệu quả diện tích"
+    slug: retail-space-productivity
+    index: 17
+  - title: "Dịch chuyển đa kênh"
+    slug: cross-channel-shifts
+    index: 18
+  - title: "Giao từ cửa hàng"
+    slug: ship-from-store
+    index: 19
+  - title: "Chi phí thực hiện đơn"
+    slug: order-fulfillment-costs
+    index: 20
+  - title: "Hành vi khách mua"
+    slug: shopper-behavior
+    index: 21
+  - title: "Khách hàng thành viên"
+    slug: loyalty-programs
+    index: 22
+  - title: "Trả và đổi hàng"
+    slug: returns-and-exchanges
+    index: 23
+  - title: "Hoàn trả muộn"
+    slug: late-returns
+    index: 24
+  - title: "Biên đóng góp"
+    slug: contribution-margin
+    index: 25
+  - title: "Kỳ bán và kỳ trả"
+    slug: sales-and-return-periods
+    index: 26
+  - title: "Hiệu quả nhóm đơn"
+    slug: order-segment-performance
+    index: 27
+  - title: "Hiệu quả điểm bán"
+    slug: store-performance
+    index: 28
+  - title: "Mùa vụ và địa bàn"
+    slug: seasonality-and-geography
+    index: 29
+  - title: "Thử nghiệm bán lẻ"
+    slug: retail-experiments
+    index: 30
+  - title: "So sánh có đối chứng"
+    slug: controlled-comparisons
+    index: 31
+  - title: "Lựa chọn thương mại"
+    slug: commercial-decisions
+    index: 32
+  - title: "Dữ liệu hạn chế"
+    slug: limited-data
+    index: 33
+  - title: "Báo cáo và giám sát"
+    slug: reporting-and-monitoring
+    index: 34
+  - title: "Dự án tăng trưởng điểm cũ"
+    slug: comparable-store-growth-project
+    index: 35
+  - title: "Dự án khuyến mãi và giỏ"
+    slug: promotions-and-baskets-project
+    index: 36
+  - title: "Dự án biên đơn trả khác kênh"
+    slug: cross-channel-return-margin-project
+    index: 37

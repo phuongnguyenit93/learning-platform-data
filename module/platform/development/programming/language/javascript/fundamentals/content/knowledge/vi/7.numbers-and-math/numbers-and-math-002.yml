@@ -1,0 +1,3 @@
+menuLevel1: Số và toán học
+menuLevel2: Phân biệt NaN, Infinity, +0 và -0 bằng Number.isNaN, Number.isFinite và Object.is
+status: ""

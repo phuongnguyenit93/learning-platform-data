@@ -1,0 +1,3 @@
+menuLevel1: Vòng lặp xử lý
+menuLevel2: Tránh busy loop khi nguồn không có công việc hoặc bị lỗi
+status: ""

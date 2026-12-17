@@ -1,0 +1,36 @@
+roadmap:
+- id: targets
+  title: Dự án và nền tảng
+  purpose: Chuẩn bị môi trường cho từng hệ điều hành đích.
+  objectives:
+  - Chọn workload và công cụ native.
+  - Chạy bản thử trên thiết bị.
+  - Tách phần dùng chung khỏi cấu hình riêng cho Android và iOS.
+- id: navigation
+  title: Giao diện và điều hướng
+  purpose: Liên kết thao tác nhập với trạng thái màn hình.
+  objectives:
+  - Thiết kế Shell và view model.
+  - Thích ứng với bàn phím và kích thước màn hình.
+  - Giữ dữ liệu biểu mẫu khi chuyển sang màn hình chọn ảnh rồi quay lại.
+- id: devices
+  title: Thiết bị và vòng đời
+  purpose: Quản lý tài nguyên khi quyền hoặc trạng thái thay đổi.
+  objectives:
+  - Xử lý từ chối quyền truy cập.
+  - Lưu bản nháp trước khi ứng dụng dừng.
+  - Khôi phục màn hình khi quyền truy cập thay đổi ở chế độ nền.
+- id: sync
+  title: Đồng bộ ngoại tuyến
+  purpose: Duy trì dữ liệu khi kết nối chập chờn.
+  objectives:
+  - Ghi yêu cầu chờ vào SQLite.
+  - Đối soát thao tác gửi lại và xung đột.
+  - Phân biệt phản hồi đến muộn với thao tác chưa từng được máy chủ ghi nhận.
+- id: release
+  title: Kiểm thử và phân phối
+  purpose: Xác minh bản cài trên thiết bị thật.
+  objectives:
+  - Thử phục hồi sau khi hệ điều hành dừng ứng dụng.
+  - Kiểm tra chữ ký và cài đặt gói phát hành trên thiết bị đích.
+  - Đối chiếu các bản nháp trước và sau khi nâng cấp ứng dụng.

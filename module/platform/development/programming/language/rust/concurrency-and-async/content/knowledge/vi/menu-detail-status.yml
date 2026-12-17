@@ -1,0 +1,2725 @@
+menu:
+- slug: concurrency-foundations
+  title: Nền tảng đồng thời
+  childs:
+  - slug: concurrency-foundations-001
+    title: Phân biệt concurrency, parallelism và asynchronous programming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-foundations-002
+    title: Bài toán CPU-bound, I/O-bound và cách chọn mô hình thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-foundations-003
+    title: Luồng hệ điều hành, tác vụ và mô hình lập lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-foundations-004
+    title: Bộ nhớ dùng chung và truyền thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-foundations-005
+    title: Data race, race condition và giới hạn bảo đảm của Rust
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-foundations-006
+    title: Deadlock, livelock, starvation và nghịch đảo ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-foundations-007
+    title: Thông lượng, độ trễ và chi phí chuyển ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-foundations-008
+    title: Tính đúng đắn, thứ tự sự kiện và trạng thái dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-foundations-009
+    title: Structured concurrency và vòng đời công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-foundations-010
+    title: Lộ trình chọn công cụ trong thư viện chuẩn và hệ sinh thái Rust
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ownership-and-lifetimes
+  title: Ownership và vòng đời
+  childs:
+  - slug: ownership-and-lifetimes-001
+    title: Di chuyển ownership vào luồng và tác vụ bằng move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-lifetimes-002
+    title: Mượn dữ liệu khi thực thi đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-lifetimes-003
+    title: Phân biệt thời gian sống của tham chiếu với ràng buộc 'static
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-lifetimes-004
+    title: Quản lý dữ liệu sở hữu và dữ liệu mượn trong closure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-lifetimes-005
+    title: Tránh tham chiếu thoát khỏi phạm vi và dữ liệu bị giải phóng sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-lifetimes-006
+    title: RAII và thời điểm giải phóng tài nguyên khi công việc kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-lifetimes-007
+    title: Chọn sao chép, chuyển quyền sở hữu hoặc chia sẻ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-lifetimes-008
+    title: Thiết kế trạng thái bất biến để giảm nhu cầu đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-lifetimes-009
+    title: Đọc lỗi borrow checker trong mã nhiều luồng và async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ownership-and-lifetimes-010
+    title: Giới hạn của kiểm tra tĩnh đối với lỗi logic đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operating-system-threads
+  title: Luồng hệ điều hành
+  childs:
+  - slug: operating-system-threads-001
+    title: Tạo luồng với std::thread::spawn và closure move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-threads-002
+    title: JoinHandle, join và nhận kết quả từ luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-threads-003
+    title: Xử lý panic và kết quả lỗi trong luồng con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-threads-004
+    title: Luồng có phạm vi với std::thread::scope
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-threads-005
+    title: Mượn dữ liệu cục bộ an toàn trong scoped threads
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-threads-006
+    title: Cấu hình tên luồng và kích thước stack bằng thread::Builder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-threads-007
+    title: Thread-local storage và dữ liệu riêng theo luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-threads-008
+    title: Park, unpark, sleep và yield trong điều phối luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-threads-009
+    title: Xác định mức song song khả dụng và quản lý số luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-system-threads-010
+    title: Vòng đời luồng, luồng bị tách và kết thúc tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: send-and-sync
+  title: Send và Sync
+  childs:
+  - slug: send-and-sync-001
+    title: Ý nghĩa của Send khi chuyển giá trị giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-002
+    title: Ý nghĩa của Sync khi chia sẻ tham chiếu giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-003
+    title: Quan hệ giữa Send, Sync, tham chiếu dùng chung và tham chiếu độc quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-004
+    title: Auto traits và sự lan truyền qua các trường của kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-005
+    title: Vì sao Rc và RefCell không phù hợp để chia sẻ tùy ý giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-006
+    title: Điều kiện Send và Sync của Arc, Mutex và dữ liệu bên trong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-007
+    title: Ràng buộc Send, Sync và 'static trong API generic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-008
+    title: Future không Send do giữ dữ liệu qua điểm await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-009
+    title: Tác vụ cục bộ với dữ liệu không Send
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: send-and-sync-010
+    title: Trách nhiệm chứng minh an toàn khi dùng unsafe impl Send hoặc Sync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-sharing
+  title: Chia sẻ dữ liệu
+  childs:
+  - slug: data-sharing-001
+    title: Arc và cơ chế đếm tham chiếu nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sharing-002
+    title: Clone Arc, truy cập dữ liệu và thời điểm giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sharing-003
+    title: Weak, chu trình tham chiếu và tránh rò rỉ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sharing-004
+    title: Kết hợp Arc với Mutex hoặc RwLock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sharing-005
+    title: Arc::get_mut và Arc::make_mut khi cập nhật dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sharing-006
+    title: Interior mutability và ranh giới an toàn đa luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sharing-007
+    title: Chia nhỏ trạng thái, phân vùng dữ liệu và giảm tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sharing-008
+    title: Dữ liệu bất biến, snapshot và cập nhật bằng thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sharing-009
+    title: Chọn chia sẻ trạng thái hay chuyển ownership qua kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sharing-010
+    title: Thiết kế cấu trúc dữ liệu có ownership rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: locks-and-synchronization
+  title: Khóa và đồng bộ
+  childs:
+  - slug: locks-and-synchronization-001
+    title: Mutex, lock guard và phạm vi vùng tới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-synchronization-002
+    title: RwLock và đánh đổi giữa nhiều độc giả với người ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-synchronization-003
+    title: Poisoning, phát hiện trạng thái lỗi và chiến lược phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-synchronization-004
+    title: try_lock và xử lý trường hợp không lấy được khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-synchronization-005
+    title: Condvar, kiểm tra điều kiện trong vòng lặp và đánh thức giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-synchronization-006
+    title: Barrier và đồng bộ các giai đoạn thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-synchronization-007
+    title: Once, OnceLock và LazyLock để khởi tạo dữ liệu dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-synchronization-008
+    title: Thứ tự lấy nhiều khóa và phòng tránh deadlock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-synchronization-009
+    title: Giảm thời gian giữ khóa và tránh gọi mã không kiểm soát trong khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-synchronization-010
+    title: Công bằng, starvation và lựa chọn loại khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thread-channels
+  title: Kênh giữa các luồng
+  childs:
+  - slug: thread-channels-001
+    title: Mô hình producer-consumer với std::sync::mpsc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-channels-002
+    title: Sender, Receiver và truyền ownership của thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-channels-003
+    title: Kênh không giới hạn và rủi ro tích lũy hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-channels-004
+    title: sync_channel, sức chứa và cơ chế chặn bên gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-channels-005
+    title: Kênh sức chứa bằng không và trao đổi trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-channels-006
+    title: Nhiều producer, clone sender và một consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-channels-007
+    title: recv, try_recv và recv_timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-channels-008
+    title: Đóng kênh, mất kết nối và xử lý lỗi gửi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-channels-009
+    title: Kết thúc consumer khi các sender đã được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-channels-010
+    title: Thiết kế thông điệp, phản hồi và vòng đời pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: atomics-and-memory-ordering
+  title: Atomic và bộ nhớ
+  childs:
+  - slug: atomics-and-memory-ordering-001
+    title: AtomicBool, AtomicUsize và các kiểu atomic phổ biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-002
+    title: Load, store, swap và các phép cập nhật nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-003
+    title: compare_exchange, compare_exchange_weak và vòng lặp CAS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-004
+    title: Memory ordering và quan hệ happens-before
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-005
+    title: Relaxed cho bộ đếm không công bố dữ liệu khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-006
+    title: Acquire và Release khi công bố trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-007
+    title: AcqRel và SeqCst trong thao tác đọc ghi nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-008
+    title: Fence và việc lập luận về thứ tự truy cập bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-009
+    title: Vấn đề ABA, thu hồi bộ nhớ và giới hạn của CAS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-010
+    title: False sharing, cache contention và chi phí atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: atomics-and-memory-ordering-011
+    title: Chọn khóa thay cho thuật toán lock-free khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: future-model
+  title: Mô hình Future
+  childs:
+  - slug: future-model-001
+    title: Future là phép tính có thể chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-model-002
+    title: Future::poll và kiểu kết quả Poll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-model-003
+    title: Pending, Ready và hợp đồng khi trả về Pending
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-model-004
+    title: Context và Waker trong cơ chế tiếp tục thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-model-005
+    title: Tính lười của future và việc phải poll để tiến triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-model-006
+    title: Future do async fn và async block tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-model-007
+    title: Điểm await và máy trạng thái do trình biên dịch sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-model-008
+    title: Trạng thái được giữ trong future giữa các lần poll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-model-009
+    title: Kết thúc future, thả future và điều kiện poll hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-model-010
+    title: Triển khai Future thủ công cho một tài nguyên đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pin-and-unpin
+  title: Pin và Unpin
+  childs:
+  - slug: pin-and-unpin-001
+    title: Vì sao địa chỉ ổn định quan trọng với một số future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-unpin-002
+    title: Ý nghĩa và phạm vi bảo đảm của Pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-unpin-003
+    title: Unpin và các kiểu có thể di chuyển sau khi pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-unpin-004
+    title: Pin<&mut T>, Pin<Box<T>> và quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-unpin-005
+    title: Pin future trên stack và heap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-unpin-006
+    title: Box::pin, pin! và khi cần pin một future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-unpin-007
+    title: Truy cập dữ liệu qua Pin và giới hạn di chuyển giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-unpin-008
+    title: Pin projection cho trường của struct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-unpin-009
+    title: Drop, dữ liệu tự tham chiếu và các bất biến cần giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pin-and-unpin-010
+    title: Nhận diện trường hợp cần unsafe và ưu tiên abstraction an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: executors-and-wakeups
+  title: Executor và đánh thức
+  childs:
+  - slug: executors-and-wakeups-001
+    title: Phân biệt executor, reactor và runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: executors-and-wakeups-002
+    title: Hàng đợi sẵn sàng và chu kỳ poll của executor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: executors-and-wakeups-003
+    title: Waker, đánh thức tác vụ và tránh bỏ lỡ thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: executors-and-wakeups-004
+    title: Đăng ký đánh thức khi tài nguyên chưa sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: executors-and-wakeups-005
+    title: Các lần đánh thức trùng lặp và poll không bảo đảm hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: executors-and-wakeups-006
+    title: Lập lịch hợp tác và trách nhiệm nhường quyền của tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: executors-and-wakeups-007
+    title: Vì sao thao tác chặn làm đình trệ executor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: executors-and-wakeups-008
+    title: Xây dựng executor tối giản để hiểu vòng đời future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: executors-and-wakeups-009
+    title: Ranh giới giữa mô hình Future chuẩn và dịch vụ của runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: writing-async-code
+  title: Viết mã async
+  childs:
+  - slug: writing-async-code-001
+    title: Khai báo async fn và gọi hàm trả về future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-async-code-002
+    title: Async block, async move và dữ liệu được capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-async-code-003
+    title: Dùng await và truyền lỗi bằng toán tử ?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-async-code-004
+    title: Mượn dữ liệu qua await và thời gian sống của future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-async-code-005
+    title: Phạm vi biến và thời điểm giải phóng trước await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-async-code-006
+    title: Tránh giữ lock guard hoặc tài nguyên khan hiếm qua await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-async-code-007
+    title: Kích thước future và dữ liệu được lưu trong máy trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-async-code-008
+    title: Đệ quy bất đồng bộ và boxing future khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-async-code-009
+    title: Chuyển đổi giữa Result, Option và luồng điều khiển async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: writing-async-code-010
+    title: Tách logic thuần khỏi điều phối bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tokio-runtime
+  title: Runtime Tokio
+  childs:
+  - slug: tokio-runtime-001
+    title: Vai trò của Tokio trong thực thi tác vụ, I/O và bộ định thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-runtime-002
+    title: Khởi tạo runtime bằng macro và Runtime Builder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-runtime-003
+    title: Runtime một luồng và runtime nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-runtime-004
+    title: Bật dịch vụ I/O, thời gian và chọn feature cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-runtime-005
+    title: Runtime handle, ngữ cảnh runtime và việc gọi từ mã đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-runtime-006
+    title: block_on và ranh giới đi vào mã bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-runtime-007
+    title: Worker threads, hàng đợi và cơ chế chia sẻ công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-runtime-008
+    title: LocalSet và tác vụ không Send
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-runtime-009
+    title: Các lỗi do lồng runtime hoặc chặn trong ngữ cảnh async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tokio-runtime-010
+    title: Quyền sở hữu runtime và hành vi khi runtime bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-management
+  title: Quản lý tác vụ
+  childs:
+  - slug: task-management-001
+    title: Tạo tác vụ với tokio::spawn và chuyển ownership vào tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-management-002
+    title: JoinHandle, kết quả tác vụ và JoinError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-management-003
+    title: Ràng buộc Send và 'static của tác vụ được spawn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-management-004
+    title: spawn_local và vòng đời tác vụ trong LocalSet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-management-005
+    title: Phân biệt await trực tiếp, join và spawn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-management-006
+    title: JoinSet để theo dõi một tập tác vụ thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-management-007
+    title: Nhận kết quả theo thứ tự hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-management-008
+    title: Theo dõi panic, lỗi nghiệp vụ và lỗi điều phối riêng biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-management-009
+    title: Tác vụ bị tách khi handle được thả và trách nhiệm giám sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-management-010
+    title: Giữ cây tác vụ có chủ sở hữu và tránh công việc mồ côi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-synchronization
+  title: Đồng bộ async
+  childs:
+  - slug: async-synchronization-001
+    title: Chọn Mutex đồng bộ hay Mutex bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-synchronization-002
+    title: tokio::sync::Mutex và giữ guard qua await có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-synchronization-003
+    title: tokio::sync::RwLock và điều phối truy cập đọc ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-synchronization-004
+    title: Owned guards và việc chuyển quyền sở hữu guard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-synchronization-005
+    title: Semaphore, permit và bảo vệ tài nguyên giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-synchronization-006
+    title: Notify, trạng thái điều kiện và tránh mất tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-synchronization-007
+    title: Barrier và OnceCell trong luồng xử lý bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-synchronization-008
+    title: Thứ tự chờ khóa, fairness và ảnh hưởng của hủy chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-synchronization-009
+    title: Tách dữ liệu khỏi thao tác I/O để thu hẹp vùng khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-synchronization-010
+    title: Chọn actor hoặc kênh khi tài nguyên cần một chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-channels
+  title: Kênh async
+  childs:
+  - slug: async-channels-001
+    title: mpsc có giới hạn và backpressure khi gửi thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-channels-002
+    title: Kênh không giới hạn và kiểm soát tăng trưởng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-channels-003
+    title: oneshot cho một phản hồi hoặc một kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-channels-004
+    title: broadcast cho nhiều bên nhận và xử lý bên nhận bị chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-channels-005
+    title: watch cho trạng thái mới nhất thay vì toàn bộ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-channels-006
+    title: send, try_send, reserve và quản lý quyền gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-channels-007
+    title: recv, try_recv và nhận nhiều thông điệp theo đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-channels-008
+    title: Đóng kênh, thả sender và tiếp nhận thông điệp còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-channels-009
+    title: Hủy khi gửi nhận và bảo toàn thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-channels-010
+    title: Lựa chọn kênh theo topology, dung lượng và chính sách mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streams-and-pipelines
+  title: Stream và pipeline
+  childs:
+  - slug: streams-and-pipelines-001
+    title: Stream như chuỗi giá trị bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-and-pipelines-002
+    title: Poll của stream và khác biệt với Iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-and-pipelines-003
+    title: Đọc stream bằng next và yêu cầu pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-and-pipelines-004
+    title: Map, filter, fold và xử lý lỗi trên stream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-and-pipelines-005
+    title: Xử lý tuần tự và xử lý đồng thời có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-and-pipelines-006
+    title: Giữ thứ tự kết quả hoặc nhận theo thứ tự hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-and-pipelines-007
+    title: FuturesUnordered và tập future được poll đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-and-pipelines-008
+    title: Chuyển kênh và nguồn I/O thành stream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-and-pipelines-009
+    title: Truyền backpressure qua nhiều giai đoạn pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-and-pipelines-010
+    title: Kết thúc stream, lỗi giữa chừng và thu hồi tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asynchronous-io
+  title: I/O bất đồng bộ
+  childs:
+  - slug: asynchronous-io-001
+    title: Nonblocking I/O và thông báo tài nguyên sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-002
+    title: AsyncRead, AsyncWrite và các extension trait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-003
+    title: Đọc ghi có bộ đệm và quản lý buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-004
+    title: Đọc ghi một phần, EOF và hợp đồng tiến triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-005
+    title: TCP listener, kết nối và vòng lặp phục vụ client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-006
+    title: Tách chiều đọc ghi và điều phối đóng kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-007
+    title: UDP, datagram và giới hạn thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-008
+    title: Framing, codec và phân tách thông điệp trên byte stream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-009
+    title: I/O tệp trong Tokio và tương tác với blocking pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-010
+    title: Timeout, ngắt kết nối và quản lý tài nguyên mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-011
+    title: Giới hạn kết nối, buffer và dữ liệu đang truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: future-composition
+  title: Kết hợp tác vụ
+  childs:
+  - slug: future-composition-001
+    title: Thực thi tuần tự và chạy đồng thời nhiều future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-composition-002
+    title: join! khi cần chờ tất cả nhánh hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-composition-003
+    title: try_join! và hành vi khi một nhánh trả lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-composition-004
+    title: select! khi xử lý nhánh sẵn sàng trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-composition-005
+    title: Pattern, điều kiện nhánh và vòng lặp select
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-composition-006
+    title: Fairness, biased selection và nguy cơ starvation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-composition-007
+    title: Giữ future bên ngoài vòng lặp để bảo toàn tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-composition-008
+    title: Pin và tái sử dụng future trong nhiều lần select
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-composition-009
+    title: Tác động của việc thả các future không được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: future-composition-010
+    title: Chọn tổ hợp future phù hợp với yêu cầu hủy và xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timers-and-retries
+  title: Thời gian và thử lại
+  childs:
+  - slug: timers-and-retries-001
+    title: Sleep, interval và deadline trong Tokio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-retries-002
+    title: Đồng hồ đơn điệu và đo khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-retries-003
+    title: Timeout cho một thao tác và ngân sách thời gian toàn yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-retries-004
+    title: Missed tick và lựa chọn hành vi khi công việc bị trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-retries-005
+    title: Hủy timer và đặt lại thời điểm đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-retries-006
+    title: Phân loại lỗi có thể thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-retries-007
+    title: Exponential backoff, jitter và giới hạn số lần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-retries-008
+    title: Tính lũy đẳng và tránh lặp lại tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-retries-009
+    title: Kết hợp retry với hủy tác vụ và deadline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timers-and-retries-010
+    title: Tránh bão thử lại và khuếch đại tải trên hệ thống phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-cancellation
+  title: Hủy tác vụ
+  childs:
+  - slug: task-cancellation-001
+    title: Hủy bằng cách thả future và các giới hạn của cơ chế này
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-002
+    title: Hủy hợp tác bằng tín hiệu, cờ trạng thái hoặc CancellationToken
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-003
+    title: JoinHandle::abort, AbortHandle và xác nhận tác vụ đã kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-004
+    title: Cancellation safety và điểm await có thể bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-005
+    title: Bảo toàn trạng thái khi select hoặc timeout hủy một nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-006
+    title: Đọc ghi dở dang và thiết kế thao tác có thể tiếp tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-007
+    title: RAII, Drop và giới hạn của việc dọn dẹp bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-008
+    title: Tách pha chuẩn bị, cam kết và hoàn tất thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-009
+    title: Truyền tín hiệu hủy từ tác vụ cha tới tác vụ con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-010
+    title: Phân biệt hủy tác vụ async với dừng công việc blocking
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-cancellation-011
+    title: Kiểm tra rò rỉ tác vụ và tài nguyên sau khi hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: graceful-shutdown
+  title: Tắt hệ thống
+  childs:
+  - slug: graceful-shutdown-001
+    title: Thiết kế các pha ngừng nhận việc, hoàn tất việc và giải phóng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-002
+    title: Tiếp nhận tín hiệu hệ điều hành và truyền yêu cầu shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-003
+    title: Đóng listener và chặn công việc mới đi vào hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-004
+    title: Đóng kênh và xử lý thông điệp còn trong hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-005
+    title: Theo dõi tác vụ để đợi toàn bộ công việc kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-006
+    title: Deadline shutdown và chính sách hủy cưỡng bức sau thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-007
+    title: Flush buffer, ghi kết quả cuối và đóng kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-008
+    title: Phối hợp thứ tự tắt giữa các thành phần phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-009
+    title: Xử lý lỗi hoặc panic trong quá trình dọn dẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graceful-shutdown-010
+    title: Kiểm thử shutdown khi hệ thống nhàn rỗi và khi đang quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: load-limiting
+  title: Giới hạn tải
+  childs:
+  - slug: load-limiting-001
+    title: Phân biệt giới hạn đồng thời, giới hạn tốc độ và backpressure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-002
+    title: Chọn dung lượng hàng đợi theo tải và ngân sách bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-003
+    title: Giới hạn công việc đang chạy bằng semaphore
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-004
+    title: Giữ permit đúng phạm vi và giải phóng khi lỗi hoặc bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-005
+    title: Giới hạn số kết nối, số yêu cầu và công việc theo tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-006
+    title: Bounded stream concurrency và điều tiết producer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-007
+    title: Admission control, từ chối sớm và load shedding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-008
+    title: Batching, kích thước lô và đánh đổi độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-009
+    title: Quản lý pool kết nối và thời gian chờ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-010
+    title: Ngăn hàng đợi ẩn và số tác vụ không giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-limiting-011
+    title: Đo thời gian chờ, mức chiếm dụng và tải đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpu-and-blocking-work
+  title: CPU và blocking
+  childs:
+  - slug: cpu-and-blocking-work-001
+    title: Nhận diện syscall chặn, thư viện đồng bộ và xử lý CPU nặng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-blocking-work-002
+    title: spawn_blocking và đưa công việc ra khỏi worker async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-blocking-work-003
+    title: Blocking pool, hàng đợi công việc và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-blocking-work-004
+    title: block_in_place và các ràng buộc của runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-blocking-work-005
+    title: Truyền dữ liệu và kết quả qua ranh giới sync và async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-blocking-work-006
+    title: Hủy hợp tác cho vòng lặp tính toán dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-blocking-work-007
+    title: Dùng Rayon cho song song dữ liệu và xử lý CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-blocking-work-008
+    title: Thread pool chuyên dụng cho tài nguyên hoặc tác vụ đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-blocking-work-009
+    title: Tránh oversubscription khi kết hợp nhiều loại thread pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-blocking-work-010
+    title: Chia nhỏ công việc, yield và duy trì độ đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-supervision
+  title: Lỗi và giám sát
+  childs:
+  - slug: errors-and-supervision-001
+    title: Mô hình hóa lỗi nghiệp vụ, lỗi I/O và lỗi tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-supervision-002
+    title: Phân biệt Result trả lỗi, panic và hủy tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-supervision-003
+    title: Truyền lỗi qua JoinHandle, kênh phản hồi và pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-supervision-004
+    title: Thu thập lỗi khi nhiều công việc chạy đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-supervision-005
+    title: Fail-fast, tiếp tục từng phần và tổng hợp kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-supervision-006
+    title: Supervisor và chính sách khởi động lại worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-supervision-007
+    title: Giới hạn lần khởi động lại và tránh vòng lặp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-supervision-008
+    title: Bảo toàn ngữ cảnh lỗi và định danh công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-supervision-009
+    title: Tính nhất quán dữ liệu khi một nhánh xử lý thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-supervision-010
+    title: Thiết kế đường phục hồi và thông báo kết quả cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-api-design
+  title: Thiết kế API async
+  childs:
+  - slug: async-api-design-001
+    title: Chọn API đồng bộ, bất đồng bộ hoặc cung cấp cả hai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-api-design-002
+    title: Ràng buộc lifetime, Send và Sync trong giao diện công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-api-design-003
+    title: Async trong trait và lựa chọn kiểu future trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-api-design-004
+    title: Opaque future, boxed future và chi phí cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-api-design-005
+    title: Trait object và phương án biểu diễn phương thức async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-api-design-006
+    title: Thiết kế API hỗ trợ dữ liệu mượn và dữ liệu sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-api-design-007
+    title: Công bố hành vi hủy, timeout và backpressure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-api-design-008
+    title: Tách abstraction khỏi runtime cụ thể khi có nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-api-design-009
+    title: Thiết kế handle, worker và quyền sở hữu vòng đời dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-api-design-010
+    title: Tài liệu hóa thứ tự kết quả, tính lũy đẳng và bảo đảm đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-testing
+  title: Kiểm thử đồng thời
+  childs:
+  - slug: concurrency-testing-001
+    title: Kiểm thử async bằng runtime và macro kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-002
+    title: Kiểm thử trên runtime một luồng và nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-003
+    title: Kiểm soát đồng hồ để kiểm thử timeout, interval và retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-004
+    title: Đồng bộ bài kiểm thử bằng kênh hoặc barrier thay cho sleep tùy ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-005
+    title: Kiểm thử panic, lỗi gửi nhận và kết nối bị ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-006
+    title: Kiểm thử cancellation safety và tài nguyên được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-007
+    title: Kiểm thử hàng đợi đầy, semaphore hết permit và producer bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-008
+    title: Loom để khảo sát các cách xen kẽ của thuật toán đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-009
+    title: Stress test, fault injection và phát hiện hành vi không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-010
+    title: Thiết kế bài kiểm thử tránh treo bằng timeout và cleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observability-and-performance
+  title: Theo dõi và hiệu năng
+  childs:
+  - slug: observability-and-performance-001
+    title: Tracing span và truyền ngữ cảnh qua các tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-performance-002
+    title: Log có cấu trúc, task ID và correlation ID
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-performance-003
+    title: Đo số tác vụ, độ dài hàng đợi và thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-performance-004
+    title: Quan sát worker bị chặn, tác vụ chạy lâu và độ trễ lập lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-performance-005
+    title: Tokio console và công cụ quan sát tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-performance-006
+    title: Benchmark theo thông lượng, độ trễ và phân vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-performance-007
+    title: Phân tích tranh chấp khóa, allocation và sao chép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-performance-008
+    title: Đo kích thước future, bộ nhớ task và số công việc đang tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-performance-009
+    title: Tối ưu bằng batching, phân vùng trạng thái và giảm đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-performance-010
+    title: So sánh phương án bằng tải thực tế và kiểm tra tính đúng đắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: architectural-patterns
+  title: Mẫu kiến trúc
+  childs:
+  - slug: architectural-patterns-001
+    title: Actor sở hữu tài nguyên và giao tiếp bằng thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architectural-patterns-002
+    title: Request-response bằng mpsc kết hợp oneshot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architectural-patterns-003
+    title: Worker pool với hàng đợi có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architectural-patterns-004
+    title: Fan-out, fan-in và tổng hợp kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architectural-patterns-005
+    title: Pipeline nhiều giai đoạn với backpressure xuyên suốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architectural-patterns-006
+    title: Dịch vụ TCP quản lý từng kết nối theo tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architectural-patterns-007
+    title: Bộ xử lý nền có retry, hủy và shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architectural-patterns-008
+    title: Chia sẻ trạng thái qua snapshot và luồng cập nhật watch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architectural-patterns-009
+    title: Đối chiếu thiết kế threads, shared state và async tasks
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architectural-patterns-010
+    title: Bài thực hành tích hợp giới hạn tải, quan sát và kiểm thử lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,32 @@
+roadmap:
+  - id: doi-tuong-va-su-kien
+    title: "Đối tượng và sự kiện"
+    purpose: "Chọn đơn vị theo dõi phù hợp với câu hỏi."
+    objectives:
+      - "So góc nhìn theo đơn, hóa đơn và khoản thu."
+      - "Bảo toàn định danh khi một sự kiện liên quan nhiều đối tượng."
+  - id: trat-tu-thoi-gian
+    title: "Trật tự thời gian"
+    purpose: "Xác định trình tự có thể suy ra từ nhật ký."
+    objectives:
+      - "Kiểm tra sự kiện đến muộn và thiếu mốc."
+      - "Tách hoạt động đồng thời khỏi vòng lặp giả."
+  - id: luong-va-bien-the
+    title: "Luồng và biến thể"
+    purpose: "Khám phá các đường đi phổ biến và hiếm gặp."
+    objectives:
+      - "Dựng đồ thị quan hệ nối tiếp trực tiếp từ nhật ký."
+      - "So tần suất biến thể theo nhóm hồ sơ."
+      - "Dùng Inductive Miner để tạo lưới Petri từ cùng nhật ký."
+  - id: doi-chieu-quy-trinh
+    title: "Đối chiếu quy trình"
+    purpose: "Xác định khác biệt so với mô hình chuẩn."
+    objectives:
+      - "Căn chỉnh hồ sơ với lưới Petri để tìm bước thiếu hoặc sai thứ tự."
+      - "Phân biệt ngoại lệ được phép với dấu vết ghi nhận sai."
+  - id: thoi-gian-va-cai-tien
+    title: "Thời gian và cải tiến"
+    purpose: "Định lượng phần chờ có thể giảm."
+    objectives:
+      - "Tách thời gian làm việc, chờ và ngoài giờ."
+      - "Kiểm chứng thay đổi trên cùng cơ cấu hồ sơ."

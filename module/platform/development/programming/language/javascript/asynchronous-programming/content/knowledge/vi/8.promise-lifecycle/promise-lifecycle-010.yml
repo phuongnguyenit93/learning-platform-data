@@ -1,0 +1,3 @@
+menuLevel1: Vòng đời Promise
+menuLevel2: Dùng Promise.withResolvers để nối một sự kiện với tác vụ chờ và giới hạn nơi được phép hoàn tất tác vụ
+status: ""

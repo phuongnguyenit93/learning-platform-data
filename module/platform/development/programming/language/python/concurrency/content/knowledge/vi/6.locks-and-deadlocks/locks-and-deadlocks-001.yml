@@ -1,0 +1,3 @@
+menuLevel1: Khóa và deadlock
+menuLevel2: threading.Lock và bảo vệ vùng tới hạn bằng context manager
+status: ""

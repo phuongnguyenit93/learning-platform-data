@@ -1,0 +1,3 @@
+menuLevel1: Thực hành Airflow
+menuLevel2: Gắn kiểm tra dbt hoặc dữ liệu đầu ra làm quality gate và ngăn task công bố chạy khi kiểm tra thất bại
+status: WRITTEN

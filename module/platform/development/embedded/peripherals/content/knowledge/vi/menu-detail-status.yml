@@ -1,0 +1,3511 @@
+menu:
+- slug: peripheral-overview
+  title: Tổng quan ngoại vi
+  childs:
+  - slug: peripheral-overview-001
+    title: Vai trò của ngoại vi trong hệ thống nhúng và đường đi của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-overview-002
+    title: Phân loại ngoại vi số, analog, truyền thông và hỗ trợ hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-overview-003
+    title: Kiến trúc bus nội bộ, cầu nối bus và vùng địa chỉ ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-overview-004
+    title: Luồng cấu hình từ clock, chân tín hiệu đến trao đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-overview-005
+    title: So sánh polling, ngắt và DMA theo độ trễ và tải CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-overview-006
+    title: Đồng bộ giữa nhiều ngoại vi bằng trigger và sự kiện phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-overview-007
+    title: Lựa chọn vi điều khiển theo tài nguyên ngoại vi và yêu cầu ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-overview-008
+    title: Quy trình đưa một ngoại vi từ cấu hình ban đầu đến vận hành ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: documentation-and-tools
+  title: Tài liệu và công cụ
+  childs:
+  - slug: documentation-and-tools-001
+    title: Đọc datasheet để xác định giới hạn điện và khả năng của ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: documentation-and-tools-002
+    title: Tra reference manual theo thanh ghi, trạng thái và sơ đồ khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: documentation-and-tools-003
+    title: Đọc errata và áp dụng cách khắc phục theo phiên bản silicon
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: documentation-and-tools-004
+    title: Đối chiếu sơ đồ nguyên lý, pinout và bảng chức năng thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: documentation-and-tools-005
+    title: Thiết lập toolchain, cấu hình dự án và công cụ sinh mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: documentation-and-tools-006
+    title: Sử dụng debugger, watchpoint và cửa sổ thanh ghi ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: documentation-and-tools-007
+    title: Đo tín hiệu bằng oscilloscope và giải mã bus bằng logic analyzer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: documentation-and-tools-008
+    title: Chuẩn bị nguồn, mạch thử và thiết bị đo cho thực hành ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: documentation-and-tools-009
+    title: Lập bảng tài nguyên chân, clock, timer, ngắt và kênh DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: registers-and-drivers
+  title: Thanh ghi và driver
+  childs:
+  - slug: registers-and-drivers-001
+    title: Địa chỉ ánh xạ bộ nhớ và cách truy cập thanh ghi ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-drivers-002
+    title: Ý nghĩa bit cấu hình, bit trạng thái và trường dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-drivers-003
+    title: Thanh ghi chỉ đọc, chỉ ghi, write-one-to-clear và read-to-clear
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-drivers-004
+    title: Sử dụng volatile và giới hạn của volatile trong đồng bộ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-drivers-005
+    title: Rủi ro read-modify-write và thao tác bit nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-drivers-006
+    title: Thứ tự truy cập thanh ghi, memory barrier và đồng bộ phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-drivers-007
+    title: So sánh lập trình trực tiếp thanh ghi, thư viện mức thấp và HAL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-drivers-008
+    title: Kiểm tra trạng thái sẵn sàng, timeout và mã lỗi khi khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-drivers-009
+    title: Khởi tạo lại, dừng ngoại vi và giải phóng tài nguyên an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: registers-and-drivers-010
+    title: Đối chiếu mã sinh tự động với yêu cầu và tài liệu phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: clocks-and-resets
+  title: Clock và reset
+  childs:
+  - slug: clocks-and-resets-001
+    title: Nguồn clock nội, thạch anh ngoài và bộ tạo dao động tốc độ thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-resets-002
+    title: PLL, bộ chia tần và cây clock của ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-resets-003
+    title: Phân biệt clock bus và clock chức năng của ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-resets-004
+    title: Bật clock, reset ngoại vi và chờ nguồn clock ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-resets-005
+    title: Tính sai số tần số và tác động đến baud rate, lấy mẫu và đo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-resets-006
+    title: Tính clock timer theo cấu hình bus của từng dòng vi điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-resets-007
+    title: Chuyển nguồn clock khi hệ thống đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-resets-008
+    title: Quản lý clock trong chế độ ngủ và đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-resets-009
+    title: Phát hiện lỗi nguồn clock và lựa chọn phương án dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-resets-010
+    title: Đo và xác minh tần số clock bằng tín hiệu xuất ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pins-and-electrical-characteristics
+  title: Chân và đặc tính điện
+  childs:
+  - slug: pins-and-electrical-characteristics-001
+    title: Mức logic, ngưỡng điện áp và khả năng chịu áp của chân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pins-and-electrical-characteristics-002
+    title: Giới hạn dòng từng chân, từng nhóm chân và toàn vi điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pins-and-electrical-characteristics-003
+    title: Ngõ ra push-pull, open-drain và trạng thái trở kháng cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pins-and-electrical-characteristics-004
+    title: Điện trở kéo lên, kéo xuống và lựa chọn giá trị ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pins-and-electrical-characteristics-005
+    title: Tốc độ cạnh, drive strength, tải điện dung và nhiễu chuyển mạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pins-and-electrical-characteristics-006
+    title: Chuyển mức logic và kết nối thiết bị khác miền điện áp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pins-and-electrical-characteristics-007
+    title: Pin multiplexing, alternate function và xung đột chức năng chân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pins-and-electrical-characteristics-008
+    title: Trạng thái chân khi reset, boot và chưa cấp nguồn đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pins-and-electrical-characteristics-009
+    title: Chống dội, lọc nhiễu, bảo vệ ESD và bảo vệ đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pins-and-electrical-characteristics-010
+    title: Bố trí mass, nguồn analog và đường tín hiệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gpio
+  title: GPIO
+  childs:
+  - slug: gpio-001
+    title: Cấu hình đầu vào số và đọc mức logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-002
+    title: Cấu hình đầu ra số và điều khiển mức logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-003
+    title: Đọc và ghi cả cổng, mặt nạ bit và thanh ghi set/reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-004
+    title: Điều khiển LED đơn, LED nhiều màu và tải qua transistor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-005
+    title: Đọc nút nhấn và chống dội bằng phần mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-006
+    title: Quét ma trận phím và xử lý hiện tượng ghosting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-007
+    title: Giao tiếp phần mềm bằng bit-banging và giới hạn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-008
+    title: Đo độ trễ thao tác GPIO và tạo tín hiệu kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-009
+    title: Khóa cấu hình chân và thay đổi chức năng chân khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-010
+    title: Quản lý chân không sử dụng và giảm rò điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interrupts
+  title: Ngắt
+  childs:
+  - slug: interrupts-001
+    title: Đường đi từ sự kiện ngoại vi đến trình phục vụ ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-002
+    title: Cấu hình ngắt ngoài theo cạnh, theo mức và nguồn đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-003
+    title: Bật nguồn ngắt, xóa cờ và xử lý trạng thái pending
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-004
+    title: Ưu tiên ngắt, ngắt lồng nhau và giới hạn theo kiến trúc CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-005
+    title: Độ trễ ngắt, jitter và thời gian thực thi trình phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-006
+    title: Chia sẻ vector ngắt và xác định đúng nguồn gây ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-007
+    title: Trao đổi dữ liệu giữa ISR và luồng chính bằng cờ, bộ đệm và hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-008
+    title: Vùng tới hạn, truy cập nguyên tử và xử lý race condition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-009
+    title: Chống dội và lọc sự kiện ở nguồn ngắt ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-010
+    title: Xử lý bão ngắt, mất sự kiện và cờ ngắt không được xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interrupts-011
+    title: Tách công việc xử lý nhanh trong ISR và xử lý trì hoãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timer-basics
+  title: Timer cơ bản
+  childs:
+  - slug: timer-basics-001
+    title: Bộ đếm, prescaler, auto-reload và điều kiện tràn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-basics-002
+    title: Tính chu kỳ và độ phân giải của timer từ clock đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-basics-003
+    title: Đếm lên, đếm xuống và đếm hai chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-basics-004
+    title: Tạo ngắt định kỳ và lịch thực thi không chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-basics-005
+    title: Chế độ one-pulse và tạo xung có độ dài xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-basics-006
+    title: Output compare và thay đổi mức đầu ra tại thời điểm đặt trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-basics-007
+    title: Thanh ghi preload, shadow register và cập nhật đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-basics-008
+    title: Ghép timer để mở rộng dải đếm và đồng bộ nhiều bộ đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-basics-009
+    title: Sử dụng nguồn clock ngoài và đếm sự kiện bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timer-basics-010
+    title: Xử lý tràn bộ đếm và phép trừ thời gian qua vòng đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-measurement
+  title: Đo thời gian
+  childs:
+  - slug: time-measurement-001
+    title: Input capture và chốt thời điểm cạnh tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-measurement-002
+    title: Đo chu kỳ, tần số và độ rộng xung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-measurement-003
+    title: Đo duty cycle bằng các kênh capture phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-measurement-004
+    title: Lựa chọn prescaler để cân bằng dải đo và độ phân giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-measurement-005
+    title: Lọc số đầu vào và xử lý nhiễu khi bắt cạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-measurement-006
+    title: Phát hiện mất xung, timeout và dữ liệu capture bị ghi đè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-measurement-007
+    title: Đọc encoder quadrature, xác định chiều quay và đếm vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-measurement-008
+    title: Đo tốc độ từ encoder và cảm biến Hall
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-measurement-009
+    title: Tạo timestamp đơn điệu và mở rộng bộ đếm bằng phần mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-measurement-010
+    title: Đánh giá sai số lượng tử, jitter và sai số nguồn clock khi đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pwm
+  title: PWM
+  childs:
+  - slug: pwm-001
+    title: Quan hệ giữa tần số PWM, duty cycle và độ phân giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-002
+    title: PWM căn cạnh, căn giữa và lựa chọn chế độ đếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-003
+    title: Cập nhật duty cycle không tạo xung bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-004
+    title: Điều chỉnh độ sáng LED và ánh xạ cảm nhận bằng gamma
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-005
+    title: Điều khiển servo bằng độ rộng xung và chu kỳ lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-006
+    title: Điều khiển tốc độ động cơ DC qua mạch công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-007
+    title: Ngõ ra bổ sung, dead time và tránh dẫn chéo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-008
+    title: Ngõ vào break, trạng thái an toàn và ngắt khẩn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-009
+    title: Đồng bộ nhiều kênh PWM và điều chỉnh lệch pha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-010
+    title: Kích hoạt ADC tại thời điểm phù hợp trong chu kỳ PWM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-011
+    title: Tạo dạng sóng bằng PWM kết hợp DMA và bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pwm-012
+    title: Đo kiểm tần số, duty cycle, dead time và nhiễu PWM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: adc
+  title: ADC
+  childs:
+  - slug: adc-001
+    title: Nguyên lý chuyển đổi, độ phân giải, dải đo và mã đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-002
+    title: Điện áp tham chiếu, mass analog và ảnh hưởng của nhiễu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-003
+    title: Trở kháng nguồn tín hiệu, mạch sample-and-hold và thời gian lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-004
+    title: Cấu hình chân analog, clock ADC và chu kỳ chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-005
+    title: Chuyển đổi đơn, liên tục và chuỗi nhiều kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-006
+    title: Kích hoạt lấy mẫu bằng phần mềm, timer và sự kiện ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-007
+    title: Đọc kết quả bằng polling, ngắt và DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-008
+    title: Tốc độ lấy mẫu thực tế, băng thông đầu vào và bộ lọc chống aliasing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-009
+    title: Hiệu chuẩn ADC và sử dụng kênh tham chiếu nội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-010
+    title: Đo cảm biến nhiệt độ nội, điện áp nguồn và pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-011
+    title: Oversampling, averaging và đánh giá số bit hữu dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-012
+    title: Analog watchdog và giám sát vượt ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-013
+    title: Đồng bộ nhiều ADC và lấy mẫu đồng thời khi phần cứng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adc-014
+    title: Xử lý overrun, sai thứ tự kênh và sai số khi đổi kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dac
+  title: DAC
+  childs:
+  - slug: dac-001
+    title: Mã DAC, điện áp tham chiếu và dải điện áp đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dac-002
+    title: Căn chỉnh dữ liệu, chế độ đệm đầu ra và giới hạn tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dac-003
+    title: Ghi mức điện áp tĩnh và cập nhật dữ liệu theo trigger
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dac-004
+    title: Tạo sóng sin, tam giác và dạng sóng từ bảng tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dac-005
+    title: Kết hợp timer và DMA để phát dạng sóng đều thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dac-006
+    title: Tần số cập nhật, settling time, glitch và bộ lọc tái tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dac-007
+    title: Phát hai kênh đồng bộ khi phần cứng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dac-008
+    title: Điều chỉnh offset, biên độ và tần số dạng sóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dac-009
+    title: Hiệu chuẩn đầu ra và đo sai số tuyến tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dac-010
+    title: Phát hiện underrun và đưa đầu ra về mức an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: analog-blocks
+  title: Khối analog
+  childs:
+  - slug: analog-blocks-001
+    title: Comparator nội và phát hiện tín hiệu vượt ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analog-blocks-002
+    title: Hysteresis, blanking và chống rung đầu ra comparator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analog-blocks-003
+    title: Kết nối comparator với timer, ngắt và bảo vệ công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analog-blocks-004
+    title: Op-amp nội, bộ khuếch đại lập trình được và lựa chọn gain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analog-blocks-005
+    title: Giới hạn common-mode, băng thông và độ ổn định của khuếch đại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analog-blocks-006
+    title: Tham chiếu điện áp nội và nguồn phân cực analog
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analog-blocks-007
+    title: Đo cảm ứng điện dung và xử lý cảm biến chạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analog-blocks-008
+    title: Tự hiệu chuẩn, bù offset và kiểm tra khối analog
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: analog-blocks-009
+    title: Phối hợp khối analog nội để giảm linh kiện bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dma
+  title: DMA
+  childs:
+  - slug: dma-001
+    title: Luồng truyền DMA giữa bộ nhớ và ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-002
+    title: Chọn request, kênh, stream và cấu hình DMAMUX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-003
+    title: Địa chỉ nguồn, đích, độ rộng dữ liệu và tăng địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-004
+    title: Chế độ normal, circular và truyền liên kết khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-005
+    title: Bộ đệm kép và xử lý nửa bộ đệm, toàn bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-006
+    title: FIFO, burst, ưu tiên kênh và tranh chấp bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-007
+    title: Phối hợp DMA với ADC, DAC, UART, SPI và timer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-008
+    title: Quyền sở hữu bộ đệm và vòng đời dữ liệu truyền nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-009
+    title: Cache coherency, căn chỉnh bộ nhớ và vùng DMA truy cập được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-010
+    title: Phát hiện lỗi truyền, overrun, underrun và dừng DMA an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-011
+    title: Xử lý độ dài truyền, phần dữ liệu cuối và truyền nối tiếp nhiều khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dma-012
+    title: Đo tải CPU, thông lượng và độ trễ khi dùng DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: uart-and-usart
+  title: UART và USART
+  childs:
+  - slug: uart-and-usart-001
+    title: Khung truyền, start bit, data bit, parity và stop bit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-002
+    title: Tính baud rate, oversampling và dung sai sai số clock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-003
+    title: Đấu nối TX, RX, mass chung và phân biệt mức logic với RS-232
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-004
+    title: Truyền nhận UART bằng polling, ngắt và DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-005
+    title: Bộ đệm vòng và xử lý dữ liệu nhận liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-006
+    title: Phát hiện idle line, receiver timeout và khung có độ dài biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-007
+    title: Thiết kế framing bằng độ dài, ký tự phân cách và checksum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-008
+    title: Điều khiển luồng RTS/CTS và xử lý backpressure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-009
+    title: Xử lý framing error, parity error, noise và overrun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-010
+    title: Half-duplex, synchronous USART và chế độ nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-011
+    title: Thiết kế cổng log, console lệnh và giao thức nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uart-and-usart-012
+    title: Đo thời điểm hoàn tất DMA và hoàn tất truyền trên đường dây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rs485-and-lin
+  title: RS-485 và LIN
+  childs:
+  - slug: rs485-and-lin-001
+    title: Transceiver RS-485, half-duplex và full-duplex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rs485-and-lin-002
+    title: Điều khiển DE/RE và thời gian chuyển chiều truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rs485-and-lin-003
+    title: Termination, bias, topology bus và giới hạn đấu nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rs485-and-lin-004
+    title: Địa chỉ thiết bị, phân quyền truy cập và tránh xung đột truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rs485-and-lin-005
+    title: Timeout, khoảng lặng giữa khung và phục hồi mất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rs485-and-lin-006
+    title: Triển khai truyền nhận Modbus RTU trên UART và RS-485
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rs485-and-lin-007
+    title: Khung LIN, break, sync, identifier và checksum
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rs485-and-lin-008
+    title: Vai trò các nút LIN, lịch truyền và đánh thức bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rs485-and-lin-009
+    title: Đo kiểm tín hiệu vi sai và chẩn đoán lỗi đường truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spi
+  title: SPI
+  childs:
+  - slug: spi-001
+    title: Tín hiệu SCK, MOSI, MISO, CS và topology nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-002
+    title: CPOL, CPHA, thứ tự bit và độ rộng khung dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-003
+    title: Chọn tần số SPI theo timing của thiết bị và chất lượng tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-004
+    title: Full-duplex, half-duplex và truyền một chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-005
+    title: Điều khiển CS, setup time, hold time và khoảng nghỉ giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-006
+    title: Đọc thanh ghi bằng địa chỉ, dummy cycle và burst transfer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-007
+    title: Truyền nhận bằng polling, ngắt, FIFO và DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-008
+    title: Chia sẻ bus giữa thiết bị có cấu hình SPI khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-009
+    title: Vận hành SPI ở vai trò thiết bị phụ và chuẩn bị dữ liệu phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-010
+    title: Xử lý overrun, underrun, mode fault và dữ liệu lệch bit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spi-011
+    title: Giải mã SPI bằng logic analyzer và đối chiếu dạng sóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: serial-memory
+  title: Bộ nhớ nối tiếp
+  childs:
+  - slug: serial-memory-001
+    title: Đọc nhận dạng và tập lệnh của SPI NOR flash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-memory-002
+    title: Write enable, trạng thái busy và bảo vệ vùng nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-memory-003
+    title: Program theo trang, erase theo sector và căn chỉnh địa chỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-memory-004
+    title: Đọc nhanh, dummy cycle và chế độ địa chỉ mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-memory-005
+    title: Dual-SPI, Quad-SPI, Octal-SPI và cấu hình các đường dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-memory-006
+    title: Chế độ indirect, memory-mapped và thực thi tại bộ nhớ ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-memory-007
+    title: Timing, sample shift và hiệu chỉnh độ trễ khi chạy tốc độ cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-memory-008
+    title: EEPROM, FRAM và lựa chọn bộ nhớ theo độ bền ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-memory-009
+    title: Đảm bảo nhất quán dữ liệu khi mất nguồn trong lúc ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: serial-memory-010
+    title: Kiểm tra toàn vẹn, phân vùng và quản lý cập nhật dữ liệu lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: i2c
+  title: I2C
+  childs:
+  - slug: i2c-001
+    title: SDA, SCL, open-drain và lựa chọn điện trở kéo lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-002
+    title: Điện dung bus, thời gian lên và giới hạn tốc độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-003
+    title: START, STOP, repeated START, ACK và NACK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-004
+    title: Địa chỉ 7 bit, 10 bit và cách biểu diễn địa chỉ trong driver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-005
+    title: Ghi và đọc thanh ghi với giao dịch kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-006
+    title: Clock stretching, arbitration và nhiều bộ điều khiển trên bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-007
+    title: Cấu hình timing theo clock ngoại vi và bộ lọc tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-008
+    title: Truyền nhận I2C bằng polling, ngắt và DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-009
+    title: Vận hành ở vai trò thiết bị đích và xử lý yêu cầu đọc ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-010
+    title: Phục hồi bus khi SDA hoặc SCL bị giữ ở mức thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-011
+    title: Xử lý NACK, lỗi bus, mất arbitration và timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2c-012
+    title: Mở rộng bus bằng multiplexer và xử lý trùng địa chỉ thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: i3c-and-one-wire
+  title: I3C và 1-Wire
+  childs:
+  - slug: i3c-and-one-wire-001
+    title: Khả năng I3C của phần cứng và lựa chọn chế độ tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i3c-and-one-wire-002
+    title: Địa chỉ động, nhận dạng thiết bị và lệnh điều khiển chung I3C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i3c-and-one-wire-003
+    title: Ngắt trong băng, hot-join và quản lý thiết bị I3C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i3c-and-one-wire-004
+    title: Kết hợp thiết bị I3C và I2C theo giới hạn của bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i3c-and-one-wire-005
+    title: Reset pulse, presence pulse và khe thời gian của 1-Wire
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i3c-and-one-wire-006
+    title: Địa chỉ ROM, tìm kiếm nhiều thiết bị và chọn cảm biến 1-Wire
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i3c-and-one-wire-007
+    title: Nguồn ký sinh, pull-up chủ động và yêu cầu cấp nguồn khi chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i3c-and-one-wire-008
+    title: Kiểm tra CRC, timeout và bảo đảm timing cho 1-Wire
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: can-and-can-fd
+  title: CAN và CAN FD
+  childs:
+  - slug: can-and-can-fd-001
+    title: Bộ điều khiển CAN, transceiver và đấu nối CANH/CANL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-002
+    title: Topology, termination và kiểm tra điện trở đường bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-003
+    title: Khung dữ liệu, identifier tiêu chuẩn và identifier mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-004
+    title: Arbitration, ưu tiên bản tin và ảnh hưởng của tải bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-005
+    title: Tính bit timing, sample point và đồng bộ bit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-006
+    title: CAN FD, chuyển tốc độ pha dữ liệu và chiều dài payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-007
+    title: Bộ lọc nhận, FIFO, mailbox và hàng đợi truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-008
+    title: Ngắt truyền nhận, timestamp và thu thập dữ liệu bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-009
+    title: ACK error, error counter, error-passive và bus-off
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-010
+    title: Chính sách khôi phục bus-off và xử lý truyền thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-011
+    title: Phân mảnh dữ liệu, sequence number và giao thức tầng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: can-and-can-fd-012
+    title: Kiểm thử loopback, hai nút thực và phân tích bằng CAN analyzer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: usb
+  title: USB
+  childs:
+  - slug: usb-001
+    title: Vai trò device, host, OTG và yêu cầu phần cứng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-002
+    title: Clock USB, PHY, VBUS, điện trở báo kết nối và bảo vệ cổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-003
+    title: Endpoint, control transfer, bulk, interrupt và isochronous
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-004
+    title: Descriptor, enumeration và xử lý yêu cầu điều khiển chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-005
+    title: Thiết bị CDC ACM để truyền dữ liệu và console
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-006
+    title: Thiết bị HID với report descriptor và báo cáo đầu vào đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-007
+    title: Thiết bị lưu trữ MSC và quyền sở hữu bộ nhớ dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-008
+    title: Composite device và phân bổ endpoint, FIFO, bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-009
+    title: Tích hợp USB stack với ngắt, DMA và luồng xử lý nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-010
+    title: Suspend, resume, remote wakeup và xử lý tháo cáp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usb-011
+    title: Chẩn đoán enumeration lỗi, thiếu endpoint và nghẽn truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ethernet
+  title: Ethernet
+  childs:
+  - slug: ethernet-001
+    title: Phân biệt MAC tích hợp, PHY ngoài và bộ điều khiển Ethernet nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ethernet-002
+    title: Kết nối MII, RMII, MDIO, MDC và clock tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ethernet-003
+    title: Reset PHY, đọc trạng thái link và cấu hình tự thương lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ethernet-004
+    title: Địa chỉ MAC, khung Ethernet và kiểm tra FCS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ethernet-005
+    title: Descriptor DMA, vòng nhận phát và quyền sở hữu bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ethernet-006
+    title: Căn chỉnh bộ nhớ và đồng bộ cache cho Ethernet DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ethernet-007
+    title: Tích hợp driver Ethernet với network stack và quản lý packet buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ethernet-008
+    title: Xử lý link up/down, đầy hàng đợi và mất gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ethernet-009
+    title: Hardware timestamp và đồng bộ thời gian PTP khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ethernet-010
+    title: Đo thông lượng, độ trễ và chẩn đoán bằng bắt gói mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: i2s-and-sai
+  title: I2S và SAI
+  childs:
+  - slug: i2s-and-sai-001
+    title: Clock bit, clock khung, master clock và đường dữ liệu âm thanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2s-and-sai-002
+    title: Định dạng I2S, left-justified, right-justified và PCM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2s-and-sai-003
+    title: Sample rate, độ rộng mẫu, độ rộng slot và số kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2s-and-sai-004
+    title: Vai trò cung cấp clock và đồng bộ clock với codec
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2s-and-sai-005
+    title: Truyền nhận song công và cấu hình TDM khi phần cứng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2s-and-sai-006
+    title: Cấu hình codec qua I2C hoặc SPI và luồng dữ liệu qua I2S/SAI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2s-and-sai-007
+    title: DMA circular, bộ đệm kép và xử lý âm thanh theo khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2s-and-sai-008
+    title: Định dạng số có dấu, thứ tự byte và đóng gói mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2s-and-sai-009
+    title: Phát hiện underrun, overrun và lệch đồng bộ khung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: i2s-and-sai-010
+    title: Đo clock, độ trễ và kiểm thử luồng âm thanh bằng loopback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sdmmc-and-sdio
+  title: SDMMC và SDIO
+  childs:
+  - slug: sdmmc-and-sdio-001
+    title: Phân biệt giao tiếp thẻ SD, MMC, SDIO và chế độ SPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdmmc-and-sdio-002
+    title: Chân CMD, CLK, DAT, nguồn và điện trở kéo lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdmmc-and-sdio-003
+    title: Trình tự khởi tạo thẻ và thương lượng độ rộng bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdmmc-and-sdio-004
+    title: Lệnh, phản hồi, trạng thái busy và timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdmmc-and-sdio-005
+    title: Đọc ghi block đơn, nhiều block và căn chỉnh kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdmmc-and-sdio-006
+    title: Truyền DMA, cache coherency và vùng nhớ cho bộ đệm block
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdmmc-and-sdio-007
+    title: Tích hợp lớp block device và hệ thống tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdmmc-and-sdio-008
+    title: Phát hiện thẻ, chống tháo thẻ khi ghi và xử lý lỗi media
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdmmc-and-sdio-009
+    title: Tối ưu tốc độ ghi liên tục và giảm ảnh hưởng của độ trễ thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sdmmc-and-sdio-010
+    title: Chức năng SDIO, ngắt thiết bị và giao tiếp module mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rtc-and-watchdogs
+  title: RTC và watchdog
+  childs:
+  - slug: rtc-and-watchdogs-001
+    title: RTC, nguồn clock tốc độ thấp và miền nguồn dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rtc-and-watchdogs-002
+    title: Cài đặt lịch, đọc thời gian nhất quán và xử lý định dạng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rtc-and-watchdogs-003
+    title: Alarm, wakeup timer và đánh thức hệ thống định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rtc-and-watchdogs-004
+    title: Hiệu chỉnh sai số RTC và đồng bộ với nguồn thời gian ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rtc-and-watchdogs-005
+    title: Timestamp phần cứng, backup register và phát hiện can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rtc-and-watchdogs-006
+    title: Watchdog độc lập, watchdog cửa sổ và nguồn clock liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rtc-and-watchdogs-007
+    title: Tính timeout và quy tắc phục vụ watchdog đúng cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rtc-and-watchdogs-008
+    title: Theo dõi sức khỏe nhiều tác vụ trước khi nạp lại watchdog
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rtc-and-watchdogs-009
+    title: Đọc nguyên nhân reset và lưu thông tin phục vụ chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rtc-and-watchdogs-010
+    title: Kiểm thử watchdog khi treo tác vụ, mất clock và vào chế độ ngủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sensors
+  title: Cảm biến
+  childs:
+  - slug: sensors-001
+    title: 'Đọc datasheet cảm biến: thang đo, độ phân giải, tốc độ và sai số'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-002
+    title: Cấp nguồn, thời gian khởi động và xác minh mã nhận dạng cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-003
+    title: Đọc dữ liệu cảm biến analog bằng ADC và mạch điều hòa tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-004
+    title: Đọc cảm biến số qua I2C, SPI, UART và 1-Wire
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-005
+    title: Giải mã số có dấu, bit field, endian và chuyển sang đơn vị vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-006
+    title: Data-ready, FIFO cảm biến và đọc dữ liệu theo lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-007
+    title: Đo nhiệt độ, độ ẩm, áp suất và ánh sáng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-008
+    title: Đọc IMU và đồng bộ mẫu gia tốc, con quay, từ trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-009
+    title: Đo khoảng cách bằng xung thời gian và cảm biến ToF
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-010
+    title: Đo dòng, điện áp, công suất và tín hiệu cầu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-011
+    title: Xử lý trạng thái chưa sẵn sàng, bão hòa, mất kết nối và dữ liệu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-012
+    title: Thiết kế driver cảm biến với cấu hình, đọc mẫu và tự kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-acquisition
+  title: Thu thập dữ liệu
+  childs:
+  - slug: data-acquisition-001
+    title: Xác định dải đo, băng thông, tần số lấy mẫu và độ trễ mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-002
+    title: Chọn chuỗi đo từ cảm biến, điều hòa tín hiệu đến lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-003
+    title: Định lý lấy mẫu, aliasing và bố trí bộ lọc chống aliasing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-004
+    title: Kích hoạt ADC bằng timer và thu mẫu bằng DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-005
+    title: Đồng bộ nhiều cảm biến và nhiều nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-006
+    title: Gắn timestamp tại thời điểm lấy mẫu và xử lý độ trễ truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-007
+    title: Thiết kế bộ đệm vòng, buffer pool và chính sách khi đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-008
+    title: Đóng gói mẫu, sequence number và phát hiện mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-009
+    title: Lọc trung bình trượt, bộ lọc IIR và loại bỏ xung nhiễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-010
+    title: Giảm mẫu, tổng hợp dữ liệu và tính ngân sách thông lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-011
+    title: Lưu dữ liệu xuống thẻ nhớ và truyền đồng thời lên máy tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-acquisition-012
+    title: Giám sát tốc độ mẫu, mức sử dụng bộ đệm và tính liên tục dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: calibration-and-measurement-error
+  title: Hiệu chuẩn và sai số
+  childs:
+  - slug: calibration-and-measurement-error-001
+    title: Phân biệt độ chính xác, độ lặp lại, độ phân giải và độ trôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-measurement-error-002
+    title: Sai số offset, gain, phi tuyến và lượng tử hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-measurement-error-003
+    title: Lập ngân sách sai số cho toàn chuỗi đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-measurement-error-004
+    title: Hiệu chuẩn một điểm, hai điểm và nhiều điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-measurement-error-005
+    title: Bù ảnh hưởng nhiệt độ, điện áp nguồn và lão hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-measurement-error-006
+    title: Đánh giá nhiễu bằng thống kê, histogram và phép đo lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-measurement-error-007
+    title: Kiểm tra tuyến tính ADC, DAC và đáp ứng theo dải đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-measurement-error-008
+    title: Sử dụng thiết bị tham chiếu và quản lý điều kiện đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-measurement-error-009
+    title: Lưu hệ số hiệu chuẩn với phiên bản, CRC và giá trị dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-measurement-error-010
+    title: Xây dựng quy trình xác minh sau hiệu chuẩn và theo dõi sai số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduling-and-rtos
+  title: Lập lịch và RTOS
+  childs:
+  - slug: scheduling-and-rtos-001
+    title: State machine không chặn cho trình điều khiển ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-rtos-002
+    title: Chọn xử lý theo sự kiện, polling định kỳ hoặc tác vụ chuyên trách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-rtos-003
+    title: Thông báo từ ISR đến task bằng semaphore, queue và event flag
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-rtos-004
+    title: Chia sẻ bus bằng mutex và quản lý ưu tiên truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-rtos-005
+    title: Priority inversion, giới hạn thời gian giữ bus và deadline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-rtos-006
+    title: API đồng bộ, bất đồng bộ, callback và hủy giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-rtos-007
+    title: Quản lý timeout, retry và vòng đời yêu cầu đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-rtos-008
+    title: Cấp phát tĩnh bộ đệm và tránh cấp phát trong đường xử lý thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-rtos-009
+    title: Tương tác giữa ưu tiên ngắt và API RTOS theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-rtos-010
+    title: Phối hợp nhiều ngoại vi trong pipeline thu nhận và xử lý dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: power-saving
+  title: Tiết kiệm năng lượng
+  childs:
+  - slug: power-saving-001
+    title: Ngân sách năng lượng theo chu kỳ hoạt động của cảm biến và ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-saving-002
+    title: Clock gating, tắt nguồn ngoại vi và cấu hình chân khi ngủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-saving-003
+    title: Phân biệt các chế độ ngủ và tài nguyên còn hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-saving-004
+    title: Lấy mẫu định kỳ bằng RTC, timer công suất thấp và DMA khi hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-saving-005
+    title: Đánh thức bằng GPIO, UART, comparator và sự kiện ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-saving-006
+    title: Khôi phục clock, cấu hình bus và trạng thái driver sau khi thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-saving-007
+    title: Giảm tiêu thụ bằng đọc theo lô và giảm tần suất truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-saving-008
+    title: Quản lý nguồn cảm biến, thời gian ổn định và tránh cấp nguồn ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-saving-009
+    title: Đo dòng tức thời, dòng trung bình và năng lượng mỗi mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-saving-010
+    title: Kiểm thử mất sự kiện trong giai đoạn chuyển ngủ và đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: peripheral-reliability
+  title: Độ tin cậy
+  childs:
+  - slug: peripheral-reliability-001
+    title: Thiết kế trạng thái đầu ra an toàn khi khởi động, lỗi và reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-reliability-002
+    title: Phân loại lỗi tạm thời, lỗi cấu hình và lỗi phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-reliability-003
+    title: Timeout có giới hạn, retry có điều kiện và phục hồi bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-reliability-004
+    title: Reset riêng ngoại vi và khôi phục luồng dữ liệu sau lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-reliability-005
+    title: Checksum, CRC, kiểm tra độ dài và xác thực cấu trúc khung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-reliability-006
+    title: Kiểm tra dải giá trị, tốc độ thay đổi và phát hiện cảm biến kẹt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-reliability-007
+    title: Bảo vệ nguồn, brownout và bảo toàn dữ liệu khi mất điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-reliability-008
+    title: Tác động của EMI, ground loop và cách ly tín hiệu khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-reliability-009
+    title: Đếm lỗi, lưu dấu vết sự kiện và đánh giá sức khỏe ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripheral-reliability-010
+    title: Fault injection cho mất cảm biến, treo bus và truyền dữ liệu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-and-debugging
+  title: Kiểm thử và gỡ lỗi
+  childs:
+  - slug: testing-and-debugging-001
+    title: Checklist bring-up từ nguồn, clock, chân đến thanh ghi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-002
+    title: Đọc cờ trạng thái và xác định điều kiện chặn giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-003
+    title: Ảnh hưởng của breakpoint, single-step và debug freeze lên ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-004
+    title: Tạo điểm đo GPIO để quan sát độ trễ và trình tự thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-005
+    title: Đo mức điện áp, độ rộng xung, thời gian cạnh và clock bằng oscilloscope
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-006
+    title: Giải mã UART, SPI, I2C và đối chiếu với log phần mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-007
+    title: Kiểm thử loopback, thiết bị giả và golden device
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-008
+    title: Kiểm thử driver bằng mock thanh ghi và mô phỏng lỗi giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-009
+    title: Kiểm thử tích hợp trên phần cứng và tự động hóa phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-010
+    title: Kiểm thử tải cao, chạy dài và chuyển chế độ liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-011
+    title: Tái hiện lỗi hiếm bằng trace, bộ đệm sự kiện và trigger đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-debugging-012
+    title: Lập báo cáo bằng chứng đo, cấu hình và điều kiện tái hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-optimization
+  title: Tối ưu hiệu năng
+  childs:
+  - slug: performance-optimization-001
+    title: Lập ngân sách băng thông cho bus, DMA và bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-002
+    title: Đo tải CPU, thời gian giao dịch và tỷ lệ phục vụ ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-003
+    title: Chọn kích thước bộ đệm để cân bằng thông lượng và độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-004
+    title: Giảm sao chép dữ liệu bằng buffer pool và quyền sở hữu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-005
+    title: Tối ưu kích thước burst, FIFO và ngưỡng ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-006
+    title: Phân bổ ưu tiên DMA, ngắt và tác vụ theo deadline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-007
+    title: Ảnh hưởng của cache, vị trí bộ nhớ và tranh chấp bus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-008
+    title: Giảm jitter bằng trigger phần cứng và đồng bộ timer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-009
+    title: Đánh giá giới hạn hiệu năng khi nhiều ngoại vi chạy đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-optimization-010
+    title: So sánh cấu hình bằng số đo thông lượng, độ trễ và năng lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: driver-design
+  title: Thiết kế driver
+  childs:
+  - slug: driver-design-001
+    title: Phân tách lớp truy cập phần cứng, giao tiếp bus và driver thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-design-002
+    title: Thiết kế API cấu hình, mở, đóng, đọc, ghi và truy vấn trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-design-003
+    title: Mô hình trạng thái driver và xử lý lời gọi không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-design-004
+    title: Biểu diễn capability và khác biệt giữa các dòng vi điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-design-005
+    title: Mã lỗi, timeout, callback và hợp đồng quyền sở hữu bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-design-006
+    title: 'Quản lý tài nguyên dùng chung: chân, clock, DMA, ngắt và bus'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-design-007
+    title: Bảo đảm khả năng gọi đồng thời và sử dụng trong nhiều ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-design-008
+    title: Tách cấu hình bo mạch khỏi logic driver để dễ chuyển nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-design-009
+    title: Tài liệu hóa timing, ràng buộc điện và trình tự khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: driver-design-010
+    title: Đóng gói driver với ví dụ tối thiểu và tiêu chí nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hands-on-exercises
+  title: Bài tập thực hành
+  childs:
+  - slug: hands-on-exercises-001
+    title: Bảng điều khiển LED và nút nhấn với chống dội và ngắt ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-002
+    title: Bộ đếm sự kiện và máy đo tần số bằng timer input capture
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-003
+    title: Điều khiển servo và động cơ DC bằng PWM có cơ chế dừng an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-004
+    title: Máy đo điện áp nhiều kênh với ADC, timer và DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-005
+    title: Bộ phát dạng sóng bằng DAC, bảng tra và bộ đệm kép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-006
+    title: Console UART bất đồng bộ với lệnh, timeout và bộ đệm vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-007
+    title: Mạng cảm biến RS-485 với giao thức Modbus RTU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-008
+    title: Bộ ghi dữ liệu cảm biến I2C/SPI có timestamp và lưu thẻ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-009
+    title: Mạng hai nút CAN có lọc bản tin và phục hồi bus-off
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-010
+    title: Thiết bị USB CDC truyền luồng dữ liệu lấy mẫu lên máy tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-011
+    title: Chuỗi thu phát âm thanh I2S với codec và DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hands-on-exercises-012
+    title: Nút cảm biến tiết kiệm năng lượng với RTC, watchdog và kiểm thử lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

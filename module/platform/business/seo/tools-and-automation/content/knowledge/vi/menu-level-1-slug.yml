@@ -1,0 +1,100 @@
+menu:
+  - title: "Chọn công cụ SEO"
+    slug: seo-tool-selection
+    index: 0
+  - title: "Google Trends và Keyword Planner"
+    slug: google-trends-and-keyword-planner
+    index: 1
+  - title: "Ahrefs và Semrush"
+    slug: ahrefs-and-semrush
+    index: 2
+  - title: "Google Search Console"
+    slug: google-search-console
+    index: 3
+  - title: "Bing và IndexNow"
+    slug: bing-webmaster-and-indexnow
+    index: 4
+  - title: "Screaming Frog và Sitebulb"
+    slug: screaming-frog-and-sitebulb
+    index: 5
+  - title: "DevTools và kết xuất"
+    slug: devtools-and-rendering
+    index: 6
+  - title: "Nhật ký máy chủ"
+    slug: server-log-analysis
+    index: 7
+  - title: "Hiệu năng và Core Web Vitals"
+    slug: performance-and-core-web-vitals
+    index: 8
+  - title: "Dữ liệu có cấu trúc"
+    slug: structured-data-validation
+    index: 9
+  - title: "Hồ sơ doanh nghiệp"
+    slug: google-business-profile
+    index: 10
+  - title: "Google Merchant Center"
+    slug: google-merchant-center
+    index: 11
+  - title: "WordPress"
+    slug: wordpress
+    index: 12
+  - title: "WooCommerce"
+    slug: woocommerce
+    index: 13
+  - title: "Shopify"
+    slug: shopify
+    index: 14
+  - title: "CMS tách rời"
+    slug: headless-cms
+    index: 15
+  - title: "Kiểm thử nền tảng"
+    slug: platform-regression-testing
+    index: 16
+  - title: "Google Tag Manager"
+    slug: google-tag-manager
+    index: 17
+  - title: "Google Analytics 4"
+    slug: google-analytics-4
+    index: 18
+  - title: "Sự kiện và chuyển đổi trong GA4"
+    slug: ga4-events-and-conversions
+    index: 19
+  - title: "Đối soát dữ liệu SEO"
+    slug: seo-data-reconciliation
+    index: 20
+  - title: "Bảng tính và Regex"
+    slug: spreadsheets-and-regex
+    index: 21
+  - title: "SQL và BigQuery"
+    slug: sql-and-bigquery
+    index: 22
+  - title: "Python cho SEO"
+    slug: python-for-seo
+    index: 23
+  - title: "Search Console API"
+    slug: search-console-api
+    index: 24
+  - title: "API đo lường và hiệu năng"
+    slug: analytics-and-performance-apis
+    index: 25
+  - title: "Quy trình dữ liệu định kỳ"
+    slug: scheduled-data-pipelines
+    index: 26
+  - title: "Kiểm soát tự động hóa"
+    slug: automation-controls
+    index: 27
+  - title: "Kiểm thử SEO tự động"
+    slug: automated-seo-testing
+    index: 28
+  - title: "AI hỗ trợ công việc SEO"
+    slug: ai-assisted-seo
+    index: 29
+  - title: "Looker Studio và báo cáo"
+    slug: looker-studio-and-reporting
+    index: 30
+  - title: "Cảnh báo và vận hành"
+    slug: alerts-and-operations
+    index: 31
+  - title: "Dự án thực hành"
+    slug: practical-projects
+    index: 32

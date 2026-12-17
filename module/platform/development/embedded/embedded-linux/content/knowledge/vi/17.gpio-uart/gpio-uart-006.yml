@@ -1,0 +1,3 @@
+menuLevel1: GPIO và UART
+menuLevel2: Đặt termios ở chế độ raw để truyền UART nhị phân không qua xử lý ký tự
+status: ""

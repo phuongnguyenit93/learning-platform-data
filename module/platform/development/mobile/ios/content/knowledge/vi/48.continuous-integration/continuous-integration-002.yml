@@ -1,0 +1,3 @@
+menuLevel1: CI cho iOS
+menuLevel2: Chạy build và test bằng xcodebuild trên scheme dùng cho CI
+status: ""

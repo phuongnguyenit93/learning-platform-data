@@ -1,0 +1,3 @@
+menuLevel1: Unsafe và liên tác bộ nhớ
+menuLevel2: Quản lý quyền sở hữu bộ đệm qua P/Invoke và dùng SafeHandle để giải phóng handle bằng đúng API native
+status: ""

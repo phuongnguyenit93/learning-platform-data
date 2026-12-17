@@ -1,0 +1,136 @@
+menu:
+  - title: "Tổng quan BA"
+    slug: business-analysis-overview
+    index: 0
+  - title: "Lập kế hoạch phân tích"
+    slug: analysis-planning
+    index: 1
+  - title: "Bối cảnh kinh doanh"
+    slug: business-context
+    index: 2
+  - title: "Vấn đề và phạm vi"
+    slug: problem-and-scope
+    index: 3
+  - title: "Các bên liên quan"
+    slug: stakeholder-engagement
+    index: 4
+  - title: "Chuẩn bị khảo sát"
+    slug: elicitation-planning
+    index: 5
+  - title: "Kỹ thuật khảo sát"
+    slug: elicitation-techniques
+    index: 6
+  - title: "Tổng hợp phát hiện"
+    slug: findings-synthesis
+    index: 7
+  - title: "Phân loại yêu cầu"
+    slug: requirements-classification
+    index: 8
+  - title: "Viết và đặc tả yêu cầu"
+    slug: requirements-specification
+    index: 9
+  - title: "Kịch bản và chức năng"
+    slug: use-cases-and-scenarios
+    index: 10
+  - title: "Yêu cầu phi chức năng"
+    slug: nonfunctional-requirements
+    index: 11
+  - title: "Mô hình thông tin"
+    slug: information-modeling
+    index: 12
+  - title: "Khảo sát hiện trạng"
+    slug: current-state-discovery
+    index: 13
+  - title: "Mô hình BPMN"
+    slug: bpmn-modeling
+    index: 14
+  - title: "Phân tích quy trình"
+    slug: process-analysis
+    index: 15
+  - title: "Thiết kế quy trình To-Be"
+    slug: future-state-process-design
+    index: 16
+  - title: "Phân tích chênh lệch"
+    slug: gap-analysis
+    index: 17
+  - title: "Quy tắc nghiệp vụ"
+    slug: business-rules
+    index: 18
+  - title: "Nền tảng DMN"
+    slug: dmn-fundamentals
+    index: 19
+  - title: "Bảng quyết định"
+    slug: decision-tables
+    index: 20
+  - title: "Biểu thức FEEL"
+    slug: feel-expressions
+    index: 21
+  - title: "Quản trị quyết định"
+    slug: decision-governance
+    index: 22
+  - title: "Khám phá giải pháp"
+    slug: solution-discovery
+    index: 23
+  - title: "So sánh phương án"
+    slug: option-assessment
+    index: 24
+  - title: "Luận chứng kinh doanh"
+    slug: business-case
+    index: 25
+  - title: "Ưu tiên và lộ trình"
+    slug: prioritization-and-roadmap
+    index: 26
+  - title: "BA trong Agile"
+    slug: agile-business-analysis
+    index: 27
+  - title: "Vòng đời yêu cầu"
+    slug: requirements-lifecycle
+    index: 28
+  - title: "Kiểm soát thay đổi"
+    slug: change-control
+    index: 29
+  - title: "Thẩm định yêu cầu"
+    slug: requirements-verification-validation
+    index: 30
+  - title: "Phối hợp thiết kế"
+    slug: design-collaboration
+    index: 31
+  - title: "Kiểm chứng tích hợp"
+    slug: integration-verification
+    index: 32
+  - title: "Nghiệm thu và chuyển đổi"
+    slug: uat-and-transition
+    index: 33
+  - title: "Chỉ số và đo lường"
+    slug: performance-measurement
+    index: 34
+  - title: "Đánh giá giải pháp"
+    slug: solution-evaluation
+    index: 35
+  - title: "Quản lý lợi ích"
+    slug: benefits-realization
+    index: 36
+  - title: "Dữ liệu và số hóa"
+    slug: data-and-digital-transformation
+    index: 37
+  - title: "Giao tiếp và điều phối"
+    slug: communication-and-facilitation
+    index: 38
+  - title: "Công cụ và chất lượng"
+    slug: tools-and-quality
+    index: 39
+  - title: "Dự án phê duyệt mua hàng"
+    slug: purchase-approval-project
+    index: 40
+  - title: "SQL đối soát nghiệp vụ"
+    slug: sql-reconciliation
+    index: 41
+  - title: "Lựa chọn nhà cung cấp"
+    slug: vendor-selection
+    index: 42
+  - title: "Bản đồ hệ thống doanh nghiệp"
+    slug: enterprise-system-map
+    index: 43
+  - title: "Phát triển nghề BA"
+    slug: ba-career
+    index: 44

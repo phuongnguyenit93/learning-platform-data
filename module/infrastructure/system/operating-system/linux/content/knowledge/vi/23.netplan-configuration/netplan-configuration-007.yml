@@ -1,0 +1,3 @@
+menuLevel1: Cấu hình Netplan
+menuLevel2: Kiểm tra YAML và cấu hình sinh ra bằng netplan generate
+status: WRITTEN

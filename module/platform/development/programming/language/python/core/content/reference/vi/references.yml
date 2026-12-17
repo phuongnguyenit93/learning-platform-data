@@ -1,0 +1,31 @@
+references:
+  - title: "Python Tutorial: An Informal Introduction to Python"
+    url: "https://docs.python.org/3/tutorial/introduction.html"
+    description: "Giới thiệu chính thức về kiểu số, chuỗi, danh sách và cú pháp cơ bản trong Python."
+
+  - title: "Python Tutorial: More Control Flow Tools"
+    url: "https://docs.python.org/3/tutorial/controlflow.html"
+    description: "Hướng dẫn sử dụng if, for, range, break/continue và định nghĩa hàm trong Python."
+
+  - title: "Python Tutorial: Data Structures"
+    url: "https://docs.python.org/3/tutorial/datastructures.html"
+    description: "Tài liệu về list, tuple, set, dictionary và kỹ thuật comprehension trong Python."
+
+  - title: "Python Tutorial: Classes"
+    url: "https://docs.python.org/3/tutorial/classes.html"
+    description: "Giải thích lớp, đối tượng, phạm vi biến, phương thức và kế thừa cơ bản trong Python."
+
+  - title: "Python Tutorial: Modules"
+    url: "https://docs.python.org/3/tutorial/modules.html"
+    description: "Cách tổ chức mã thành mô-đun, gói (package) và sử dụng câu lệnh import."
+
+  - title: "Python Tutorial: Errors and Exceptions"
+    url: "https://docs.python.org/3/tutorial/errors.html"
+    description: "Hướng dẫn xử lý ngoại lệ bằng try/except/else/finally và phát sinh lỗi với raise."
+
+  - title: "Python Standard Library: unittest"
+    url: "https://docs.python.org/3/library/unittest.html"
+    description: "Tài liệu thư viện chuẩn unittest để viết và chạy kiểm thử xác minh hành vi chương trình."
+  - title: "What’s New in Python 3.15 — Python Documentation"
+    url: "https://docs.python.org/3/whatsnew/3.15.html"
+    description: "Tra cứu thay đổi về kiểu dữ liệu, cú pháp và khả năng tương thích của ví dụ theo phiên bản."

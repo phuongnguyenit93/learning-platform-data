@@ -1,0 +1,94 @@
+menu:
+  - title: "Quyết định nhận khách"
+    slug: booking-acceptance-decisions
+    index: 0
+  - title: "Định danh lần đặt"
+    slug: reservation-identity
+    index: 1
+  - title: "Phòng theo đêm"
+    slug: room-night-data
+    index: 2
+  - title: "Công suất khả dụng"
+    slug: available-room-capacity
+    index: 3
+  - title: "Ảnh chụp lượng đặt"
+    slug: on-the-books-snapshots
+    index: 4
+  - title: "Cầu nối lượng đặt"
+    slug: booking-change-bridge
+    index: 5
+  - title: "Hủy và không đến"
+    slug: cancellations-and-no-shows
+    index: 6
+  - title: "Đường đặt trước"
+    slug: booking-curves
+    index: 7
+  - title: "Chỉ số doanh thu đêm"
+    slug: nightly-revenue-metrics
+    index: 8
+  - title: "Chi phí kênh"
+    slug: distribution-channel-costs
+    index: 9
+  - title: "Lãi đóng góp lưu trú"
+    slug: stay-contribution-margin
+    index: 10
+  - title: "Độ dài kỳ lưu trú"
+    slug: length-of-stay
+    index: 11
+  - title: "Quỹ phòng khách đoàn"
+    slug: group-room-blocks
+    index: 12
+  - title: "Nhu cầu bị che"
+    slug: censored-demand
+    index: 13
+  - title: "Dự báo công suất"
+    slug: occupancy-forecasting
+    index: 14
+  - title: "Dự báo lượng đặt mới"
+    slug: booking-pickup-forecasting
+    index: 15
+  - title: "Kiểm chứng theo mốc"
+    slug: lead-time-backtesting
+    index: 16
+  - title: "Sự kiện và cơ cấu khách"
+    slug: events-and-guest-mix
+    index: 17
+  - title: "Ràng buộc nhận đặt"
+    slug: booking-restrictions
+    index: 18
+  - title: "Khách lẻ bị thay thế"
+    slug: transient-demand-displacement
+    index: 19
+  - title: "Giá trị đoàn nhiều đêm"
+    slug: multi-night-group-value
+    index: 20
+  - title: "Rủi ro vượt công suất"
+    slug: overbooking-risk
+    index: 21
+  - title: "Loại phòng và thay thế"
+    slug: room-types-and-substitution
+    index: 22
+  - title: "Phân rã doanh thu ròng"
+    slug: net-revenue-decomposition
+    index: 23
+  - title: "Đánh giá phương án"
+    slug: option-evaluation
+    index: 24
+  - title: "Kịch bản nhận khách"
+    slug: booking-acceptance-scenarios
+    index: 25
+  - title: "Điều hành dữ liệu"
+    slug: revenue-operations-reporting
+    index: 26
+  - title: "Tình huống đối chiếu"
+    slug: reconciliation-cases
+    index: 27
+  - title: "Dự án dự báo lượng đặt"
+    slug: booking-forecast-project
+    index: 28
+  - title: "Dự án nhận đoàn"
+    slug: group-acceptance-project
+    index: 29
+  - title: "Dự án doanh thu ròng"
+    slug: net-revenue-project
+    index: 30

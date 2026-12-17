@@ -1,0 +1,59 @@
+roadmap:
+- id: io-va-cli
+  title: I/O và dòng lệnh
+  purpose: Xây dựng công cụ làm việc với dữ liệu và tài nguyên hệ điều hành.
+  objectives:
+  - Đọc tham số, cấu hình và đường dẫn theo quy tắc của nền tảng.
+  - Xử lý stdin, stdout, stderr, tệp và mã thoát cho công cụ CLI.
+  - Dùng bộ đệm và xử lý đọc, ghi từng phần cùng lỗi I/O.
+- id: tien-trinh-con
+  title: Tiến trình con
+  purpose: Điều phối chương trình bên ngoài với vòng đời và luồng dữ liệu rõ ràng.
+  objectives:
+  - Khởi chạy tiến trình bằng Command với tham số và môi trường được kiểm soát.
+  - Kết nối luồng vào, ra và thu thập trạng thái kết thúc.
+  - Tránh bế tắc do pipe đầy và quản lý việc chờ tiến trình hoàn tất.
+- id: serde-va-dinh-dang
+  title: Serde và định dạng dữ liệu
+  purpose: Chuyển đổi dữ liệu có cấu trúc qua ranh giới lưu trữ và trao đổi.
+  objectives:
+  - Phân biệt Serialize, Deserialize với thư viện định dạng như JSON hoặc nhị phân.
+  - Thiết kế kiểu dữ liệu và xử lý lỗi khi giải mã đầu vào.
+  - Chọn feature của Serde theo nhu cầu std, alloc hoặc no_std.
+- id: bo-nho-tai-nguyen
+  title: Bộ nhớ và tài nguyên
+  purpose: Kiểm soát vòng đời tài nguyên và chi phí lưu trữ dữ liệu.
+  objectives:
+  - Quản lý tài nguyên bằng ownership, Drop và phạm vi sống.
+  - Đánh giá kích thước, căn chỉnh và chi phí cấp phát của cấu trúc dữ liệu.
+  - Giảm sao chép và cấp phát bằng vay mượn, tái sử dụng bộ đệm.
+- id: unsafe-va-bat-bien
+  title: Unsafe và bất biến
+  purpose: Xác định trách nhiệm chứng minh an toàn tại phần mã cần quyền truy cập thấp.
+  objectives:
+  - Phân biệt điều kiện an toàn của unsafe fn với trách nhiệm của unsafe block.
+  - Ghi rõ bất biến về con trỏ, thời gian sống và quyền truy cập dữ liệu.
+  - Đóng gói phần unsafe trong API an toàn với tiền điều kiện được kiểm soát.
+- id: ffi-va-abi
+  title: FFI và ABI
+  purpose: Kết nối Rust với thư viện bên ngoài qua hợp đồng dữ liệu và lời gọi.
+  objectives:
+  - Khai báo giao diện ngoại và chọn ABI, kiểu dữ liệu, biểu diễn phù hợp.
+  - Quy định quyền sở hữu, cấp phát và giải phóng dữ liệu đi qua FFI.
+  - Kiểm soát lỗi và panic tại ranh giới ngôn ngữ, cấu hình liên kết thư viện.
+- id: do-va-toi-uu
+  title: Đo và tối ưu hiệu năng
+  purpose: Cải thiện hiệu năng dựa trên số đo và giới hạn của ứng dụng.
+  objectives:
+  - Đo độ trễ, thông lượng và mức dùng bộ nhớ với tải đại diện.
+  - Xác định điểm nghẽn về I/O, cấp phát hoặc xử lý trước khi đổi mã.
+  - Thử nghiệm profile biên dịch và đối chiếu hiệu năng với kích thước binary.
+  - Kiểm tra lại tính đúng đắn sau mỗi thay đổi tối ưu.
+- id: no-std-va-target
+  title: no_std và target chuyên biệt
+  purpose: Tái sử dụng lõi xử lý trên môi trường có tài nguyên và dịch vụ hạn chế.
+  objectives:
+  - Phân biệt core, alloc và std; xác định nhu cầu allocator và xử lý panic của ứng dụng.
+  - Chọn target triple, linker và mức hỗ trợ phù hợp với nền tảng.
+  - Thiết kế thư viện no_std cho bộ ghi cảm biến với bộ đệm có dung lượng hữu hạn.
+  - Kiểm thử lõi trên host và xác minh biên dịch cho target đích.

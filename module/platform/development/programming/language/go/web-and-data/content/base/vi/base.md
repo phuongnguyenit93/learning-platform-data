@@ -1,0 +1,7 @@
+# Dịch vụ web và dữ liệu với Go
+
+Module này dành cho người đã biết Go cơ bản và lập trình đồng thời, muốn xây dựng dịch vụ có API cùng dữ liệu được lưu trữ bền vững. Bạn sẽ xây dựng một API quản lý tác vụ. API nhận yêu cầu tạo việc, lưu trạng thái, chuyển công việc sang worker và cho phép truy vấn kết quả. Bạn sẽ kết nối nền tảng mạng, HTTP, REST và gRPC với SQL, giao dịch, hàng đợi, kiểm thử và vận hành dịch vụ.
+
+Tư duy trọng tâm là giữ hợp đồng API nhất quán với trạng thái thực tế của dữ liệu. Việc tiếp nhận yêu cầu thành công cần được phân biệt với tác vụ đã hoàn tất. Từng thành phần như handler, lớp nghiệp vụ, lớp lưu trữ và worker cần có trách nhiệm rõ ràng. Giao dịch SQL bảo vệ các thay đổi trong cơ sở dữ liệu theo [hướng dẫn giao dịch Go](https://go.dev/doc/database/execute-transactions). Khi vừa ghi dữ liệu vừa gửi thông điệp, [mẫu transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) giúp xử lý rủi ro ghi hai hệ thống và vẫn đòi hỏi bên nhận xử lý được thông điệp trùng.
+
+Qua module, bạn có thể thiết kế API tác vụ có kiểm tra đầu vào, triển khai HTTP hoặc RPC trên cùng nghiệp vụ, quản lý kết nối và truy vấn SQL, đồng thời tổ chức xử lý nền có thử lại và giới hạn tải. Bạn cũng sẽ biết kiểm thử các tình huống cập nhật đồng thời, rollback, timeout hoặc worker khởi động lại, rồi dùng log, chỉ số đo lường và trace để theo dõi dịch vụ. Kết quả hướng đến một luồng xử lý có thể kiểm chứng từ lúc nhận yêu cầu đến khi ghi nhận kết quả và dừng hệ thống có kiểm soát.

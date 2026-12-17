@@ -1,0 +1,31 @@
+roadmap:
+  - id: pham-vi-do
+    title: "Phạm vi đo"
+    purpose: "Xác định thuê bao và thời gian được quan sát."
+    objectives:
+      - "Ghép mẫu với thiết bị và gói đang có hiệu lực."
+      - "Đánh dấu vùng và giờ thiếu mẫu."
+  - id: chat-luong-theo-nhom
+    title: "Chất lượng theo nhóm"
+    purpose: "So sánh trải nghiệm trên mẫu số phù hợp."
+    objectives:
+      - "Đối chiếu bình quân theo lượt đo và theo thuê bao."
+      - "Xem phân phối chất lượng trong giờ cao điểm."
+  - id: muc-tiep-xuc
+    title: "Mức tiếp xúc"
+    purpose: "Ước tính thời lượng chịu ảnh hưởng của dịch vụ suy giảm."
+    objectives:
+      - "Giao khoảng sử dụng với khoảng chất lượng thấp."
+      - "Tách trường hợp không có mẫu khỏi chất lượng ổn định."
+  - id: do-lech-mau
+    title: "Độ lệch mẫu"
+    purpose: "Đưa các địa bàn về cơ cấu so sánh được."
+    objectives:
+      - "Chuẩn hóa thiết bị, khung giờ và nhóm gói."
+      - "Đánh giá độ nhạy khi loại thiết bị gửi mẫu dày."
+  - id: ket-qua-sau-cai-thien
+    title: "Kết quả sau cải thiện"
+    purpose: "Kiểm tra mối liên hệ với trải nghiệm khách hàng."
+    objectives:
+      - "Đối chiếu khiếu nại với mức tiếp xúc theo thời gian."
+      - "So nhóm giữ nguyên thiết bị và nhóm đổi gói."

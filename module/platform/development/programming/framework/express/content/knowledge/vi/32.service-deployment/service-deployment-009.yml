@@ -1,0 +1,3 @@
+menuLevel1: Triển khai dịch vụ
+menuLevel2: Xử lý SIGTERM bằng cách chuyển readiness sang trạng thái chưa sẵn sàng và gọi server.close()
+status: ""

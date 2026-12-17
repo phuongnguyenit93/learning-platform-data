@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "4"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Dùng dữ liệu giả lập sau cho từng bài thực hành tương ứng. Trước tiên kiểm tra số tiền phải là số nguyên dương. Nếu hợp lệ nhưng phiếu thiếu chứng từ, trả lại để bổ sung trước khi chọn cấp duyệt. Với phiếu hợp lệ và đủ chứng từ, trưởng bộ phận duyệt dưới 20 triệu đồng, giám đốc duyệt từ 20 triệu đồng. Đo thời gian chờ và tỷ lệ sai cấp. Đơn hàng 900.000 đồng có hai lần hoàn 300.000 và 200.000 đồng, yêu cầu thứ hai gửi trùng. Bài Fit-Gap so sánh hai phương án CRM. Bài lựa chọn nhà cung cấp dùng ba hồ sơ độc lập với bài Fit-Gap, loại bên chưa chứng minh đủ điều kiện trước khi chấm điểm. Đối soát sự kiện API giao hàng đến sai thứ tự, gửi trùng hoặc thất lạc theo mã vận đơn và mã sự kiện."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_ANALYSIS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Khảo sát nhu cầu, mô hình hóa quy trình bằng BPMN, phân tích chênh lệch và diễn đạt quy tắc bằng DMN. Thực hành đặc tả và nghiệm thu yêu cầu, đối soát bằng SQL, lựa chọn nhà cung cấp, phân định trách nhiệm giữa các hệ thống và đánh giá giá trị sau thay đổi. Xây dựng hồ sơ năng lực và định hướng nghề BA."
+  }
+}

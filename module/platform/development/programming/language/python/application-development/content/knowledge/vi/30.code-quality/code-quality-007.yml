@@ -1,0 +1,3 @@
+menuLevel1: Chất lượng mã
+menuLevel2: Kiểm tra kiểu bằng mypy hoặc Pyright và xử lý sai khác giữa kiểu khai báo với dữ liệu runtime
+status: WRITTEN

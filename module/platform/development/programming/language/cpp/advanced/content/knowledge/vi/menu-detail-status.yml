@@ -1,0 +1,2362 @@
+menu:
+- slug: type-system
+  title: Mô hình hệ kiểu
+  childs:
+  - slug: type-system-001
+    title: Phân biệt kiểu được khai báo với kiểu và phân loại của biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-002
+    title: Phân tích kiểu đối tượng, kiểu hàm, con trỏ và tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-003
+    title: Hiểu const, volatile và vị trí qualifier trong kiểu phức hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-004
+    title: Phân biệt top-level const với const của đối tượng được trỏ tới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-005
+    title: Đọc khai báo kiểu phức tạp bằng alias và cấu trúc từng lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-006
+    title: Nhận diện kiểu phụ thuộc và thời điểm cần biết thông tin về kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-007
+    title: Phân biệt quy tắc ngôn ngữ với yêu cầu thư viện tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-system-008
+    title: Xây dựng ví dụ tối thiểu để kiểm chứng giả thuyết về hệ kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-deduction
+  title: Suy luận kiểu
+  childs:
+  - slug: type-deduction-001
+    title: So sánh suy luận template parameter với auto trong khai báo biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-deduction-002
+    title: Phân tích kiểu suy ra khi truyền theo giá trị, tham chiếu và con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-deduction-003
+    title: Theo dõi việc bảo toàn hoặc loại bỏ cv-qualifier và tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-deduction-004
+    title: Hiểu array-to-pointer và function-to-pointer decay theo ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-deduction-005
+    title: Sử dụng decltype với tên thực thể và biểu thức có dấu ngoặc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-deduction-006
+    title: Phân biệt auto với decltype(auto) trong biến và giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-deduction-007
+    title: Suy luận kiểu trả về của hàm và giới hạn khi có nhiều nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-deduction-008
+    title: Phân tích danh sách khởi tạo và trường hợp không thể suy luận kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-deduction-009
+    title: Thiết kế bài kiểm tra kiểu bằng static_assert và type trait
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: value-categories
+  title: Phân loại biểu thức
+  childs:
+  - slug: value-categories-001
+    title: Phân biệt lvalue, xvalue và prvalue qua ví dụ có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-categories-002
+    title: Hiểu quan hệ giữa glvalue, rvalue và ba nhóm phân loại cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-categories-003
+    title: Phân tích phân loại của biến có tên dù kiểu khai báo là rvalue reference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-categories-004
+    title: Xác định phân loại biểu thức truy cập thành viên và gọi hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-categories-005
+    title: Phân tích temporary materialization và kết quả trả về theo giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-categories-006
+    title: Theo dõi phân loại qua toán tử điều kiện, phép gán và biểu thức tổ hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-categories-007
+    title: Liên hệ phân loại biểu thức với khả năng liên kết tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-categories-008
+    title: Dùng decltype để quan sát kiểu và phân loại theo quy tắc phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-categories-009
+    title: Phân biệt thay đổi phân loại biểu thức với thực hiện sao chép hoặc di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-categories-010
+    title: Tránh mô hình suy luận chỉ dựa vào việc biểu thức có tên hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: references-lifetime
+  title: Tham chiếu và vòng đời
+  childs:
+  - slug: references-lifetime-001
+    title: Phân tích liên kết lvalue reference, const reference và rvalue reference
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-lifetime-002
+    title: Áp dụng quy tắc reference collapsing trong alias và template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-lifetime-003
+    title: Hiểu kéo dài vòng đời đối tượng tạm và các trường hợp ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-lifetime-004
+    title: Phát hiện tham chiếu treo từ giá trị trả về hoặc thành viên tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-lifetime-005
+    title: Thiết kế ref-qualified member function cho đối tượng lvalue và rvalue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-lifetime-006
+    title: Bảo toàn const và phân loại khi truy cập thành viên qua wrapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-lifetime-007
+    title: Đánh giá trả về theo giá trị, tham chiếu hoặc view theo quyền sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-lifetime-008
+    title: Phân tích copy elision và tương tác với lựa chọn kiểu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-lifetime-009
+    title: Kiểm thử API với đối tượng tạm và đối tượng có vòng đời dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: move-forwarding
+  title: Move và forwarding
+  childs:
+  - slug: move-forwarding-001
+    title: Hiểu std::move như phép chuyển đổi phân loại biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-forwarding-002
+    title: Phân biệt move constructor được chọn với chỉ sử dụng std::move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-forwarding-003
+    title: Nhận diện forwarding reference trong template và auto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-forwarding-004
+    title: Phân biệt T&& suy luận với rvalue reference có kiểu đã cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-forwarding-005
+    title: Áp dụng std::forward theo kiểu tham số đã được suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-forwarding-006
+    title: Thiết kế perfect forwarding cho wrapper và factory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-forwarding-007
+    title: Phân tích ảnh hưởng của const đối với khả năng di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-forwarding-008
+    title: Nhận diện tình huống forwarding không hoạt động với đối số đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-forwarding-009
+    title: Tránh forward nhiều lần hoặc dùng lại đối tượng đã được chuyển giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: move-forwarding-010
+    title: Kiểm chứng bảo toàn phân loại bằng các overload quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: overload-resolution
+  title: Chọn hàm nạp chồng
+  childs:
+  - slug: overload-resolution-001
+    title: Xây dựng tập ứng viên và xác định hàm khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-resolution-002
+    title: Phân tích chuỗi chuyển đổi ngầm định cho từng đối số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-resolution-003
+    title: So sánh exact match, promotion và conversion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-resolution-004
+    title: Đánh giá liên kết tham chiếu và cv-qualification khi chọn overload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-resolution-005
+    title: Phân biệt ứng viên hàm thường với hàm template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-resolution-006
+    title: Hiểu partial ordering giữa các function template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-resolution-007
+    title: Phân tích overload có initializer_list và ảnh hưởng của khởi tạo bằng ngoặc nhọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-resolution-008
+    title: Xử lý trường hợp mơ hồ và thiết kế API tránh cạnh tranh không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-resolution-009
+    title: Phân tích hàm deleted, khả năng truy cập và kết quả lựa chọn overload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overload-resolution-010
+    title: Dùng bộ ví dụ có static_assert để giải thích overload thực sự được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conversions-initialization
+  title: Chuyển đổi và khởi tạo
+  childs:
+  - slug: conversions-initialization-001
+    title: Phân biệt direct initialization, copy initialization và list initialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversions-initialization-002
+    title: Thiết kế converting constructor và conversion operator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversions-initialization-003
+    title: Sử dụng explicit để giới hạn chuyển đổi ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversions-initialization-004
+    title: Phân tích chuyển đổi do người dùng định nghĩa trong overload resolution
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversions-initialization-005
+    title: Hiểu narrowing khi khởi tạo bằng danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversions-initialization-006
+    title: Phân tích constructor template có thể cạnh tranh với copy hoặc move constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversions-initialization-007
+    title: Áp dụng ràng buộc để loại bỏ các đường chuyển đổi không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversions-initialization-008
+    title: Thiết kế kiểu bao có ngữ nghĩa rõ ràng và thông báo lỗi dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: name-lookup
+  title: Name lookup và ADL
+  childs:
+  - slug: name-lookup-001
+    title: Phân biệt unqualified lookup, qualified lookup và member lookup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: name-lookup-002
+    title: Hiểu dependent name và việc phân giải tên trong template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: name-lookup-003
+    title: Sử dụng typename và template để làm rõ tên phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: name-lookup-004
+    title: Phân tích two-phase lookup qua thời điểm định nghĩa và khởi tạo template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: name-lookup-005
+    title: Hiểu tập namespace và kiểu liên quan của argument-dependent lookup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: name-lookup-006
+    title: Thiết kế hidden friend cho phép toán hoặc điểm tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: name-lookup-007
+    title: Kết hợp using declaration với lời gọi không định danh khi tùy biến thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: name-lookup-008
+    title: Chẩn đoán tên từ dependent base không được tìm thấy theo dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: name-lookup-009
+    title: Ngăn xung đột lookup và phụ thuộc vào thứ tự include
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: function-templates
+  title: Function template
+  childs:
+  - slug: function-templates-001
+    title: Thiết kế template parameter theo kiểu, giá trị và template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-templates-002
+    title: Suy luận tham số từ đối số và phân tích non-deduced context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-templates-003
+    title: Kết hợp tham số được suy luận với tham số chỉ định tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-templates-004
+    title: Thiết kế default template argument và tham số hàm mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-templates-005
+    title: Phân biệt overloading với explicit specialization của function template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-templates-006
+    title: Kiểm soát kiểu trả về bằng trailing return type và biểu thức phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-templates-007
+    title: Thiết kế overload tổng quát có phạm vi áp dụng rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-templates-008
+    title: Phân tích thời điểm instantiation của khai báo và thân hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-templates-009
+    title: Tách lỗi hợp đồng khỏi lỗi trong phần triển khai template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: class-templates
+  title: Class template
+  childs:
+  - slug: class-templates-001
+    title: Thiết kế class template và thành viên phụ thuộc tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-templates-002
+    title: Tổ chức định nghĩa member function của class template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-templates-003
+    title: Sử dụng member template và nested type trong cấu trúc tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-templates-004
+    title: Thiết kế alias template để đơn giản hóa API kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-templates-005
+    title: Phân biệt instantiation của lớp và instantiation thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-templates-006
+    title: Quản lý static data member và biến template theo phiên bản chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-templates-007
+    title: Sử dụng template-template parameter khi có nhu cầu trừu tượng hóa cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-templates-008
+    title: Thiết kế CRTP cho hành vi dùng chung có ràng buộc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: class-templates-009
+    title: Phân tích quyền truy cập, friend và phụ thuộc giữa các kiểu template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: specialization
+  title: Specialization
+  childs:
+  - slug: specialization-001
+    title: Phân biệt primary template, explicit specialization và partial specialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialization-002
+    title: Thiết kế partial specialization theo cấu trúc kiểu hoặc tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialization-003
+    title: So sánh mức độ chuyên biệt giữa các partial specialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialization-004
+    title: Xử lý specialization mơ hồ và trường hợp không có lựa chọn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialization-005
+    title: Tách chiến lược triển khai bằng specialization hoặc overload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialization-006
+    title: Đánh giá ảnh hưởng của cv-qualifier và tham chiếu đến lựa chọn specialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialization-007
+    title: Quản lý vị trí khai báo và khả năng nhìn thấy specialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialization-008
+    title: Hiểu giới hạn khi tùy biến thành phần của thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialization-009
+    title: Kiểm thử sự nhất quán của hợp đồng giữa các nhánh chuyên biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: variadic-templates
+  title: Variadic template
+  childs:
+  - slug: variadic-templates-001
+    title: Khai báo parameter pack và mở rộng pack trong biểu thức hoặc kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variadic-templates-002
+    title: Thiết kế hàm nhận số lượng đối số thay đổi với kiểu khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variadic-templates-003
+    title: Kết hợp forwarding reference và pack expansion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variadic-templates-004
+    title: Phân biệt unary fold và binary fold cùng hướng kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variadic-templates-005
+    title: Xử lý pack rỗng và giá trị khởi đầu của phép fold
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variadic-templates-006
+    title: Phân tích thứ tự đánh giá và sequencing khi xử lý nhiều đối số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variadic-templates-007
+    title: Sử dụng index_sequence để truy cập cấu trúc theo chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variadic-templates-008
+    title: Thiết kế kiểm tra ràng buộc cho toàn bộ hoặc từng phần tử trong pack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variadic-templates-009
+    title: Giảm đệ quy template bằng fold expression khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deduction-guides
+  title: Suy luận class template
+  childs:
+  - slug: deduction-guides-001
+    title: Hiểu mục đích của class template argument deduction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduction-guides-002
+    title: Phân tích deduction guide ngầm định từ constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduction-guides-003
+    title: Viết deduction guide tường minh theo ý nghĩa dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduction-guides-004
+    title: Phân biệt suy luận tham số lớp với lựa chọn constructor sau suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduction-guides-005
+    title: Kiểm soát decay và quyền sở hữu trong kiểu được suy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduction-guides-006
+    title: Xử lý copy deduction candidate và các trường hợp cạnh tranh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduction-guides-007
+    title: Đánh giá suy luận từ aggregate theo chuẩn được dự án sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deduction-guides-008
+    title: Kiểm thử kiểu suy ra với lvalue, rvalue và danh sách khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-traits
+  title: Type traits
+  childs:
+  - slug: type-traits-001
+    title: Sử dụng trait để truy vấn và biến đổi kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-traits-002
+    title: Phân biệt remove_reference, remove_cvref và decay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-traits-003
+    title: Kết hợp integral_constant, bool_constant và variable template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-traits-004
+    title: Thiết kế trait nhận diện cấu trúc template hoặc đặc tính miền nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-traits-005
+    title: Sử dụng common_type và common_reference theo nhu cầu hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-traits-006
+    title: Kiểm tra khả năng xây dựng, gán, gọi và hủy đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-traits-007
+    title: Đánh giá noexcept qua trait và biểu thức phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-traits-008
+    title: Nhận diện điều kiện tiền đề của trait với kiểu chưa hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-traits-009
+    title: Thiết kế static_assert tạo phản hồi gần nguyên nhân lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sfinae
+  title: SFINAE và detection
+  childs:
+  - slug: sfinae-001
+    title: Hiểu substitution failure trong ngữ cảnh trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sfinae-002
+    title: Phân biệt lỗi loại ứng viên với lỗi biên dịch trong thân hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sfinae-003
+    title: Sử dụng enable_if để giới hạn overload trong mã tương thích cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sfinae-004
+    title: Xây dựng detection idiom bằng void_t và biểu thức phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sfinae-005
+    title: Kiểm tra sự tồn tại của kiểu thành viên, toán tử hoặc lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sfinae-006
+    title: Kết hợp SFINAE với partial specialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sfinae-007
+    title: Thiết kế fallback và thứ tự ưu tiên mà không gây mơ hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sfinae-008
+    title: Đánh giá khi nào chuyển cơ chế detection sang requires hoặc concept
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concepts
+  title: Concepts và requires
+  childs:
+  - slug: concepts-001
+    title: Định nghĩa concept như hợp đồng kiểu có thể tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concepts-002
+    title: Sử dụng requires clause để ràng buộc template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concepts-003
+    title: Viết requires expression với yêu cầu biểu thức, kiểu và ràng buộc lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concepts-004
+    title: Kiểm tra kiểu kết quả và noexcept bằng compound requirement
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concepts-005
+    title: Thiết kế tham số template có ràng buộc và abbreviated function template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concepts-006
+    title: Kết hợp concept của thư viện chuẩn với yêu cầu miền nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concepts-007
+    title: Phân biệt điều kiện cú pháp có thể kiểm tra với ngữ nghĩa người dùng phải bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concepts-008
+    title: Tránh concept quá hẹp hoặc phụ thuộc chi tiết triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concepts-009
+    title: Thiết kế tên concept phản ánh năng lực được yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concepts-010
+    title: Kiểm thử cả kiểu thỏa mãn và không thỏa mãn hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: constraint-ordering
+  title: Thứ tự ràng buộc
+  childs:
+  - slug: constraint-ordering-001
+    title: Phân tích constraint normalization và atomic constraint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraint-ordering-002
+    title: Hiểu subsumption khi chọn overload có ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraint-ordering-003
+    title: Tái sử dụng concept để thể hiện quan hệ mạnh yếu giữa hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraint-ordering-004
+    title: Phân biệt biểu thức logic tương đương với quan hệ ràng buộc được ngôn ngữ nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraint-ordering-005
+    title: Kết hợp partial ordering của template với điều kiện ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraint-ordering-006
+    title: Thiết kế overload ưu tiên cho kiểu có năng lực mạnh hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraint-ordering-007
+    title: Xử lý overload mơ hồ do ràng buộc không có quan hệ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraint-ordering-008
+    title: Quản lý thứ tự kiểm tra và biểu thức phụ thuộc không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constraint-ordering-009
+    title: So sánh thông báo lỗi trước và sau khi đưa ràng buộc vào giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compile-time-evaluation
+  title: Tính toán lúc biên dịch
+  childs:
+  - slug: compile-time-evaluation-001
+    title: Phân biệt biểu thức hằng với biểu thức chỉ có thể tối ưu lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-evaluation-002
+    title: Thiết kế constexpr function và điều kiện được đánh giá lúc biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-evaluation-003
+    title: Sử dụng consteval cho tác vụ bắt buộc thực hiện trong quá trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-evaluation-004
+    title: Phân biệt constexpr, consteval, constinit và const theo mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-evaluation-005
+    title: Sử dụng if constexpr để chọn nhánh theo thông tin kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-evaluation-006
+    title: Phân tích tên phụ thuộc và lỗi trong nhánh bị loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-evaluation-007
+    title: Kiểm soát vòng đời, cấp phát và tài nguyên trong đánh giá hằng theo chuẩn hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-evaluation-008
+    title: Thiết kế thuật toán constexpr với vòng lặp và cấu trúc dữ liệu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-evaluation-009
+    title: Đo chi phí biên dịch và giới hạn tài nguyên của trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compile-time-evaluation-010
+    title: Kiểm chứng kết quả bằng static_assert và đối chiếu đường chạy runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: constexpr-design
+  title: Thiết kế constexpr
+  childs:
+  - slug: constexpr-design-001
+    title: Xây dựng kiểu giá trị có constructor và phép toán dùng trong biểu thức hằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constexpr-design-002
+    title: Thiết kế bảng tra cứu và dữ liệu bất biến được tạo lúc biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constexpr-design-003
+    title: Kiểm tra cú pháp hoặc định dạng chuỗi trước khi chương trình chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constexpr-design-004
+    title: Chia sẻ thuật toán cho cả đường biên dịch và đường runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constexpr-design-005
+    title: Lựa chọn cách báo lỗi khi đầu vào constexpr không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constexpr-design-006
+    title: Quản lý kích thước dữ liệu sinh ra và ảnh hưởng tới binary
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constexpr-design-007
+    title: Đánh giá ranh giới giữa metaprogramming kiểu và tính toán giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: constexpr-design-008
+    title: Tránh tăng độ phức tạp khi tính toán runtime đã đáp ứng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: non-type-parameters
+  title: Tham số phi kiểu
+  childs:
+  - slug: non-type-parameters-001
+    title: Thiết kế template nhận giá trị làm tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: non-type-parameters-002
+    title: Sử dụng auto non-type template parameter và suy luận kiểu giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: non-type-parameters-003
+    title: Tham số hóa bằng số nguyên, enum, con trỏ hoặc tham chiếu hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: non-type-parameters-004
+    title: Phân tích structural type theo chuẩn C++ được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: non-type-parameters-005
+    title: Biểu diễn chuỗi hoặc cấu hình bất biến như dữ liệu template khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: non-type-parameters-006
+    title: Phân biệt danh tính kiểu sinh ra từ tham số giá trị khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: non-type-parameters-007
+    title: Kết hợp tham số phi kiểu với concepts và kiểm tra tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: non-type-parameters-008
+    title: Đánh giá ảnh hưởng tới số instantiation và thời gian build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generic-callables
+  title: Callable tổng quát
+  childs:
+  - slug: generic-callables-001
+    title: Phân biệt function pointer, member pointer, lambda và function object
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-callables-002
+    title: Thiết kế generic lambda và lambda có tham số template tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-callables-003
+    title: Dùng std::invoke để thống nhất lời gọi nhiều loại callable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-callables-004
+    title: Suy ra và kiểm tra kiểu kết quả bằng invoke_result hoặc concept phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-callables-005
+    title: Thiết kế wrapper bảo toàn đối số và kiểu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-callables-006
+    title: Truyền tiếp noexcept theo khả năng của callable được bao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-callables-007
+    title: Quản lý capture theo giá trị, tham chiếu và vòng đời đối tượng được giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-callables-008
+    title: Phân biệt static polymorphism với type erasure cho giao diện callable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-callables-009
+    title: Kiểm thử callable có ref-qualifier hoặc trạng thái chỉ di chuyển được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-callables-010
+    title: Dùng explicit object parameter của C++23 để gộp overload theo const và phân loại giá trị của đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: heterogeneous-types
+  title: Cấu trúc khác kiểu
+  childs:
+  - slug: heterogeneous-types-001
+    title: Thiết kế kiểu danh sách phục vụ biến đổi và truy vấn kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heterogeneous-types-002
+    title: Sử dụng tuple để lưu các giá trị có kiểu khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heterogeneous-types-003
+    title: Truy cập phần tử qua get và phân rã bằng structured binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heterogeneous-types-004
+    title: Áp dụng callable lên tuple bằng apply hoặc index sequence
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heterogeneous-types-005
+    title: Bảo toàn tham chiếu và phân loại khi biến đổi cấu trúc khác kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heterogeneous-types-006
+    title: Xây dựng phép map, filter hoặc fold ở mức kiểu và giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heterogeneous-types-007
+    title: Quản lý variant và lựa chọn callable khi visit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heterogeneous-types-008
+    title: Phân tích chi phí instantiation khi kết hợp nhiều kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: heterogeneous-types-009
+    title: Thiết kế thông báo lỗi khi phần tử không đáp ứng phép toán yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: generic-algorithms
+  title: Thuật toán tổng quát
+  childs:
+  - slug: generic-algorithms-001
+    title: Thiết kế thuật toán dựa trên năng lực thay vì tên kiểu cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-algorithms-002
+    title: Sử dụng iterator concept và range concept phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-algorithms-003
+    title: Phân biệt yêu cầu một lượt, nhiều lượt và truy cập ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-algorithms-004
+    title: Tổ chức projection, predicate và comparator có kiểu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-algorithms-005
+    title: Kết hợp view với tính trì hoãn và quy tắc vòng đời dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-algorithms-006
+    title: Đánh giá borrowed range và nguy cơ trả kết quả tham chiếu treo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-algorithms-007
+    title: Thiết kế kiểu trả về theo thông tin và quyền sở hữu cần giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-algorithms-008
+    title: Công bố độ phức tạp, yêu cầu ngữ nghĩa và bảo đảm ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: generic-algorithms-009
+    title: Kiểm thử thuật toán trên tập kiểu đa dạng thay vì chỉ container quen thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: library-design
+  title: Thiết kế thư viện
+  childs:
+  - slug: library-design-001
+    title: Xác định public API, hợp đồng kiểu và điểm tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-002
+    title: Lựa chọn overload, specialization, tag dispatch hoặc if constexpr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-003
+    title: Thiết kế policy và strategy ở thời điểm biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-004
+    title: Sử dụng CRTP hoặc composition theo mức liên kết cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-005
+    title: Xây dựng customization point có quy tắc lookup rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-006
+    title: Tránh forwarding constructor quá rộng làm che hành vi mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-007
+    title: Bảo toàn const, reference, noexcept và quyền sở hữu qua lớp trừu tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-008
+    title: Cân bằng khả năng tổng quát với độ dễ sử dụng và chất lượng thông báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-009
+    title: Giữ tương thích khi bổ sung overload hoặc siết ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-design-010
+    title: Tài liệu hóa ví dụ hợp lệ, không hợp lệ và yêu cầu ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostics-testing
+  title: Chẩn đoán và kiểm thử
+  childs:
+  - slug: diagnostics-testing-001
+    title: Đọc chuỗi instantiation để tìm nguyên nhân đầu tiên của lỗi template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-testing-002
+    title: Rút gọn lỗi overload hoặc deduction thành ví dụ tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-testing-003
+    title: Kiểm thử kiểu và giá trị lúc biên dịch bằng static_assert
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-testing-004
+    title: Thiết kế compile-fail test cho hợp đồng không được phép sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-testing-005
+    title: Kiểm thử ma trận cv-qualifier, lvalue, rvalue và kiểu chỉ di chuyển được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-testing-006
+    title: Dùng đối tượng theo dõi copy, move và lifetime để kiểm chứng forwarding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-testing-007
+    title: Đối chiếu hành vi giữa nhiều compiler và chế độ chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-testing-008
+    title: Sử dụng sanitizer để phát hiện lỗi vòng đời lọt qua kiểm tra kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-testing-009
+    title: Phân biệt hành vi không xác định với khác biệt chẩn đoán của compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: builds-distribution
+  title: Biên dịch và phân phối
+  childs:
+  - slug: builds-distribution-001
+    title: Tổ chức định nghĩa template trong header và quản lý phụ thuộc include
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builds-distribution-002
+    title: Phân biệt explicit instantiation với explicit specialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builds-distribution-003
+    title: Sử dụng extern template khi có chiến lược sinh mã phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builds-distribution-004
+    title: Giảm instantiation trùng lặp và chi phí phân tích mã template
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builds-distribution-005
+    title: Đo thời gian build, kích thước binary và tác động của inline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builds-distribution-006
+    title: Quản lý ODR và tính nhất quán giữa các translation unit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builds-distribution-007
+    title: Xác định chuẩn C++, compiler và tính năng tối thiểu của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: builds-distribution-008
+    title: Đánh giá tương thích nguồn, ABI và ảnh hưởng của thay đổi template API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coroutine-lifetime
+  title: Coroutine trong C++20
+  childs:
+  - slug: coroutine-lifetime-001
+    title: Phân biệt lời gọi coroutine, trạng thái tạm dừng và thực thi trên luồng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-lifetime-002
+    title: Theo dõi bản sao tham số và biến cục bộ trong coroutine frame
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-lifetime-003
+    title: Liên hệ kiểu trả về với promise_type, get_return_object và initial_suspend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-lifetime-004
+    title: Lần theo await_ready, await_suspend và await_resume của một awaiter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-lifetime-005
+    title: Tạo dãy sinh giá trị bằng co_yield và xác định hiệu lực của giá trị đang mượn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-lifetime-006
+    title: Trả kết quả bằng co_return và chuyển ngoại lệ qua unhandled_exception
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-lifetime-007
+    title: Phân biệt final_suspend với thời điểm chủ sở hữu gọi destroy trên coroutine_handle
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-lifetime-008
+    title: Viết lớp chỉ cho phép di chuyển để quản lý frame và thử dừng duyệt giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-lifetime-009
+    title: Phát hiện tham chiếu hết hạn trong tham số và capture của coroutine lambda
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: projects
+  title: Thực hành tổng hợp
+  childs:
+  - slug: projects-001
+    title: Xây dựng ma trận suy luận kiểu với auto, decltype và template parameter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-002
+    title: Phân tích tập overload có chuyển đổi, forwarding reference và ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-003
+    title: Thiết kế factory tổng quát bảo toàn phân loại đối số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-004
+    title: Xây dựng thư viện callable wrapper có suy luận kiểu trả về và noexcept
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-005
+    title: Chuyển một giao diện SFINAE sang concepts với thông báo lỗi rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-006
+    title: Tạo bộ biến đổi tuple bằng parameter pack và index sequence
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-007
+    title: Xây dựng bộ phân tích hoặc bảng tra cứu constexpr có kiểm tra tĩnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-008
+    title: Thiết kế thuật toán range với hợp đồng kiểu và vòng đời an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-009
+    title: Kiểm thử thư viện trên nhiều compiler cùng các ca compile-fail
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-010
+    title: Đo chi phí biên dịch và hoàn thiện tài liệu public API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

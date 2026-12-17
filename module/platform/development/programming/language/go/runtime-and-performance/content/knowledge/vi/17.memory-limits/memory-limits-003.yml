@@ -1,0 +1,3 @@
+menuLevel1: Giới hạn bộ nhớ
+menuLevel2: Dự trù bộ nhớ stack khi số goroutine tăng trong giới hạn mềm
+status: ""

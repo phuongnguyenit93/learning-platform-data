@@ -1,0 +1,69 @@
+roadmap:
+  - id: kien-truc-va-to-chuc-ma
+    title: "Kiến trúc và tổ chức mã"
+    purpose: "Thiết lập cấu trúc ứng dụng Vue theo tính năng để dễ mở rộng và bảo trì."
+    objectives:
+      - "Phân tách mã nguồn theo tính năng (feature-based) thay vì chỉ gom theo loại tệp."
+      - "Tách bạch trách nhiệm giữa component giao diện, composable, store và lớp dịch vụ."
+      - "Phân biệt trạng thái cục bộ trong component với trạng thái dùng chung toàn ứng dụng."
+  - id: dieu-huong-voi-vue-router
+    title: "Điều hướng với Vue Router"
+    purpose: "Xây dựng luồng điều hướng đa trang cho ứng dụng Vue bằng Vue Router."
+    objectives:
+      - "Cấu hình route tĩnh, route động, route lồng nhau và tải bất đồng bộ theo tuyến."
+      - "Kiểm soát quyền truy cập và chuyển hướng thông qua navigation guards."
+      - "Đồng bộ tham số đường dẫn, query và trạng thái giao diện với useRoute và useRouter."
+      - "Dùng typed routes để phát hiện tham số sai trước khi chạy ứng dụng."
+  - id: quan-ly-trang-thai-pinia
+    title: "Quản lý trạng thái với Pinia"
+    purpose: "Chia sẻ và đồng bộ dữ liệu nhất quán giữa nhiều màn hình bằng Pinia."
+    objectives:
+      - "Thiết kế store theo Setup Store hoặc Option Store với state, getters và actions."
+      - "Sử dụng storeToRefs để giữ tính phản ứng khi giải cấu trúc dữ liệu từ store."
+      - "Tổ chức nhiều store độc lập theo miền nghiệp vụ và tránh phụ thuộc vòng."
+      - "Chuyển một module Vuex sang Pinia và dùng kiểm thử hồi quy để bảo toàn hành vi."
+  - id: bieu-mau-va-du-lieu-api
+    title: "Biểu mẫu và giao tiếp API"
+    purpose: "Thu thập, xác thực dữ liệu đầu vào và xử lý dữ liệu bất đồng bộ từ API an toàn."
+    objectives:
+      - "Dùng vee-validate và Zod để kiểm tra biểu mẫu nhiều bước, quay lại và hiển thị lỗi theo trường."
+      - "Tổ chức lớp gọi API bất đồng bộ kèm quản lý trạng thái tải, lỗi và hủy yêu cầu."
+      - "Đặt khóa truy vấn theo bộ lọc và dùng TanStack Vue Query để làm mới hoặc hoàn tác sau khi lưu."
+      - "Sinh client TypeScript từ OpenAPI và kiểm tra phản hồi trước khi đưa vào giao diện."
+  - id: da-ngon-ngu-va-dong-bo
+    title: "Đa ngôn ngữ và đồng bộ dữ liệu"
+    purpose: "Duy trì nội dung và trạng thái hồ sơ khi người dùng đổi ngôn ngữ hoặc kết nối bị gián đoạn."
+    objectives:
+      - "Dùng Vue I18n để dịch thông báo, định dạng học phí và xác định ngôn ngữ dự phòng."
+      - "Lưu nháp vào IndexedDB và giải quyết xung đột phiên bản trước khi gửi lại."
+      - "Đồng bộ sự kiện SSE vào bộ đệm truy vấn và dọn kết nối khi rời màn hình."
+  - id: kiem-thu-component-va-luong
+    title: "Kiểm thử component và luồng"
+    purpose: "Đảm bảo độ tin cậy của logic nghiệp vụ và hành vi giao diện trước khi phát hành."
+    objectives:
+      - "Viết kiểm thử đơn vị cho composable và Pinia store bằng Vitest."
+      - "Kiểm thử component Vue với Vue Test Utils qua props, sự kiện và slot."
+      - "Giả lập API, router và store để cô lập chính xác kịch bản cần kiểm chứng."
+      - "Dùng Playwright điều khiển phản hồi API để kiểm thử hành trình thành công và các nhánh lỗi."
+  - id: ssr-va-toi-uu-hydration
+    title: "Kết xuất máy chủ và hydration"
+    purpose: "Tối ưu tốc độ hiển thị ban đầu và khả năng lập chỉ mục bằng SSR và hydration."
+    objectives:
+      - "Áp dụng nguyên tắc viết mã tương thích giữa môi trường máy chủ và trình duyệt."
+      - "Phòng tránh rò rỉ trạng thái giữa các request và lỗi lệch cấu trúc khi hydration."
+      - "Thử hydrateOnVisible và kiểm tra locale nhất quán khi chuyển từ SSR sang trình duyệt."
+  - id: dong-goi-va-trien-khai
+    title: "Đóng gói và triển khai"
+    purpose: "Chuẩn bị bản đóng gói tối ưu và đưa ứng dụng Vue vào vận hành ổn định."
+    objectives:
+      - "Cấu hình biến môi trường, tách mã (code splitting) và tối ưu bundle với Vite."
+      - "Thiết lập fallback định tuyến cho SPA và bộ nhớ đệm tài nguyên tĩnh trên máy chủ."
+      - "Theo dõi lỗi runtime ở môi trường production thông qua errorHandler tập trung."
+  - id: du-an-dang-ky-khoa-hoc
+    title: "Dự án đăng ký khóa học"
+    purpose: "Hoàn thiện luồng đăng ký bằng Vue Router, Pinia và Vue Query trên API Express."
+    objectives:
+      - "Mở lại URL có bộ lọc và kiểm tra kết quả khi hai phản hồi tìm kiếm về sai thứ tự."
+      - "Phục hồi biểu mẫu sau mất mạng và giữ lỗi đúng trường khi chuyển ngôn ngữ."
+      - "Kiểm tra dashboard theo tổ chức khi sự kiện xét duyệt đến hai lần."
+      - "Chạy bộ kiểm thử Vitest và Playwright trong CI trên dữ liệu mẫu dùng chung."

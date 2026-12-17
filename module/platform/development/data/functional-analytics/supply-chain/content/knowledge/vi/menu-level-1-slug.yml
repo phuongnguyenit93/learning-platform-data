@@ -1,0 +1,118 @@
+menu:
+  - title: "Khung quyết định"
+    slug: decision-framework
+    index: 0
+  - title: "Mã hàng và mạng kho"
+    slug: item-and-warehouse-network
+    index: 1
+  - title: "Dòng giao dịch tồn"
+    slug: inventory-transaction-events
+    index: 2
+  - title: "Tồn khả dụng"
+    slug: available-inventory
+    index: 3
+  - title: "Đối soát tồn kho"
+    slug: inventory-reconciliation
+    index: 4
+  - title: "Nhu cầu thực"
+    slug: true-demand
+    index: 5
+  - title: "Nhu cầu bị che khuất"
+    slug: censored-demand
+    index: 6
+  - title: "Hàng thay thế"
+    slug: product-substitution
+    index: 7
+  - title: "Phân phối nhu cầu"
+    slug: demand-distributions
+    index: 8
+  - title: "Thời gian cung ứng"
+    slug: replenishment-lead-times
+    index: 9
+  - title: "Giao nhiều đợt"
+    slug: partial-receipts
+    index: 10
+  - title: "Độ tin cậy nguồn cung"
+    slug: supply-reliability
+    index: 11
+  - title: "Mức đáp ứng"
+    slug: service-level-metrics
+    index: 12
+  - title: "Phân khúc tồn kho"
+    slug: inventory-segmentation
+    index: 13
+  - title: "Chi phí tồn và thiếu"
+    slug: holding-and-shortage-costs
+    index: 14
+  - title: "Tồn an toàn"
+    slug: safety-stock
+    index: 15
+  - title: "Đặt hàng liên tục"
+    slug: continuous-review-policies
+    index: 16
+  - title: "Rà soát định kỳ"
+    slug: periodic-review-policies
+    index: 17
+  - title: "Lô mua và ràng buộc"
+    slug: order-lots-and-constraints
+    index: 18
+  - title: "Hạn dùng"
+    slug: shelf-life
+    index: 19
+  - title: "Vòng đời mã hàng"
+    slug: item-lifecycle
+    index: 20
+  - title: "Tồn nhiều tầng"
+    slug: multi-echelon-inventory
+    index: 21
+  - title: "Phân bổ khi thiếu"
+    slug: shortage-allocation
+    index: 22
+  - title: "Điều chuyển kho"
+    slug: interwarehouse-transfers
+    index: 23
+  - title: "Năng lực bổ sung"
+    slug: replenishment-capacity
+    index: 24
+  - title: "Vật tư dùng chung"
+    slug: shared-components
+    index: 25
+  - title: "Hàng trả và thu hồi"
+    slug: returns-and-recovery
+    index: 26
+  - title: "Rủi ro đứt nguồn"
+    slug: supply-disruption-risk
+    index: 27
+  - title: "Mô phỏng vận hành"
+    slug: inventory-simulation
+    index: 28
+  - title: "Đối chiếu chính sách"
+    slug: policy-comparison
+    index: 29
+  - title: "Tối ưu mạng tồn"
+    slug: inventory-network-optimization
+    index: 30
+  - title: "Thử nghiệm chính sách"
+    slug: replenishment-policy-trials
+    index: 31
+  - title: "Dữ liệu hạn chế"
+    slug: limited-data
+    index: 32
+  - title: "Báo cáo quyết định"
+    slug: decision-reporting
+    index: 33
+  - title: "Giám sát triển khai"
+    slug: implementation-monitoring
+    index: 34
+  - title: "Dự án tồn và cầu bị khuất"
+    slug: inventory-and-censored-demand-project
+    index: 35
+  - title: "Dự án độ tin cậy nguồn cung"
+    slug: supply-reliability-project
+    index: 36
+  - title: "Dự án hai chính sách bổ sung"
+    slug: replenishment-policy-comparison-project
+    index: 37
+  - title: "Dự án tồn toàn mạng"
+    slug: network-inventory-project
+    index: 38

@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Tách lần đặt nhiều đêm thành từng phòng theo đêm lưu trú. Dựng lại lượng đặt tại mỗi ngày quan sát, kiểm tra đặt mới, đổi ngày, hủy và khách không đến. Ước lượng nhu cầu bị che khi kín phòng và chi phí cơ hội khi nhận đoàn sau phí kênh. BUSINESS_DOMAIN_TRAVEL_HOSPITALITY phụ trách quy trình đặt phòng. Phản ứng theo giá thuộc PRICING_ANALYTICS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "HOSPITALITY_REVENUE_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích tốc độ đặt phòng, hủy phòng và doanh thu lưu trú ròng trên mỗi phòng khả dụng để đánh giá phương án nhận khách."
+  }
+}

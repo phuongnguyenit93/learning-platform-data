@@ -1,0 +1,50 @@
+roadmap:
+  - id: jsx-va-component
+    title: "JSX và Component"
+    purpose: "Mô tả giao diện khai báo bằng các component tái sử dụng và cú pháp JSX."
+    objectives:
+      - "Tách giao diện thành các component độc lập, dễ kết hợp."
+      - "Viết markup JSX và nhúng biểu thức JavaScript hợp lệ."
+      - "Hiển thị dữ liệu theo điều kiện và danh sách với key ổn định."
+  - id: props-va-tinh-thuan-khiet
+    title: "Props và Tính thuần khiết"
+    purpose: "Truyền dữ liệu qua props và giữ quá trình render thuần khiết để tránh lỗi khó đoán."
+    objectives:
+      - "Truyền và nhận props, bao gồm children, giữa các component."
+      - "Giữ hàm render thuần khiết, không tạo tác dụng phụ khi tính JSX."
+      - "Hình dung cây UI để theo dõi luồng dữ liệu một chiều từ trên xuống."
+  - id: su-kien-va-state-co-ban
+    title: "Sự kiện và State cơ bản"
+    purpose: "Phản hồi tương tác người dùng bằng event handler và lưu trạng thái với useState."
+    objectives:
+      - "Gắn hàm xử lý sự kiện vào phần tử JSX và kiểm soát lan truyền sự kiện."
+      - "Khai báo và cập nhật trạng thái cục bộ bằng hook useState."
+      - "Cập nhật object và array trong state theo nguyên tắc bất biến."
+  - id: co-che-render-va-cap-nhat
+    title: "Cơ chế Render và Cập nhật"
+    purpose: "Hiểu vòng đời trigger, render, commit và cách React xếp hàng cập nhật state."
+    objectives:
+      - "Phân biệt ba bước kích hoạt, render và commit thay đổi lên DOM."
+      - "Hiểu state hoạt động như bản chụp nhanh (snapshot) trong mỗi lần render."
+      - "Dùng updater function khi cần gom nhiều cập nhật liên tiếp trên cùng state."
+  - id: cau-truc-va-vong-doi-state
+    title: "Cấu trúc và Vòng đời State"
+    purpose: "Tổ chức state hợp lý và kiểm soát khi nào React giữ hoặc đặt lại trạng thái."
+    objectives:
+      - "Thiết kế cấu trúc state gọn gàng, tránh dữ liệu trùng lặp hoặc mâu thuẫn."
+      - "Nâng state lên component cha chung để chia sẻ dữ liệu giữa các nhánh."
+      - "Xác định cách vị trí trong cây UI và key quyết định việc giữ hay đặt lại state."
+  - id: hook-mo-rong-va-chia-se-logic
+    title: "Reducer, Context và Custom Hook"
+    purpose: "Quản lý logic state phức tạp, truyền dữ liệu sâu và tái sử dụng hành vi qua hook."
+    objectives:
+      - "Gom logic chuyển đổi state phức tạp vào reducer bằng useReducer."
+      - "Truyền dữ liệu xuyên suốt cây component với Context để tránh prop drilling."
+      - "Đóng gói logic dùng chung thành custom hook tuân thủ quy tắc của hook."
+  - id: dong-bo-he-thong-ngoai-voi-ref-va-effect
+    title: "Ref và Effect đồng bộ bên ngoài"
+    purpose: "Truy cập giá trị không gây render lại bằng ref và đồng bộ hệ thống ngoài bằng effect."
+    objectives:
+      - "Dùng useRef để giữ giá trị thay đổi qua các lần render hoặc trỏ tới DOM node."
+      - "Đồng bộ component với API trình duyệt, timer hoặc mạng qua useEffect và hàm dọn dẹp."
+      - "Xác định đúng mảng phụ thuộc và tránh lạm dụng effect cho logic tính toán thuần."

@@ -1,0 +1,31 @@
+roadmap:
+  - id: lich-su-phan-cong
+    title: "Lịch sử phân công"
+    purpose: "Phân biệt người lao động, hợp đồng và vị trí."
+    objectives:
+      - "Xác định khoảng làm việc có hiệu lực."
+      - "Nhận diện trường hợp kiêm nhiệm."
+  - id: nang-luc-quy-doi
+    title: "Năng lực quy đổi"
+    purpose: "Tính nguồn lực theo thời lượng thực tế."
+    objectives:
+      - "Quy đổi giờ làm theo chuẩn toàn thời gian."
+      - "Đối chiếu số cuối tháng và bình quân trong tháng."
+  - id: dong-nhan-su
+    title: "Dòng nhân sự"
+    purpose: "Giải thích thay đổi nhân lực của từng đơn vị."
+    objectives:
+      - "Cân đối tuyển mới, chuyển đến, chuyển đi và nghỉ."
+      - "Tách thay đổi cơ cấu khỏi rời tổ chức."
+  - id: tuyen-va-giu-nguoi
+    title: "Tuyển và giữ người"
+    purpose: "Xác định nhóm có khoảng trống nhân lực kéo dài."
+    objectives:
+      - "So sánh thời gian lấp vị trí theo nhóm công việc."
+      - "Đối chiếu nghỉ việc theo thâm niên và cơ cấu đãi ngộ."
+  - id: ke-hoach-nhan-luc
+    title: "Kế hoạch nhân lực"
+    purpose: "Ước tính khoảng thiếu nguồn lực theo kỳ."
+    objectives:
+      - "Thử kịch bản tuyển theo thời điểm bắt đầu làm."
+      - "Gộp nhóm nhỏ trước khi công bố kết quả."

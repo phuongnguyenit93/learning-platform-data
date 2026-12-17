@@ -1,0 +1,3883 @@
+menu:
+- slug: healthcare-operations
+  title: Bản đồ vận hành
+  childs:
+  - slug: healthcare-operations-001
+    title: Hành trình ngoại trú từ lịch hẹn đến tất toán viện phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-002
+    title: Vai trò của tiếp đón, phòng khám, cận lâm sàng, nhà thuốc và thu ngân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-003
+    title: Phân biệt hồ sơ người bệnh, lịch hẹn, lượt khám, chỉ định và kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-004
+    title: Quan hệ một người bệnh với nhiều lịch hẹn và lượt khám
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-005
+    title: Tách trạng thái thực hiện dịch vụ khỏi trạng thái thu tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-006
+    title: Ranh giới trách nhiệm giữa HIS, LIS, RIS/PACS và hệ thống nhà thuốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-007
+    title: Dòng chứng từ từ phiếu chỉ định đến đề nghị bảo hiểm thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-008
+    title: Các điểm bàn giao cần xác nhận người nhận và thời điểm tiếp nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-009
+    title: Phạm vi vận hành và các quyết định chuyên môn do người có thẩm quyền xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: facility-structure
+  title: Cấu trúc cơ sở
+  childs:
+  - slug: facility-structure-001
+    title: Mô hình cơ sở, chi nhánh, khoa, phòng và điểm cung cấp dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: facility-structure-002
+    title: Quản lý phòng khám có nhiều chuyên khoa dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: facility-structure-003
+    title: Gán nhân sự vào đơn vị, chức trách và phạm vi phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: facility-structure-004
+    title: Phân biệt địa điểm đăng ký, thực hiện và hạch toán dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: facility-structure-005
+    title: Quản lý thiết bị dùng chung giữa các phòng thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: facility-structure-006
+    title: Lịch làm việc, ngày nghỉ và hiệu lực thay đổi cơ cấu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: facility-structure-007
+    title: Chuyển trách nhiệm xử lý khi nhân sự đổi ca hoặc nghỉ đột xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: facility-structure-008
+    title: Định danh đơn vị nội bộ và cơ sở đối tác gửi mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: facility-structure-009
+    title: Ngừng hoạt động một phòng khi vẫn còn lịch và chỉ định chưa hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-records
+  title: Hồ sơ người bệnh
+  childs:
+  - slug: patient-records-001
+    title: Tạo mã người bệnh và tách mã hồ sơ khỏi giấy tờ định danh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-002
+    title: Tra cứu người bệnh trước khi tiếp nhận hoặc đặt lịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-003
+    title: Quản lý họ tên, ngày sinh và trường hợp thông tin chưa xác định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-004
+    title: Quản lý giấy tờ định danh thay đổi theo thời gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-005
+    title: Số điện thoại dùng chung và giới hạn dùng số điện thoại để nhận diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-006
+    title: Thông tin người giám hộ, người liên hệ và người được ủy quyền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-007
+    title: Đăng ký người bệnh chưa có giấy tờ và bổ sung định danh sau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-008
+    title: Tạo hồ sơ tạm và xác minh trước khi hợp nhất vào hồ sơ chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-009
+    title: Sửa thông tin hành chính sau khi đã phát hành kết quả hoặc chứng từ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-010
+    title: Đồng bộ thông tin người bệnh giữa các chi nhánh có cùng chủ quản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-records-011
+    title: Ngừng sử dụng hồ sơ mà vẫn bảo toàn lượt khám và chứng từ liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: duplicate-patient-records
+  title: Trùng hồ sơ
+  childs:
+  - slug: duplicate-patient-records-001
+    title: Tiêu chí phát hiện hồ sơ nghi trùng và giới hạn ghép tự động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-patient-records-002
+    title: Phân biệt hai người cùng tên với một người có nhiều hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-patient-records-003
+    title: Hàng đợi xác minh hồ sơ nghi trùng và người chịu trách nhiệm kết luận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-patient-records-004
+    title: Chọn hồ sơ giữ lại và giải quyết thông tin định danh mâu thuẫn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-patient-records-005
+    title: Kiểm tra lượt khám, chỉ định, kết quả và công nợ trước khi gộp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-patient-records-006
+    title: Phê duyệt gộp hồ sơ và khóa thay đổi trong thời gian xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-patient-records-007
+    title: Chuyển liên kết lịch hẹn, lượt khám và chứng từ sang hồ sơ chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-patient-records-008
+    title: Giữ mã hồ sơ cũ làm dấu vết tra cứu sau khi gộp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-patient-records-009
+    title: Gộp nhầm hồ sơ và quy trình tách lại có đối chiếu từng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-patient-records-010
+    title: Thực hành gộp hai hồ sơ giả lập có kết quả và viện phí ở cả hai mã
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-data-access
+  title: Quyền dữ liệu
+  childs:
+  - slug: patient-data-access-001
+    title: Quyền tiếp đón đối với định danh và thông tin hành chính người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-002
+    title: Quyền nhân viên chuyên môn theo khoa và quan hệ với lượt khám
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-003
+    title: Quyền nhà thuốc đối với đơn thuốc và thông tin cấp phát cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-004
+    title: Quyền thu ngân và bảo hiểm đối với dữ liệu chi phí và quyền lợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-005
+    title: Phân quyền riêng cho tạo, sửa, duyệt, phát hành và hủy kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-006
+    title: Quyền truy cập hồ sơ giữa các chi nhánh và phạm vi được chia sẻ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-007
+    title: Ủy quyền theo ca làm việc và hết hiệu lực quyền khi đổi nhiệm vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-008
+    title: Truy cập ngoại lệ có lý do, phê duyệt và giám sát sau sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-009
+    title: Ghi nhận đồng ý chia sẻ theo người nhận, mục đích và phạm vi dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-010
+    title: Thu hồi quyền tải, in và xuất dữ liệu khi ủy quyền hết hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-data-access-011
+    title: Kiểm chứng tài khoản tiếp đón không sửa được kết quả đã phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: healthcare-service-catalog
+  title: Danh mục dịch vụ
+  childs:
+  - slug: healthcare-service-catalog-001
+    title: Phân biệt mã dịch vụ, tên hiển thị, mã thanh toán và mã đối tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-catalog-002
+    title: Quản lý dịch vụ khám, xét nghiệm, hình ảnh và cấp phát theo nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-catalog-003
+    title: Đơn vị tính, số lượng và quy tắc làm tròn của từng dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-catalog-004
+    title: Dịch vụ có thể đặt lịch và tài nguyên cần giữ chỗ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-catalog-005
+    title: Điều kiện tiếp nhận thực hiện do đơn vị chuyên môn công bố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-catalog-006
+    title: Gói dịch vụ và các thành phần được thực hiện độc lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-catalog-007
+    title: Dịch vụ gửi ngoài và cơ sở thực hiện được chỉ định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-catalog-008
+    title: Ngừng cung cấp dịch vụ và xử lý chỉ định đang chờ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-catalog-009
+    title: Quản lý phiên bản danh mục theo ngày hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-catalog-010
+    title: Đối chiếu mã dịch vụ giữa tiếp đón, cận lâm sàng, viện phí và bảo hiểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-capacity
+  title: Năng lực phục vụ
+  childs:
+  - slug: service-capacity-001
+    title: Lập lịch phục vụ theo phòng, nhân sự và thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-capacity-002
+    title: Khung giờ, thời lượng dự kiến và khoảng nghỉ giữa hai lịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-capacity-003
+    title: Công suất danh nghĩa và số chỗ thực tế được mở đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-capacity-004
+    title: Giữ đồng thời nhiều tài nguyên cho cùng một cuộc hẹn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-capacity-005
+    title: Hạn mức đặt qua quầy, điện thoại, website và đối tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-capacity-006
+    title: Giữ chỗ tạm thời và giải phóng khi hết hạn xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-capacity-007
+    title: Khóa khung giờ để bảo trì thiết bị hoặc thay đổi ca phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-capacity-008
+    title: Quyền tiếp nhận vượt công suất và lưu lý do phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-capacity-009
+    title: Danh sách chờ và thứ tự mời khi có chỗ trống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-capacity-010
+    title: Phân tích tác động khi giảm công suất lúc còn nhiều lịch đã xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: appointment-booking
+  title: Đặt lịch
+  childs:
+  - slug: appointment-booking-001
+    title: Thông tin tối thiểu để tạo lịch hẹn trước khi có hồ sơ đầy đủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-002
+    title: Tìm khung giờ theo dịch vụ, cơ sở và tài nguyên phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-003
+    title: Xác nhận lịch hẹn sau khi người bệnh và cơ sở cùng chấp thuận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-004
+    title: Vòng đời lịch hẹn qua giữ chỗ, xác nhận, đến khám và kết thúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-005
+    title: Chống tạo hai lịch khi người dùng bấm xác nhận nhiều lần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-006
+    title: Phát hiện người bệnh đặt hai dịch vụ có thời gian chồng lấn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-007
+    title: Phát hiện hai người cùng giữ chỗ cuối của một khung giờ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-008
+    title: Đặt lịch nhiều dịch vụ với thứ tự và khoảng chờ được cơ sở quy định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-009
+    title: Đặt lịch thay cho trẻ em hoặc người được giám hộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-010
+    title: Đặt lịch theo đoàn mà vẫn có định danh từng người tham gia
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-011
+    title: Thông báo xác nhận và xử lý số liên hệ không nhận được tin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-booking-012
+    title: Thực hành hai kênh cùng đặt một chỗ bằng dữ liệu lịch giả lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: appointment-changes
+  title: Thay đổi lịch
+  childs:
+  - slug: appointment-changes-001
+    title: Đổi giờ hẹn và bảo toàn lịch sử khung giờ trước đó
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-changes-002
+    title: Đổi phòng hoặc nhân sự phục vụ khi lịch đã xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-changes-003
+    title: Đổi cơ sở khám và xác minh lại điều kiện tiếp nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-changes-004
+    title: Người bệnh hủy lịch và điều kiện giải phóng tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-changes-005
+    title: Cơ sở hủy lịch hàng loạt khi phòng khám ngừng phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-changes-006
+    title: Xử lý đến sớm, đến muộn và quá thời gian giữ chỗ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-changes-007
+    title: Đánh dấu vắng hẹn sau khi hết thời hạn xác nhận đến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-changes-008
+    title: Hủy lịch có tiền đặt trước và bàn giao yêu cầu hoàn tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-changes-009
+    title: Dời lịch nối tiếp khi một dịch vụ trong chuỗi bị chậm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: appointment-changes-010
+    title: Lưu bằng chứng thông báo và xác nhận lại sau thay đổi lịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-check-in
+  title: Tiếp nhận
+  childs:
+  - slug: patient-check-in-001
+    title: Xác nhận đúng người bệnh khi đến quầy có lịch hẹn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-002
+    title: Tiếp nhận người đến trực tiếp chưa đặt lịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-003
+    title: Hoàn thiện hồ sơ hành chính trước khi mở lượt khám
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-004
+    title: Chuyển lịch hẹn thành lượt khám và giữ liên kết hai đối tượng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-005
+    title: Ngăn mở hai lượt khám do hai quầy cùng tiếp nhận một lịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-006
+    title: Xác minh thông tin bảo hiểm và bảo lãnh tại thời điểm tiếp nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-007
+    title: Phân biệt số thứ tự hàng đợi với mã lượt khám
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-008
+    title: Ghi nhận thiếu giấy tờ và danh sách cần bổ sung sau tiếp nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-009
+    title: Chuyển người bệnh sang phòng phù hợp theo quy trình đã được duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-010
+    title: Hủy tiếp nhận trước và sau khi có phát sinh dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-check-in-011
+    title: Bàn giao trạng thái sẵn sàng phục vụ từ quầy sang phòng khám
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-queues
+  title: Hàng đợi
+  childs:
+  - slug: patient-queues-001
+    title: Hàng đợi theo phòng khám, quầy thu ngân và điểm thực hiện dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-queues-002
+    title: Trạng thái chờ, đang gọi, đang phục vụ và bỏ lượt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-queues-003
+    title: Thứ tự phục vụ theo quy tắc ưu tiên do cơ sở xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-queues-004
+    title: Gọi lại người bệnh bỏ lượt và ghi nhận vị trí mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-queues-005
+    title: Chuyển hàng đợi khi phòng khám đổi hoặc đóng đột xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-queues-006
+    title: Quản lý người bệnh có nhiều hàng đợi trong cùng lượt khám
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-queues-007
+    title: Hiển thị màn hình gọi số với thông tin nhận diện phù hợp quyền riêng tư
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-queues-008
+    title: Đo thời gian chờ bằng mốc đến thực tế và mốc bắt đầu phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-queues-009
+    title: Phục hồi hàng đợi sau mất kết nối mà không gọi trùng người đang phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-encounters
+  title: Lượt khám
+  childs:
+  - slug: patient-encounters-001
+    title: Phạm vi một lượt khám và quan hệ với đợt phục vụ của người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-002
+    title: Mã lượt khám độc lập với số lịch hẹn và số hồ sơ người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-003
+    title: Mở lượt khám tại thời điểm cơ sở quy định và ghi người chịu trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-004
+    title: Chuyển trạng thái tiếp nhận, đang phục vụ, hoàn tất và hủy lượt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-005
+    title: Theo dõi phòng, nhân sự phụ trách và lịch sử chuyển trong lượt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-006
+    title: Ghi nhận dịch vụ bổ sung vào lượt khám đang mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-007
+    title: Phân biệt hoàn tất chuyên môn với tất toán tài chính của lượt khám
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-008
+    title: Kết thúc lượt khám khi còn kết quả chưa được phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-009
+    title: Mở lại lượt khám đã kết thúc và giới hạn phần được chỉnh sửa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-010
+    title: Tách lượt khám tạo nhầm mà đã có chỉ định hoặc khoản thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-011
+    title: Liên kết lần quay lại nhận kết quả với lượt khám ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounters-012
+    title: Kiểm tra tính nhất quán giữa lượt khám, chỉ định và tài khoản viện phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-transfers-and-handoffs
+  title: Chuyển tiếp phục vụ
+  childs:
+  - slug: patient-transfers-and-handoffs-001
+    title: Chuyển phòng trong cùng lượt khám và bàn giao công việc còn chờ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-transfers-and-handoffs-002
+    title: Chuyển khoa và xác định khi nào mở lượt mới theo chính sách cơ sở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-transfers-and-handoffs-003
+    title: Hội chẩn theo lịch và xác nhận người tham gia ở mức vận hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-transfers-and-handoffs-004
+    title: Ghi nhận đề nghị chuyển cơ sở mà không thay thế quyết định chuyên môn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-transfers-and-handoffs-005
+    title: Chuẩn bị bộ hồ sơ được phép bàn giao cho cơ sở tiếp nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-transfers-and-handoffs-006
+    title: Xác nhận nơi nhận và thời điểm hoàn thành bàn giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-transfers-and-handoffs-007
+    title: Liên kết lượt ngoại trú với đợt nội trú phát sinh tiếp theo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-transfers-and-handoffs-008
+    title: Chuyển tiếp khi còn chỉ định chưa thực hiện và tiền đã tạm thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-transfers-and-handoffs-009
+    title: Đối chiếu trách nhiệm trả kết quả khi người bệnh đã chuyển cơ sở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: clinical-service-orders
+  title: Chỉ định dịch vụ
+  childs:
+  - slug: clinical-service-orders-001
+    title: Thông tin một chỉ định và quan hệ với người bệnh, lượt khám và người yêu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-002
+    title: Phân biệt yêu cầu dịch vụ, phiếu chỉ định và lần thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-003
+    title: Vòng đời chỉ định từ nháp đến tiếp nhận, hoàn thành hoặc hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-004
+    title: Quyền tạo, xác nhận và thay đổi chỉ định theo vai trò được giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-005
+    title: Phân rã phiếu nhiều dịch vụ thành các công việc có trạng thái riêng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-006
+    title: Nhận diện chỉ định trùng để người có thẩm quyền xác nhận xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-007
+    title: Tách số lượng được yêu cầu khỏi số lượng đã thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-008
+    title: Đổi nơi thực hiện sau khi chỉ định đã được xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-009
+    title: Thay dịch vụ theo quyết định được phê duyệt và lưu liên kết thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-010
+    title: Hủy chỉ định trước khi thực hiện và xác minh nghĩa vụ tài chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-011
+    title: Từ chối hủy tự động chỉ định đã có kết quả hoặc đã thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clinical-service-orders-012
+    title: Theo dõi lý do không thực hiện mà vẫn giữ bằng chứng yêu cầu ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-coordination
+  title: Điều phối dịch vụ
+  childs:
+  - slug: service-coordination-001
+    title: Tiếp nhận công việc từ phiếu chỉ định vào từng bộ phận thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-coordination-002
+    title: Xác nhận điều kiện hành chính và thanh toán trước khi xếp thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-coordination-003
+    title: Phân công người hoặc nhóm phụ trách từng công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-coordination-004
+    title: Theo dõi bắt đầu, tạm dừng và hoàn thành dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-coordination-005
+    title: Quản lý thực hiện một phần và khối lượng còn lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-coordination-006
+    title: Đổi lịch thực hiện khi thiết bị không sẵn sàng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-coordination-007
+    title: Chuyển công việc sang đối tác và theo dõi thời hạn bàn giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-coordination-008
+    title: Xác nhận dịch vụ không thực hiện được và gửi yêu cầu xử lý viện phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-coordination-009
+    title: Xử lý hai bộ phận cùng nhận một chỉ định mà không thực hiện trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-coordination-010
+    title: Đối chiếu dịch vụ đã làm nhưng chưa ghi nhận trạng thái hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: laboratory-workflow
+  title: Luồng xét nghiệm
+  childs:
+  - slug: laboratory-workflow-001
+    title: Liên kết chỉ định xét nghiệm với phiếu lấy mẫu và mã mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-002
+    title: Xác nhận người bệnh trước khi ghi nhận sự kiện lấy mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-003
+    title: Phân biệt mẫu, vật chứa và nhóm xét nghiệm sử dụng cùng mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-004
+    title: In lại nhãn mẫu và tránh phát sinh hai mẫu do in lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-005
+    title: Bàn giao mẫu giữa điểm lấy, vận chuyển và nơi nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-006
+    title: Tiếp nhận hoặc từ chối mẫu theo tiêu chí do phòng xét nghiệm quản lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-007
+    title: Ghi nhận yêu cầu lấy lại mẫu và liên kết mẫu thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-008
+    title: Chia mẫu và gửi xét nghiệm ra cơ sở đối tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-009
+    title: Theo dõi tiến độ từng xét nghiệm khi cùng dùng một mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-010
+    title: Đối chiếu mã người bệnh, mã chỉ định và mã mẫu khi nhận kết quả LIS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: laboratory-workflow-011
+    title: Xử lý kết quả về trước khi HIS nhận được xác nhận đã lấy mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: imaging-workflow
+  title: Luồng hình ảnh
+  childs:
+  - slug: imaging-workflow-001
+    title: Liên kết chỉ định hình ảnh với lịch thực hiện và danh sách công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imaging-workflow-002
+    title: Xác nhận người bệnh và chỉ định tại điểm thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imaging-workflow-003
+    title: Quản lý mã ca thực hiện và liên kết ảnh với đúng lượt dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imaging-workflow-004
+    title: Đồng bộ danh sách công việc từ HIS/RIS đến thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imaging-workflow-005
+    title: Ghi nhận ca chưa làm, đang làm, đã làm và chưa có báo cáo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imaging-workflow-006
+    title: Thực hiện lại theo yêu cầu được phê duyệt và giữ liên kết ca trước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imaging-workflow-007
+    title: Tiếp nhận ảnh từ đối tác và phân biệt nguồn phát sinh dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imaging-workflow-008
+    title: Xử lý ca có ảnh nhưng thiếu báo cáo hoặc báo cáo chưa có ảnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imaging-workflow-009
+    title: Bàn giao liên kết ảnh và báo cáo với quyền truy cập theo người nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-result-management
+  title: Quản lý kết quả
+  childs:
+  - slug: test-result-management-001
+    title: Phân biệt chỉ số kết quả, báo cáo tổng hợp và tệp đính kèm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-002
+    title: Gắn kết quả với đúng người bệnh, lượt khám, chỉ định và lần thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-003
+    title: Trạng thái kết quả từ đang xử lý đến sơ bộ, duyệt và phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-004
+    title: Quyền nhập, rà soát và phê duyệt kết quả của từng bộ phận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-005
+    title: Kết quả từng phần khi một chỉ định có nhiều thành phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-006
+    title: Nhận kết quả gửi ngoài và xác nhận nguồn cung cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-007
+    title: Kiểm tra đầy đủ trường dữ liệu và tệp báo cáo trước phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-008
+    title: Thông báo kết quả sẵn sàng mà không để lộ nội dung nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-009
+    title: Ghi nhận người đã xem, người đã nhận và lần in kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-010
+    title: Kết thúc lượt khám khi kết quả trả sau và giao trách nhiệm theo dõi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-result-management-011
+    title: Đối chiếu danh sách dịch vụ hoàn thành nhưng chưa có kết quả tương ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: result-amendments
+  title: Điều chỉnh kết quả
+  childs:
+  - slug: result-amendments-001
+    title: Phân biệt bổ sung, đính chính, thu hồi và phát hành lại kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-amendments-002
+    title: Tiếp nhận yêu cầu sửa kết quả đã phát hành với lý do và bằng chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-amendments-003
+    title: Phê duyệt điều chỉnh và phân tách người sửa với người duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-amendments-004
+    title: Tạo phiên bản mới mà vẫn giữ nguyên bản đã phát hành trước đó
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-amendments-005
+    title: Liên kết phiên bản thay thế và chỉ rõ thời điểm có hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-amendments-006
+    title: Thu hồi quyền xem bản cũ trên kênh trả kết quả khi có thể kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-amendments-007
+    title: Thông báo đính chính đến các bên đã nhận và ghi trạng thái xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-amendments-008
+    title: Điều chỉnh kết quả đã gửi sang cơ sở đối tác hoặc kho hồ sơ khác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-amendments-009
+    title: Xử lý sửa đồng thời và ngăn phiên bản cũ ghi đè bản đã duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-amendments-010
+    title: Thực hành sửa báo cáo giả lập sau khi người bệnh đã tải bản đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: medical-records-release
+  title: Cung cấp hồ sơ
+  childs:
+  - slug: medical-records-release-001
+    title: Yêu cầu cấp bản sao hồ sơ và xác minh tư cách người nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medical-records-release-002
+    title: Phạm vi hồ sơ được cung cấp theo mục đích và sự chấp thuận phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medical-records-release-003
+    title: Danh sách tài liệu của một lượt khám và trạng thái hoàn thiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medical-records-release-004
+    title: Mẫu biểu theo phiên bản và người chịu trách nhiệm xác nhận nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medical-records-release-005
+    title: Luồng ký, từ chối ký và ký lại tài liệu đã thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medical-records-release-006
+    title: Cấp kết quả qua quầy, cổng người bệnh và người được ủy quyền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medical-records-release-007
+    title: Đường dẫn tải hết hạn và xác nhận đúng người trước khi cung cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medical-records-release-008
+    title: Theo dõi lần cấp lại, bản in và tài liệu đã được thay thế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medical-records-release-009
+    title: Ghi nhận từ chối hoặc thu hồi yêu cầu cung cấp hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prescription-management
+  title: Đơn thuốc
+  childs:
+  - slug: prescription-management-001
+    title: Phân biệt đơn thuốc, dòng thuốc, lần cấp phát và sự kiện sử dụng thuốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prescription-management-002
+    title: Liên kết đơn với người bệnh, lượt khám và người có thẩm quyền kê
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prescription-management-003
+    title: Trạng thái nháp, xác nhận, chuyển nhà thuốc và đóng đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prescription-management-004
+    title: Thông tin vận hành cần chuyển từ đơn thuốc sang quầy cấp phát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prescription-management-005
+    title: Tiếp nhận đơn ngoài cơ sở và xác minh theo quy trình đã được phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prescription-management-006
+    title: Kiểm tra danh mục và đơn vị tính để giao nhận đúng dòng thuốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prescription-management-007
+    title: Sửa đơn trước khi cấp phát và thông báo cho nhà thuốc đang xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prescription-management-008
+    title: Thay đổi đơn sau khi đã cấp một phần và đối chiếu số lượng liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prescription-management-009
+    title: Hủy đơn và giữ lịch sử các lần cấp đã thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prescription-management-010
+    title: Giới hạn của hệ thống vận hành khi có yêu cầu thay thuốc hoặc thay liều
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: medication-dispensing
+  title: Cấp phát thuốc
+  childs:
+  - slug: medication-dispensing-001
+    title: Nhận đơn vào hàng đợi cấp phát và xác nhận quầy phụ trách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-002
+    title: Phân biệt giữ tồn, chuẩn bị thuốc, xác nhận xuất và bàn giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-003
+    title: Đối chiếu đúng người nhận với hồ sơ và giấy ủy quyền nếu có
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-004
+    title: Theo dõi số lượng yêu cầu, đã cấp và còn chưa cấp theo dòng đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-005
+    title: Cấp một đơn qua nhiều lần giao và nhiều phiếu xuất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-006
+    title: Cấp thiếu do hết hàng và ghi nhận phần chưa đáp ứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-007
+    title: Tạm dừng giao khi điều kiện thanh toán hoặc bảo lãnh chưa đủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-008
+    title: Xác nhận bàn giao thuốc và bằng chứng người nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-009
+    title: Chống ghi nhận xuất hai lần khi quầy xác nhận lặp thao tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-010
+    title: Cấp thuốc cho khoa nội trú và xác nhận đơn vị nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-011
+    title: Đối chiếu thuốc đã giao với phiếu xuất kho và khoản thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-dispensing-012
+    title: Thực hành cấp một phần rồi hủy phần còn lại bằng đơn giả lập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pharmacy-inventory
+  title: Kho thuốc
+  childs:
+  - slug: pharmacy-inventory-001
+    title: Danh mục thuốc vận hành và ánh xạ mã giữa kê đơn, kho và thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pharmacy-inventory-002
+    title: Quản lý đơn vị đóng gói, đơn vị cấp phát và hệ số quy đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pharmacy-inventory-003
+    title: Theo dõi lô, hạn dùng và vị trí tồn phục vụ cấp phát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pharmacy-inventory-004
+    title: Phân biệt tồn thực tế, tồn khả dụng, tồn giữ chỗ và tồn bị khóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pharmacy-inventory-005
+    title: Nhập kho từ nhà cung cấp với chứng từ và lô nhận thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pharmacy-inventory-006
+    title: Chuyển kho giữa kho tổng, quầy và tủ khoa có xác nhận hai đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pharmacy-inventory-007
+    title: Giải phóng lượng giữ chỗ khi đơn không còn được thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pharmacy-inventory-008
+    title: Khóa lô không được cấp và đối chiếu các phiếu đã giao liên quan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pharmacy-inventory-009
+    title: Kiểm kê, chênh lệch và điều chỉnh tồn theo thẩm quyền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pharmacy-inventory-010
+    title: Đối chiếu tồn kho khi cấp phát được ghi nhận trong lúc mất kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: medication-returns
+  title: Hoàn trả thuốc
+  childs:
+  - slug: medication-returns-001
+    title: Phân biệt hủy chuẩn bị, hủy xuất và nhận lại thuốc đã giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-returns-002
+    title: Điều kiện nhận trả do đơn vị chuyên môn và chính sách cơ sở xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-returns-003
+    title: Liên kết phiếu trả với lần cấp và dòng thuốc gốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-returns-004
+    title: Ghi nhận lô, số lượng và đơn vị tính khi nhận lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-returns-005
+    title: Quyết định nhập lại tồn khả dụng hoặc chuyển khu cách ly theo phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-returns-006
+    title: Điều chỉnh viện phí sau khi nhà thuốc xác nhận đã nhận lại thuốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-returns-007
+    title: Hoàn tiền cho người đã thanh toán và đối chiếu bên chịu chi phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: medication-returns-008
+    title: Xử lý trả một phần sau khi khoản bảo hiểm đã được gửi đề nghị thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inpatient-operations
+  title: Vận hành nội trú
+  childs:
+  - slug: inpatient-operations-001
+    title: Đợt nội trú và quan hệ với lượt tiếp nhận hoặc lượt ngoại trú ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-002
+    title: Đăng ký nhập viện, xác nhận khoa tiếp nhận người bệnh và bàn giao hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-003
+    title: Phân biệt giường vật lý, suất giường và lần sử dụng giường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-004
+    title: Giữ giường, nhận giường và giải phóng giường theo sự kiện thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-005
+    title: Theo dõi lịch sử giường bệnh khi chuyển khoa hoặc chuyển buồng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-006
+    title: Bàn giao chỉ định, kết quả và thuốc còn chờ khi chuyển khoa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-007
+    title: Ghi nhận dịch vụ theo ngày và tránh tính trùng khi chuyển khoa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-008
+    title: Theo dõi tạm ứng nhiều lần trong cùng đợt nội trú
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-009
+    title: Chuẩn bị ra viện khi còn hồ sơ, kết quả hoặc công nợ chưa hoàn tất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-010
+    title: Phân biệt xác nhận ra viện với đóng tài khoản viện phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inpatient-operations-011
+    title: Mở lại đợt nội trú để điều chỉnh hành chính với dấu vết phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: healthcare-price-lists
+  title: Danh mục giá
+  childs:
+  - slug: healthcare-price-lists-001
+    title: Bảng giá theo cơ sở, nhóm dịch vụ và ngày hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-price-lists-002
+    title: Phân biệt giá niêm yết, giá hợp đồng và mức được bên chi trả chấp nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-price-lists-003
+    title: Chốt phiên bản giá theo thời điểm tính phí đã được cơ sở quy định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-price-lists-004
+    title: Định giá gói dịch vụ và phân bổ giá cho các thành phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-price-lists-005
+    title: Giá theo số lượng, đơn vị tính và lần sử dụng dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-price-lists-006
+    title: Phụ thu được phép áp dụng và người có quyền phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-price-lists-007
+    title: Miễn giảm theo chương trình và giới hạn áp dụng đồng thời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-price-lists-008
+    title: Thay đổi giá khi người bệnh đã đặt lịch hoặc tạm nộp tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-price-lists-009
+    title: Bảo toàn đơn giá gốc khi điều chỉnh dịch vụ đã thu tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-price-lists-010
+    title: Đối chiếu bảng giá nội bộ với bảng mã đề nghị bảo hiểm thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-billing
+  title: Viện phí
+  childs:
+  - slug: patient-billing-001
+    title: Tài khoản viện phí theo lượt khám, đợt nội trú và bên chịu trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-002
+    title: Phân biệt dự kiến chi phí, phát sinh phải thu và tiền thực thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-003
+    title: Thời điểm ghi nhận khoản phí theo trạng thái thực hiện dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-004
+    title: Liên kết dòng phí với chỉ định, lần thực hiện hoặc lần cấp thuốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-005
+    title: Tách giá gốc, giảm trừ, thuế áp dụng và số phải thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-006
+    title: Phân bổ từng dòng phí cho người bệnh, bảo hiểm và bên bảo lãnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-007
+    title: Tạm ứng và cấn trừ tạm ứng vào nghĩa vụ thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-008
+    title: Theo dõi khoản chưa được xác nhận bên chi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-009
+    title: Tính lại chi phí khi thay dịch vụ, trả thuốc hoặc hủy phần chưa làm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-010
+    title: Chuyển khoản phí ghi nhầm lượt khám với chứng từ điều chỉnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-011
+    title: Khóa bảng kê trước quyết toán và kiểm soát mở lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-billing-012
+    title: Giải thích bảng kê cho người bệnh theo số phát sinh, số đã nộp và số còn phải trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-payment-collection
+  title: Thu tiền
+  childs:
+  - slug: patient-payment-collection-001
+    title: Phiếu thu, giao dịch thanh toán và phân bổ tiền vào khoản phải thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-002
+    title: Thu trước dịch vụ và xác nhận đủ điều kiện chuyển sang thực hiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-003
+    title: Thu sau thực hiện và quản lý khoản còn phải thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-004
+    title: Thanh toán một bảng kê bằng nhiều phương thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-005
+    title: Một giao dịch thanh toán cho nhiều lượt khám hoặc nhiều người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-006
+    title: Chuyển khoản đến nhưng chưa xác định được người bệnh hoặc bảng kê
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-007
+    title: Phản hồi thanh toán chậm và trạng thái chờ xác minh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-008
+    title: Ngăn thu trùng khi cổng thanh toán gửi lại thông báo thành công
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-009
+    title: Giao dịch thất bại, hết hạn hoặc bị đảo sau khi đã ghi nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-010
+    title: Phân biệt người nộp tiền với người bệnh và bên có nghĩa vụ chi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-011
+    title: Phát hành chứng từ thu và xử lý yêu cầu thông tin hóa đơn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-payment-collection-012
+    title: Đóng bảng kê khi có đủ bằng chứng thanh toán và phân bổ hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-cancellations-and-refunds
+  title: Hủy và hoàn tiền
+  childs:
+  - slug: service-cancellations-and-refunds-001
+    title: Phân biệt hủy lịch, hủy chỉ định, điều chỉnh phí và hoàn tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-002
+    title: Xác minh dịch vụ chưa làm, làm một phần hoặc đã hoàn tất trước khi hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-003
+    title: Tiếp nhận yêu cầu hủy dịch vụ đã thu tiền và người có quyền duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-004
+    title: Tính số tiền cần giảm phải thu từ số lượng thực tế bị hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-005
+    title: Tách phần hoàn cho người bệnh khỏi phần giảm đề nghị bên bảo hiểm chi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-006
+    title: Hoàn về phương thức gốc và xử lý trường hợp cần đổi người nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-007
+    title: Hoàn một phần trong giao dịch đã thanh toán nhiều dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-008
+    title: Xử lý hoàn tiền đang chờ, thất bại và xác nhận lại không hoàn trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-009
+    title: Điều chỉnh chứng từ liên quan theo quy trình tài chính đang áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-010
+    title: Hủy yêu cầu hoàn chưa chi tiền và bảo toàn chuỗi phê duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-cancellations-and-refunds-011
+    title: Thực hành hủy dịch vụ giả lập đã thu đủ và đối chiếu số dư sau hoàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: health-insurance-benefits
+  title: Quyền lợi bảo hiểm
+  childs:
+  - slug: health-insurance-benefits-001
+    title: Phân biệt hồ sơ bảo hiểm, thời hạn hiệu lực và quyền lợi của dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-002
+    title: Xác minh người được bảo hiểm với hồ sơ người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-003
+    title: Kiểm tra quyền lợi tại tiếp nhận và kiểm tra lại khi phát sinh dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-004
+    title: Quản lý phiên bản quy tắc quyền lợi có nguồn xác nhận và ngày áp dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-005
+    title: Điều kiện hồ sơ, phạm vi và giới hạn được cơ sở xác nhận với bên chi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-006
+    title: Phân biệt mức dự kiến chi trả với phản hồi chấp nhận cuối cùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-007
+    title: Đồng chi trả, phần vượt quyền lợi và dịch vụ do người bệnh tự chi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-008
+    title: Quyền lợi có hạn mức và số đã sử dụng theo thông tin được xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-009
+    title: Nhiều hợp đồng hoặc bên bảo hiểm và thứ tự phối hợp chi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-010
+    title: Quyền lợi thay đổi trong khi lượt khám hoặc đợt nội trú còn mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-011
+    title: Xử lý chưa xác minh được quyền lợi mà người bệnh vẫn tiếp tục sử dụng dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-benefits-012
+    title: Lưu bằng chứng xác minh và giải thích phần viện phí từng bên chịu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payment-guarantees
+  title: Bảo lãnh thanh toán
+  childs:
+  - slug: payment-guarantees-001
+    title: Phân biệt bảo hiểm, bảo lãnh viện phí và hợp đồng công nợ doanh nghiệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-guarantees-002
+    title: Gửi yêu cầu bảo lãnh với người bệnh, dịch vụ và chi phí dự kiến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-guarantees-003
+    title: Tiếp nhận xác nhận bảo lãnh theo phạm vi, hạn mức và thời hạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-guarantees-004
+    title: Bảo lãnh một phần và khoản người bệnh phải thanh toán trực tiếp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-guarantees-005
+    title: Đề nghị tăng bảo lãnh khi tổng chi phí vượt số đã được duyệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-guarantees-006
+    title: Xử lý phản hồi bảo lãnh chậm hoặc bị từ chối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-guarantees-007
+    title: Thay đổi bảo lãnh sau khi đã thu tiền từ người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-guarantees-008
+    title: Bảo lãnh theo đoàn hoặc doanh nghiệp nhưng đối chiếu theo từng người
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-guarantees-009
+    title: Hết hạn bảo lãnh và chuyển trách nhiệm công nợ theo quy trình đã xác nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: healthcare-claim-submission
+  title: Đề nghị thanh toán
+  childs:
+  - slug: healthcare-claim-submission-001
+    title: Bộ hồ sơ đề nghị thanh toán từ lượt khám và các chứng từ nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-002
+    title: Đối chiếu định danh, quyền lợi và ngày sử dụng dịch vụ trước khi gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-003
+    title: Ánh xạ dịch vụ, thuốc, đơn vị tính và số lượng sang danh mục bên chi trả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-004
+    title: Kiểm tra dịch vụ đã thực hiện và không đề nghị trùng phần đã hủy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-005
+    title: Phân biệt số tiền cơ sở đề nghị với số đã thu từ người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-006
+    title: Gom hồ sơ theo kỳ gửi và quản lý phiên bản lô đề nghị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-007
+    title: Xác nhận gửi, tiếp nhận và lỗi định dạng theo từng hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-008
+    title: Gửi lại hồ sơ lỗi mà không tạo đề nghị thanh toán trùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-009
+    title: Bổ sung chứng từ theo yêu cầu và giữ liên kết bộ đã gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-010
+    title: Điều chỉnh đề nghị khi có trả thuốc hoặc sửa viện phí sau ngày gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-claim-submission-011
+    title: Khóa và mở lại hồ sơ đề nghị theo thẩm quyền phụ trách bảo hiểm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: health-insurance-reconciliation
+  title: Đối soát bảo hiểm
+  childs:
+  - slug: health-insurance-reconciliation-001
+    title: Nhận phản hồi chấp nhận, chấp nhận một phần và từ chối theo dòng phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-002
+    title: Đối chiếu số đề nghị, số được duyệt và số tiền thực nhận
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-003
+    title: Phân loại nguyên nhân chênh lệch theo hồ sơ, dịch vụ và quyền lợi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-004
+    title: Xác minh khoản bị từ chối trước khi chuyển thành nghĩa vụ người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-005
+    title: Quản lý yêu cầu giải trình và bổ sung hồ sơ theo thời hạn xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-006
+    title: Gửi khiếu nại hoặc đề nghị xem xét lại với bằng chứng nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-007
+    title: Một khoản bảo hiểm thanh toán cho nhiều hồ sơ trong cùng kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-008
+    title: Thanh toán từng phần và phần công nợ bảo hiểm chưa tất toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-009
+    title: Điều chỉnh phân bổ chi phí sau khi có phản hồi chính thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-010
+    title: Đối soát quyết toán lại của kỳ trước và giữ lịch sử thay đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-insurance-reconciliation-011
+    title: Thực hành bảng kê giả lập có phần bảo hiểm từ chối và xác nhận bên chịu chênh lệch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cashier-reconciliation
+  title: Đối soát thu ngân
+  childs:
+  - slug: cashier-reconciliation-001
+    title: Mở ca, bàn giao quỹ và xác nhận số đầu ca
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cashier-reconciliation-002
+    title: Đối chiếu tiền mặt thực có với phiếu thu và phiếu chi hoàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cashier-reconciliation-003
+    title: Đối chiếu khoản thu viện phí qua thẻ với bảng kê thanh toán theo lượt khám
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cashier-reconciliation-004
+    title: Đối chiếu chuyển khoản với sao kê và khoản chưa định danh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cashier-reconciliation-005
+    title: Đối chiếu cổng thanh toán theo mã giao dịch và trạng thái cuối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cashier-reconciliation-006
+    title: Phân biệt chênh lệch thời điểm, phí thanh toán và sai lệch số tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cashier-reconciliation-007
+    title: Bàn giao các giao dịch đang chờ xác nhận khi kết thúc ca
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cashier-reconciliation-008
+    title: Phê duyệt xử lý thừa thiếu quỹ có chứng cứ và người chịu trách nhiệm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cashier-reconciliation-009
+    title: Đối chiếu tổng thu, tổng hoàn và số phân bổ vào tài khoản viện phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cashier-reconciliation-010
+    title: Khóa kỳ đối soát và điều chỉnh sau khóa bằng chứng từ tham chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: healthcare-interoperability
+  title: Liên thông dữ liệu
+  childs:
+  - slug: healthcare-interoperability-001
+    title: Bản đồ trao đổi dữ liệu giữa HIS, LIS, RIS/PACS, nhà thuốc và tài chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-002
+    title: Khóa liên kết người bệnh, lượt khám, chỉ định và kết quả giữa các hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-003
+    title: Tham chiếu Patient, Appointment và Encounter để thống nhất nghĩa nghiệp vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-004
+    title: Tham chiếu ServiceRequest và DiagnosticReport để tách yêu cầu với kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-005
+    title: Tham chiếu MedicationDispense để đối chiếu sự kiện cấp thuốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-006
+    title: Chủ sở hữu dữ liệu và nơi được phép sửa từng loại thông tin
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-007
+    title: Ánh xạ trạng thái nội bộ với trạng thái do hệ thống đối tác gửi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-008
+    title: Xử lý thông điệp đến lặp mà không tạo thêm lượt hoặc khoản phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-009
+    title: Xử lý thông điệp đến sai thứ tự và mốc thời gian khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-010
+    title: Đối chiếu dữ liệu thiếu sau khi một bên tạm ngừng kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-interoperability-011
+    title: Quản lý thay đổi phiên bản danh mục và thỏa thuận trao đổi với đối tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: audit-logs-and-evidence
+  title: Nhật ký và đối chứng
+  childs:
+  - slug: audit-logs-and-evidence-001
+    title: Nhật ký xem hồ sơ và khác biệt với lịch sử sửa nội dung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audit-logs-and-evidence-002
+    title: Ghi nhận ai, lúc nào, vai trò nào và lý do tác động dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audit-logs-and-evidence-003
+    title: Liên kết sự kiện xuyên suốt từ lịch hẹn đến thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audit-logs-and-evidence-004
+    title: Đối chứng trước và sau khi gộp hoặc tách hồ sơ người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audit-logs-and-evidence-005
+    title: Lưu chuỗi phiên bản kết quả và bằng chứng thông báo đính chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audit-logs-and-evidence-006
+    title: Truy vết quyền phê duyệt hủy dịch vụ, giảm phí và hoàn tiền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audit-logs-and-evidence-007
+    title: Theo dõi lượt in, tải và cung cấp hồ sơ cho người được ủy quyền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audit-logs-and-evidence-008
+    title: Phát hiện truy cập ngoài phạm vi phụ trách để bộ phận có trách nhiệm rà soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audit-logs-and-evidence-009
+    title: Xuất bộ bằng chứng theo vụ việc với phạm vi truy cập được kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: healthcare-service-incidents
+  title: Sự cố vận hành
+  childs:
+  - slug: healthcare-service-incidents-001
+    title: Tiếp nhận người bệnh khi hệ thống quản lý tạm ngừng hoạt động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-incidents-002
+    title: Đánh mã tạm và đối chiếu hồ sơ giấy sau khi khôi phục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-incidents-003
+    title: LIS mất kết nối trong khi mẫu vẫn đang được xử lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-incidents-004
+    title: RIS/PACS gián đoạn và theo dõi ca đã làm chưa bàn giao kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-incidents-005
+    title: Cổng thanh toán lỗi trong lúc quầy đã nhận thông báo từ người nộp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-incidents-006
+    title: Nhà thuốc mất kết nối và đối chiếu phiếu giao thực tế khi hoạt động lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-incidents-007
+    title: Chuyển sang thiết bị hoặc cơ sở đối tác khi điểm thực hiện dừng phục vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-incidents-008
+    title: Ưu tiên xử lý công việc tồn theo cam kết phục vụ do đơn vị quy định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-incidents-009
+    title: Đối chiếu phục hồi để phát hiện dịch vụ, mẫu hoặc giao dịch bị ghi lặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-service-incidents-010
+    title: Đóng sự cố với danh sách dữ liệu đã khớp và tồn đọng có người phụ trách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: healthcare-operations-reporting
+  title: Báo cáo vận hành
+  childs:
+  - slug: healthcare-operations-reporting-001
+    title: Định nghĩa lượt đặt lịch, lượt đến và lượt khám để tránh đếm lẫn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-reporting-002
+    title: Tỷ lệ vắng hẹn và đổi lịch theo kênh đặt và khung giờ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-reporting-003
+    title: Công suất phòng, thiết bị và mức sử dụng chỗ đã mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-reporting-004
+    title: Thời gian chờ từng điểm bàn giao của hành trình người bệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-reporting-005
+    title: Thời gian từ chỉ định đến thực hiện và từ thực hiện đến trả kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-reporting-006
+    title: Chỉ định tồn, kết quả chưa duyệt và báo cáo phải đính chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-reporting-007
+    title: Đơn thuốc cấp thiếu, số lượng chưa giao và chênh lệch tồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-reporting-008
+    title: Báo cáo phát sinh viện phí tách khỏi số tiền thực thu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-reporting-009
+    title: Công nợ người bệnh, bảo hiểm và bảo lãnh theo tuổi nợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-operations-reporting-010
+    title: Đối chiếu báo cáo tổng hợp với hồ sơ nguồn và quyền xem dữ liệu chi tiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patient-encounter-test-data
+  title: Dữ liệu thực hành
+  childs:
+  - slug: patient-encounter-test-data-001
+    title: Thiết kế bộ dữ liệu giả lập không sử dụng thông tin người bệnh thật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-002
+    title: Bộ người bệnh cùng tên, dùng chung số điện thoại và đổi giấy tờ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-003
+    title: Bộ hai hồ sơ trùng có lượt khám, kết quả và công nợ khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-004
+    title: Bộ lịch hẹn dùng chung phòng, nhân sự và thiết bị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-005
+    title: Bộ đặt đồng thời chỗ cuối và đặt lặp từ nhiều kênh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-006
+    title: Bộ chỉ định chưa làm, làm một phần, đã làm và đã có kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-007
+    title: Bộ kết quả sơ bộ, đã duyệt, đã trả và có phiên bản đính chính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-008
+    title: Bộ đơn thuốc cấp nhiều lần, thiếu hàng và trả một phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-009
+    title: Bộ dịch vụ đã thu tiền có giảm phí, hủy và hoàn một phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-010
+    title: Bộ viện phí phân bổ cho người bệnh, bảo hiểm và bên bảo lãnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-011
+    title: Bộ phản hồi bảo hiểm chấp nhận một phần và thanh toán theo nhiều kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patient-encounter-test-data-012
+    title: Bộ sự kiện gửi lặp, sai thứ tự và khôi phục sau mất kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: healthcare-integration-acceptance
+  title: Nghiệm thu liên thông
+  childs:
+  - slug: healthcare-integration-acceptance-001
+    title: Nghiệm thu hành trình đặt lịch, đến khám, thực hiện dịch vụ và thanh toán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-002
+    title: Nghiệm thu đặt trùng tài nguyên với hai yêu cầu xác nhận đồng thời
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-003
+    title: Nghiệm thu tiếp nhận lặp mà chỉ tạo một lượt khám hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-004
+    title: Nghiệm thu gộp hồ sơ trùng với liên kết và công nợ được bảo toàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-005
+    title: Nghiệm thu tách lại hồ sơ gộp nhầm với dữ liệu đối chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-006
+    title: Nghiệm thu chỉ định nhiều thành phần và hoàn tất kết quả từng phần
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-007
+    title: Nghiệm thu điều chỉnh kết quả đã trả với phiên bản và thông báo đầy đủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-008
+    title: Nghiệm thu cấp thuốc một phần, trả thuốc và điều chỉnh viện phí
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-009
+    title: Nghiệm thu hủy dịch vụ đã thu tiền với hoàn tiền và chứng từ truy vết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-010
+    title: Nghiệm thu quyền xem, sửa, duyệt và xuất hồ sơ theo từng vai trò
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-011
+    title: Nghiệm thu số tiền người bệnh, bảo hiểm và bảo lãnh chịu sau đối soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: healthcare-integration-acceptance-012
+    title: Nghiệm thu khôi phục sau sự cố với trạng thái và số dư được đối chiếu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

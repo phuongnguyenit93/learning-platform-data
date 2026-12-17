@@ -1,0 +1,3 @@
+menuLevel1: MQTT
+menuLevel2: Phân biệt outbox trong RAM của ESP-MQTT với hàng đợi lưu bền qua reset
+status: ""

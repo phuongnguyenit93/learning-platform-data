@@ -1,0 +1,3 @@
+menuLevel1: Quy tắc hook
+menuLevel2: Tránh gọi hook trong điều kiện, vòng lặp và event handler
+status: ""

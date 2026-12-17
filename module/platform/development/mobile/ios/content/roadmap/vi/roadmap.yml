@@ -1,0 +1,59 @@
+roadmap:
+  - id: swift-va-xcode
+    title: "Swift và Xcode"
+    purpose: "Dựng nền tảng ngôn ngữ và môi trường để phát triển sổ tay iOS."
+    objectives:
+      - "Dùng kiểu dữ liệu, optional và giao thức Swift để mô hình hóa ghi chú."
+      - "Chọn phiên bản iOS và iPadOS hỗ trợ rồi chạy bằng Xcode trên Simulator và thiết bị thật."
+      - "Dùng debugger để lần theo lỗi trong luồng tạo và sửa ghi chú."
+  - id: giao-dien-native
+    title: "Giao diện native"
+    purpose: "Xây dựng giao diện sổ tay bằng SwiftUI và kết hợp UIKit khi cần."
+    objectives:
+      - "Tạo danh sách và trình soạn ghi chú với trạng thái, binding và Observation."
+      - "Điều chỉnh bố cục cho cỡ chữ lớn và kiểm tra thao tác bằng VoiceOver."
+      - "Bọc một thành phần UIKit bằng UIViewRepresentable để dùng trong SwiftUI."
+  - id: dieu-huong-vong-doi
+    title: "Điều hướng và vòng đời"
+    purpose: "Điều phối màn hình và tác vụ theo trạng thái thực thi của ứng dụng."
+    objectives:
+      - "Dùng NavigationStack để mở chi tiết và chỉnh sửa ghi chú."
+      - "Theo dõi scenePhase để phản ứng khi ứng dụng vào nền và trở lại."
+      - "Quản lý Task, hủy tác vụ và cập nhật giao diện trên MainActor."
+  - id: luu-tru-ngoai-tuyen
+    title: "Lưu trữ ngoại tuyến"
+    purpose: "Giữ dữ liệu sổ tay bền vững trên thiết bị bằng SwiftData."
+    objectives:
+      - "Dùng model, container và context của SwiftData để tạo, sửa, xóa ghi chú."
+      - "Truy vấn, tìm kiếm và hiển thị ghi chú đã lưu khi không có mạng."
+      - "Xác nhận ghi chú và lệnh chờ cùng được lưu khi đóng và mở lại ứng dụng."
+      - "Xử lý lỗi lưu và chuẩn bị chuyển đổi schema khi nâng cấp."
+  - id: api-va-dong-bo
+    title: "API và đồng bộ"
+    purpose: "Bổ sung trao đổi dữ liệu qua mạng mà vẫn giữ luồng làm việc ngoại tuyến."
+    objectives:
+      - "Gọi API bằng URLSession, async/await và giải mã JSON."
+      - "Phân biệt lỗi HTTP, lỗi mạng và tác vụ bị hủy."
+      - "Gửi các thay đổi còn chờ khi có mạng và tiếp tục sau khi tác vụ nền bị gián đoạn."
+      - "Áp dụng định danh và quy tắc gửi lại theo hợp đồng API để tránh ghi chú trùng."
+  - id: kiem-thu-ios
+    title: "Kiểm thử iOS"
+    purpose: "Chứng minh các luồng chính hoạt động đúng trước những gián đoạn thường gặp."
+    objectives:
+      - "Kiểm thử logic và tích hợp bằng Swift Testing với dữ liệu mẫu và API giả lập."
+      - "Dùng XCTest và XCUIAutomation kiểm tra tạo, sửa và tìm ghi chú."
+      - "Tái hiện mất mạng, gửi lại, vào nền và mở lại ứng dụng để kiểm tra dữ liệu."
+  - id: hieu-nang-instruments
+    title: "Hiệu năng với Instruments"
+    purpose: "Đo và cải thiện độ phản hồi và mức sử dụng bộ nhớ của sổ tay trên thiết bị thật."
+    objectives:
+      - "Dùng Time Profiler để tìm công việc làm nghẽn luồng chính."
+      - "Dùng Allocations và Memory Graph để điều tra bộ nhớ tăng khi mở ghi chú."
+      - "So sánh số đo trước và sau tối ưu trên cùng dữ liệu và thiết bị."
+  - id: phan-phoi-ung-dung
+    title: "Phân phối ứng dụng"
+    purpose: "Đưa bản sổ tay đã kiểm chứng tới người thử nghiệm và chuẩn bị phát hành."
+    objectives:
+      - "Ký bản dựng, kiểm tra tệp xuất cục bộ và phân phối bản thử qua TestFlight."
+      - "Thu thập phản hồi, kiểm tra lỗi và hoàn thiện bản phát hành."
+      - "Khai báo dữ liệu thu thập, chuẩn bị hồ sơ và gửi duyệt trên App Store Connect."

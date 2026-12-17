@@ -1,0 +1,34 @@
+references:
+- title: Rust Standard Library — std::io
+  url: https://doc.rust-lang.org/std/io/
+  description: Giao diện Read, Write, I/O có bộ đệm, luồng chuẩn và xử lý lỗi vào ra.
+- title: Rust Standard Library — std::env
+  url: https://doc.rust-lang.org/std/env/
+  description: Tham số dòng lệnh, biến môi trường, thư mục và dữ liệu theo quy ước hệ điều hành.
+- title: Rust Standard Library — std::process
+  url: https://doc.rust-lang.org/std/process/
+  description: Tạo tiến trình, kết nối pipe, thu thập đầu ra và quản lý trạng thái kết thúc.
+- title: Serde — Overview
+  url: https://serde.rs/
+  description: Tài liệu tác giả về Serialize, Deserialize và quan hệ giữa mô hình dữ liệu với thư viện định dạng.
+- title: Serde — No-std support
+  url: https://serde.rs/no-std.html
+  description: Cấu hình feature std, alloc và derive để dùng Serde trong môi trường no_std.
+- title: The Rust Reference — Type layout
+  url: https://doc.rust-lang.org/reference/type-layout.html
+  description: Các bảo đảm về kích thước, căn chỉnh và biểu diễn dữ liệu cần cân nhắc khi làm việc với bộ nhớ và FFI.
+- title: The Rust Reference — The unsafe keyword
+  url: https://doc.rust-lang.org/reference/unsafe-keyword.html
+  description: Vai trò của unsafe trong việc đặt ra và đáp ứng các điều kiện an toàn bổ sung.
+- title: The Rustonomicon — FFI
+  url: https://doc.rust-lang.org/nomicon/ffi.html
+  description: Gọi hàm ngoại, liên kết thư viện, quyền sở hữu dữ liệu và xử lý unwinding qua FFI.
+- title: The Cargo Book — Profiles
+  url: https://doc.rust-lang.org/cargo/reference/profiles.html
+  description: Điều chỉnh tối ưu hóa, thông tin gỡ lỗi, kích thước mã và các lựa chọn biên dịch theo profile.
+- title: The Embedded Rust Book — A no_std Rust Environment
+  url: https://docs.rust-embedded.org/book/intro/no-std.html
+  description: Phân biệt môi trường có hệ điều hành với bare metal và vai trò của core, allocator, runtime trong no_std.
+- title: The rustc book — Platform Support
+  url: https://doc.rust-lang.org/rustc/platform-support.html
+  description: Danh sách target và các mức bảo đảm hỗ trợ để lựa chọn đích biên dịch chuyên biệt.

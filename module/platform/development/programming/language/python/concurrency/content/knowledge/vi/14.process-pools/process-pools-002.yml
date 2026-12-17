@@ -1,0 +1,3 @@
+menuLevel1: Process pool
+menuLevel2: multiprocessing.Pool với apply_async, map, imap và imap_unordered
+status: ""

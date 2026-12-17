@@ -1,0 +1,16 @@
+references:
+- title: 'Microsoft Learn: Introduction to Identity on ASP.NET Core'
+  url: https://learn.microsoft.com/en-us/aspnet/core/security/authentication/identity
+  description: Hướng dẫn tích hợp quản lý người dùng, đăng ký, đăng nhập và các chức năng tài khoản với Identity.
+- title: Microsoft Learn — Authorization in ASP.NET Core
+  url: https://learn.microsoft.com/en-us/aspnet/core/security/authorization/introduction
+  description: Chính sách, vai trò và yêu cầu phân quyền theo tài nguyên.
+- title: Microsoft Learn — ASP.NET Core security
+  url: https://learn.microsoft.com/en-us/aspnet/core/security/
+  description: Tài liệu về bảo vệ dữ liệu, cấu hình xác thực và bảo mật ứng dụng web.
+- title: Microsoft Learn — Resource-based authorization
+  url: https://learn.microsoft.com/en-us/aspnet/core/security/authorization/resourcebased
+  description: Đánh giá quyền sau khi tải tài nguyên với IAuthorizationService và các yêu cầu theo từng thao tác.
+- title: Microsoft Learn — Configure ASP.NET Core Data Protection
+  url: https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview
+  description: Cấu hình nơi lưu bộ khóa và tên ứng dụng khi nhiều máy chủ cần đọc cùng dữ liệu được bảo vệ.

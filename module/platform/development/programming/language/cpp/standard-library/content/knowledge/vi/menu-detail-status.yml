@@ -1,0 +1,3124 @@
+menu:
+- slug: library-overview
+  title: Tổng quan thư viện chuẩn
+  childs:
+  - slug: library-overview-001
+    title: Vai trò của thư viện chuẩn và quan hệ với ngôn ngữ C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-overview-002
+    title: Tổ chức header, namespace và quy ước sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-overview-003
+    title: Phân biệt container, iterator, algorithm và range
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-overview-004
+    title: Đọc hợp đồng API, điều kiện trước và bảo đảm sau thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-overview-005
+    title: Phân biệt yêu cầu tiêu chuẩn với chi tiết của bản triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-overview-006
+    title: Kiểm tra tính năng theo phiên bản chuẩn và thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-overview-007
+    title: Độ phức tạp, cấp phát và bảo đảm ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: library-overview-008
+    title: Xây dựng thói quen chọn thành phần theo bài toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-requirements
+  title: Yêu cầu kiểu dữ liệu
+  childs:
+  - slug: type-requirements-001
+    title: Yêu cầu khởi tạo, sao chép, di chuyển và hủy đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-requirements-002
+    title: Ảnh hưởng của noexcept đến thao tác container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-requirements-003
+    title: Phân biệt giá trị, tham chiếu và quyền sở hữu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-requirements-004
+    title: Thiết kế phép so sánh và thứ tự yếu nghiêm ngặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-requirements-005
+    title: Giữ nhất quán giữa quan hệ bằng nhau và hàm băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-requirements-006
+    title: Sử dụng type trait và concept để kiểm tra yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-requirements-007
+    title: Hiểu kiểu không thể sao chép trong container và thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-requirements-008
+    title: Đọc thông báo lỗi template liên quan hợp đồng thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: container-selection
+  title: Lựa chọn container
+  childs:
+  - slug: container-selection-001
+    title: Phân loại container tuần tự, kết hợp và bộ điều hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-selection-002
+    title: So sánh tìm kiếm, chèn, xóa và truy cập theo chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-selection-003
+    title: Đánh giá bố trí bộ nhớ liên tục và tính cục bộ cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-selection-004
+    title: Lựa chọn cấu trúc theo tỷ lệ đọc và thay đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-selection-005
+    title: Cân nhắc nhu cầu giữ ổn định iterator, reference và pointer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-selection-006
+    title: Phân biệt độ phức tạp trung bình, xấu nhất và khấu hao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-selection-007
+    title: Đánh giá chi phí trên kiểu phần tử lớn hoặc move-only
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-selection-008
+    title: Phân biệt sở hữu dữ liệu với góc nhìn không sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-selection-009
+    title: Lựa chọn cấu trúc có thứ tự hoặc dựa trên băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-selection-010
+    title: Lập bảng đánh đổi trước khi tối ưu bằng phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vector
+  title: Vector
+  childs:
+  - slug: vector-001
+    title: Khởi tạo vector và quản lý kích thước phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-002
+    title: Phân biệt size, capacity, reserve và resize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-003
+    title: Truy cập bằng chỉ số, at, front và back
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-004
+    title: Thêm phần tử bằng push_back và emplace_back
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-005
+    title: Chèn, xóa và chi phí dịch chuyển phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-006
+    title: Hiểu cấp phát lại và tăng trưởng dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-007
+    title: Di chuyển dữ liệu và bảo đảm ngoại lệ khi thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-008
+    title: Sử dụng dữ liệu liên tục với API nhận con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-009
+    title: Đánh giá shrink_to_fit theo hợp đồng được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-010
+    title: Nhận diện đặc điểm riêng của vector<bool>
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: array-span
+  title: Array và góc nhìn bộ nhớ
+  childs:
+  - slug: array-span-001
+    title: Sử dụng array với kích thước biết khi biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-span-002
+    title: Khởi tạo, gán và truyền array vào hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-span-003
+    title: Thiết kế span cho dãy liên tục không sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-span-004
+    title: Phân biệt kích thước cố định và động của span
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-span-005
+    title: Tạo subspan và chia vùng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-span-006
+    title: Quản lý vòng đời dữ liệu được span tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-span-007
+    title: Phân biệt span<const T> với đối tượng span không thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-span-008
+    title: Chuyển góc nhìn phần tử sang góc nhìn byte phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-span-009
+    title: Khái quát mdspan khi phiên bản và thư viện hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deque
+  title: Deque
+  childs:
+  - slug: deque-001
+    title: Đặc điểm lưu trữ phân đoạn và truy cập ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deque-002
+    title: Thêm và xóa ở hai đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deque-003
+    title: Chèn, xóa giữa dãy và chi phí liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deque-004
+    title: Phân biệt hành vi dung lượng với vector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deque-005
+    title: Kiểm tra invalidation theo từng loại thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deque-006
+    title: Đánh giá tính ổn định của tham chiếu khác với iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deque-007
+    title: Sử dụng deque cho hàng đợi và bộ đệm hai đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deque-008
+    title: So sánh độ cục bộ và chi phí bộ nhớ với vector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deque-009
+    title: Tránh giả định dữ liệu deque nằm liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: linked-lists
+  title: Danh sách liên kết
+  childs:
+  - slug: linked-lists-001
+    title: Phân biệt list với forward_list
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linked-lists-002
+    title: Duyệt và thao tác theo iterator thay vì chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linked-lists-003
+    title: Chèn, xóa khi đã có vị trí phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linked-lists-004
+    title: Sử dụng splice để chuyển nút giữa list
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linked-lists-005
+    title: Điều kiện và chi phí của thao tác chuyển nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linked-lists-006
+    title: Sử dụng sort, merge, unique và remove của danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linked-lists-007
+    title: Thao tác với before_begin và vị trí trước phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linked-lists-008
+    title: Đánh giá cấp phát từng nút và chi phí cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linked-lists-009
+    title: Lựa chọn danh sách khi yêu cầu ổn định vị trí có cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ordered-containers
+  title: Container có thứ tự
+  childs:
+  - slug: ordered-containers-001
+    title: Sử dụng set, multiset, map và multimap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ordered-containers-002
+    title: Thiết kế khóa duy nhất hoặc khóa lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ordered-containers-003
+    title: Tìm kiếm bằng find, contains và count theo mức hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ordered-containers-004
+    title: Truy vấn khoảng bằng lower_bound, upper_bound và equal_range
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ordered-containers-005
+    title: Thêm phần tử bằng insert, emplace và try_emplace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ordered-containers-006
+    title: Phân biệt operator[], at và truy cập không làm thay đổi map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ordered-containers-007
+    title: Thiết kế comparator tuân thủ thứ tự yếu nghiêm ngặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ordered-containers-008
+    title: Tìm kiếm dị kiểu khi comparator hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ordered-containers-009
+    title: Chuyển nút bằng extract và merge theo điều kiện hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ordered-containers-010
+    title: Đánh giá độ phức tạp và ổn định iterator của cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unordered-containers
+  title: Container băm
+  childs:
+  - slug: unordered-containers-001
+    title: Sử dụng unordered_set, unordered_map và dạng cho phép khóa lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unordered-containers-002
+    title: Thiết kế hash và key_equal nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unordered-containers-003
+    title: Hiểu bucket, va chạm và phân phối khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unordered-containers-004
+    title: Quản lý load_factor, max_load_factor và reserve
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unordered-containers-005
+    title: Phân biệt reserve với rehash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unordered-containers-006
+    title: Đánh giá độ phức tạp trung bình và trường hợp xấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unordered-containers-007
+    title: Phân tích invalidation khi chèn, xóa hoặc rehash
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unordered-containers-008
+    title: Giữ khóa và dữ liệu liên quan hàm băm ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unordered-containers-009
+    title: Tìm kiếm dị kiểu theo khả năng thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unordered-containers-010
+    title: Đo hiệu quả hàm băm trên dữ liệu sử dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: container-adapters
+  title: Bộ điều hợp container
+  childs:
+  - slug: container-adapters-001
+    title: Dùng std::stack để xử lý biểu thức theo thứ tự vào sau ra trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-adapters-002
+    title: Dùng std::queue để duyệt theo chiều rộng và lấy phần tử theo thứ tự vào trước ra trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-adapters-003
+    title: Sử dụng priority_queue cho phần tử ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-adapters-004
+    title: Thiết kế comparator và hiểu phần tử ở đỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-adapters-005
+    title: Lựa chọn container nền theo yêu cầu adapter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-adapters-006
+    title: Quản lý phần tử move-only và thao tác lấy rồi xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-adapters-007
+    title: So sánh priority_queue với heap dùng thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-adapters-008
+    title: Đánh giá flat_map và flat_set khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-adapters-009
+    title: Lựa chọn adapter thay cho tự cài đặt giao thức tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iterators
+  title: Iterator
+  childs:
+  - slug: iterators-001
+    title: Khoảng nửa mở và ý nghĩa của begin với end
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-002
+    title: Phân loại input, output, forward, bidirectional và random-access
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-003
+    title: Iterator liên tục và yêu cầu truy cập bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-004
+    title: Phân biệt iterator, const_iterator và reverse_iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-005
+    title: Sử dụng advance, distance, next và prev đúng chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-006
+    title: Hiểu single-pass và multi-pass trong quá trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-007
+    title: Thao tác với insert_iterator và back_inserter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-008
+    title: Duyệt stream bằng iterator phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-009
+    title: Không giải tham chiếu iterator kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-010
+    title: Kiểm tra khả năng iterator đáp ứng thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: invalidation
+  title: Hiệu lực và vòng đời
+  childs:
+  - slug: invalidation-001
+    title: Phân biệt iterator, pointer và reference bị mất hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: invalidation-002
+    title: Phân tích vector khi reserve, chèn và xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: invalidation-003
+    title: Phân tích deque theo thao tác ở đầu, cuối và giữa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: invalidation-004
+    title: Phân tích list cùng thao tác chuyển và xóa nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: invalidation-005
+    title: Phân tích map, set và container băm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: invalidation-006
+    title: Quản lý iterator kết thúc khi cấu trúc thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: invalidation-007
+    title: Duyệt và xóa phần tử bằng iterator trả về phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: invalidation-008
+    title: Ngăn dangling khi trả về view hoặc tham chiếu cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: invalidation-009
+    title: Kiểm tra tác động của move, swap và gán container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: invalidation-010
+    title: Tra cứu bảng invalidation trước khi giữ vị trí lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: basic-algorithms
+  title: Thuật toán nền tảng
+  childs:
+  - slug: basic-algorithms-001
+    title: Kết hợp thuật toán với khoảng iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-algorithms-002
+    title: Đọc yêu cầu đầu vào, đầu ra và không gian đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-algorithms-003
+    title: Sử dụng for_each và lựa chọn vòng lặp phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-algorithms-004
+    title: Phân biệt thuật toán thay đổi với không thay đổi dãy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-algorithms-005
+    title: Thiết kế predicate và tránh tác dụng phụ không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-algorithms-006
+    title: Xử lý kết quả là iterator hoặc khoảng con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-algorithms-007
+    title: Kiểm tra chồng lấn giữa vùng nguồn và đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-algorithms-008
+    title: Đánh giá số lần gọi predicate và số phép di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basic-algorithms-009
+    title: Lựa chọn thuật toán thư viện thay cho vòng lặp tự viết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: search-comparison
+  title: Tìm kiếm và so sánh
+  childs:
+  - slug: search-comparison-001
+    title: Sử dụng find, find_if và các biến thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-comparison-002
+    title: Kiểm tra all_of, any_of và none_of
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-comparison-003
+    title: Đếm phần tử bằng count và count_if
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-comparison-004
+    title: Tìm dãy con, phần tử lặp và cặp lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-comparison-005
+    title: So sánh dãy bằng equal và mismatch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-comparison-006
+    title: So sánh thứ tự từ điển theo comparator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-comparison-007
+    title: Thiết kế tìm kiếm nhị phân trên khoảng đáp ứng điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: search-comparison-008
+    title: Kiểm tra kết quả không tìm thấy và khoảng rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sorting-selection
+  title: Sắp xếp và chọn lọc
+  childs:
+  - slug: sorting-selection-001
+    title: Lựa chọn sort và stable_sort
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-selection-002
+    title: Kiểm tra hoặc tìm ranh giới bằng is_sorted
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-selection-003
+    title: Sử dụng partial_sort cho tập kết quả đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-selection-004
+    title: Sử dụng nth_element để chọn theo thứ hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-selection-005
+    title: Phân hoạch bằng partition và stable_partition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-selection-006
+    title: Tìm cực trị bằng min_element, max_element và minmax_element
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-selection-007
+    title: Thực hiện merge và các phép tập hợp trên dãy có thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-selection-008
+    title: Thiết kế comparator hợp lệ với dữ liệu biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sorting-selection-009
+    title: Phân biệt chi phí sắp xếp toàn bộ với lựa chọn một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sequence-transforms
+  title: Biến đổi dãy
+  childs:
+  - slug: sequence-transforms-001
+    title: Sao chép và di chuyển bằng copy với move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-transforms-002
+    title: Biến đổi phần tử bằng transform
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-transforms-003
+    title: Điền và sinh dữ liệu bằng fill với generate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-transforms-004
+    title: Thay thế giá trị hoặc phần tử thỏa điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-transforms-005
+    title: Hiểu remove và unique không trực tiếp đổi kích thước container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-transforms-006
+    title: Áp dụng erase-remove và hàm erase phù hợp phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-transforms-007
+    title: Đảo, xoay và hoán vị dãy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-transforms-008
+    title: Sử dụng heap algorithm theo đúng bất biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequence-transforms-009
+    title: Kiểm tra vùng đích và phần tử còn lại sau thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: numeric-algorithms
+  title: Thuật toán số
+  childs:
+  - slug: numeric-algorithms-001
+    title: Sử dụng accumulate và lựa chọn kiểu giá trị khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-algorithms-002
+    title: Phân biệt accumulate với reduce
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-algorithms-003
+    title: Tính tổng tích bằng inner_product và transform_reduce
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-algorithms-004
+    title: Tính tổng tiền tố và hiệu liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-algorithms-005
+    title: Sinh dãy số bằng iota
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-algorithms-006
+    title: Thiết kế phép toán kết hợp và ảnh hưởng của thứ tự tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-algorithms-007
+    title: Kiểm tra tràn số nguyên và sai số số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-algorithms-008
+    title: So sánh phiên bản tuần tự với chính sách thực thi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ranges
+  title: Ranges
+  childs:
+  - slug: ranges-001
+    title: Range, iterator và sentinel trong mô hình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ranges-002
+    title: Sử dụng thuật toán ranges với ràng buộc concept
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ranges-003
+    title: Phân biệt range có kích thước, có khoảng cách và liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ranges-004
+    title: Hiểu borrowed_range và kết quả có nguy cơ dangling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ranges-005
+    title: Sử dụng projection để chọn thuộc tính khi so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ranges-006
+    title: Đọc kiểu kết quả của thuật toán ranges
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ranges-007
+    title: Kết hợp subrange với vùng dữ liệu có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ranges-008
+    title: Phân biệt sở hữu dãy với cung cấp giao diện duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ranges-009
+    title: Kiểm tra yêu cầu iterator khi chuyển thuật toán sang ranges
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ranges-010
+    title: Nhận diện tính năng ranges theo phiên bản tiêu chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: views-pipelines
+  title: Views và pipeline
+  childs:
+  - slug: views-pipelines-001
+    title: View không mặc định đồng nghĩa với sở hữu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-pipelines-002
+    title: Tạo pipeline bằng toán tử kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-pipelines-003
+    title: Lọc và biến đổi với filter và transform
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-pipelines-004
+    title: Giới hạn và bỏ qua phần tử với take và drop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-pipelines-005
+    title: Đảo thứ tự, nối và chia dãy theo khả năng phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-pipelines-006
+    title: Tạo dãy sinh từ iota và lựa chọn điểm kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-pipelines-007
+    title: Hiểu đánh giá lười và thời điểm callback thực sự chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-pipelines-008
+    title: Quản lý vòng đời capture, nguồn dữ liệu và view trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-pipelines-009
+    title: Đánh giá số lần duyệt và chi phí pipeline lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: views-pipelines-010
+    title: Vật chất hóa kết quả sang container khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: function-utilities
+  title: Callable và tiện ích hàm
+  childs:
+  - slug: function-utilities-001
+    title: Sử dụng lambda và function object với thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-utilities-002
+    title: Thiết kế capture theo giá trị và tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-utilities-003
+    title: Dùng reference_wrapper khi cần lưu tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-utilities-004
+    title: Gọi callable qua invoke và kiểm tra kiểu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-utilities-005
+    title: Đánh giá std::function và chi phí xóa kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-utilities-006
+    title: Lựa chọn wrapper cho callable move-only khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-utilities-007
+    title: Sử dụng mem_fn và bind khi làm rõ ý định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-utilities-008
+    title: Thiết kế comparator, predicate và projection tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: function-utilities-009
+    title: Ngăn callable giữ tham chiếu quá vòng đời đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: strings
+  title: Chuỗi
+  childs:
+  - slug: strings-001
+    title: Sử dụng string và các dạng basic_string
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-002
+    title: Khởi tạo, nối, chèn, xóa và thay thế nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-003
+    title: Quản lý size, capacity và cấp phát chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-004
+    title: Tìm kiếm ký tự, dãy con và vị trí phân cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-005
+    title: Làm việc với string_view không sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-006
+    title: Quản lý vòng đời và giới hạn khi tạo chuỗi con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-007
+    title: Phân biệt chuỗi có độ dài với chuỗi kết thúc bằng ký tự rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-008
+    title: Hiểu byte, code unit, code point và giới hạn xử lý Unicode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-009
+    title: Kiểm tra invalidation khi thay đổi chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-010
+    title: Thiết kế API nhận chuỗi mà tránh sao chép không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parsing-formatting
+  title: Phân tích và định dạng
+  childs:
+  - slug: parsing-formatting-001
+    title: Chuyển số bằng from_chars và kiểm tra vùng đã phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-002
+    title: Định dạng số bằng to_chars và quản lý bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-003
+    title: So sánh với nhóm hàm chuyển đổi chuỗi có ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-004
+    title: Định dạng bằng format khi thư viện hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-005
+    title: Kiểm tra kiểu, chỉ dẫn định dạng và lỗi định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-006
+    title: Tùy biến định dạng cho kiểu người dùng khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-007
+    title: Sử dụng print và cơ chế xuất định dạng theo mức hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-008
+    title: Phân biệt định dạng phụ thuộc locale với định dạng trao đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-009
+    title: Thiết kế thông báo và dữ liệu văn bản có thể kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-010
+    title: Đánh giá cấp phát và chi phí trong đường xử lý nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parsing-formatting-011
+    title: Chọn std::format hay std::print theo chuẩn thư viện và kiểm tra lỗi định dạng khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regex
+  title: Biểu thức chính quy
+  childs:
+  - slug: regex-001
+    title: Tạo regex và lựa chọn cú pháp phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regex-002
+    title: Phân biệt regex_match với regex_search
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regex-003
+    title: Đọc nhóm bắt và vị trí kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regex-004
+    title: Duyệt nhiều kết quả bằng regex iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regex-005
+    title: Thay thế nội dung bằng regex_replace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regex-006
+    title: Xử lý ký tự thoát và raw string literal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regex-007
+    title: Kiểm tra lỗi mẫu và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regex-008
+    title: So sánh regex với parser hoặc thao tác chuỗi trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: smart-pointers
+  title: Con trỏ thông minh
+  childs:
+  - slug: smart-pointers-001
+    title: Quản lý quyền sở hữu duy nhất bằng unique_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-002
+    title: Tạo đối tượng bằng make_unique và make_shared
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-003
+    title: Chuyển quyền sở hữu và thiết kế deleter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-004
+    title: Chia sẻ vòng đời bằng shared_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-005
+    title: Quan sát không sở hữu bằng weak_ptr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-006
+    title: Ngăn chu kỳ tham chiếu và sử dụng sau hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-007
+    title: Phân biệt quyền sở hữu với an toàn truy cập đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-008
+    title: Đánh giá control block và chi phí đếm tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-009
+    title: Tương tác với API gốc nhận con trỏ hoặc tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: smart-pointers-010
+    title: Lựa chọn tham số hàm thể hiện đúng trách nhiệm sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: value-wrappers
+  title: Kiểu giá trị tiện ích
+  childs:
+  - slug: value-wrappers-001
+    title: Nhóm dữ liệu bằng pair và tuple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-wrappers-002
+    title: Truy cập thành phần với get và structured binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-wrappers-003
+    title: Biểu diễn giá trị có thể vắng bằng optional
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-wrappers-004
+    title: Mô hình hóa tập kiểu bằng variant và visit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-wrappers-005
+    title: Sử dụng any khi thực sự cần xóa kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-wrappers-006
+    title: Biểu diễn kết quả hoặc lỗi bằng expected khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-wrappers-007
+    title: Thiết kế so sánh, di chuyển và ngoại lệ cho kiểu bọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-wrappers-008
+    title: Phân biệt giá trị không có với con trỏ không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-wrappers-009
+    title: Lựa chọn kiểu giúp hợp đồng API rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: value-wrappers-010
+    title: Biến đổi chuỗi thao tác có thể thất bại với and_then, transform và transform_error của std::expected
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: allocators
+  title: Cấp phát và tài nguyên nhớ
+  childs:
+  - slug: allocators-001
+    title: Vai trò của allocator trong container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocators-002
+    title: Đánh giá chi phí cấp phát và giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocators-003
+    title: Khái quát polymorphic memory resource
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocators-004
+    title: Lựa chọn bộ nhớ đơn điệu hoặc pool theo vòng đời dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocators-005
+    title: Quản lý thời gian sống của memory resource
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocators-006
+    title: Truyền tài nguyên cấp phát qua cấu trúc lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocators-007
+    title: Kiểm tra tác động của allocator đến move, swap và gán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocators-008
+    title: Đo lợi ích trước khi dùng chiến lược cấp phát tùy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: chrono
+  title: Thời gian với chrono
+  childs:
+  - slug: chrono-001
+    title: Phân biệt duration, time_point và clock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chrono-002
+    title: Chuyển đơn vị thời gian với duration_cast
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chrono-003
+    title: Chọn system_clock hoặc steady_clock theo mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chrono-004
+    title: Đánh giá high_resolution_clock theo bản triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chrono-005
+    title: Đo khoảng thời gian và thiết kế deadline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chrono-006
+    title: Làm việc với ngày, tháng và lịch theo mức hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chrono-007
+    title: Xử lý múi giờ bằng cơ sở dữ liệu thời gian khi có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chrono-008
+    title: Phân biệt thời gian hệ thống với thời gian địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chrono-009
+    title: Phân tích mất độ chính xác và giới hạn biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chrono-010
+    title: Định dạng, phân tích và kiểm thử dữ liệu thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: streams
+  title: Luồng vào ra
+  childs:
+  - slug: streams-001
+    title: Mô hình istream, ostream và stream buffer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-002
+    title: Phân biệt nhập xuất định dạng với đọc ghi thô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-003
+    title: Kiểm tra goodbit, eofbit, failbit và badbit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-004
+    title: Thiết kế vòng đọc dựa trên kết quả thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-005
+    title: Phối hợp toán tử trích xuất với getline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-006
+    title: Điều khiển khoảng trắng, dấu phân cách và locale
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-007
+    title: Sử dụng manipulator cho căn lề và độ chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-008
+    title: Phân biệt newline, flush và endl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-009
+    title: Đánh giá tie cùng sync_with_stdio trong ngữ cảnh phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: streams-010
+    title: Tùy biến toán tử nhập xuất cho kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-streams
+  title: Luồng chuỗi và tệp
+  childs:
+  - slug: file-streams-001
+    title: Sử dụng stringstream, istringstream và ostringstream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-streams-002
+    title: Đặt lại nội dung với trạng thái lỗi của luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-streams-003
+    title: Mở tệp bằng ifstream, ofstream và fstream
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-streams-004
+    title: Lựa chọn chế độ đọc, ghi, nối và nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-streams-005
+    title: Quản lý vị trí bằng seek với tell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-streams-006
+    title: Đọc ghi theo khối và kiểm tra số byte thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-streams-007
+    title: Xử lý hết tệp, lỗi truy cập và thao tác chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-streams-008
+    title: Đảm bảo tài nguyên tệp được đóng theo RAII
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-streams-009
+    title: Phân biệt serialization với ghi trực tiếp biểu diễn bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-streams-010
+    title: Thiết kế định dạng tệp có phiên bản và kiểm tra đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: filesystem
+  title: Hệ thống tệp
+  childs:
+  - slug: filesystem-001
+    title: Sử dụng filesystem::path độc lập với cách ghép chuỗi thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-002
+    title: Phân biệt đường dẫn tuyệt đối, tương đối và chuẩn hóa từ vựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-003
+    title: Kiểm tra tồn tại, loại tệp và thông tin metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-004
+    title: Duyệt thư mục thường và thư mục đệ quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-005
+    title: Tạo, sao chép, đổi tên và xóa theo phạm vi được kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-006
+    title: Phân biệt symbolic link với tài nguyên đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-007
+    title: Xử lý quyền truy cập và lỗi qua error_code hoặc ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-008
+    title: Đánh giá thay đổi hệ thống tệp giữa kiểm tra và thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-009
+    title: Kiểm tra khác biệt nền tảng về tên, mã hóa và đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-010
+    title: Thiết kế thao tác an toàn với tệp tạm và dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling
+  title: Lỗi và bảo đảm ngoại lệ
+  childs:
+  - slug: error-handling-001
+    title: Đọc các nhóm ngoại lệ của thư viện chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-002
+    title: Sử dụng error_code, error_condition và system_error
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-003
+    title: Phân biệt API báo lỗi bằng giá trị với bằng ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-004
+    title: Hiểu bảo đảm không ném, mạnh và cơ bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-005
+    title: Đánh giá trạng thái container sau thao tác thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-006
+    title: Quản lý RAII qua chuỗi thao tác có thể ném
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-007
+    title: Không dùng ngoại lệ để thay kiểm tra điều kiện thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-008
+    title: Giữ thông tin ngữ cảnh khi chuyển lỗi sang tầng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-009
+    title: Kiểm thử lỗi cấp phát, đầu vào không hợp lệ và lỗi I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: random-numbers
+  title: Số ngẫu nhiên
+  childs:
+  - slug: random-numbers-001
+    title: Phân biệt engine sinh số với phân phối xác suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-numbers-002
+    title: Khởi tạo seed theo mục tiêu tái lập hoặc đa dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-numbers-003
+    title: Sử dụng các phân phối số nguyên và số thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-numbers-004
+    title: Lưu trạng thái engine để tái lập chuỗi sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-numbers-005
+    title: Xáo trộn dữ liệu bằng shuffle
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-numbers-006
+    title: Tránh ánh xạ modulo tạo thiên lệch ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-numbers-007
+    title: Phân biệt nhu cầu mô phỏng với mật mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: random-numbers-008
+    title: Kiểm tra khác biệt tái lập giữa engine và phân phối theo bản triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: numeric-utilities
+  title: Tiện ích số và biểu diễn
+  childs:
+  - slug: numeric-utilities-001
+    title: Sử dụng numeric_limits để đọc giới hạn kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-utilities-002
+    title: Làm việc với số phức bằng complex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-utilities-003
+    title: Sử dụng gcd, lcm và các tiện ích số học phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-utilities-004
+    title: Biểu diễn tập cờ cố định bằng bitset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-utilities-005
+    title: Sử dụng phép toán bit trong header bit theo mức hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-utilities-006
+    title: Kiểm tra thứ tự byte và chuyển biểu diễn đúng ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-utilities-007
+    title: Phân biệt thao tác byte với truy cập đối tượng có kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numeric-utilities-008
+    title: Đánh giá giới hạn của thư viện chuẩn cho dữ liệu chuyên biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance
+  title: Chi phí và tối ưu
+  childs:
+  - slug: performance-001
+    title: Phân tích Big O cùng số cấp phát và lượng dữ liệu di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-002
+    title: Hiểu chi phí khấu hao và độ biến động thời gian thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-003
+    title: So sánh locality giữa cấu trúc liên tục với cấu trúc nút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-004
+    title: Đo ảnh hưởng của reserve, emplace và move
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-005
+    title: Tránh sao chép chuỗi hoặc container ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-006
+    title: Đánh giá chi phí pipeline ranges và callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-007
+    title: Kiểm tra compiler optimization trước khi kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-008
+    title: Thiết kế benchmark không loại bỏ nhầm công việc cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-009
+    title: So sánh trên dữ liệu và quy mô gần ứng dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-010
+    title: Giữ tính đúng đắn và hợp đồng API khi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-diagnostics
+  title: Kiểm thử và chẩn đoán
+  childs:
+  - slug: testing-diagnostics-001
+    title: Kiểm thử khoảng rỗng, một phần tử và giá trị biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-diagnostics-002
+    title: Kiểm tra comparator, hash và quy tắc bằng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-diagnostics-003
+    title: Phát hiện iterator sai bằng chế độ kiểm tra của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-diagnostics-004
+    title: Sử dụng sanitizer để tìm truy cập ngoài vùng và lỗi vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-diagnostics-005
+    title: Kiểm thử trường hợp cấp phát lại và thay đổi dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-diagnostics-006
+    title: Kiểm tra lỗi stream, tệp thiếu và dữ liệu sai định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-diagnostics-007
+    title: Kiểm thử chuỗi có ký tự rỗng và dữ liệu nhiều byte
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-diagnostics-008
+    title: Đối chiếu độ phức tạp kỳ vọng với số thao tác đo được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-diagnostics-009
+    title: Kiểm tra tương thích trên các thư viện chuẩn mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: projects
+  title: Dự án thực hành
+  childs:
+  - slug: projects-001
+    title: Xây dựng chỉ mục văn bản bằng container và thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-002
+    title: Phân tích nhật ký với string_view và chuyển đổi số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-003
+    title: Tạo pipeline xử lý dữ liệu bằng ranges và views
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-004
+    title: So sánh các container cho tìm kiếm và cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-005
+    title: Thiết kế thư viện tiện ích giữ đúng vòng đời iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-006
+    title: Xây dựng công cụ thống kê tệp bằng filesystem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-007
+    title: Tạo chương trình nhập xuất dữ liệu có kiểm tra lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-008
+    title: Đo tác vụ bằng chrono và báo cáo kết quả định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-009
+    title: Xây dựng mô phỏng tái lập bằng engine ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: projects-010
+    title: Viết báo cáo lựa chọn cấu trúc, invalidation và chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,7 @@
+# Lập trình hệ thống và xây dựng CLI bằng Go
+
+Module này dành cho người đã biết Go cơ bản và muốn viết công cụ dòng lệnh làm việc với dữ liệu, tệp và chương trình bên ngoài. Phạm vi đi từ thiết kế đối số, cấu hình, luồng chuẩn và mã thoát đến I/O dạng luồng, mã hóa dữ liệu, quản lý tiến trình và tín hiệu. Các chủ đề sinh mã, reflection, cgo và WebAssembly giúp bạn mở rộng công cụ khi cần xử lý động hoặc tích hợp với môi trường khác.
+
+Tư duy nền tảng là xem mỗi tệp, luồng I/O và tiến trình như một tài nguyên có vòng đời cùng hợp đồng sử dụng rõ ràng. Bạn sẽ tách phần xử lý khỏi lớp giao diện dòng lệnh, truyền dữ liệu qua Reader và Writer, xử lý cả kết quả từng phần lẫn lỗi, đồng thời xác định nơi thu hồi tài nguyên. Cách tổ chức này giúp công cụ dễ ghép vào pipeline, dễ kiểm thử và có hành vi nhất quán khi dữ liệu sai hoặc người dùng yêu cầu dừng.
+
+Các cơ chế mở rộng cần được lựa chọn theo thời điểm xử lý và môi trường thực thi. Sinh mã chuẩn bị mã nguồn trước khi xây dựng, còn reflection cho phép kiểm tra kiểu và giá trị lúc chạy. Công cụ cgo nối Go với mã C và có quy tắc riêng về con trỏ, bộ nhớ theo [tài liệu cgo](https://pkg.go.dev/cmd/cgo). Với WebAssembly, cần phân biệt [môi trường JavaScript js/wasm](https://go.dev/wiki/WebAssembly) và [môi trường WASI wasip1/wasm](https://go.dev/blog/wasi). Kết thúc module, bạn có thể xây dựng CLI xử lý tệp và dữ liệu, điều phối tiến trình, đồng thời đánh giá cách mở rộng phù hợp với khả năng chuyển nền tảng của công cụ.

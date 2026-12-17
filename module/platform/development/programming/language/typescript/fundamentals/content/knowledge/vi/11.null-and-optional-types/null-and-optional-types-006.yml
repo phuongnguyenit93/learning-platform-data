@@ -1,0 +1,3 @@
+menuLevel1: Null và optional
+menuLevel2: Nullish coalescing giữ lại chuỗi rỗng, false và số không khi đặt mặc định
+status: ""

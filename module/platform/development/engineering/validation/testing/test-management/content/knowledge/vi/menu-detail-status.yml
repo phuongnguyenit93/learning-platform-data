@@ -1,0 +1,3442 @@
+menu:
+- slug: test-management-overview
+  title: Tổng quan kiểm thử
+  childs:
+  - slug: test-management-overview-001
+    title: Vai trò của test management trong vòng đời phát triển và phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-management-overview-002
+    title: Phân biệt quản lý kiểm thử, thiết kế kiểm thử và thực thi kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-management-overview-003
+    title: Kho ca kiểm thử, kế hoạch, đợt chạy và hồ sơ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-management-overview-004
+    title: Liên kết yêu cầu, ca kiểm thử, bằng chứng và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-management-overview-005
+    title: Phân biệt độ bao phủ, tiến độ thực thi và chất lượng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-management-overview-006
+    title: Quản lý kiểm thử thủ công, tự động và thăm dò trong cùng hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-management-overview-007
+    title: Đặc điểm quản lý kiểm thử theo sprint, release và chương trình liên nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-management-overview-008
+    title: Trách nhiệm về tính chính xác, đầy đủ và khả năng kiểm chứng của báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-management-overview-009
+    title: Giới hạn của công cụ và nhu cầu thống nhất quy trình vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operating-model
+  title: Mô hình vận hành
+  childs:
+  - slug: operating-model-001
+    title: Xác định vai trò test manager, test lead, tester, developer và người phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-model-002
+    title: Thiết lập RACI cho kho ca, kế hoạch, thực thi, lỗi và quyết định phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-model-003
+    title: Phân biệt trách nhiệm cấp nhóm, dự án, sản phẩm và chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-model-004
+    title: Thống nhất đơn vị quản lý theo sản phẩm, miền nghiệp vụ hoặc hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-model-005
+    title: Thiết lập quy ước làm việc giữa nhóm phát triển, QA và nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-model-006
+    title: Xác định đầu vào, đầu ra và điểm bàn giao giữa các giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-model-007
+    title: Thiết kế nhịp lập kế hoạch, cập nhật tiến độ, triage và tổng kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-model-008
+    title: Quản lý phụ thuộc với nhóm nền tảng, tích hợp và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-model-009
+    title: Lựa chọn mức chuẩn hóa chung và phần cấu hình riêng của từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operating-model-010
+    title: Đánh giá hiệu quả quy trình theo độ tin cậy bằng chứng và tốc độ ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tool-selection
+  title: Lựa chọn công cụ
+  childs:
+  - slug: tool-selection-001
+    title: Xác định nhu cầu kho ca, thực thi, truy vết và báo cáo trước khi chọn công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-002
+    title: So sánh Xray, Zephyr và công cụ tương đương theo tiêu chí sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-003
+    title: Phân biệt dòng sản phẩm, phiên bản và mô hình triển khai khi đối chiếu tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-004
+    title: Đánh giá tích hợp với Jira hoặc hệ thống quản lý yêu cầu, lỗi hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-005
+    title: Đánh giá mô hình dữ liệu, khả năng phân cấp và quản lý phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-006
+    title: Đánh giá phân quyền, lịch sử thay đổi và khả năng kiểm toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-007
+    title: Đánh giá hỗ trợ kiểm thử tự động, API và nhập xuất kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-008
+    title: Đánh giá hiệu năng với số lượng ca, đợt chạy và bằng chứng dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-009
+    title: Tính chi phí vận hành, đào tạo, di trú và phụ thuộc nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-selection-010
+    title: Thực hiện pilot bằng kịch bản thật và xác nhận tiêu chí chấp nhận công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-workspaces
+  title: Không gian dự án
+  childs:
+  - slug: project-workspaces-001
+    title: Thiết kế project, workspace và ranh giới chia sẻ dữ liệu kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workspaces-002
+    title: Xác định phạm vi quản lý cho nhiều sản phẩm, đội và kho mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workspaces-003
+    title: Thiết lập quy tắc đặt tên cho dự án, thư mục, kế hoạch và đợt chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workspaces-004
+    title: Phân loại theo component, module, feature, team và release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workspaces-005
+    title: Quản lý label, tag, custom field và danh mục dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workspaces-006
+    title: Phân biệt trường bắt buộc, trường khuyến nghị và thông tin có thể suy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workspaces-007
+    title: Thiết lập bộ lọc, tìm kiếm đã lưu và chế độ xem theo vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workspaces-008
+    title: Tổ chức liên kết giữa nhiều dự án mà không sao chép dữ liệu không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workspaces-009
+    title: Thiết lập cấu hình mặc định và mẫu khởi tạo cho nhóm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-workspaces-010
+    title: Kiểm tra khả năng tìm kiếm và truy xuất hồ sơ trước khi mở rộng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-entities
+  title: Thực thể kiểm thử
+  childs:
+  - slug: test-entities-001
+    title: Phân biệt định nghĩa ca kiểm thử với lần thực thi của ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-entities-002
+    title: Mô hình hóa test case, precondition, test set, plan và execution theo công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-entities-003
+    title: Phân biệt test cycle, test run và iteration trong ngữ cảnh tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-entities-004
+    title: Biểu diễn test step, expected result và dữ liệu tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-entities-005
+    title: Quản lý trạng thái ca kiểm thử khác với trạng thái kết quả chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-entities-006
+    title: Xác định build, phiên bản sản phẩm và môi trường gắn với từng lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-entities-007
+    title: Thiết kế quan hệ một-nhiều và nhiều-nhiều giữa yêu cầu, ca, lỗi và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-entities-008
+    title: Quản lý ca kiểm thử manual, automated và BDD theo khả năng công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-entities-009
+    title: Định danh ổn định và liên kết tới mã nguồn hoặc mã kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-entities-010
+    title: Ánh xạ thuật ngữ giữa các công cụ khi tổ chức dùng nhiều hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-case-repository
+  title: Kho ca kiểm thử
+  childs:
+  - slug: test-case-repository-001
+    title: Thiết kế cấu trúc kho theo năng lực sản phẩm và hành trình nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-002
+    title: Phân biệt tổ chức theo thư mục với tổ chức theo tag hoặc truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-003
+    title: Quản lý ca chức năng, tích hợp, phi chức năng và nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-004
+    title: Xác định chủ sở hữu của từng nhóm ca và khu vực dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-005
+    title: Thiết lập vòng đời từ nháp, rà soát, được duyệt đến ngừng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-006
+    title: Tạo bộ ca smoke, regression và kiểm tra phát hành từ kho chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-007
+    title: Thiết lập tìm kiếm theo yêu cầu, rủi ro, trạng thái và lịch sử sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-008
+    title: Phát hiện ca trùng, ca mồ côi và ca không còn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-009
+    title: Quản lý liên kết giữa ca dùng chung với ca đặc thù từng dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-010
+    title: Thiết kế quy trình thêm, chuyển, hợp nhất và lưu trữ ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-repository-011
+    title: Đánh giá khả năng mở rộng khi số lượng ca và nhóm tăng lên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-case-standards
+  title: Chuẩn hóa ca kiểm thử
+  childs:
+  - slug: test-case-standards-001
+    title: Thiết lập mẫu ca với mục tiêu, tiền điều kiện, bước và kết quả mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-002
+    title: Viết tiêu đề ngắn gọn, rõ hành vi và có thể tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-003
+    title: Xác định phạm vi một ca để kết quả dễ diễn giải và bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-004
+    title: Mô tả bước đủ rõ để người ngoài nhóm có thể thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-005
+    title: Tách dữ liệu đầu vào khỏi thao tác khi cần tham số hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-006
+    title: Ghi rõ điều kiện thành công, thất bại và các điểm cần quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-007
+    title: Bổ sung mức ưu tiên, rủi ro, loại kiểm thử và liên kết yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-008
+    title: Quản lý bước dọn dẹp, khôi phục trạng thái và phụ thuộc giữa ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-009
+    title: Rà soát tính xác định, khả năng lặp lại và tính độc lập của ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-010
+    title: Xác định tiêu chí ca sẵn sàng được đưa vào đợt kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-standards-011
+    title: Thực hành rà soát chéo và phản hồi chất lượng ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: versioning-and-changes
+  title: Phiên bản và thay đổi
+  childs:
+  - slug: versioning-and-changes-001
+    title: Phân biệt sửa định nghĩa ca với cập nhật kết quả đã thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-changes-002
+    title: Thiết lập baseline ca kiểm thử cho từng release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-changes-003
+    title: Ghi nhận phiên bản yêu cầu và ca đã dùng trong lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-changes-004
+    title: Đánh giá ảnh hưởng khi yêu cầu hoặc thiết kế sản phẩm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-changes-005
+    title: Thiết kế luồng yêu cầu thay đổi, rà soát và phê duyệt ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-changes-006
+    title: Giữ khả năng tái dựng nội dung ca tại thời điểm thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-changes-007
+    title: Xử lý ca bị sửa trong khi một đợt chạy đang diễn ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-changes-008
+    title: Quản lý nhánh sản phẩm, biến thể cấu hình và phiên bản hỗ trợ song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-changes-009
+    title: Lưu trữ ca cũ mà vẫn bảo toàn liên kết lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-changes-010
+    title: Tránh cập nhật hàng loạt làm thay đổi ý nghĩa bằng chứng trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-case-reuse
+  title: Tái sử dụng ca
+  childs:
+  - slug: test-case-reuse-001
+    title: Lựa chọn ca chuẩn dùng chung giữa nhóm và sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-reuse-002
+    title: Phân biệt tham chiếu, clone và sao chép khi tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-reuse-003
+    title: Tổ chức precondition, bước chung và dữ liệu tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-reuse-004
+    title: Quản lý test set hoặc bộ chọn ca theo mục đích kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-reuse-005
+    title: Thiết kế ca theo biến thể thiết bị, cấu hình và thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-reuse-006
+    title: Kiểm soát phụ thuộc và tác động khi sửa thành phần dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-reuse-007
+    title: Xác định khi nào cần tách ca để giữ rõ kết quả và trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-reuse-008
+    title: Đồng bộ cải tiến ca giữa nhóm sở hữu và nhóm sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-reuse-009
+    title: Đánh giá hiệu quả tái sử dụng qua chi phí bảo trì và độ trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-case-reuse-010
+    title: Thiết lập danh mục ca chuẩn và quy trình đóng góp vào kho chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: requirements-traceability
+  title: Truy vết yêu cầu
+  childs:
+  - slug: requirements-traceability-001
+    title: Thiết lập định danh yêu cầu và nguồn tham chiếu chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-002
+    title: Liên kết ca kiểm thử với requirement, user story và acceptance criteria
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-003
+    title: Phân biệt liên kết trực tiếp với bao phủ suy ra từ cấu trúc phân cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-004
+    title: Xây dựng requirement traceability matrix theo phạm vi release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-005
+    title: Phát hiện yêu cầu chưa có ca và ca không có yêu cầu liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-006
+    title: Đối chiếu ca với đúng phiên bản yêu cầu đã được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-007
+    title: Liên kết kết quả và bằng chứng đến yêu cầu qua đúng lần thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-008
+    title: Đánh giá tác động khi yêu cầu thay đổi hoặc bị loại khỏi phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-009
+    title: Quản lý truy vết xuyên dự án, hệ thống và nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-010
+    title: Kiểm tra độ chính xác của liên kết thay vì chỉ đo số lượng liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-traceability-011
+    title: Đưa truy vết vào rà soát phạm vi và quyết định phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: access-control
+  title: Quản lý quyền
+  childs:
+  - slug: access-control-001
+    title: Thiết kế quyền theo vai trò và nguyên tắc đặc quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-002
+    title: Phân biệt quyền xem, tạo, sửa, thực thi, phê duyệt và quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-003
+    title: Quản lý quyền ở cấp dự án, kho, thư mục hoặc thực thể theo công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-004
+    title: Phối hợp quyền công cụ kiểm thử với quyền hệ thống quản lý yêu cầu và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-005
+    title: Phân tách người thực thi, người rà soát và người phê duyệt khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-006
+    title: Cấp quyền cho cộng tác viên liên nhóm và đối tác bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-007
+    title: Quản lý service account, token và quyền tích hợp tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-008
+    title: Kiểm soát quyền xóa, nhập hàng loạt và thay đổi cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-009
+    title: Kiểm tra khả năng truy cập bằng chứng có chứa thông tin nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-010
+    title: Rà soát quyền định kỳ và thu hồi khi thành viên chuyển vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-011
+    title: Lập quy trình cấp quyền tạm thời cùng dấu vết phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: access-control-012
+    title: Kiểm thử phân quyền bằng các vai trò đại diện trước khi áp dụng rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workflows
+  title: Luồng công việc
+  childs:
+  - slug: workflows-001
+    title: Thiết kế trạng thái và chuyển trạng thái cho vòng đời ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-002
+    title: Tách workflow ca, workflow lần chạy và workflow lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-003
+    title: Định nghĩa passed, failed, blocked, not run và trạng thái bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-004
+    title: Thống nhất điều kiện ghi nhận blocked thay vì failed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-005
+    title: Thiết lập trường bắt buộc khi ghi kết quả hoặc chuyển trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-006
+    title: Thiết kế luồng rà soát và phê duyệt với ngoại lệ có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-007
+    title: Quản lý automation rule, thông báo và tránh vòng lặp cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-008
+    title: Ánh xạ trạng thái giữa nhiều nhóm mà vẫn giữ ý nghĩa gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-009
+    title: Thử nghiệm thay đổi workflow trước khi áp dụng cho dữ liệu đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-010
+    title: Ghi nhận quy tắc tổng hợp trạng thái từ bước, ca và toàn bộ đợt chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workflows-011
+    title: Quản lý quy trình hủy, mở lại và vô hiệu hóa kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-planning
+  title: Kế hoạch kiểm thử
+  childs:
+  - slug: test-planning-001
+    title: Xác định phạm vi, mục tiêu và tiêu chí thành công của kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-002
+    title: Liên kết kế hoạch với release, build, yêu cầu và rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-003
+    title: Lựa chọn ca theo giá trị nghiệp vụ, mức độ thay đổi và ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-004
+    title: Cân bằng kiểm thử chức năng, tích hợp, phi chức năng và nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-005
+    title: Thiết lập entry criteria, exit criteria và điều kiện ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-006
+    title: Ước lượng khối lượng, nguồn lực và thời gian thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-007
+    title: Xác định môi trường, thiết bị, cấu hình và dữ liệu cần chuẩn bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-008
+    title: Thiết kế ma trận kiểm thử để tránh thiếu hoặc lặp phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-009
+    title: Lập lịch phụ thuộc giữa nhóm và các mốc tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-010
+    title: Thống nhất cách xử lý thay đổi phạm vi trong quá trình chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-011
+    title: Rà soát kế hoạch với bên phát triển, nghiệp vụ và người quyết định phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cycles-and-runs
+  title: Chu kỳ và đợt chạy
+  childs:
+  - slug: cycles-and-runs-001
+    title: Tạo cycle hoặc execution từ phạm vi kế hoạch đã duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-002
+    title: Chọn đúng phiên bản ca, build và môi trường cho đợt chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-003
+    title: Chia đợt theo sprint, tích hợp, hồi quy, cấu hình hoặc vòng kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-004
+    title: Phân công ca cho người thực thi và người hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-005
+    title: Thiết lập ngày bắt đầu, hạn hoàn thành và mức ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-006
+    title: Phân biệt chạy lần đầu, chạy lại và vòng hồi quy bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-007
+    title: Quản lý nhiều môi trường hoặc nền tảng mà không ghi đè kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-008
+    title: Giữ snapshot phạm vi khi cần theo dõi thay đổi trong đợt chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-009
+    title: Theo dõi ca chưa bắt đầu, đang chạy, bị chặn và đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-010
+    title: Đóng, hủy hoặc mở lại đợt chạy theo điều kiện được thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-runs-011
+    title: Đối chiếu số lượng ca kế hoạch với số lượng lần thực thi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-team-coordination
+  title: Điều phối liên nhóm
+  childs:
+  - slug: cross-team-coordination-001
+    title: Lập bản đồ nhóm tham gia và chủ sở hữu từng phạm vi kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-002
+    title: Thống nhất lịch, trạng thái, mức ưu tiên và cách báo cáo chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-003
+    title: Phân chia kiểm thử thành phần với kiểm thử tích hợp xuyên hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-004
+    title: Quản lý điểm bàn giao và điều kiện sẵn sàng giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-005
+    title: Điều phối dữ liệu, môi trường và tài nguyên dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-006
+    title: Xử lý ca cần nhiều vai trò hoặc nhiều nhóm phối hợp thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-007
+    title: Giữ rõ trách nhiệm khi ca dùng chung có lỗi hoặc thiếu bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-008
+    title: Thiết lập kênh xử lý blocker và đường escalation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-009
+    title: Tránh đếm trùng phạm vi hoặc kết quả khi tổng hợp nhiều dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-010
+    title: Quản lý lệch lịch, múi giờ và năng lực thực thi không đồng đều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-team-coordination-011
+    title: Tổ chức tổng kết đợt kiểm thử và theo dõi hành động cải tiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: environments-and-data
+  title: Môi trường và dữ liệu
+  childs:
+  - slug: environments-and-data-001
+    title: Lập danh mục môi trường và cấu hình phục vụ từng loại kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-002
+    title: Ghi nhận build, phiên bản thành phần và cấu hình liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-003
+    title: Thiết lập kiểm tra sẵn sàng của môi trường trước khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-004
+    title: Quản lý tài khoản, vai trò và quyền truy cập phục vụ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-005
+    title: Chuẩn bị dữ liệu theo tiền điều kiện và phạm vi ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-006
+    title: Ẩn hoặc thay thế dữ liệu nhạy cảm trong môi trường kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-007
+    title: Kiểm soát tranh chấp dữ liệu khi nhiều người chạy đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-008
+    title: Thiết kế reset dữ liệu và phục hồi trạng thái sau thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-009
+    title: Phân biệt lỗi sản phẩm với lỗi môi trường hoặc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-010
+    title: Theo dõi thời gian gián đoạn và tác động đến tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environments-and-data-011
+    title: Liên kết thông tin môi trường với bằng chứng để tái hiện kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-execution
+  title: Thực thi kiểm thử
+  childs:
+  - slug: test-execution-001
+    title: Kiểm tra ca, yêu cầu và môi trường trước khi bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-002
+    title: Ghi nhận người thực thi, thời gian và điều kiện thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-003
+    title: Cập nhật kết quả theo từng bước khi công cụ và quy trình yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-004
+    title: Đối chiếu kết quả thực tế với kết quả mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-005
+    title: Xử lý bước không áp dụng hoặc không thể thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-006
+    title: Ghi failed kèm mô tả sai khác và liên kết lỗi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-007
+    title: Ghi blocked kèm nguyên nhân, chủ sở hữu và điều kiện mở chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-008
+    title: Đính kèm bằng chứng theo chuẩn đã thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-009
+    title: Thực hiện kiểm thử thăm dò và lưu phiên kiểm thử có thể rà soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-010
+    title: Quản lý gián đoạn, bàn giao và tiếp tục ca chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-execution-011
+    title: Xác nhận kết quả trước khi đóng lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: evidence-management
+  title: Quản lý bằng chứng
+  childs:
+  - slug: evidence-management-001
+    title: Xác định bằng chứng cần thu cho từng loại và mức rủi ro kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-002
+    title: Liên kết ảnh, video, log và tệp đầu ra với đúng ca và lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-003
+    title: Ghi nhận build, môi trường, thời gian và người tạo bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-004
+    title: Thiết lập quy tắc đặt tên, mô tả và tổ chức tệp đính kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-005
+    title: Bảo đảm bằng chứng thể hiện rõ đầu vào, thao tác và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-006
+    title: Đối chiếu bằng chứng với acceptance criteria và kết luận thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-007
+    title: Phân biệt bằng chứng mới với tệp tái sử dụng từ lần chạy trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-008
+    title: Ẩn mật khẩu, token, thông tin cá nhân và dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-009
+    title: Kiểm tra tính toàn vẹn, quyền truy cập và thời gian lưu bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-010
+    title: Xử lý liên kết hỏng, tệp thiếu hoặc bằng chứng không đủ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evidence-management-011
+    title: Giữ lịch sử chỉnh sửa và bảo toàn hồ sơ đã dùng để quyết định phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: defect-management
+  title: Quản lý lỗi
+  childs:
+  - slug: defect-management-001
+    title: Thiết lập mẫu lỗi với bước tái hiện, kết quả thực tế và kết quả mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-002
+    title: Liên kết lỗi tới lần thực thi, ca, yêu cầu và build liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-003
+    title: Phân biệt severity với priority và thống nhất cách phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-004
+    title: Đính kèm bằng chứng giúp nhóm phát triển tái hiện và chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-005
+    title: Kiểm tra lỗi trùng và liên kết một lỗi với nhiều ca thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-006
+    title: Tổ chức defect triage liên nhóm để xác định chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-007
+    title: Theo dõi trạng thái sửa lỗi và tác động đến kế hoạch kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-008
+    title: Quản lý lỗi môi trường, lỗi dữ liệu và lỗi ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-009
+    title: Xác định build chứa bản sửa và điều kiện sẵn sàng retest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-010
+    title: Xử lý rejected, deferred, reopened và ngoại lệ được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: defect-management-011
+    title: Đối chiếu lỗi còn mở với rủi ro phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retesting-and-regression
+  title: Kiểm thử lại và hồi quy
+  childs:
+  - slug: retesting-and-regression-001
+    title: Phân biệt retest lỗi đã sửa với kiểm thử hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retesting-and-regression-002
+    title: Lựa chọn ca retest từ lỗi, thay đổi mã và yêu cầu liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retesting-and-regression-003
+    title: Liên kết kết quả retest với bản sửa và lần thất bại ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retesting-and-regression-004
+    title: Giữ lịch sử nhiều lần chạy thay vì ghi đè kết quả cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retesting-and-regression-005
+    title: Xác định phạm vi hồi quy theo phân tích ảnh hưởng và rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retesting-and-regression-006
+    title: Quản lý bộ smoke và regression dùng chung giữa các release
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retesting-and-regression-007
+    title: Tối ưu bộ hồi quy bằng lịch sử lỗi, độ bao phủ và thời gian chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retesting-and-regression-008
+    title: Xử lý lỗi tái xuất hiện và cập nhật trạng thái defect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retesting-and-regression-009
+    title: Đánh giá tính ổn định của kết quả giữa các lần chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retesting-and-regression-010
+    title: Xác nhận phần chưa kiểm thử khi nguồn lực không đủ chạy toàn bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-automation
+  title: Kiểm thử tự động
+  childs:
+  - slug: test-automation-001
+    title: Phân biệt ca quản lý trong công cụ với mã kiểm thử thực thi tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-002
+    title: Thiết lập định danh ổn định để ánh xạ test code với test case
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-003
+    title: Quản lý owner, repository, nhánh và đường dẫn mã kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-004
+    title: Đưa ca tự động vào kế hoạch và đợt chạy cùng ca thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-005
+    title: Nhập kết quả từ định dạng mà công cụ hoặc bộ tích hợp hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-006
+    title: Ánh xạ trạng thái passed, failed, skipped và error theo quy ước chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-007
+    title: Liên kết log, screenshot và báo cáo máy chạy với đúng lần thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-008
+    title: Xử lý test parameterized và nhiều cấu hình tránh nhân bản sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-009
+    title: Theo dõi flaky test và phân biệt lỗi kiểm thử với lỗi sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-010
+    title: Quản lý quarantined test mà không che giấu rủi ro chưa được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-011
+    title: Đối chiếu ca tự động đã khai báo với kết quả thực sự nhận được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ci-cd-integration
+  title: Tích hợp CI/CD
+  childs:
+  - slug: ci-cd-integration-001
+    title: Thiết kế luồng từ pipeline đến công cụ quản lý kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-002
+    title: Xác thực tích hợp bằng tài khoản dịch vụ có quyền phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-003
+    title: Đính kèm commit, branch, build và artifact vào kết quả nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-004
+    title: Tạo hoặc chọn đúng execution, cycle và release từ pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-005
+    title: Xử lý retry, trùng yêu cầu và tính idempotent khi gửi kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-006
+    title: Phân biệt lần chạy lại pipeline với lần kiểm thử mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-007
+    title: Xử lý một phần kết quả, pipeline bị hủy và upload thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-008
+    title: Bảo vệ secret và tránh lộ token trong log hoặc tệp bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-009
+    title: Đồng bộ webhook, automation rule và trạng thái mà không tạo vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-010
+    title: Thiết lập quality gate dựa trên phạm vi và mức rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ci-cd-integration-011
+    title: Theo dõi tình trạng tích hợp và cảnh báo khi dữ liệu báo cáo bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: xray-labs
+  title: Thực hành Xray
+  childs:
+  - slug: xray-labs-001
+    title: Khảo sát mô hình triển khai và tính năng của phiên bản Xray đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-002
+    title: Đối chiếu Test, Precondition, Test Set, Test Plan và Test Execution
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-003
+    title: Tổ chức repository và cấu trúc ca phù hợp mô hình dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-004
+    title: Tạo ca thủ công hoặc ca BDD theo khả năng và quy ước đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-005
+    title: Liên kết Test với yêu cầu và lỗi trong hệ thống quản lý công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-006
+    title: Thiết lập Test Plan và Test Execution cho một đợt liên nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-007
+    title: Ghi kết quả, bằng chứng, môi trường và thông tin build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-008
+    title: Nhập kết quả tự động qua bộ tích hợp hoặc API được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-009
+    title: Kiểm tra quyền và trạng thái cùng cấu hình Jira liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-010
+    title: Xây dựng truy vấn, báo cáo và kiểm tra truy vết cho quyết định phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: xray-labs-011
+    title: Xác minh khác biệt chức năng trước khi áp dụng hướng dẫn giữa các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: zephyr-labs
+  title: Thực hành Zephyr
+  childs:
+  - slug: zephyr-labs-001
+    title: Xác định dòng sản phẩm Zephyr và mô hình triển khai đang sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-002
+    title: Ánh xạ test case, folder, cycle, plan và execution theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-003
+    title: Tổ chức thư viện ca, trường dữ liệu và cấu trúc phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-004
+    title: Tạo ca, bước kiểm thử và dữ liệu tham số theo khả năng công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-005
+    title: Quản lý phiên bản, rà soát và trạng thái ca theo quy trình tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-006
+    title: Lập cycle hoặc kế hoạch và phân công thực thi giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-007
+    title: Ghi nhận kết quả, liên kết lỗi và lưu bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-008
+    title: Nhập kết quả tự động và đối chiếu định danh ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-009
+    title: Thiết lập quyền, bộ lọc và chế độ xem theo vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-010
+    title: Xây dựng báo cáo bao phủ và tiến độ từ dữ liệu thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: zephyr-labs-011
+    title: Kiểm tra giới hạn và khác biệt tính năng trước khi di trú giữa các dòng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: import-export-and-migration
+  title: Nhập xuất và di trú
+  childs:
+  - slug: import-export-and-migration-001
+    title: Xác định phạm vi di trú gồm ca, bước, liên kết, kết quả và bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-002
+    title: Lập bảng ánh xạ trường, trạng thái và loại thực thể giữa hai hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-003
+    title: Làm sạch dữ liệu trùng, danh mục không thống nhất và khóa tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-004
+    title: Giữ định danh nguồn để đối chiếu và truy ngược lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-005
+    title: Nhập thử một tập nhỏ trước khi thực hiện hàng loạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-006
+    title: Kiểm tra mã hóa tiếng Việt, ký tự đặc biệt và định dạng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-007
+    title: Di trú tệp đính kèm cùng quyền truy cập phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-008
+    title: Xử lý giới hạn API, phân trang, tốc độ và lỗi một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-009
+    title: Đối soát số lượng, quan hệ và mẫu nội dung sau nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-010
+    title: Lập kế hoạch chuyển đổi, đóng băng thay đổi và hoàn tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: import-export-and-migration-011
+    title: Xác nhận báo cáo sau di trú không thay đổi ý nghĩa dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coverage
+  title: Độ bao phủ
+  childs:
+  - slug: coverage-001
+    title: Xác định mẫu số theo yêu cầu, acceptance criteria, rủi ro hoặc cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-002
+    title: Phân biệt coverage thiết kế với coverage thực thi và coverage đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-003
+    title: Đo yêu cầu chưa có ca, có ca chưa chạy và có ca chưa đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-004
+    title: Kiểm tra chất lượng liên kết và độ phù hợp của ca với yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-005
+    title: Tổng hợp coverage qua cấu trúc yêu cầu mà không đếm trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-006
+    title: Phân tích bao phủ theo nhóm, component, release và mức rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-007
+    title: Đánh giá bao phủ cấu hình, thiết bị và biến thể nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-008
+    title: Đối chiếu coverage với lỗi còn mở và phần bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-009
+    title: Xử lý yêu cầu bị thay đổi hoặc bị loại khỏi phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coverage-010
+    title: Truyền đạt giới hạn của chỉ số bao phủ khi ra quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metrics-and-reporting
+  title: Chỉ số và báo cáo
+  childs:
+  - slug: metrics-and-reporting-001
+    title: Xác định người đọc, câu hỏi và quyết định mỗi báo cáo cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-002
+    title: Thiết lập định nghĩa chung cho tổng ca, số lần chạy và kết quả cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-003
+    title: Báo cáo tiến độ với not run, in progress, blocked, passed và failed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-004
+    title: Phân biệt báo cáo trạng thái hiện tại với xu hướng theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-005
+    title: Tính pass rate theo mẫu số được công bố rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-006
+    title: Tổng hợp liên nhóm và loại bỏ đếm trùng ca hoặc lần thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-007
+    title: Phân tích defect theo severity, tuổi lỗi và trạng thái xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-008
+    title: Theo dõi blocker, môi trường và nguyên nhân chậm tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-009
+    title: Đối chiếu dashboard với truy vấn gốc và hồ sơ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-010
+    title: Thể hiện độ mới dữ liệu, phạm vi thiếu và phần kết quả chưa xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-011
+    title: Thiết kế báo cáo điều hành, báo cáo nhóm và báo cáo phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metrics-and-reporting-012
+    title: Tránh dùng số ca hoặc pass rate để thay thế đánh giá chất lượng thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: release-readiness
+  title: Đánh giá phát hành
+  childs:
+  - slug: release-readiness-001
+    title: Thiết lập release readiness checklist từ tiêu chí đã thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-002
+    title: Đối chiếu yêu cầu trong phạm vi với ca, kết quả và bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-003
+    title: Xác nhận đúng build, môi trường và phiên bản ca được đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-004
+    title: Kiểm tra lỗi còn mở, mức độ nghiêm trọng và biện pháp giảm thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-005
+    title: Đánh giá phần chưa chạy, bị chặn hoặc thiếu bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-006
+    title: Tổng hợp kết quả thủ công, tự động, hồi quy và nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-007
+    title: Ghi nhận rủi ro còn lại cùng tác động và người chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-008
+    title: Quản lý waiver hoặc ngoại lệ có thời hạn và điều kiện rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-009
+    title: Chuẩn bị release test summary với khuyến nghị go/no-go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-010
+    title: Tổ chức cuộc họp quyết định với chủ sở hữu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-011
+    title: Đóng băng hồ sơ và lưu căn cứ của quyết định phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: release-readiness-012
+    title: Theo dõi điều kiện sau phát hành và hành động tồn đọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: acceptance-and-signoff
+  title: Nghiệm thu và xác nhận
+  childs:
+  - slug: acceptance-and-signoff-001
+    title: Xác định phạm vi UAT và vai trò đại diện nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acceptance-and-signoff-002
+    title: Chuyển tiêu chí nghiệm thu thành ca có thể thực thi và xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acceptance-and-signoff-003
+    title: Phân quyền người dùng nghiệp vụ để giảm thao tác sai dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acceptance-and-signoff-004
+    title: Chuẩn bị hướng dẫn, dữ liệu và môi trường cho người nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acceptance-and-signoff-005
+    title: Ghi nhận kết quả và phản hồi ngoài kịch bản đã lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acceptance-and-signoff-006
+    title: Phân biệt lỗi sản phẩm, yêu cầu thay đổi và khác biệt kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acceptance-and-signoff-007
+    title: Quản lý retest và vòng xác nhận sau sửa lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acceptance-and-signoff-008
+    title: Thu thập sign-off theo thẩm quyền và phạm vi được chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acceptance-and-signoff-009
+    title: Giữ liên kết giữa ý kiến phê duyệt với bằng chứng thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: acceptance-and-signoff-010
+    title: Xử lý nghiệm thu có điều kiện và theo dõi phần chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repository-quality
+  title: Chất lượng kho
+  childs:
+  - slug: repository-quality-001
+    title: Thiết lập tiêu chí chất lượng cho ca, liên kết và hồ sơ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repository-quality-002
+    title: Rà soát ca lỗi thời, trùng lặp và không còn owner
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repository-quality-003
+    title: Kiểm tra precondition, dữ liệu và expected result không rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repository-quality-004
+    title: Phát hiện ca ít giá trị hoặc không giúp xác nhận rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repository-quality-005
+    title: Kiểm tra liên kết hỏng tới yêu cầu, lỗi, mã nguồn và bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repository-quality-006
+    title: Rà soát trường dữ liệu thiếu và giá trị danh mục không nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repository-quality-007
+    title: Theo dõi ca thường bị blocked hoặc có kết quả không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repository-quality-008
+    title: Ưu tiên bảo trì kho theo mức sử dụng và tầm quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repository-quality-009
+    title: Thiết kế cơ chế đóng góp, rà soát và phản hồi cải tiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repository-quality-010
+    title: Đo hiệu quả bảo trì bằng khả năng tìm, chạy và kiểm chứng ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: audits-and-retention
+  title: Kiểm toán và lưu giữ
+  childs:
+  - slug: audits-and-retention-001
+    title: Xác định loại hồ sơ cần lưu theo yêu cầu tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audits-and-retention-002
+    title: Lưu dấu vết tạo, sửa, phê duyệt và thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audits-and-retention-003
+    title: Bảo toàn quan hệ giữa yêu cầu, phiên bản ca, kết quả, bằng chứng và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audits-and-retention-004
+    title: Quản lý quyền thay đổi hồ sơ đã dùng cho quyết định phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audits-and-retention-005
+    title: Thiết lập thời gian lưu, lưu trữ dài hạn và tiêu chí xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audits-and-retention-006
+    title: Xuất hồ sơ có thể đọc và kiểm chứng ngoài công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audits-and-retention-007
+    title: Kiểm tra tính toàn vẹn của gói bằng chứng và đường dẫn tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audits-and-retention-008
+    title: Ẩn dữ liệu nhạy cảm trước khi chia sẻ báo cáo kiểm toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audits-and-retention-009
+    title: Chuẩn bị danh sách đối soát và diễn tập truy xuất hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: audits-and-retention-010
+    title: Ghi nhận ngoại lệ, thiếu sót và hành động khắc phục được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tool-administration
+  title: Quản trị công cụ
+  childs:
+  - slug: tool-administration-001
+    title: Quản lý cấu hình hệ thống và trách nhiệm của quản trị viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-administration-002
+    title: Chuẩn hóa custom field, workflow và danh mục giữa các dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-administration-003
+    title: Quản lý tài khoản, nhóm, quyền và tài khoản tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-administration-004
+    title: Theo dõi hiệu năng tìm kiếm, nhập kết quả và mở báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-administration-005
+    title: Quản lý dung lượng tệp đính kèm và chính sách lưu giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-administration-006
+    title: Sao lưu cấu hình, dữ liệu và kiểm tra khả năng phục hồi theo mô hình triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-administration-007
+    title: Đánh giá ảnh hưởng trước cập nhật công cụ hoặc bộ tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-administration-008
+    title: Kiểm tra tương thích sau thay đổi Jira, API hoặc plugin liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-administration-009
+    title: Thiết lập môi trường thử cấu hình và quy trình đưa thay đổi vào dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-administration-010
+    title: Lập tài liệu quản trị, hướng dẫn người dùng và đầu mối hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: troubleshooting
+  title: Xử lý sự cố
+  childs:
+  - slug: troubleshooting-001
+    title: Chẩn đoán người dùng không xem hoặc không thực thi được ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-002
+    title: Xử lý báo cáo thiếu dữ liệu do quyền, bộ lọc hoặc độ trễ đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-003
+    title: Điều tra chênh lệch giữa trạng thái ca và kết quả đợt chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-004
+    title: Xử lý nhập kết quả tạo ca trùng hoặc gắn sai execution
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-005
+    title: Khôi phục liên kết yêu cầu, lỗi hoặc bằng chứng bị hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-006
+    title: Điều tra lỗi ký tự tiếng Việt, mapping và định dạng khi import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-007
+    title: Xử lý đợt chạy bị sửa phạm vi hoặc ghi đè kết quả ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-008
+    title: Phân biệt lỗi cấu hình, quy trình, dữ liệu và lỗi công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-009
+    title: Thu thập log và mẫu hồ sơ đủ tái hiện trước khi yêu cầu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-010
+    title: Đối soát dữ liệu sau khắc phục và bổ sung biện pháp ngăn tái diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: industry-scenarios
+  title: Tình huống theo ngành
+  childs:
+  - slug: industry-scenarios-001
+    title: Tổ chức ca kiểm thử từ đặt hàng đến thanh toán và liên kết bằng chứng theo mã đơn, biến động tồn kho và phiên bản
+      phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industry-scenarios-002
+    title: Quản lý đợt kiểm thử tài chính với đối soát giao dịch hai phía, phân quyền bằng chứng và lỗi chặn phát hành khi
+      số dư chưa khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industry-scenarios-003
+    title: Điều phối ca ERP xuyên mua hàng, kho và kế toán bằng chuỗi chứng từ chung cùng xác nhận của từng nhóm nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industry-scenarios-004
+    title: Lập hồ sơ kiểm thử y tế hoặc dịch vụ công với dữ liệu đã ẩn danh, quyền truy cập và bằng chứng duy trì hành trình
+      thiết yếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industry-scenarios-005
+    title: Quản lý ma trận ca thiết bị theo phần cứng, firmware và cấu hình rồi gắn nhật ký đúng mẫu thử để đánh giá rủi ro
+      chưa được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industry-scenarios-006
+    title: Tổ chức đợt kiểm thử dữ liệu hoặc AI với phiên bản dữ liệu, mô hình và chỉ dẫn đã chốt cùng kết quả đánh giá theo
+      ngưỡng được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: industry-scenarios-007
+    title: Thực hành bàn giao ca bị chặn, chạy lại trên Xray hoặc Zephyr và tổng hợp bằng chứng liên nhóm để quyết định phát
+      hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-labs
+  title: Thực hành tổng hợp
+  childs:
+  - slug: integrated-labs-001
+    title: Thiết kế mô hình kho và quy ước dùng chung cho nhiều nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-002
+    title: Tạo bộ ca chuẩn với precondition, tham số và liên kết yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-003
+    title: Thiết lập vai trò và kiểm thử phân quyền bằng tài khoản đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-004
+    title: Lập kế hoạch và đợt kiểm thử liên nhóm trên Xray hoặc Zephyr
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-005
+    title: Thực thi ca, lưu bằng chứng và tạo lỗi có thể truy vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-006
+    title: Tổ chức triage, retest và hồi quy trên build chứa bản sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-007
+    title: Tích hợp kết quả tự động từ pipeline với định danh ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-008
+    title: Nhập bộ ca từ nguồn khác và đối soát sau di trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-009
+    title: Xây dựng báo cáo bao phủ, tiến độ, blocker và lỗi còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-010
+    title: Chuẩn bị hồ sơ go/no-go có rủi ro còn lại và ngoại lệ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-011
+    title: Diễn tập truy xuất bằng chứng cho một yêu cầu tại thời điểm phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-012
+    title: Tổng kết chất lượng kho và đề xuất cải tiến quy trình vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

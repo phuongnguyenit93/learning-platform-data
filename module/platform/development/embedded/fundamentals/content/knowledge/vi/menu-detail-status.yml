@@ -1,0 +1,2365 @@
+menu:
+- slug: embedded-systems-thinking
+  title: Tư duy hệ nhúng
+  childs:
+  - slug: embedded-systems-thinking-001
+    title: Hệ thống nhúng và chức năng chuyên dụng qua ví dụ bộ ghi nhiệt độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-thinking-002
+    title: So sánh hệ nhúng chuyên dụng với máy tính đa dụng theo chức năng, nguồn lực và thời hạn xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-thinking-003
+    title: Ranh giới giữa phần cứng, firmware và phần mềm trên máy nhận dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-thinking-004
+    title: 'Vi điều khiển và vi xử lý: chọn theo bộ nhớ, ngoại vi và môi trường chạy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-thinking-005
+    title: CPU, bộ nhớ, cảm biến và cơ cấu chấp hành trong một sơ đồ khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-thinking-006
+    title: Ngoại vi trong chip, linh kiện ngoài và đường giao tiếp giữa các khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-thinking-007
+    title: Ràng buộc thời gian, năng lượng và tài nguyên trong thiết bị chuyên dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-thinking-008
+    title: 'Ứng dụng nhúng trong gia dụng, công nghiệp và thiết bị đo: yêu cầu khác nhau'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embedded-systems-thinking-009
+    title: Lộ trình từ lập trình cơ bản đến firmware, ngoại vi, RTOS và thiết bị kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: platform-selection
+  title: Chọn nền tảng
+  childs:
+  - slug: platform-selection-001
+    title: 'Bo phát triển và PCB riêng: mức tích hợp, khả năng sửa đổi và chi phí thử nghiệm'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-selection-002
+    title: Chọn họ MCU từ số chân, kênh ADC, timer và giao tiếp cần dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-selection-003
+    title: Lập bảng tài nguyên Pico RP2040 cho bộ ghi dùng TMP36 trước khi viết mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-selection-004
+    title: Ước lượng Flash, RAM và năng lượng từ chu kỳ lấy mẫu và kích thước bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-selection-005
+    title: Kiểm tra SDK, ví dụ chính thức và hỗ trợ trình biên dịch của bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-selection-006
+    title: Phân biệt bộ nạp, bộ gỡ lỗi tích hợp, USB CDC và bộ chuyển USB-UART
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-selection-007
+    title: Chọn bo thật hoặc Wokwi theo điều cần quan sát và phần cứng đang có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: platform-selection-008
+    title: Chuẩn bị bàn thực hành với Pico, cảm biến, breadboard và dụng cụ đo phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: technical-documentation
+  title: Đọc tài liệu kỹ thuật
+  childs:
+  - slug: technical-documentation-001
+    title: Datasheet, reference manual và tài liệu lõi xử lý trả lời những câu hỏi nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-documentation-002
+    title: Đọc user manual và schematic của đúng phiên bản bo Pico
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-documentation-003
+    title: Đối chiếu tên chân chip, số chân package và vị trí chân trên đầu nối bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-documentation-004
+    title: Tra điều kiện hoạt động, giới hạn tuyệt đối và đặc tính điện trong datasheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-documentation-005
+    title: 'Đọc bảng thanh ghi: địa chỉ, độ rộng, giá trị reset và quyền truy cập'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-documentation-006
+    title: Chọn application note và dự án mẫu phù hợp với chip, SDK và mục tiêu học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-documentation-007
+    title: Kiểm tra silicon revision, phiên bản tài liệu và errata trước khi áp dụng ví dụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-documentation-008
+    title: Lần theo một tín hiệu TMP36 từ schematic đến chân ADC và cấu hình trong mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: electricity-and-circuits
+  title: Điện và mạch cơ bản
+  childs:
+  - slug: electricity-and-circuits-001
+    title: Điện áp, dòng điện và điện trở trong mạch một nguồn có mass chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-002
+    title: Dùng định luật Ohm và công suất để chọn điện trở trong bài thực hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-003
+    title: 'Mạch nối tiếp và song song: tính dòng, điện áp và điện trở tương đương'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-004
+    title: Mạch chia áp và sai lệch do tải ở đầu vào ADC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-005
+    title: Tụ điện và hằng số thời gian RC khi tín hiệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-006
+    title: Diode, cực tính LED và điện trở hạn dòng cho LED ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-007
+    title: 'Transistor làm khóa đóng ngắt: vai trò điều khiển và giới hạn tải'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-008
+    title: Đường hồi dòng và ảnh hưởng của kết nối mass đến tín hiệu cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-009
+    title: Đọc giá trị linh kiện, dung sai và sai số dự kiến của một mạch đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-010
+    title: 'Bài thực hành chia áp: tính trước điện áp rồi đối chiếu bằng đồng hồ đo'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: electricity-and-circuits-011
+    title: 'Bài thực hành LED ngoài: chọn điện trở, kiểm tra cực tính và đo dòng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: digital-signals
+  title: Tín hiệu số
+  childs:
+  - slug: digital-signals-001
+    title: Ngưỡng đầu vào, mức đầu ra và biên chống nhiễu của tín hiệu logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: digital-signals-002
+    title: Tín hiệu tích cực mức cao, tích cực mức thấp và ký hiệu trên sơ đồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: digital-signals-003
+    title: Điện trở kéo lên, kéo xuống và trạng thái mặc định của đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: digital-signals-004
+    title: Ngõ ra push-pull, open-drain và điều kiện ghép nhiều thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: digital-signals-005
+    title: Trở kháng cao, đầu vào thả nổi và cách nhận diện số đọc không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: digital-signals-006
+    title: Thời gian lên xuống và trễ lan truyền khi đường dây hoặc tải thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: digital-signals-007
+    title: Tương thích điện áp và lựa chọn mạch chuyển mức theo từng loại tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: digital-signals-008
+    title: 'Bài thực hành nút nhấn: đổi cấu hình điện trở kéo và kiểm chứng mức logic'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: power-and-reset
+  title: Nguồn và reset
+  childs:
+  - slug: power-and-reset-001
+    title: Phân biệt các đường nguồn, chân cấp nguồn và miền điện áp trên Pico
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-002
+    title: 'Nguồn tuyến tính và nguồn chuyển mạch: tổn hao, nhiễu và điều kiện sử dụng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-003
+    title: Tụ decoupling và tụ dung lượng lớn trong cấp nguồn MCU và cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-004
+    title: Reset khi bật nguồn, reset ngoài và trạng thái thiết bị trong lúc khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-005
+    title: 'Sụt nguồn và brownout: đối chiếu cơ chế phát hiện trên từng MCU'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-006
+    title: Dòng khởi động, dòng tải thay đổi và dấu hiệu nguồn không đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-007
+    title: 'Linh kiện dao động ngoài: đọc sơ đồ thạch anh và yêu cầu bố trí mạch'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-008
+    title: 'Bài thực hành cấp nguồn lại: quan sát thời gian khởi động và trạng thái chân ban đầu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: schematics-and-boards
+  title: Sơ đồ và bo mạch
+  childs:
+  - slug: schematics-and-boards-001
+    title: Ký hiệu linh kiện, tên net và mã tham chiếu trong schematic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schematics-and-boards-002
+    title: Miền nguồn, ký hiệu mass và các điểm nối giữa phần analog với digital
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schematics-and-boards-003
+    title: 'Đầu nối, jumper và cầu hàn: xác định cấu hình thật của bo'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schematics-and-boards-004
+    title: Chân chọn chế độ khởi động và trạng thái mặc định trước khi firmware chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schematics-and-boards-005
+    title: Lần theo đường bus qua đầu nối, linh kiện phụ và chân MCU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schematics-and-boards-006
+    title: Test point, đầu SWD và vị trí đo thuận tiện trên bo thực hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: schematics-and-boards-007
+    title: Đối chiếu board revision, BOM và linh kiện đã lắp khi sửa lỗi kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bench-measurements
+  title: Đo kiểm trên bàn
+  childs:
+  - slug: bench-measurements-001
+    title: Đo điện áp và kiểm tra thông mạch bằng đồng hồ đúng chế độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bench-measurements-002
+    title: Dùng nguồn có giới hạn dòng để kiểm tra mạch mới lắp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bench-measurements-003
+    title: Chọn đầu dò máy hiện sóng và điểm tham chiếu mass trong mạch điện áp thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bench-measurements-004
+    title: Thiết lập trigger, thang thời gian và thang điện áp để bắt tín hiệu cần xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bench-measurements-005
+    title: Chọn số kênh và tần số lấy mẫu của máy phân tích logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bench-measurements-006
+    title: Đọc cạnh xung và giải mã UART từ tín hiệu đã thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bench-measurements-007
+    title: Ảnh hưởng của tải đầu dò, dây mass và độ phân giải dụng cụ đến kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bench-measurements-008
+    title: So sánh giá trị đo với điều kiện và giới hạn ghi trong datasheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bench-measurements-009
+    title: 'Ghi biên bản đo: cấu hình, điểm đo, dạng sóng và giả thuyết cần kiểm tra'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: first-pico-project
+  title: Dự án Pico đầu tiên
+  childs:
+  - slug: first-pico-project-001
+    title: Chuẩn bị trình biên dịch, CMake, Pico SDK và công cụ truy cập cổng nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-002
+    title: Nhận diện bo Pico trên máy phát triển và kiểm tra driver USB khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-003
+    title: Nhập ví dụ chính thức và nhận diện mã ứng dụng, mã hỗ trợ bo cùng cấu hình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-004
+    title: Chọn đúng target Pico RP2040 và phân biệt cấu hình của các biến thể bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-005
+    title: 'Từ lệnh build đến tệp ELF và UF2: nhận diện đầu ra và lỗi thường gặp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-006
+    title: Nạp UF2 bằng BOOTSEL và kiểm tra chương trình sau khi bo khởi động lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-007
+    title: 'Nhấp nháy LED trên Pico thường: xác định chân và trạng thái sáng trước khi chạy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-008
+    title: Kiểm tra quyền truy cập cổng nối tiếp và xử lý cổng đang bị ứng dụng khác chiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-009
+    title: Xuất thông điệp qua USB CDC và phân biệt cổng console với UART vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-010
+    title: Nhận diện debug probe cho Pico và kiểm tra thiết bị trong công cụ gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-011
+    title: Đấu SWD, cấu hình bộ gỡ lỗi và dừng tại breakpoint trong main
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-012
+    title: Quan sát biến và thanh ghi tại breakpoint mà không nhầm trạng thái đã dừng với chạy thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pico-project-013
+    title: Kiểm tra build sạch, nạp lại và cấp nguồn lại để tái lập kết quả đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: wokwi-practice
+  title: Thực hành Wokwi
+  childs:
+  - slug: wokwi-practice-001
+    title: Tạo mô hình Pico RP2040 và đối chiếu tên chân trong sơ đồ mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wokwi-practice-002
+    title: Đưa chương trình nhấp nháy và log nối tiếp vào mô phỏng để kiểm tra luồng chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wokwi-practice-003
+    title: Đọc phạm vi hỗ trợ lõi xử lý, ngoại vi và gỡ lỗi của mô hình Wokwi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wokwi-practice-004
+    title: Dùng biến trở mô phỏng tạo bộ tín hiệu đầu vào thay cho cảm biến analog
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wokwi-practice-005
+    title: Ghi rõ điện áp thử, giá trị mong đợi và giả định của tín hiệu cảm biến thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wokwi-practice-006
+    title: So sánh log và dạng xung mô phỏng với kết quả đo trên Pico thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wokwi-practice-007
+    title: Nhận diện những kết luận về nguồn, nhiễu và độ chính xác cần kiểm chứng bằng phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gpio-and-buttons
+  title: GPIO và nút nhấn
+  childs:
+  - slug: gpio-and-buttons-001
+    title: Ánh xạ chân vật lý sang GPIO và kiểm tra xung đột chức năng trước khi đấu dây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-and-buttons-002
+    title: Cấu hình hướng GPIO và trạng thái đầu ra ban đầu cho LED ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-and-buttons-003
+    title: Đọc nút nhấn theo cực tính và điện trở kéo đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-and-buttons-004
+    title: Quan sát dội phím từ chuỗi số đọc và dạng sóng đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-and-buttons-005
+    title: Lọc dội phím theo thời gian ổn định mà vẫn giữ vòng lặp phản hồi được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-and-buttons-006
+    title: Tách trạng thái nút đang giữ khỏi sự kiện nhấn và thả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-and-buttons-007
+    title: Phân loại nhấn ngắn và nhấn dài bằng mốc thời gian, kể cả khi giữ nút lúc bật nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-and-buttons-008
+    title: Báo thay đổi trạng thái qua serial mà không lặp log theo từng vòng đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gpio-and-buttons-009
+    title: 'Bài thực hành GPIO: nhập chuỗi thao tác nút, dự đoán sự kiện và kiểm tra bằng log'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timing-basics
+  title: Nhịp thời gian
+  childs:
+  - slug: timing-basics-001
+    title: Tần số, chu kỳ và đơn vị thời gian trong phép tính nhịp lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-basics-002
+    title: Phân biệt thời gian CPU thực thi với thời gian trôi qua của timer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-basics-003
+    title: Chờ bận và định thời không chặn trong chương trình nhấp nháy LED
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-basics-004
+    title: Dùng mốc thời gian kế tiếp để hạn chế trôi chu kỳ khi vòng lặp có nhiều việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-basics-005
+    title: Giới thiệu hardware alarm trên Pico và lựa chọn phần việc đặt trong callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-basics-006
+    title: Xử lý tràn bộ đếm, sự kiện đến muộn và chu kỳ đã bị bỏ lỡ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-basics-007
+    title: 'Bài thực hành LED theo timer: đo chu kỳ và độ rộng xung bằng máy phân tích logic'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timing-basics-008
+    title: Thử đồng thời nút nhấn, log và LED để kiểm tra độ phản hồi của vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tmp36-temperature-sensing
+  title: TMP36 và số đo
+  childs:
+  - slug: tmp36-temperature-sensing-001
+    title: Đọc pinout TMP36 theo đúng package và hướng nhìn của datasheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tmp36-temperature-sensing-002
+    title: 'Lắp mạch TMP36 với Pico: nguồn, mass, đầu ra analog và chân ADC được chọn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tmp36-temperature-sensing-003
+    title: 'ADC chuyển điện áp thành mã số: độ phân giải, kênh đo và điện áp tham chiếu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tmp36-temperature-sensing-004
+    title: Đọc mã ADC thô và đối chiếu với điện áp đo trực tiếp tại chân cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tmp36-temperature-sensing-005
+    title: 'Từ điện áp TMP36 đến nhiệt độ: offset, độ dốc và đơn vị'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tmp36-temperature-sensing-006
+    title: Phân biệt độ phân giải ADC với sai số tổng của cảm biến, nguồn tham chiếu và mạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tmp36-temperature-sensing-007
+    title: Chọn khoảng lấy mẫu và cách lấy trung bình cho nhiệt độ môi trường thay đổi chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tmp36-temperature-sensing-008
+    title: Nhận diện bão hòa ADC, đấu nhầm chân và đầu vào thả nổi qua quan sát có đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tmp36-temperature-sensing-009
+    title: 'Bài thực hành nhiệt độ: dùng điện áp mẫu trên Wokwi rồi xác minh số đo TMP36 trên bo thật'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: temperature-logger
+  title: Bộ ghi nhiệt độ
+  childs:
+  - slug: temperature-logger-001
+    title: 'Đặc tả bộ ghi tối thiểu: đầu vào, chu kỳ, định dạng bản ghi và giới hạn tài nguyên'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-002
+    title: Tổ chức chu trình lấy mẫu, quy đổi và xuất dữ liệu trong superloop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-003
+    title: Gắn thời gian từ lúc khởi động và phân biệt với ngày giờ lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-004
+    title: Dùng bộ đệm RAM có kích thước cố định và quy tắc khi không còn chỗ chứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-005
+    title: 'Nhận diện đường tín hiệu UART, I2C và SPI: TX/RX, SDA/SCL và SCK/MOSI/MISO/CS'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-006
+    title: 'So sánh cách nối UART, I2C và SPI: nối chéo TX/RX, bus SDA/SCL và đường chọn thiết bị CS'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-007
+    title: Chọn UART cho máy nhận, I2C hoặc SPI cho cảm biến số theo chân và giao tiếp thiết bị hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-008
+    title: Xuất bản ghi qua UART vật lý và kiểm tra bằng thiết bị nhận đúng mức điện áp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-009
+    title: Tách lỗi cảm biến, lỗi quy đổi và lỗi đường truyền bằng dữ liệu đầu vào đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-010
+    title: 'Bài nghiệm thu bộ ghi: đối chiếu số mẫu, dấu thời gian và khoảng lấy mẫu với yêu cầu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-logger-011
+    title: So sánh hai biên bản nghiệm thu Wokwi và bo thật, kèm những điều chưa được kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-representation
+  title: Biểu diễn dữ liệu
+  childs:
+  - slug: data-representation-001
+    title: Đổi giữa nhị phân, thập phân và thập lục phân khi đọc địa chỉ hoặc thanh ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-representation-002
+    title: Bit, byte, từ máy và độ rộng kiểu số trên MCU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-representation-003
+    title: Số không dấu, số bù hai và các tình huống tràn khi xử lý dữ liệu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-representation-004
+    title: Thứ tự byte và cách đọc một giá trị nhiều byte trong bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-representation-005
+    title: Mặt nạ bit, phép dịch và thao tác từng trường trong thanh ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-representation-006
+    title: Bố trí bit-field trong C và lý do cần kiểm tra quy tắc của trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-representation-007
+    title: Số chấm cố định và số chấm động trong biểu diễn đại lượng vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-representation-008
+    title: Căn chỉnh dữ liệu, padding và ranh giới địa chỉ khi xem cấu trúc trong RAM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-representation-009
+    title: 'Bài thực hành dữ liệu: giải mã một bản ghi nhị phân từ cửa sổ bộ nhớ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpu-and-instruction-sets
+  title: CPU và tập lệnh
+  childs:
+  - slug: cpu-and-instruction-sets-001
+    title: Thanh ghi CPU, program counter và tiến trình thực thi một hàm đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-instruction-sets-002
+    title: Stack pointer và cờ trạng thái qua các phép toán và lời gọi hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-instruction-sets-003
+    title: Lệnh load-store và đường đi từ địa chỉ bộ nhớ đến thanh ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-instruction-sets-004
+    title: Lệnh số học, so sánh và rẽ nhánh qua ví dụ vòng lặp C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-instruction-sets-005
+    title: Lời gọi hàm, địa chỉ trở về và vai trò của stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-instruction-sets-006
+    title: Pipeline, truy cập bộ nhớ và wait state ảnh hưởng thời gian chạy ra sao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-instruction-sets-007
+    title: Phân biệt kiến trúc tập lệnh, mã máy, ABI và cấu hình target của compiler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-and-instruction-sets-008
+    title: 'Cortex-M và RISC-V: cùng bài toán nhưng khác tập lệnh và môi trường hỗ trợ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: c-and-assembly
+  title: C và hợp ngữ
+  childs:
+  - slug: c-and-assembly-001
+    title: Đọc disassembly do compiler sinh ra và đối chiếu với từng đoạn mã C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-assembly-002
+    title: Truyền tham số và giá trị trả về qua thanh ghi hoặc stack theo ABI đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-assembly-003
+    title: Thanh ghi do hàm gọi giữ và thanh ghi do hàm được gọi bảo toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-assembly-004
+    title: Prologue, epilogue và căn chỉnh stack tại ranh giới lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-assembly-005
+    title: Symbol C và đoạn startup hợp ngữ gặp nhau như thế nào trước main
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-assembly-006
+    title: 'Inline assembly: toán hạng, ràng buộc và khai báo clobber cần hiểu trước khi dùng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: c-and-assembly-007
+    title: 'Bài thực hành ABI: theo dõi thanh ghi và stack khi bước qua một hàm quy đổi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-and-buses
+  title: Bộ nhớ và bus
+  childs:
+  - slug: memory-and-buses-001
+    title: Vai trò ROM, SRAM, Flash và EEPROM trong các thiết kế MCU khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-002
+    title: Đọc bản đồ địa chỉ RP2040 để xác định vùng mã, dữ liệu và ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-003
+    title: Phân biệt Flash ngoài trên bo Pico với SRAM và ROM trong RP2040
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-004
+    title: 'XIP trên RP2040: cách CPU thực thi mã lưu trong Flash ngoài'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-005
+    title: 'Memory-mapped I/O: đọc ghi địa chỉ ngoại vi khác với truy cập RAM thế nào'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-006
+    title: Địa chỉ không ánh xạ, vùng dành riêng và lỗi do truy cập sai vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-007
+    title: Kiến trúc Harvard và von Neumann qua đường truy cập lệnh với dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-008
+    title: Bus nội bộ, cầu bus và phân xử khi nhiều bên cùng truy cập tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-009
+    title: 'Cache lệnh, cache dữ liệu và cache XIP: phân biệt theo tài liệu chip'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-010
+    title: 'TCM và bộ nhớ thông thường: đối chiếu mục tiêu độ trễ trên MCU có hỗ trợ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-011
+    title: 'MPU và phân vùng truy cập: nhận diện khả năng bảo vệ có trên từng lõi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-buses-012
+    title: 'Bài thực hành bản đồ nhớ: xác định địa chỉ biến, mã hàm và thanh ghi từ debugger'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cortex-m-core
+  title: Lõi Cortex-M
+  childs:
+  - slug: cortex-m-core-001
+    title: 'Cortex-M0+ của RP2040 trong họ Cortex-M: tính năng chung và điểm cần đối chiếu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cortex-m-core-002
+    title: Thread mode và Handler mode trong thực thi chương trình với ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cortex-m-core-003
+    title: 'Mức đặc quyền và khả năng phân quyền: kiểm tra khác biệt giữa các lõi Cortex-M'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cortex-m-core-004
+    title: Main stack pointer và process stack pointer trong mô hình lõi hỗ trợ tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cortex-m-core-005
+    title: Bảng vector và cách bộ xử lý tìm trình xử lý ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cortex-m-core-006
+    title: NVIC, ưu tiên ngắt và trạng thái pending hoặc active
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cortex-m-core-007
+    title: 'Vào và trở về từ ngoại lệ: những gì phần cứng lưu trên stack'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cortex-m-core-008
+    title: 'SysTick và System Control Block: vai trò trong định thời và điều khiển lõi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cortex-m-core-009
+    title: CMSIS-Core cung cấp kiểu dữ liệu và giao diện lõi nào cho firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cortex-m-core-010
+    title: 'Bài thực hành ngoại lệ: theo dõi vector, stack và điểm trở về trên Pico'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: clocks-and-startup
+  title: Xung nhịp và khởi động
+  childs:
+  - slug: clocks-and-startup-001
+    title: 'Bộ dao động trong và ngoài: nguồn xung, độ chính xác và điều kiện sử dụng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-startup-002
+    title: PLL, bộ chọn nguồn và bộ chia trong sơ đồ xung nhịp RP2040
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-startup-003
+    title: 'Xung cho CPU, bus và ngoại vi: lần theo nguồn trước khi tính tốc độ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-startup-004
+    title: 'Clock gating và reset ngoại vi: phân biệt ngừng cấp xung với đưa khối về ban đầu'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-startup-005
+    title: 'Chuyển cấu hình xung và độ trễ Flash: kiểm tra điều kiện của đúng MCU'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-startup-006
+    title: Sai số, độ trôi dao động và tác động đến dấu thời gian hoặc baud rate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-startup-007
+    title: 'Nguồn reset và thanh ghi nguyên nhân: chỉ kết luận theo cơ chế chip cung cấp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-startup-008
+    title: Chuỗi boot ROM, BOOTSEL và mã khởi động giai đoạn hai trên RP2040
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-startup-009
+    title: 'Khởi tạo môi trường C trước main: stack, vùng dữ liệu đã khởi tạo và vùng bss'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: clocks-and-startup-010
+    title: 'Bài thực hành clock: đối chiếu cấu hình, chu kỳ đo được và sai lệch của bộ ghi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-models
+  title: Mô hình thực thi
+  childs:
+  - slug: execution-models-001
+    title: 'Bare-metal superloop: chia công việc và kiểm soát thời gian mỗi lượt chạy'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-models-002
+    title: 'Firmware theo ngắt: phân chia phần việc tức thời với xử lý trong vòng lặp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-models-003
+    title: Thực thi cộng tác bằng máy trạng thái và các công việc không chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-models-004
+    title: RTOS tổ chức tác vụ, ưu tiên và chờ sự kiện trong những tình huống nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-models-005
+    title: 'Embedded Linux: tiến trình ứng dụng, dịch vụ hệ thống và ranh giới với firmware MCU'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-models-006
+    title: Tính xác định, thời gian phản hồi và thông lượng là những chỉ tiêu khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-models-007
+    title: Chi phí bộ nhớ, chuyển ngữ cảnh và khả năng kiểm chứng của từng mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-models-008
+    title: Chọn mô hình cho bộ ghi khi thêm giao diện người dùng hoặc đường truyền chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-models-009
+    title: 'Bài thực hành quá tải: tăng thời gian một công việc và đo phần việc bị chậm'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pico-hardware-features
+  title: Khả năng riêng của Pico
+  childs:
+  - slug: pico-hardware-features-001
+    title: 'Pico RP2040 và Pico 2 RP2350: nhận diện chip trước khi chuyển dự án'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pico-hardware-features-002
+    title: Chức năng GPIO, ADC và hardware alarm của Pico SDK trong bản đồ ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pico-hardware-features-003
+    title: 'PIO và state machine: những loại tín hiệu phù hợp để xử lý ngoài CPU'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pico-hardware-features-004
+    title: 'FIFO của PIO và DMA: vai trò trong luồng dữ liệu ngoại vi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pico-hardware-features-005
+    title: 'Hai lõi RP2040: chia công việc, vùng nhớ chung và chi phí phối hợp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pico-hardware-features-006
+    title: 'Giao tiếp giữa lõi và khóa: nhận diện tranh chấp trước khi dùng ví dụ multicore'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pico-hardware-features-007
+    title: 'Bài khảo sát tài nguyên Pico: chọn phần cứng cần dùng và giải thích phần để dành'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: risc-v-comparison
+  title: Đối chiếu RISC-V
+  childs:
+  - slug: risc-v-comparison-001
+    title: 'Tập lệnh cơ sở và phần mở rộng: đọc cấu hình của một MCU RISC-V'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risc-v-comparison-002
+    title: Thanh ghi tổng quát và ABI RISC-V khi đối chiếu một hàm với Cortex-M
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risc-v-comparison-003
+    title: Machine mode và thanh ghi CSR trong điều khiển lõi vi điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risc-v-comparison-004
+    title: Trap, nguyên nhân trap và địa chỉ vector xử lý trên nền tảng RISC-V
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risc-v-comparison-005
+    title: Bộ điều khiển ngắt của nhà cung cấp và phần không thể suy ra chỉ từ tên RISC-V
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risc-v-comparison-006
+    title: 'Timer và counter trên MCU RISC-V: kiểm tra độ rộng cùng cơ chế đọc'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risc-v-comparison-007
+    title: 'Ngoại vi và SDK theo nhà cung cấp: lập bảng ánh xạ từ thiết kế RP2040'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: risc-v-comparison-008
+    title: 'Bài chuyển kiến trúc: so sánh tài nguyên, luồng khởi động và cách kiểm chứng bộ ghi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: porting-to-arduino
+  title: Chuyển sang Arduino
+  childs:
+  - slug: porting-to-arduino-001
+    title: Sketch, setup và loop trong quan hệ với mô hình superloop đã học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-arduino-002
+    title: Board core, biến thể bo và Library Manager quyết định bản build như thế nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-arduino-003
+    title: Ánh xạ chân digital, analog và thang giá trị ADC theo Arduino core đang chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-arduino-004
+    title: Định thời không chặn bằng millis và xử lý bộ đếm thời gian quay vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-arduino-005
+    title: 'Wire, SPI và Serial: phần thư viện che đi và phần người dùng vẫn phải cấu hình'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-arduino-006
+    title: Đọc báo cáo build để kiểm tra chi phí RAM, Flash của thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-arduino-007
+    title: Bài chuyển sketch bộ ghi thành các mô-đun nhỏ và đối chiếu đầu ra với bản Pico SDK
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: porting-to-stm32
+  title: Chuyển sang STM32
+  childs:
+  - slug: porting-to-stm32-001
+    title: 'Nucleo và Discovery: nhận diện MCU, ST-LINK, jumper cùng đầu nối của bo được chọn'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-stm32-002
+    title: Dự án STM32CubeIDE và vai trò cấu hình của STM32CubeMX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-stm32-003
+    title: Cây xung và chức năng chân STM32 qua yêu cầu của mạch cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-stm32-004
+    title: 'CMSIS, HAL và LL: ranh giới giữa hỗ trợ lõi với driver ngoại vi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-stm32-005
+    title: Vùng user code và cách giữ thay đổi khi sinh lại mã cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-stm32-006
+    title: Nạp và gỡ lỗi bằng ST-LINK với breakpoint, thanh ghi và cửa sổ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-stm32-007
+    title: Đối chiếu ví dụ ngoại vi STM32 với datasheet, reference manual và errata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-stm32-008
+    title: 'Bài chuyển bộ ghi sang STM32: giữ hợp đồng dữ liệu và đo lại chu kỳ cùng sai số'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: porting-to-esp32
+  title: Chuyển sang ESP32
+  childs:
+  - slug: porting-to-esp32-001
+    title: Chọn đúng chip ESP32 và kiểm tra số lõi, bộ nhớ, ngoại vi có trên target
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-esp32-002
+    title: Bố cục dự án ESP-IDF, component và phạm vi phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-esp32-003
+    title: Quy trình idf.py build, flash và monitor với đúng cổng cùng cấu hình bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-esp32-004
+    title: 'sdkconfig và menuconfig: quản lý lựa chọn có ảnh hưởng đến firmware'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-esp32-005
+    title: Partition table và NVS trong bố trí mã ứng dụng với cấu hình lưu bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-esp32-006
+    title: FreeRTOS trong ESP-IDF và core affinity khi nền tảng có nhiều lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-esp32-007
+    title: 'Event loop và network interface: ranh giới giữa lấy mẫu với kết nối'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-esp32-008
+    title: Đọc ví dụ Wi-Fi hoặc BLE để nhận diện chi phí tài nguyên và ngữ cảnh callback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: porting-to-esp32-009
+    title: 'Bài chuyển bộ ghi sang ESP-IDF: kiểm tra mẫu analog, đầu ra nối tiếp và mức dùng RAM'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpp-for-firmware
+  title: C++ cho firmware
+  childs:
+  - slug: cpp-for-firmware-001
+    title: Quyền sở hữu tài nguyên và RAII qua vòng đời một driver đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-for-firmware-002
+    title: Scoped enum và kiểu đơn vị để giảm nhầm lẫn chân, thời gian hoặc nhiệt độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-for-firmware-003
+    title: constexpr cho hằng số và mặt nạ thanh ghi có thể kiểm tra lúc biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-for-firmware-004
+    title: 'Template và trừu tượng không phát sinh chi phí: kiểm chứng bằng mã sinh ra'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-for-firmware-005
+    title: Mảng kích thước cố định và view không sở hữu trong quản lý bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-for-firmware-006
+    title: Thứ tự khởi tạo đối tượng tĩnh và tương tác với phần cứng trước main
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-for-firmware-007
+    title: Exception, RTTI và ảnh hưởng đến kích thước hoặc môi trường chạy firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-for-firmware-008
+    title: Liên kết C cho ISR và giao diện SDK khi mã ứng dụng viết bằng C++
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpp-for-firmware-009
+    title: 'Bài đối chiếu C với C++: giữ hành vi bộ ghi và so sánh tài nguyên bản build'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rust-resource-management
+  title: Rust và tài nguyên
+  childs:
+  - slug: rust-resource-management-001
+    title: Phạm vi Embedded Rust và kiến thức cần học cùng Rust Systems
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-resource-management-002
+    title: Môi trường no_std, thư viện core và cấu hình target cho MCU được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-resource-management-003
+    title: 'Chuỗi công cụ Rust và probe-rs: kiểm tra hỗ trợ nạp, debug trước khi chọn bo'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-resource-management-004
+    title: Peripheral access crate và quyền sở hữu chân, thanh ghi hoặc ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-resource-management-005
+    title: Trait embedded-hal và ranh giới giữa driver độc lập nền tảng với hỗ trợ bo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-resource-management-006
+    title: Trạng thái chia sẻ với ngắt và cơ chế truy cập phù hợp trong Rust nhúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-resource-management-007
+    title: Bộ đệm heapless và công việc async với Embassy trong ngân sách tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rust-resource-management-008
+    title: 'Bài đọc dự án Rust nhúng: ánh xạ thành phần bộ ghi và xác định phần cần học tiếp'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-on-microcontrollers
+  title: Python trên bo
+  childs:
+  - slug: python-on-microcontrollers-001
+    title: 'MicroPython và CircuitPython: kiểm tra bo, firmware và thư viện được hỗ trợ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-on-microcontrollers-002
+    title: REPL, triển khai script và khác biệt giữa chạy tương tác với khởi động độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-on-microcontrollers-003
+    title: 'API chân và bus theo bo: đối chiếu tên logic với chân phần cứng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-on-microcontrollers-004
+    title: Dựng nguyên mẫu cảm biến bằng thư viện rồi kiểm tra đơn vị cùng dữ liệu đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-on-microcontrollers-005
+    title: Cấp phát bộ nhớ, garbage collection và dấu hiệu gián đoạn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-on-microcontrollers-006
+    title: Giới hạn định thời và lựa chọn phần mở rộng native khi cần xử lý gần phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-on-microcontrollers-007
+    title: 'Bài chuyển nguyên mẫu Python sang firmware: giữ bộ dữ liệu thử và kiểm chứng lại tài nguyên'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

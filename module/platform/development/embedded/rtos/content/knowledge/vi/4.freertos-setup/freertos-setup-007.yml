@@ -1,0 +1,3 @@
+menuLevel1: Dựng FreeRTOS
+menuLevel2: Bật configASSERT, hook lỗi cấp phát và kiểm tra tràn stack
+status: ""

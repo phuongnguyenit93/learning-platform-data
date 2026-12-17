@@ -1,0 +1,112 @@
+menu:
+  - title: "Khung quyết định"
+    slug: decision-framework
+    index: 0
+  - title: "Chi tiêu thực trả"
+    slug: actual-marketing-spend
+    index: 1
+  - title: "Dấu vết tiếp xúc"
+    slug: exposure-data
+    index: 2
+  - title: "Doanh thu và đóng góp"
+    slug: revenue-and-contribution
+    index: 3
+  - title: "Bảng kênh vùng tuần"
+    slug: channel-region-week-panel
+    index: 4
+  - title: "Đối soát nguồn đo"
+    slug: measurement-reconciliation
+    index: 5
+  - title: "Độ phủ liên kênh"
+    slug: cross-channel-reach
+    index: 6
+  - title: "Tần suất tiếp xúc"
+    slug: exposure-frequency
+    index: 7
+  - title: "Thu hút khách mới"
+    slug: incremental-customer-acquisition
+    index: 8
+  - title: "Giá trị sau thu hút"
+    slug: post-acquisition-value
+    index: 9
+  - title: "Độ trễ chuyển đổi"
+    slug: conversion-lags
+    index: 10
+  - title: "Tác động kéo dài"
+    slug: advertising-carryover
+    index: 11
+  - title: "Nhu cầu nền"
+    slug: baseline-demand
+    index: 12
+  - title: "Mùa vụ và cú sốc"
+    slug: seasonality-and-shocks
+    index: 13
+  - title: "Tìm kiếm trả phí"
+    slug: paid-search
+    index: 14
+  - title: "Mạng xã hội và video"
+    slug: social-media-and-video
+    index: 15
+  - title: "Truyền thông ngoại tuyến"
+    slug: offline-media
+    index: 16
+  - title: "Đối tác và điểm bán"
+    slug: partner-and-retail-marketing
+    index: 17
+  - title: "Kênh sở hữu"
+    slug: owned-channels
+    index: 18
+  - title: "Chiến dịch và nội dung"
+    slug: campaigns-and-creative
+    index: 19
+  - title: "Thiết kế thử nghiệm"
+    slug: experiment-design
+    index: 20
+  - title: "Thử nghiệm theo vùng"
+    slug: geo-experiments
+    index: 21
+  - title: "Kết quả thử nghiệm"
+    slug: experiment-results
+    index: 22
+  - title: "Mô hình phối thức"
+    slug: marketing-mix-modeling
+    index: 23
+  - title: "Đường đáp ứng chi tiêu"
+    slug: spend-response-curves
+    index: 24
+  - title: "Hiệu chỉnh mô hình"
+    slug: model-calibration
+    index: 25
+  - title: "Độ tin cậy mô hình"
+    slug: model-reliability
+    index: 26
+  - title: "Hiệu quả biên"
+    slug: marginal-returns
+    index: 27
+  - title: "Phân bổ ngân sách"
+    slug: budget-allocation
+    index: 28
+  - title: "Nhịp chi trong kỳ"
+    slug: spend-pacing
+    index: 29
+  - title: "Khác biệt thị trường"
+    slug: market-heterogeneity
+    index: 30
+  - title: "Dữ liệu hạn chế"
+    slug: limited-data
+    index: 31
+  - title: "Báo cáo quyết định"
+    slug: decision-reporting
+    index: 32
+  - title: "Giám sát và học hỏi"
+    slug: monitoring-and-learning
+    index: 33
+  - title: "Dự án độ phủ liên kênh"
+    slug: cross-channel-reach-project
+    index: 34
+  - title: "Dự án thử nghiệm theo vùng"
+    slug: geo-experiment-project
+    index: 35
+  - title: "Dự án chuyển ngân sách"
+    slug: budget-reallocation-project
+    index: 36

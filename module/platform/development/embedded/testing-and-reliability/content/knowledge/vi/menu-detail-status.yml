@@ -1,0 +1,2767 @@
+menu:
+- slug: test-planning-and-strategy
+  title: Định hướng kiểm thử
+  childs:
+  - slug: test-planning-and-strategy-001
+    title: Vai trò của kiểm thử trong vòng đời phát triển hệ thống nhúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-and-strategy-002
+    title: Phân biệt xác minh, thẩm định, kiểm thử và đánh giá độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-and-strategy-003
+    title: Đặc thù kiểm thử firmware, phần cứng và hệ thống kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-and-strategy-004
+    title: Chiến lược kiểm thử theo rủi ro, mức quan trọng và điều kiện sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-and-strategy-005
+    title: Phân tầng kiểm thử từ đơn vị đến tích hợp, hệ thống và nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-and-strategy-006
+    title: Lập kế hoạch kiểm thử theo nguyên mẫu, phiên bản bo mạch và giai đoạn sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-and-strategy-007
+    title: Xác định phạm vi, nguồn lực, chi phí và tiêu chí kết thúc kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-planning-and-strategy-008
+    title: Phân công trách nhiệm giữa firmware, phần cứng, kiểm thử và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: requirements-and-traceability
+  title: Yêu cầu và truy vết
+  childs:
+  - slug: requirements-and-traceability-001
+    title: Chuyển yêu cầu chức năng thành tình huống và tiêu chí chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-traceability-002
+    title: Đặc tả yêu cầu thời gian, năng lượng, môi trường và khả năng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-traceability-003
+    title: Xây dựng ma trận truy vết giữa yêu cầu, rủi ro, ca kiểm thử và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-traceability-004
+    title: Thiết kế ca kiểm thử theo phân vùng tương đương và giá trị biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-traceability-005
+    title: Thiết kế kiểm thử theo bảng quyết định, trạng thái và chuỗi sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-traceability-006
+    title: Chọn tổ hợp cấu hình bằng kiểm thử cặp đôi và bao phủ tổ hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-traceability-007
+    title: Xác định kết quả kỳ vọng, dung sai và nguồn tham chiếu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-traceability-008
+    title: Quản lý thay đổi yêu cầu và đánh giá ảnh hưởng tới bộ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-for-testability
+  title: Thiết kế dễ kiểm thử
+  childs:
+  - slug: design-for-testability-001
+    title: Tách logic nghiệp vụ khỏi thanh ghi, trình điều khiển và phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-for-testability-002
+    title: Thiết kế lớp trừu tượng phần cứng và điểm thay thế phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-for-testability-003
+    title: Thay thế đồng hồ, bộ sinh số ngẫu nhiên và nguồn sự kiện khi kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-for-testability-004
+    title: Thiết kế giao diện chẩn đoán, điểm đo và chế độ kiểm thử của thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-for-testability-005
+    title: Tăng khả năng quan sát trạng thái mà vẫn kiểm soát tác động đo đạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-for-testability-006
+    title: Thiết kế khả năng điều khiển đầu vào, khởi tạo và tái lập trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-for-testability-007
+    title: Xây dựng hợp đồng giao diện và bất biến có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-for-testability-008
+    title: Giới hạn quyền truy cập và vòng đời của chức năng kiểm thử trong sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-environments-and-data
+  title: Môi trường và dữ liệu
+  childs:
+  - slug: test-environments-and-data-001
+    title: Quản lý phiên bản trình biên dịch, SDK, thư viện và công cụ lập trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-environments-and-data-002
+    title: Lập danh mục bo mạch, linh kiện, revision và cấu hình dùng để kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-environments-and-data-003
+    title: Tổ chức firmware kiểm thử, dữ liệu đầu vào và bộ cấu hình tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-environments-and-data-004
+    title: Thiết lập trạng thái ban đầu và quy trình dọn dẹp sau mỗi ca kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-environments-and-data-005
+    title: Tạo dữ liệu biên, dữ liệu lỗi và dữ liệu có phân bố gần thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-environments-and-data-006
+    title: Gắn định danh cho thiết bị, phiên chạy, firmware và bằng chứng kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-environments-and-data-007
+    title: Quản lý bí mật, khóa kiểm thử và dữ liệu nhạy cảm trong phòng thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-environments-and-data-008
+    title: Bảo đảm khả năng tái lập giữa máy phát triển, máy CI và trạm phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unit-testing
+  title: Kiểm thử đơn vị
+  childs:
+  - slug: unit-testing-001
+    title: Chọn ranh giới đơn vị kiểm thử cho C, C++ và mã firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-002
+    title: Sử dụng stub, fake, mock và spy cho phụ thuộc phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-003
+    title: Kiểm thử thuật toán, máy trạng thái và xử lý lỗi ở mức hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-004
+    title: Kiểm thử chuyển đổi số, tràn số, làm tròn và số dấu phẩy động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-005
+    title: Kiểm thử bộ phân tích cú pháp, tuần tự hóa và kiểm tra tính toàn vẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-006
+    title: Kiểm thử dựa trên thuộc tính và quan hệ biến đổi của đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-007
+    title: Kiểm thử fuzz cho thư viện, giao diện và dữ liệu không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-008
+    title: Đánh giá bao phủ dòng lệnh, nhánh và điều kiện với giới hạn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-testing-009
+    title: Dùng kiểm thử đột biến để đánh giá khả năng phát hiện lỗi của bộ test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-testing
+  title: Kiểm thử tích hợp
+  childs:
+  - slug: integration-testing-001
+    title: Lập kế hoạch tích hợp theo lớp, tính năng và rủi ro giao tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-002
+    title: Kiểm thử hợp đồng giữa ứng dụng, middleware, RTOS và trình điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-003
+    title: Xác minh thứ tự khởi tạo, phụ thuộc dịch vụ và điều kiện sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-004
+    title: Kiểm thử luồng dữ liệu xuyên suốt từ đầu vào tới tác động đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-005
+    title: Kiểm thử timeout, retry, hủy thao tác và lan truyền lỗi giữa thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-006
+    title: Kiểm thử tương thích giữa các phiên bản phần cứng và firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-007
+    title: Kiểm thử khác biệt kết quả giữa bản chạy trên máy chủ và trên đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-008
+    title: Khoanh vùng lỗi tích hợp bằng chia nhỏ cấu hình và thay thế thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: firmware-debugging
+  title: Gỡ lỗi firmware
+  childs:
+  - slug: firmware-debugging-001
+    title: Thiết lập SWD, JTAG và phiên gỡ lỗi có thông tin ký hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-debugging-002
+    title: Sử dụng breakpoint, watchpoint và theo dõi truy cập thanh ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-debugging-003
+    title: Đọc thanh ghi CPU, stack frame và đường gọi khi xảy ra exception
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-debugging-004
+    title: Điều tra HardFault, bus fault, lỗi căn chỉnh và vi phạm bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-debugging-005
+    title: Gỡ lỗi mã tối ưu hóa và đối chiếu mã nguồn với disassembly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-debugging-006
+    title: Phân tích core dump, crash dump và trạng thái thiết bị sau reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-debugging-007
+    title: Gỡ lỗi bootloader, firmware nhiều vùng nhớ và quá trình chuyển quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-debugging-008
+    title: Điều tra lỗi ngắt quãng và lỗi biến mất khi kết nối debugger
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-debugging-009
+    title: Gỡ lỗi hệ thống đa lõi, ngoại vi tự hoạt động và DMA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: measurement-and-tracing
+  title: Đo đạc và truy vết
+  childs:
+  - slug: measurement-and-tracing-001
+    title: Chọn oscilloscope, logic analyzer, đồng hồ đo và thiết bị phân tích công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-and-tracing-002
+    title: Thiết kế điểm đo, nối đất, đầu dò và giảm ảnh hưởng lên tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-and-tracing-003
+    title: Đồng bộ timestamp giữa log firmware, tín hiệu GPIO và thiết bị đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-and-tracing-004
+    title: Sử dụng trace phần cứng, SWO, ITM và bộ đếm chu kỳ khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-and-tracing-005
+    title: Thiết kế log phân cấp, mã sự kiện và vùng đệm vòng trong firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-and-tracing-006
+    title: Đo độ trễ, jitter, độ rộng xung và chuỗi sự kiện theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-and-tracing-007
+    title: Đánh giá độ phân giải, sai số, độ không đảm bảo và hiệu chuẩn thiết bị đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-and-tracing-008
+    title: Thu thập bằng chứng trước lỗi bằng trigger, pre-trigger và trace liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-and-tracing-009
+    title: Đánh giá mức xâm lấn và chi phí tài nguyên của cơ chế đo đạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: modeling-and-simulation
+  title: Mô hình và mô phỏng
+  childs:
+  - slug: modeling-and-simulation-001
+    title: Lựa chọn mô phỏng chức năng, mô phỏng chu kỳ và giả lập hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modeling-and-simulation-002
+    title: Kiểm thử mô hình thuật toán với Model-in-the-Loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modeling-and-simulation-003
+    title: Kiểm thử mã thực thi trên máy chủ với Software-in-the-Loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modeling-and-simulation-004
+    title: Kiểm thử mã biên dịch trên bộ xử lý đích với Processor-in-the-Loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modeling-and-simulation-005
+    title: Xây dựng mô hình cảm biến, cơ cấu chấp hành và môi trường vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modeling-and-simulation-006
+    title: Mô phỏng thời gian, nhiễu, độ trễ truyền thông và sai số lượng tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modeling-and-simulation-007
+    title: Kiểm thử tính chất của máy trạng thái và bất biến bằng phương pháp hình thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modeling-and-simulation-008
+    title: Đối chiếu mô hình với dữ liệu đo và đánh giá độ trung thực mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: modeling-and-simulation-009
+    title: Xác định khoảng trống bao phủ cần kiểm chứng trên phần cứng thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hardware-testing
+  title: Kiểm thử trên phần cứng
+  childs:
+  - slug: hardware-testing-001
+    title: Thiết kế kiến trúc Hardware-in-the-Loop và vòng phản hồi thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-testing-002
+    title: Xây dựng fixture, kết nối đo, tải giả và giao diện điều khiển thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-testing-003
+    title: Tự động cấp nguồn, reset, nạp firmware và xác nhận thiết bị sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-testing-004
+    title: Kích thích đầu vào số, tương tự và giao tiếp bus từ bộ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-testing-005
+    title: Thu thập đầu ra và đối chiếu kết quả theo dung sai phần cứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-testing-006
+    title: Kiểm thử vòng kín với mô hình đối tượng điều khiển và giới hạn an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-testing-007
+    title: Ngăn vòng nối đất, chập mạch và quá tải khi vận hành trạm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-testing-008
+    title: Phân biệt lỗi sản phẩm với lỗi fixture, dây nối và thiết bị đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-testing-009
+    title: Quản lý hiệu chuẩn, bảo trì và khả năng tái lập giữa nhiều trạm HIL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: startup-and-configuration
+  title: Khởi động và cấu hình
+  childs:
+  - slug: startup-and-configuration-001
+    title: Kiểm thử khởi động lạnh, khởi động ấm và khởi động sau lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-configuration-002
+    title: Xác minh thứ tự khởi tạo clock, bộ nhớ, ngoại vi và dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-configuration-003
+    title: Kiểm thử tự chẩn đoán khi khởi động và xử lý kết quả bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-configuration-004
+    title: Đo thời gian khởi động và thời điểm đạt trạng thái vận hành an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-configuration-005
+    title: Kiểm thử cấu hình thiếu, sai định dạng, ngoài phạm vi và không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-configuration-006
+    title: Xác minh cấu hình mặc định, khôi phục cài đặt và tham số hiệu chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-configuration-007
+    title: Kiểm thử chuyển chế độ vận hành, bảo trì, nhà máy và chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: startup-and-configuration-008
+    title: Xác minh nguyên nhân reset và việc giữ hoặc xóa trạng thái qua khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: power-and-reset
+  title: Nguồn và reset
+  childs:
+  - slug: power-and-reset-001
+    title: Kiểm thử dải điện áp hoạt động và biên chuyển trạng thái nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-002
+    title: Kiểm thử brownout, mất nguồn đột ngột và sụt áp thoáng qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-003
+    title: Đánh giá trình tự cấp nguồn, tốc độ tăng áp và tính ổn định khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-004
+    title: Kiểm thử reset ngoài, reset mềm, reset watchdog và reset do lỗi nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-005
+    title: Kiểm thử pin yếu, dung lượng pin và chuyển đổi giữa các nguồn cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-006
+    title: Xác minh sleep, deep sleep, wake-up và nguồn gây đánh thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-007
+    title: Đo dòng khởi động, dòng nghỉ, dòng rò và đỉnh dòng theo tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-008
+    title: Kiểm thử mất nguồn tại các điểm nhạy cảm của giao dịch hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: power-and-reset-009
+    title: Kiểm thử tích hợp nguồn với sạc, PMIC và mạch giám sát điện áp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: peripherals-and-signals
+  title: Ngoại vi và tín hiệu
+  childs:
+  - slug: peripherals-and-signals-001
+    title: Kiểm thử GPIO, mức logic, trạng thái mặc định và chống dội tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-signals-002
+    title: Kiểm thử ADC, DAC và đường đo với tín hiệu chuẩn cùng sai số cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-signals-003
+    title: Kiểm thử timer, PWM, bộ đếm và đầu vào bắt xung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-signals-004
+    title: Kiểm thử ngắt ngoài, che ngắt, ưu tiên và điều kiện mất sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-signals-005
+    title: Kiểm thử DMA, hoàn tất truyền, hủy truyền và lỗi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-signals-006
+    title: Kiểm thử clock, chuyển nguồn xung nhịp và sai lệch tần số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-signals-007
+    title: Kiểm thử đứt dây, chập tín hiệu và ngoại vi vắng mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-signals-008
+    title: Kiểm thử tranh chấp chân, đa chức năng và tương tác giữa ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peripherals-and-signals-009
+    title: Đánh giá dạng sóng, thời gian thiết lập và thời gian giữ của tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: communications-and-protocols
+  title: Truyền thông và giao thức
+  childs:
+  - slug: communications-and-protocols-001
+    title: Kiểm thử UART, SPI và I2C với tốc độ, cấu hình và lỗi đường truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communications-and-protocols-002
+    title: Kiểm thử CAN, LIN và bus công nghiệp theo giao thức sản phẩm sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communications-and-protocols-003
+    title: Kiểm thử Ethernet, TCP/IP và giao thức ứng dụng trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communications-and-protocols-004
+    title: Kiểm thử kết nối không dây, suy hao tín hiệu và thay đổi chất lượng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communications-and-protocols-005
+    title: Kiểm thử khung sai, checksum lỗi, dữ liệu thiếu và phân mảnh gói tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communications-and-protocols-006
+    title: Kiểm thử mất gói, trùng gói, đảo thứ tự và độ trễ bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communications-and-protocols-007
+    title: Kiểm thử ngắt kết nối, tái kết nối, timeout và chiến lược retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communications-and-protocols-008
+    title: Kiểm thử tương thích với thiết bị đối tác và nhiều phiên bản giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: communications-and-protocols-009
+    title: Đo băng thông, mức sử dụng bus và hành vi khi mạng bão hòa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: real-time-testing
+  title: Thời gian thực
+  childs:
+  - slug: real-time-testing-001
+    title: Xác định deadline, ngân sách độ trễ và đường xử lý quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-testing-002
+    title: Đo thời gian thực thi và đánh giá trường hợp thực thi xấu nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-testing-003
+    title: Kiểm thử độ trễ ngắt, thời gian phục vụ ngắt và xung đột ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-testing-004
+    title: Kiểm thử jitter của tác vụ định kỳ và vòng điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-testing-005
+    title: Đánh giá khả năng lập lịch và ảnh hưởng của tải nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-testing-006
+    title: Kiểm thử trễ hạn, quá hạn liên tiếp và phản ứng khi không đạt deadline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-testing-007
+    title: Kiểm thử tràn bộ đếm thời gian, wrap-around và phép so sánh timestamp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-testing-008
+    title: Kiểm thử đồng bộ thời gian, trôi đồng hồ và thay đổi nguồn clock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: real-time-testing-009
+    title: Phân tích dấu vết thời gian để xác nhận tính xác định của hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-and-resources
+  title: Bộ nhớ và tài nguyên
+  childs:
+  - slug: memory-and-resources-001
+    title: Đo mức sử dụng RAM, flash, stack và heap theo tình huống vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-resources-002
+    title: Kiểm thử tràn stack, cạn heap, phân mảnh và rò rỉ bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-resources-003
+    title: Phát hiện truy cập ngoài biên, con trỏ lỗi và sử dụng sau giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-resources-004
+    title: Kiểm thử căn chỉnh dữ liệu, endianness và hành vi không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-resources-005
+    title: Kiểm thử tính nhất quán cache với DMA và bộ nhớ dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-resources-006
+    title: Kiểm thử MPU, MMU và cơ chế cô lập vùng nhớ khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-resources-007
+    title: Kiểm thử ECC, parity và xử lý lỗi bộ nhớ có thể hoặc không thể sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-resources-008
+    title: Kiểm thử cạn handle, bộ đệm, hàng đợi và các tài nguyên giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-resources-009
+    title: Sử dụng phân tích tĩnh và sanitizer phù hợp với môi trường thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-and-rtos
+  title: Đồng thời và RTOS
+  childs:
+  - slug: concurrency-and-rtos-001
+    title: Kiểm thử vòng đời tác vụ, tạo hủy và chuyển trạng thái RTOS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rtos-002
+    title: Kiểm thử mutex, semaphore, event và hàng đợi thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rtos-003
+    title: Phát hiện race condition, deadlock, livelock và starvation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rtos-004
+    title: Kiểm thử đảo ưu tiên và cơ chế kế thừa hoặc trần ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rtos-005
+    title: Kiểm thử tương tác giữa ISR, tác vụ và callback bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rtos-006
+    title: Kiểm thử vùng tới hạn, thao tác nguyên tử và thứ tự truy cập bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rtos-007
+    title: Kiểm thử hệ thống đa lõi và đồng bộ dữ liệu giữa các lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rtos-008
+    title: Điều khiển lịch thực thi và tái phát chuỗi sự kiện gây lỗi đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rtos-009
+    title: Kiểm thử hành vi lập lịch khi sleep, tickless và thay đổi tải hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-and-storage
+  title: Dữ liệu và lưu trữ
+  childs:
+  - slug: data-and-storage-001
+    title: Kiểm thử đọc ghi flash, EEPROM, thẻ nhớ và hệ thống tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-storage-002
+    title: Xác minh tính nguyên tử và nhất quán của bản ghi bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-storage-003
+    title: Kiểm thử mất nguồn giữa lúc ghi, xóa và cập nhật metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-storage-004
+    title: Kiểm thử dữ liệu hỏng, checksum, CRC và cơ chế bản sao dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-storage-005
+    title: Kiểm thử đầy bộ nhớ, lỗi thiết bị lưu trữ và chế độ chỉ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-storage-006
+    title: Đánh giá wear leveling, giới hạn chu kỳ ghi và tuổi thọ lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-storage-007
+    title: Kiểm thử di trú định dạng dữ liệu và tương thích cấu hình qua phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-storage-008
+    title: Kiểm thử thời gian lưu dữ liệu, khôi phục và xóa dữ liệu theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sensors-and-control
+  title: Cảm biến và điều khiển
+  childs:
+  - slug: sensors-and-control-001
+    title: Kiểm thử độ chính xác, độ lặp lại và hiệu chuẩn đường đo cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-control-002
+    title: Kiểm thử nhiễu, trôi, bão hòa và giá trị ngoài miền vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-control-003
+    title: Kiểm thử cảm biến đứng giá trị, mất mẫu và cập nhật không đều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-control-004
+    title: Kiểm thử bộ lọc, ước lượng trạng thái và hợp nhất nhiều cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-control-005
+    title: Kiểm thử đáp ứng quá độ, trạng thái xác lập và tính ổn định vòng điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-control-006
+    title: Kiểm thử giới hạn đầu ra, chống bão hòa tích phân và thay đổi điểm đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-control-007
+    title: Kiểm thử cơ cấu chấp hành bị kẹt, mất phản hồi hoặc phản hồi sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-control-008
+    title: Xác minh liên động, ngắt khẩn cấp và trạng thái đầu ra an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-control-009
+    title: Kiểm thử chuyển đổi giữa điều khiển tự động, thủ công và chế độ suy giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-energy
+  title: Hiệu năng và năng lượng
+  childs:
+  - slug: performance-and-energy-001
+    title: Thiết kế benchmark theo khối lượng công việc và tình huống sử dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-energy-002
+    title: Đo thông lượng, độ trễ đầu cuối và mức sử dụng CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-energy-003
+    title: Xác định nút thắt tính toán, băng thông bộ nhớ và truy cập ngoại vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-energy-004
+    title: Đo năng lượng trên mỗi tác vụ và theo chu kỳ hoạt động của thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-energy-005
+    title: Đánh giá đánh đổi giữa hiệu năng, tần số CPU và tuổi thọ pin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-energy-006
+    title: Kiểm thử ảnh hưởng của tối ưu hóa trình biên dịch tới kết quả và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-energy-007
+    title: Đánh giá nhiệt độ chip, giới hạn công suất và cơ chế giảm hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-energy-008
+    title: Thiết lập ngưỡng hồi quy hiệu năng và kiểm soát sai số đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: load-and-endurance-testing
+  title: Thử tải và chạy bền
+  childs:
+  - slug: load-and-endurance-testing-001
+    title: Thiết kế thử tải danh định, tải đỉnh và quá tải có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-endurance-testing-002
+    title: Kiểm thử nhiều chức năng hoạt động đồng thời trong cấu hình xấu nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-endurance-testing-003
+    title: Kiểm thử chạy liên tục để phát hiện rò tài nguyên và tích lũy sai số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-endurance-testing-004
+    title: Kiểm thử chu kỳ đóng cắt nguồn, kết nối và chuyển chế độ lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-endurance-testing-005
+    title: Kiểm thử backlog, backpressure và phục hồi sau khi tải giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-endurance-testing-006
+    title: Theo dõi xu hướng bộ nhớ, thời gian đáp ứng và nhiệt độ trong chạy bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-endurance-testing-007
+    title: Thiết kế thời lượng, số mẫu và điều kiện kết thúc cho thử nghiệm kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-endurance-testing-008
+    title: Tái lập lỗi xuất hiện sau nhiều giờ hoặc nhiều chu kỳ hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fault-injection
+  title: Chèn lỗi
+  childs:
+  - slug: fault-injection-001
+    title: Lập danh mục mô hình lỗi và chọn điểm chèn theo phân tích rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-injection-002
+    title: Chèn lỗi phần mềm qua API, hook và thay thế thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-injection-003
+    title: Chèn lỗi bit, lỗi bộ nhớ và giá trị thanh ghi trong phạm vi kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-injection-004
+    title: Chèn lỗi nguồn, reset và gián đoạn thực thi theo mốc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-injection-005
+    title: Chèn lỗi truyền thông, cảm biến và phản hồi của cơ cấu chấp hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-injection-006
+    title: Chèn lỗi thời gian như tác vụ treo, trễ sự kiện và mất nhịp xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-injection-007
+    title: Kiểm thử lỗi đồng thời, lỗi dây chuyền và phụ thuộc nguyên nhân chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-injection-008
+    title: Đo độ bao phủ phát hiện, thời gian phản ứng và hiệu quả cô lập lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fault-injection-009
+    title: Bảo đảm phép thử chèn lỗi có thể tái lập và không vượt giới hạn của trạm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: recovery-and-watchdogs
+  title: Phục hồi và watchdog
+  childs:
+  - slug: recovery-and-watchdogs-001
+    title: Xác định trạng thái an toàn, chế độ suy giảm và chính sách khôi phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-watchdogs-002
+    title: Kiểm thử watchdog phần cứng, watchdog tác vụ và điều kiện cấp nhịp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-watchdogs-003
+    title: Kiểm thử phát hiện treo toàn hệ thống và treo một phần dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-watchdogs-004
+    title: Kiểm thử reset có kiểm soát, khởi tạo lại ngoại vi và khởi động lại dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-watchdogs-005
+    title: Xác minh lưu dấu lỗi và khôi phục dữ liệu sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-watchdogs-006
+    title: Kiểm thử retry có giới hạn, backoff và ngăn vòng lặp khởi động lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-watchdogs-007
+    title: Kiểm thử tính lũy đẳng và tránh lặp tác động sau khi phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-watchdogs-008
+    title: Đo thời gian phát hiện, cô lập và phục hồi để đối chiếu yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: recovery-and-watchdogs-009
+    title: Kiểm thử khôi phục thủ công, chế độ cứu hộ và tình huống không thể tự phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: updates-and-rollback
+  title: Cập nhật và rollback
+  childs:
+  - slug: updates-and-rollback-001
+    title: Kiểm thử cập nhật qua cổng dịch vụ, bootloader và OTA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-rollback-002
+    title: Xác minh chữ ký, tính toàn vẹn và ràng buộc tương thích của gói firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-rollback-003
+    title: Kiểm thử mất nguồn, mất mạng và hết dung lượng trong quá trình cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-rollback-004
+    title: Kiểm thử phân vùng A/B, đánh dấu bản khởi động và xác nhận sức khỏe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-rollback-005
+    title: Kiểm thử rollback sau lỗi khởi động hoặc lỗi chức năng của bản cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-rollback-006
+    title: Kiểm thử chống hạ phiên bản và các ràng buộc của bộ đếm bảo mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-rollback-007
+    title: Kiểm thử di trú dữ liệu và khả năng phục hồi cấu hình khi rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-rollback-008
+    title: Kiểm thử phát hành theo nhóm, tạm dừng triển khai và thu hồi bản lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-rollback-009
+    title: Xác minh đường cứu hộ khi bootloader, bảng phân vùng hoặc firmware gặp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: environmental-and-emc-testing
+  title: Môi trường và EMC
+  childs:
+  - slug: environmental-and-emc-testing-001
+    title: Xây dựng hồ sơ môi trường theo vị trí lắp đặt và vòng đời sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environmental-and-emc-testing-002
+    title: Kiểm thử hoạt động ở nhiệt độ thấp, nhiệt độ cao và chu kỳ nhiệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environmental-and-emc-testing-003
+    title: Kiểm thử độ ẩm, ngưng tụ và ảnh hưởng của điều kiện bảo quản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environmental-and-emc-testing-004
+    title: Kiểm thử rung, sốc cơ học và độ bền đầu nối theo yêu cầu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environmental-and-emc-testing-005
+    title: Kiểm thử miễn nhiễm ESD, EFT, surge và nhiễu dẫn theo phạm vi áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environmental-and-emc-testing-006
+    title: Kiểm thử miễn nhiễm nhiễu bức xạ và khả năng hoạt động gần nguồn nhiễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environmental-and-emc-testing-007
+    title: Đo phát xạ dẫn, phát xạ bức xạ và chẩn đoán nguyên nhân nhiễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environmental-and-emc-testing-008
+    title: Kết hợp điều kiện môi trường với tải vận hành và theo dõi suy giảm chức năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: environmental-and-emc-testing-009
+    title: Lập kế hoạch tiền đánh giá, thử nghiệm chính thức và bằng chứng tuân thủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: functional-safety
+  title: An toàn chức năng
+  childs:
+  - slug: functional-safety-001
+    title: Liên kết phân tích mối nguy với yêu cầu và bằng chứng kiểm thử an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-safety-002
+    title: Sử dụng FMEA, FMECA và cây lỗi để xác định tình huống kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-safety-003
+    title: Kiểm thử cơ chế chẩn đoán, liên động và chuyển sang trạng thái an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-safety-004
+    title: Kiểm thử độc lập giữa các kênh và lỗi nguyên nhân chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-safety-005
+    title: Đánh giá bao phủ cấu trúc và MC/DC theo yêu cầu dự án áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-safety-006
+    title: Kiểm thử giới hạn thời gian phản ứng và duy trì trạng thái an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-safety-007
+    title: Tổ chức đánh giá độc lập, quản lý sai lệch và biện luận an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functional-safety-008
+    title: Chuẩn bị bằng chứng theo tiêu chuẩn an toàn chức năng phù hợp lĩnh vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: device-security
+  title: Bảo mật thiết bị
+  childs:
+  - slug: device-security-001
+    title: Chuyển mô hình đe dọa và bề mặt tấn công thành kế hoạch kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-security-002
+    title: Kiểm thử secure boot và chuỗi xác minh tính tin cậy của firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-security-003
+    title: Kiểm thử quyền truy cập giao diện debug, dịch vụ và chức năng quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-security-004
+    title: Kiểm thử lưu khóa, cấp phát danh tính và bảo vệ bí mật trên thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-security-005
+    title: Kiểm thử đầu vào không tin cậy, fuzz giao thức và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-security-006
+    title: Kiểm thử xác thực, phân quyền, chống phát lại và quản lý phiên giao tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-security-007
+    title: Kiểm thử độ sẵn sàng khi bị lưu lượng bất thường hoặc cạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-security-008
+    title: Kiểm thử xóa dữ liệu, trả về nhà máy và xử lý thiết bị mất kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: device-security-009
+    title: Đánh giá hồi quy bảo mật sau thay đổi firmware, thư viện và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reliability-quantification
+  title: Định lượng độ tin cậy
+  childs:
+  - slug: reliability-quantification-001
+    title: Xác định failure, fault, error và tiêu chí ghi nhận hỏng của sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-quantification-002
+    title: Phân biệt độ tin cậy, độ sẵn sàng, khả năng bảo trì và độ bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-quantification-003
+    title: Lựa chọn chỉ số tỷ lệ hỏng, MTTF, MTBF, MTTR theo đối tượng đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-quantification-004
+    title: Lập kế hoạch số mẫu, thời gian thử và mức tin cậy thống kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-quantification-005
+    title: Phân tích dữ liệu tuổi thọ, mẫu chưa hỏng và dữ liệu bị kiểm duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-quantification-006
+    title: Ước lượng phân bố thời gian hỏng và diễn giải mô hình Weibull khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-quantification-007
+    title: Thiết kế thử tăng tốc và kiểm tra giả định khi ngoại suy tuổi thọ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-quantification-008
+    title: Phân biệt thử định tính HALT, sàng lọc HASS và chứng minh độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reliability-quantification-009
+    title: Đánh giá tăng trưởng độ tin cậy và bất định khi suy luận từ dữ liệu thử nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: test-automation
+  title: Tự động hóa kiểm thử
+  childs:
+  - slug: test-automation-001
+    title: Thiết kế test harness và thư viện điều khiển thiết bị nhúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-002
+    title: Tự động giao tiếp serial, mạng và công cụ nạp hoặc gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-003
+    title: Điều khiển nguồn, thiết bị đo và ma trận chuyển mạch bằng giao diện lập trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-004
+    title: Tổ chức fixture phần mềm, tham số hóa và tái sử dụng bước kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-005
+    title: Xây dựng máy trạng thái cho phiên chạy với timeout và dọn dẹp an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-006
+    title: Quản lý thiết bị dùng chung, khóa tài nguyên và hàng đợi trạm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-007
+    title: Thu thập log, trace, ảnh sóng và kết quả theo cùng định danh phiên chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-008
+    title: Tách lỗi hạ tầng khỏi lỗi sản phẩm trong kết quả tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: test-automation-009
+    title: Thiết kế báo cáo và giao diện kết quả có thể xử lý bằng máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regression-and-ci
+  title: Hồi quy và CI
+  childs:
+  - slug: regression-and-ci-001
+    title: Xây dựng pipeline kiểm tra tĩnh, biên dịch và kiểm thử đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-and-ci-002
+    title: Kết nối runner với trạm phần cứng để chạy kiểm thử tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-and-ci-003
+    title: Chọn smoke test, kiểm thử theo thay đổi và bộ hồi quy đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-and-ci-004
+    title: Tổ chức ma trận bo mạch, cấu hình, phiên bản và trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-and-ci-005
+    title: Thiết lập cổng chất lượng theo yêu cầu, rủi ro và bằng chứng kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-and-ci-006
+    title: Quản lý kiểm thử chập chờn, tái chạy có kiểm soát và cách ly ca không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-and-ci-007
+    title: Phát hiện thay đổi hành vi, hiệu năng và độ ổn định giữa các bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-and-ci-008
+    title: Tự động khoanh vùng commit gây lỗi và duy trì ca tái hiện tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regression-and-ci-009
+    title: Lưu trữ artifact, kết quả và bằng chứng để truy xuất lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-testing-and-screening
+  title: Sản xuất và sàng lọc
+  childs:
+  - slug: production-testing-and-screening-001
+    title: Phân biệt kiểm thử phát triển, xác nhận thiết kế và kiểm thử sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-testing-and-screening-002
+    title: Xây dựng quy trình kiểm tra đầu vào, kiểm tra trên mạch và kiểm tra chức năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-testing-and-screening-003
+    title: Thiết kế firmware chẩn đoán nhà máy và giao thức điều khiển trạm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-testing-and-screening-004
+    title: Kiểm thử nạp firmware, cấp số serial và gắn cấu hình theo từng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-testing-and-screening-005
+    title: Kiểm thử hiệu chuẩn, ghi hệ số và kiểm tra lại sau hiệu chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-testing-and-screening-006
+    title: Thiết kế burn-in và sàng lọc theo cơ chế lỗi cùng giới hạn sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-testing-and-screening-007
+    title: Phân tích tỷ lệ đạt, lỗi lọt và lỗi loại nhầm của trạm sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-testing-and-screening-008
+    title: Xác nhận độ lặp lại và độ tái lập của hệ thống đo trong sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-testing-and-screening-009
+    title: Truy vết lô linh kiện, phiên bản firmware và kết quả theo thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: field-failure-analysis
+  title: Phân tích lỗi thực tế
+  childs:
+  - slug: field-failure-analysis-001
+    title: Thu thập báo cáo sự cố, cấu hình và điều kiện hoạt động của thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-failure-analysis-002
+    title: Đối chiếu log, mã reset, crash dump và dữ liệu đo từ hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-failure-analysis-003
+    title: Tái hiện lỗi theo chuỗi thao tác, thời gian và điều kiện môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-failure-analysis-004
+    title: Phân tích nguyên nhân gốc và phân biệt nguyên nhân với triệu chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-failure-analysis-005
+    title: Đánh giá lỗi không tái hiện được và bằng chứng từ thiết bị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-failure-analysis-006
+    title: Thực hiện vòng phản hồi FRACAS từ ghi nhận lỗi đến hành động khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-failure-analysis-007
+    title: Bổ sung ca hồi quy để chứng minh bản sửa và ngăn lỗi quay lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-failure-analysis-008
+    title: Theo dõi xu hướng lỗi theo lô, tuổi thiết bị và phiên bản firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: field-failure-analysis-009
+    title: Đánh giá hiệu quả khắc phục bằng dữ liệu phòng thử và dữ liệu hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: firmware-release
+  title: Phát hành firmware
+  childs:
+  - slug: firmware-release-001
+    title: Xác định tiêu chí chấp nhận bản phát hành theo rủi ro còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-release-002
+    title: Đóng băng phiên bản mã nguồn, phụ thuộc, cấu hình và công cụ build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-release-003
+    title: Xác minh khả năng tái lập bản build và định danh chính xác firmware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-release-004
+    title: Kiểm tra ma trận tương thích phần cứng, bootloader và dữ liệu cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-release-005
+    title: Tổng hợp độ bao phủ yêu cầu, kết quả hồi quy và bằng chứng độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-release-006
+    title: Đánh giá lỗi tồn đọng, ngoại lệ và điều kiện chấp nhận có trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-release-007
+    title: Kiểm thử gói phát hành cuối cùng, chữ ký, manifest và quy trình cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-release-008
+    title: Chuẩn bị release note, giới hạn đã biết và hướng dẫn xử lý sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firmware-release-009
+    title: Xác nhận kế hoạch triển khai, theo dõi sau phát hành và khả năng thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: handover-and-operations
+  title: Bàn giao và vận hành
+  childs:
+  - slug: handover-and-operations-001
+    title: Bàn giao kế hoạch kiểm thử, ma trận truy vết và báo cáo xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-and-operations-002
+    title: Bàn giao mã tự động hóa, fixture, sơ đồ nối dây và cấu hình thiết bị đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-and-operations-003
+    title: Bàn giao firmware, mã ký hiệu, dữ liệu hiệu chuẩn và bản dựng tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-and-operations-004
+    title: Hướng dẫn tái lập môi trường, chạy kiểm thử và diễn giải kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-and-operations-005
+    title: Bàn giao quy trình chẩn đoán, cứu hộ, cập nhật và rollback tại hiện trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-and-operations-006
+    title: Xác định chỉ số theo dõi, ngưỡng cảnh báo và cơ chế xử lý sự cố vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-and-operations-007
+    title: Quy định trách nhiệm bảo trì trạm thử, hiệu chuẩn và quản lý thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-and-operations-008
+    title: Quản lý thời hạn lưu bằng chứng, quyền truy cập và tài liệu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: handover-and-operations-009
+    title: Lập kế hoạch tái xác nhận khi thay linh kiện, đổi nhà cung cấp hoặc kết thúc vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

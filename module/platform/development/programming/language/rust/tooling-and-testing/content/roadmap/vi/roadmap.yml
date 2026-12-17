@@ -1,0 +1,60 @@
+roadmap:
+- id: cargo-package-crate
+  title: Cargo, package và crate
+  purpose: Hiểu các đơn vị tổ chức và vòng lặp phát triển của dự án Rust.
+  objectives:
+  - Phân biệt package, crate thư viện và crate thực thi.
+  - Sắp xếp mã nguồn và target theo quy ước của Cargo.
+  - Dùng cargo check, build và run trong vòng lặp phát triển.
+  - Phân biệt edition, phiên bản toolchain và MSRV khai báo bằng rust-version.
+- id: to-chuc-workspace
+  title: Tổ chức workspace
+  purpose: Quản lý nhiều package với cấu hình và thao tác nhất quán.
+  objectives:
+  - Xác định thành viên và chia sẻ cấu hình qua workspace.
+  - Chọn phạm vi thao tác theo package hoặc toàn workspace.
+  - Đặt resolver tại gốc workspace và khai báo resolver 3 cho virtual workspace.
+- id: phu-thuoc-feature
+  title: Phụ thuộc và feature
+  purpose: Kiểm soát đồ thị phụ thuộc và các khả năng được biên dịch.
+  objectives:
+  - Phân biệt ràng buộc phiên bản trong Cargo.toml với phiên bản khóa trong Cargo.lock.
+  - Khai báo dependency thường, dev-dependency và optional dependency phù hợp.
+  - Giải thích feature cộng gộp, feature mặc định và tác dụng của default-features.
+  - Dùng cargo tree để xem phụ thuộc và hiểu giới hạn lựa chọn theo MSRV của resolver 3.
+- id: kiem-tra-chat-luong
+  title: Kiểm tra chất lượng mã
+  purpose: Duy trì định dạng thống nhất và xử lý chẩn đoán có chủ đích.
+  objectives:
+  - Định dạng mã bằng cargo fmt và kiểm tra định dạng mà không sửa file.
+  - Chạy cargo clippy và đánh giá gợi ý theo ngữ cảnh.
+  - Thiết lập mức lint và chính sách cảnh báo phù hợp với dự án.
+- id: thiet-ke-kiem-thu
+  title: Thiết kế kiểm thử
+  purpose: Xác minh hành vi và ngăn lỗi quay lại khi mã thay đổi.
+  objectives:
+  - Phân biệt unit test và integration test theo phạm vi cần kiểm chứng.
+  - Viết kiểm thử cho trường hợp đúng, đầu vào lỗi và điều kiện biên.
+  - Chọn test cần chạy và tránh phụ thuộc trạng thái dùng chung khi test chạy song song.
+- id: tai-lieu-vi-du
+  title: Tài liệu và ví dụ
+  purpose: Biến cách dùng API thành tài liệu có thể kiểm chứng.
+  objectives:
+  - Viết chú thích rustdoc giải thích hợp đồng và cách sử dụng API.
+  - Dùng doctest để kiểm tra ví dụ trong tài liệu.
+  - Tạo và xem tài liệu bằng cargo doc, giữ ví dụ đồng bộ với mã.
+- id: tich-hop-lien-tuc
+  title: Tích hợp liên tục
+  purpose: Tự động kiểm tra chất lượng và các cam kết tương thích.
+  objectives:
+  - Đưa kiểm tra định dạng, lint, test và tài liệu vào CI.
+  - Kiểm tra trên stable, MSRV và các nền tảng đã cam kết hỗ trợ.
+  - Kiểm chứng các cấu hình feature thuộc phạm vi hỗ trợ của dự án.
+  - Dùng --locked khi cần giữ nguyên lockfile và kiểm tra cập nhật dependency ở lượt chạy riêng.
+- id: dong-goi-phat-hanh
+  title: Đóng gói và phát hành
+  purpose: Chuẩn bị package để người khác sử dụng và nâng cấp được.
+  objectives:
+  - Đánh giá thay đổi API, SemVer và ghi chú phát hành.
+  - Hoàn thiện metadata, giấy phép và kiểm tra danh sách file trong package.
+  - Xác minh bằng cargo publish --dry-run trước khi thực hiện phát hành.

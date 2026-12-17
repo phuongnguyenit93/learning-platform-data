@@ -1,0 +1,115 @@
+menu:
+  - title: "Kiến trúc dịch vụ"
+    slug: service-architecture
+    index: 0
+  - title: "Khởi tạo và cấu hình"
+    slug: initialization-and-configuration
+    index: 1
+  - title: "Context và vòng đời"
+    slug: context-and-lifecycle
+    index: 2
+  - title: "Mạng và DNS"
+    slug: networking-and-dns
+    index: 3
+  - title: "TCP và UDP"
+    slug: tcp-and-udp
+    index: 4
+  - title: "TLS và HTTPS"
+    slug: tls-and-https
+    index: 5
+  - title: "Giao thức HTTP"
+    slug: http-protocol
+    index: 6
+  - title: "Máy chủ HTTP"
+    slug: http-server
+    index: 7
+  - title: "Router và middleware"
+    slug: routing-and-middleware
+    index: 8
+  - title: "HTTP client"
+    slug: http-client
+    index: 9
+  - title: "Thiết kế REST"
+    slug: rest-api-design
+    index: 10
+  - title: "JSON và validation"
+    slug: json-and-validation
+    index: 11
+  - title: "Hợp đồng API"
+    slug: api-contracts
+    index: 12
+  - title: "Xác thực"
+    slug: authentication
+    index: 13
+  - title: "Phân quyền và bảo mật"
+    slug: authorization-and-security
+    index: 14
+  - title: "Tệp và tài nguyên"
+    slug: files-and-resources
+    index: 15
+  - title: "Kết nối thời gian thực"
+    slug: realtime-connections
+    index: 16
+  - title: "Protobuf và gRPC"
+    slug: protobuf-and-grpc
+    index: 17
+  - title: "Vận hành gRPC"
+    slug: grpc-operations
+    index: 18
+  - title: "Mô hình dữ liệu"
+    slug: data-modeling
+    index: 19
+  - title: "Truy cập SQL"
+    slug: sql-access
+    index: 20
+  - title: "Truy vấn SQL"
+    slug: sql-queries
+    index: 21
+  - title: "Giao dịch"
+    slug: transactions
+    index: 22
+  - title: "Schema và migration"
+    slug: schema-and-migrations
+    index: 23
+  - title: "Công cụ dữ liệu"
+    slug: data-access-tools
+    index: 24
+  - title: "Cơ sở dữ liệu quan hệ"
+    slug: relational-databases
+    index: 25
+  - title: "Dữ liệu phi quan hệ"
+    slug: nonrelational-data
+    index: 26
+  - title: "Cache và Redis"
+    slug: caching-and-redis
+    index: 27
+  - title: "Hàng đợi và sự kiện"
+    slug: queues-and-events
+    index: 28
+  - title: "Tác vụ nền"
+    slug: background-jobs
+    index: 29
+  - title: "Kiểm thử đơn vị"
+    slug: unit-testing
+    index: 30
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 31
+  - title: "Quan sát hệ thống"
+    slug: observability
+    index: 32
+  - title: "Độ tin cậy"
+    slug: reliability
+    index: 33
+  - title: "Hiệu năng"
+    slug: performance
+    index: 34
+  - title: "Triển khai"
+    slug: deployment
+    index: 35
+  - title: "Vận hành dữ liệu"
+    slug: data-operations
+    index: 36
+  - title: "Dự án thực hành"
+    slug: practice-projects
+    index: 37

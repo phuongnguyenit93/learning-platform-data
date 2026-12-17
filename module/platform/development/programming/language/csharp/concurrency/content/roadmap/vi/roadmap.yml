@@ -1,0 +1,56 @@
+roadmap:
+  - id: mo-hinh-bat-dong-bo-task-va-async-await
+    title: "Mô hình Task và async/await"
+    purpose: "Hiểu cách thực thi tác vụ bất đồng bộ không chặn luồng bằng Task và cặp từ khóa async/await."
+    objectives:
+      - "Phân biệt tác vụ phụ thuộc I/O và tác vụ tính toán CPU trong .NET."
+      - "Sử dụng đúng kiểu trả về Task, Task<T>, ValueTask và tránh async void."
+      - "Nắm cơ chế state machine và tác động của ConfigureAwait lên ngữ cảnh đồng bộ."
+
+  - id: dieu-phoi-va-chay-song-song-tac-vu
+    title: "Điều phối và song song hóa tác vụ"
+    purpose: "Kết hợp nhiều tác vụ đồng thời và khai thác xử lý song song an toàn qua TPL."
+    objectives:
+      - "Điều phối nhiều tác vụ bất đồng bộ với Task.WhenAll và Task.WhenAny."
+      - "Áp dụng Parallel.ForEachAsync và TPL cho bài toán song song CPU hoặc I/O có giới hạn."
+      - "Xử lý ngoại lệ tổng hợp khi một hoặc nhiều tác vụ con thất bại."
+
+  - id: huy-bo-tac-vu-voi-cancellation-token
+    title: "Truyền tín hiệu hủy với CancellationToken"
+    purpose: "Kiểm soát vòng đời và dừng sớm các tác vụ đang chạy theo cơ chế hủy hợp tác."
+    objectives:
+      - "Phân biệt vai trò phát tín hiệu của CancellationTokenSource và nhận tín hiệu của CancellationToken."
+      - "Truyền token xuyên suốt chuỗi lời gọi bất đồng bộ và kiểm tra OperationCanceledException."
+      - "Thiết lập hết thời gian chờ tự động bằng CancelAfter hoặc linked token."
+
+  - id: luong-du-lieu-bat-dong-bo-iasyncenumerable
+    title: "Luồng dữ liệu bất đồng bộ IAsyncEnumerable"
+    purpose: "Phát và tiêu thụ chuỗi dữ liệu theo thời gian mà không phải nạp toàn bộ vào bộ nhớ."
+    objectives:
+      - "Tạo luồng bất đồng bộ bằng async IAsyncEnumerable<T> và yield return."
+      - "Duyệt phần tử theo nhu cầu phía tiêu thụ bằng cú pháp await foreach."
+      - "Hỗ trợ hủy luồng đúng chuẩn với thuộc tính EnumeratorCancellation và WithCancellation."
+
+  - id: kenh-truyen-du-lieu-system-threading-channels
+    title: "Kênh truyền với System.Threading.Channels"
+    purpose: "Xây dựng hàng đợi producer-consumer bất đồng bộ có kiểm soát áp lực ngược (backpressure)."
+    objectives:
+      - "Lựa chọn giữa kênh không giới hạn và kênh giới hạn dung lượng (bounded channel)."
+      - "Đọc ghi dữ liệu an toàn qua ChannelWriter và ChannelReader.ReadAllAsync."
+      - "Đóng kênh đúng vòng đời với Complete để báo hiệu kết thúc cho bên tiêu thụ."
+
+  - id: dong-bo-trang-thai-va-tranh-tranh-chap
+    title: "Đồng bộ trạng thái dùng chung"
+    purpose: "Bảo vệ dữ liệu chia sẻ giữa nhiều tác vụ đồng thời mà không làm nghẽn tiến trình bất đồng bộ."
+    objectives:
+      - "Áp dụng lock, Interlocked và ConcurrentDictionary cho đoạn mã đồng bộ ngắn."
+      - "Sử dụng SemaphoreSlim.WaitAsync để khóa loại trừ hoặc giới hạn đồng thời qua ranh giới await."
+      - "Nhận diện rủi ro race condition và không dùng lock bao quanh biểu thức await."
+
+  - id: chan-doan-be-tac-va-loi-thuc-thi
+    title: "Chẩn đoán bế tắc và lỗi đồng thời"
+    purpose: "Phòng ngừa và truy vết nguyên nhân deadlock, cạn kiệt ThreadPool khi vận hành hệ thống."
+    objectives:
+      - "Nhận diện mẫu sync-over-async (.Result, .Wait) gây deadlock trên SynchronizationContext."
+      - "Phát hiện tình trạng ThreadPool starvation do chặn luồng đồng bộ hàng loạt."
+      - "Sử dụng công cụ chẩn đoán như dotnet-dump và dotnet-stack để kiểm tra ngăn xếp bị treo."

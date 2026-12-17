@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Dùng tài khoản tín dụng làm đơn vị phân tích khi nhiều thẻ cùng chia sẻ hạn mức. Phân biệt trả đủ, trả một phần, trả tối thiểu, không trả và không có nghĩa vụ đến hạn. Tách thay đổi hạn mức khỏi biến động dư nợ, đối chiếu lợi ích với chi phí ưu đãi. Dùng lại phân tích quá hạn từ LENDING_ANALYTICS. Vòng đời sao kê thuộc BUSINESS_DOMAIN_BANKING."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "CREDIT_CARD_PORTFOLIO_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đánh giá mức sử dụng hạn mức, hành vi trả nợ quay vòng và hiệu quả từng lứa phát hành thẻ tín dụng qua các kỳ sao kê."
+  }
+}

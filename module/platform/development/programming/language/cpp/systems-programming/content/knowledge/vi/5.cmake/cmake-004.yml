@@ -1,0 +1,3 @@
+menuLevel1: CMake thực hành
+menuLevel2: Kết nối dependency qua target_link_libraries và theo dõi yêu cầu được truyền giữa các target
+status: ""

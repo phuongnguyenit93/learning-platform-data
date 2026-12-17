@@ -1,0 +1,36 @@
+roadmap:
+- id: boundary
+  title: Ranh giới lưu trữ
+  purpose: Tách truy vấn và giao dịch khỏi lớp gọi.
+  objectives:
+  - Chọn provider và mô hình ánh xạ.
+  - Phân biệt mô hình lưu trữ và dữ liệu trả ra cho ứng dụng.
+  - Xác định thao tác nào phải cùng thành công hoặc cùng được hoàn tác.
+- id: sql
+  title: SQL và Dapper
+  purpose: Thực thi lệnh có tham số và quản lý kết nối.
+  objectives:
+  - Đọc kết quả bằng DataReader.
+  - Ánh xạ nhiều kiểu và áp dụng transaction.
+  - Đối chiếu ánh xạ giá trị NULL của DataReader và Dapper.
+- id: ef
+  title: Mô hình EF Core
+  purpose: Liên hệ truy vấn LINQ và thao tác lưu entity với câu lệnh SQL thực tế.
+  objectives:
+  - Kiểm tra SQL và lượng dữ liệu trả về.
+  - Chọn cách theo dõi entity phù hợp với thao tác đọc hoặc cập nhật.
+  - Tái hiện hai lần sửa xung đột bằng hai DbContext độc lập.
+- id: migrations
+  title: Nâng cấp dữ liệu
+  purpose: Kiểm tra schema trên dữ liệu sẵn có.
+  objectives:
+  - Đọc SQL migration và lập phương án phục hồi.
+  - Thử nâng cấp trên hệ quản trị đại diện.
+  - Xác minh số bản ghi và ràng buộc sau khi chuyển đổi dữ liệu.
+- id: project
+  title: Đối chiếu cách triển khai
+  purpose: Chọn cách lưu đơn hàng theo phép đo.
+  objectives:
+  - So sánh kết quả của ba cách truy vấn.
+  - Xác minh ghi đơn và sự kiện trong một giao dịch.
+  - Đo số lượt gọi và thời gian phản hồi với cùng dữ liệu đầu vào.

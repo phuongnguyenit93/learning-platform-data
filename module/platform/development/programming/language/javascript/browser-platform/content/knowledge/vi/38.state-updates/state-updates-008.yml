@@ -1,0 +1,3 @@
+menuLevel1: Luồng cập nhật trạng thái
+menuLevel2: Tách hiệu ứng gọi API khỏi reducer và kiểm thử chuỗi sự kiện bằng cách phát lại
+status: ""

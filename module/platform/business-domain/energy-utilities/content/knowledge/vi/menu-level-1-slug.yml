@@ -1,0 +1,112 @@
+menu:
+  - title: "Bức tranh dịch vụ"
+    slug: utility-services
+    index: 0
+  - title: "Đối tượng nghiệp vụ"
+    slug: customers-contracts-and-meters
+    index: 1
+  - title: "Đăng ký cấp dịch vụ"
+    slug: service-applications
+    index: 2
+  - title: "Khảo sát và đấu nối"
+    slug: site-surveys-and-connections
+    index: 3
+  - title: "Hợp đồng dịch vụ"
+    slug: utility-service-contracts
+    index: 4
+  - title: "Thay đổi chủ thể"
+    slug: account-holder-and-payer-changes
+    index: 5
+  - title: "Điểm sử dụng và điểm đo"
+    slug: service-and-metering-points
+    index: 6
+  - title: "Thiết bị đo"
+    slug: metering-devices
+    index: 7
+  - title: "Lắp, tháo và thay thiết bị"
+    slug: meter-installation-and-replacement
+    index: 8
+  - title: "Công việc hiện trường"
+    slug: field-service-orders
+    index: 9
+  - title: "Chu kỳ và lịch ghi chỉ số"
+    slug: meter-reading-schedules
+    index: 10
+  - title: "Thu thập số đo"
+    slug: meter-data-collection
+    index: 11
+  - title: "Kiểm tra số đo"
+    slug: meter-reading-validation
+    index: 12
+  - title: "Ước tính sản lượng"
+    slug: consumption-estimation
+    index: 13
+  - title: "Điện năng tích lũy"
+    slug: cumulative-electricity-metering
+    index: 14
+  - title: "Đo đếm theo khoảng thời gian"
+    slug: interval-metering
+    index: 15
+  - title: "Sản lượng nước"
+    slug: water-consumption
+    index: 16
+  - title: "Đo đếm dùng chung"
+    slug: shared-metering
+    index: 17
+  - title: "Danh mục biểu giá"
+    slug: tariff-catalog
+    index: 18
+  - title: "Tính tiền điện"
+    slug: electricity-charges
+    index: 19
+  - title: "Tính tiền nước"
+    slug: water-charges
+    index: 20
+  - title: "Tách kỳ và phân bổ"
+    slug: billing-period-splits-and-proration
+    index: 21
+  - title: "Vận hành kỳ hóa đơn"
+    slug: billing-cycle-operations
+    index: 22
+  - title: "Phát hành hóa đơn"
+    slug: utility-bill-issuance
+    index: 23
+  - title: "Nhận số thực sau phát hành"
+    slug: late-actual-meter-readings
+    index: 24
+  - title: "Điều chỉnh sai sót"
+    slug: billing-corrections
+    index: 25
+  - title: "Thu tiền và phân bổ"
+    slug: utility-payment-allocation
+    index: 26
+  - title: "Công nợ và bảo đảm"
+    slug: arrears-and-security-deposits
+    index: 27
+  - title: "Ngừng và cấp lại dịch vụ"
+    slug: disconnection-and-reconnection
+    index: 28
+  - title: "Khiếu nại đo đếm"
+    slug: metering-disputes
+    index: 29
+  - title: "Sự cố cấp dịch vụ"
+    slug: service-outages
+    index: 30
+  - title: "Trao đổi dữ liệu ngành"
+    slug: utility-data-exchange
+    index: 31
+  - title: "Đối soát vận hành"
+    slug: utility-operations-reconciliation
+    index: 32
+  - title: "Truy vết và phân quyền"
+    slug: utility-access-and-audit-trails
+    index: 33
+  - title: "Chuyển đổi dữ liệu"
+    slug: utility-data-migration
+    index: 34
+  - title: "Nghiệm thu nghiệp vụ"
+    slug: utility-service-acceptance
+    index: 35
+  - title: "Thực hành liên hoàn"
+    slug: meter-to-bill-case-study
+    index: 36

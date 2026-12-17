@@ -1,0 +1,3 @@
+menuLevel1: Struct
+menuLevel2: Derived trait cho Debug, Clone, Copy, PartialEq, Eq và Default
+status: ""

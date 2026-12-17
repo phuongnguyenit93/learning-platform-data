@@ -1,0 +1,3 @@
+menuLevel1: Cài và nâng cấp CLI
+menuLevel2: Cài CLI từ wheel đã tạo bằng uv tool install hoặc pipx install
+status: ""

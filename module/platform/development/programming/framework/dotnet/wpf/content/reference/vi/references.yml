@@ -1,0 +1,16 @@
+references:
+- title: Microsoft Learn — Windows Presentation Foundation Overview
+  url: https://learn.microsoft.com/en-us/dotnet/desktop/wpf/overview/
+  description: Giới thiệu WPF cho Windows, XAML, control, bố cục, binding và cách kết nối giao diện với mã ứng dụng.
+- title: Microsoft Learn — WPF data binding
+  url: https://learn.microsoft.com/en-us/dotnet/desktop/wpf/data/
+  description: Cơ chế nguồn dữ liệu, đường dẫn và chiều cập nhật của binding.
+- title: Microsoft Learn — WPF threading model
+  url: https://learn.microsoft.com/en-us/dotnet/desktop/wpf/advanced/threading-model
+  description: Dispatcher, luồng giao diện và điều phối công việc trong WPF.
+- title: Microsoft Learn — Optimize WPF control performance
+  url: https://learn.microsoft.com/en-us/dotnet/desktop/wpf/advanced/optimizing-performance-controls
+  description: Đánh giá ảo hóa giao diện, tái sử dụng phần tử và chi phí hiển thị danh sách lớn.
+- title: Microsoft Learn — WPF commanding overview
+  url: https://learn.microsoft.com/en-us/dotnet/desktop/wpf/advanced/commanding-overview
+  description: Phân biệt lệnh, phần tử phát lệnh và đích thực thi khi kết nối nút bấm với thao tác bàn phím.

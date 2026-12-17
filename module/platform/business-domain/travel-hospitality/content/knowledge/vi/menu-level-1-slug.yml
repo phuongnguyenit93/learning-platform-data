@@ -1,0 +1,109 @@
+menu:
+  - title: "Chuỗi kinh doanh du lịch"
+    slug: travel-value-chain
+    index: 0
+  - title: "Hồ sơ khách và bên thanh toán"
+    slug: guest-and-payer-profiles
+    index: 1
+  - title: "Danh mục phòng"
+    slug: room-inventory
+    index: 2
+  - title: "Dịch vụ và suất phục vụ"
+    slug: guest-services-and-capacity
+    index: 3
+  - title: "Gói du lịch và hành trình"
+    slug: travel-packages-and-itineraries
+    index: 4
+  - title: "Hợp đồng cung ứng"
+    slug: travel-supplier-contracts
+    index: 5
+  - title: "Cấu trúc giá"
+    slug: rate-structure
+    index: 6
+  - title: "Giá theo khách và kỳ ở"
+    slug: occupancy-and-stay-based-rates
+    index: 7
+  - title: "Ưu đãi và bán thêm"
+    slug: promotions-and-upselling
+    index: 8
+  - title: "Điều kiện bán"
+    slug: booking-restrictions
+    index: 9
+  - title: "Lịch phòng và công suất"
+    slug: room-availability-and-occupancy
+    index: 10
+  - title: "Giữ chỗ và danh sách chờ"
+    slug: booking-holds-and-waitlists
+    index: 11
+  - title: "Quỹ phòng và đặt đoàn"
+    slug: room-blocks-and-group-bookings
+    index: 12
+  - title: "Bán vượt công suất"
+    slug: overbooking
+    index: 13
+  - title: "Phân phối đa kênh"
+    slug: multichannel-distribution
+    index: 14
+  - title: "Báo giá và chọn dịch vụ"
+    slug: quotes-and-service-selection
+    index: 15
+  - title: "Hồ sơ đặt chỗ"
+    slug: reservation-records
+    index: 16
+  - title: "Xác nhận nhà cung cấp"
+    slug: supplier-confirmations
+    index: 17
+  - title: "Đồng bộ hồ sơ đặt"
+    slug: reservation-synchronization
+    index: 18
+  - title: "Sửa đổi đặt chỗ"
+    slug: reservation-changes
+    index: 19
+  - title: "Hủy và khách không đến"
+    slug: cancellations-and-no-shows
+    index: 20
+  - title: "Chuẩn bị đón khách"
+    slug: pre-arrival-preparation
+    index: 21
+  - title: "Nhận phòng"
+    slug: guest-check-in
+    index: 22
+  - title: "Buồng phòng và bảo trì"
+    slug: housekeeping-and-maintenance
+    index: 23
+  - title: "Phục vụ trong kỳ ở"
+    slug: in-stay-services
+    index: 24
+  - title: "Điều hành tour và đón trả"
+    slug: tour-operations-and-transfers
+    index: 25
+  - title: "Trả phòng"
+    slug: guest-check-out
+    index: 26
+  - title: "Bảng kê và phân bổ chi phí"
+    slug: guest-folios-and-charge-allocation
+    index: 27
+  - title: "Thu tiền và bảo đảm thẻ"
+    slug: payments-and-card-guarantees
+    index: 28
+  - title: "Hoàn tiền và tranh chấp"
+    slug: travel-refunds-and-disputes
+    index: 29
+  - title: "Đối soát đại lý"
+    slug: agency-reconciliation
+    index: 30
+  - title: "Công nợ nhà cung cấp"
+    slug: travel-supplier-payables
+    index: 31
+  - title: "Kết thúc ngày và doanh thu"
+    slug: night-audit-and-revenue
+    index: 32
+  - title: "Hiệu quả kinh doanh"
+    slug: hospitality-performance
+    index: 33
+  - title: "Chất lượng và kiểm soát phục vụ"
+    slug: guest-service-quality-controls
+    index: 34
+  - title: "Thực hành chuỗi đặt chỗ"
+    slug: reservation-lifecycle-case-study
+    index: 35

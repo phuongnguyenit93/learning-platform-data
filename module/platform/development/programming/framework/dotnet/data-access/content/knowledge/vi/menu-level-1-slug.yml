@@ -1,0 +1,97 @@
+menu:
+  - title: "Nền tảng truy cập dữ liệu"
+    slug: data-access-fundamentals
+    index: 0
+  - title: "SQL và mô hình quan hệ"
+    slug: sql-and-relational-models
+    index: 1
+  - title: "Provider và cấu hình"
+    slug: providers-and-configuration
+    index: 2
+  - title: "Kết nối và connection pool"
+    slug: connections-and-pooling
+    index: 3
+  - title: "Lệnh SQL và tham số"
+    slug: sql-commands-and-parameters
+    index: 4
+  - title: "Đọc dữ liệu bằng ADO.NET"
+    slug: ado-net-data-reading
+    index: 5
+  - title: "Ghi dữ liệu bằng ADO.NET"
+    slug: ado-net-data-writing
+    index: 6
+  - title: "Bất đồng bộ và hủy tác vụ"
+    slug: async-and-cancellation
+    index: 7
+  - title: "Giao dịch và mức cô lập"
+    slug: transactions-and-isolation
+    index: 8
+  - title: "Dapper căn bản"
+    slug: dapper-basics
+    index: 9
+  - title: "Ánh xạ Dapper nâng cao"
+    slug: advanced-dapper-mapping
+    index: 10
+  - title: "Dapper trong nghiệp vụ"
+    slug: dapper-in-business-workflows
+    index: 11
+  - title: "EF Core và DbContext"
+    slug: ef-core-and-dbcontext
+    index: 12
+  - title: "Mô hình EF Core"
+    slug: ef-core-modeling
+    index: 13
+  - title: "Quan hệ EF Core"
+    slug: ef-core-relationships
+    index: 14
+  - title: "LINQ và dịch truy vấn"
+    slug: linq-and-query-translation
+    index: 15
+  - title: "Tải dữ liệu liên quan"
+    slug: loading-related-data
+    index: 16
+  - title: "Theo dõi thay đổi"
+    slug: change-tracking
+    index: 17
+  - title: "Lưu dữ liệu với EF Core"
+    slug: ef-core-data-persistence
+    index: 18
+  - title: "Cập nhật đồng thời"
+    slug: optimistic-concurrency
+    index: 19
+  - title: "Migration và schema"
+    slug: migrations-and-schema
+    index: 20
+  - title: "Hiệu năng EF Core"
+    slug: ef-core-performance
+    index: 21
+  - title: "Filter và interceptor"
+    slug: filters-and-interceptors
+    index: 22
+  - title: "EF Core theo provider"
+    slug: provider-specific-ef-core
+    index: 23
+  - title: "Kiến trúc lớp dữ liệu"
+    slug: data-layer-architecture
+    index: 24
+  - title: "Phục hồi và thử lại"
+    slug: resilience-and-retries
+    index: 25
+  - title: "Kiểm thử lớp dữ liệu"
+    slug: data-layer-testing
+    index: 26
+  - title: "Chẩn đoán và vận hành"
+    slug: diagnostics-and-operations
+    index: 27
+  - title: "Bảo mật lớp lưu trữ"
+    slug: storage-security
+    index: 28
+  - title: "Dự án quản lý đơn hàng"
+    slug: order-management-project
+    index: 29
+  - title: "Outbox và tính nhất quán"
+    slug: outbox-and-consistency
+    index: 30
+  - title: "Lựa chọn cách truy cập"
+    slug: choosing-data-access
+    index: 31

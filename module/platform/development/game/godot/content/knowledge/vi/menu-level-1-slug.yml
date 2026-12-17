@@ -1,0 +1,106 @@
+menu:
+  - title: "Nền tảng Godot"
+    slug: godot-fundamentals
+    index: 0
+  - title: "Godot Editor"
+    slug: godot-editor
+    index: 1
+  - title: "Node và SceneTree"
+    slug: nodes-and-scene-tree
+    index: 2
+  - title: "Scene và tái sử dụng"
+    slug: reusable-scenes
+    index: 3
+  - title: "GDScript"
+    slug: gdscript
+    index: 4
+  - title: "Dữ liệu và phép toán"
+    slug: data-types-and-operators
+    index: 5
+  - title: "Signal và group"
+    slug: signals-and-groups
+    index: 6
+  - title: "Resource"
+    slug: resources
+    index: 7
+  - title: "Input và vòng lặp"
+    slug: input-and-game-loop
+    index: 8
+  - title: "Không gian 2D"
+    slug: coordinate-spaces-2d
+    index: 9
+  - title: "Vật lý 2D"
+    slug: physics-2d
+    index: 10
+  - title: "TileMapLayer"
+    slug: tile-map-layers
+    index: 11
+  - title: "Không gian 3D"
+    slug: coordinate-spaces-3d
+    index: 12
+  - title: "Vật lý 3D"
+    slug: physics-3d
+    index: 13
+  - title: "AI và điều hướng"
+    slug: ai-and-navigation
+    index: 14
+  - title: "Hoạt ảnh"
+    slug: animation
+    index: 15
+  - title: "Tween và chuyển cảnh"
+    slug: tweens-and-transitions
+    index: 16
+  - title: "Vật liệu và shader"
+    slug: materials-and-shaders
+    index: 17
+  - title: "Ánh sáng và kết xuất"
+    slug: lighting-and-rendering
+    index: 18
+  - title: "Âm thanh"
+    slug: audio
+    index: 19
+  - title: "Giao diện Control"
+    slug: control-nodes-and-ui
+    index: 20
+  - title: "Tiếp cận và bản địa hóa"
+    slug: accessibility-and-localization
+    index: 21
+  - title: "Lưu tiến trình"
+    slug: saving-progress
+    index: 22
+  - title: "Pipeline tài nguyên"
+    slug: asset-pipeline
+    index: 23
+  - title: "Kiến trúc trò chơi"
+    slug: game-architecture
+    index: 24
+  - title: "Multiplayer"
+    slug: multiplayer
+    index: 25
+  - title: "Mở rộng Editor"
+    slug: editor-plugins
+    index: 26
+  - title: "Mở rộng với GDExtension"
+    slug: gdextension
+    index: 27
+  - title: "Kiểm thử và gỡ lỗi"
+    slug: testing-and-debugging
+    index: 28
+  - title: "Đo và tối ưu"
+    slug: profiling-and-optimization
+    index: 29
+  - title: "Export và phát hành"
+    slug: export-presets-and-distribution
+    index: 30
+  - title: "Máy chủ Godot riêng"
+    slug: dedicated-servers
+    index: 31
+  - title: "Mẫu gameplay Godot"
+    slug: gameplay-patterns
+    index: 32
+  - title: "Phát hành bản Godot"
+    slug: release-validation-and-patching
+    index: 33
+  - title: "Dự án hoàn chỉnh"
+    slug: capstone-projects
+    index: 34

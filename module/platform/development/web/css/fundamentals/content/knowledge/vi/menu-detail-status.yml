@@ -1,0 +1,3052 @@
+menu:
+- slug: syntax-and-integration
+  title: Cú pháp và tích hợp
+  childs:
+  - slug: syntax-and-integration-001
+    title: Vai trò của CSS trong quan hệ giữa cấu trúc HTML, trình bày và hành vi giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-integration-002
+    title: Cấu trúc rule, declaration, property, value và at-rule
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-integration-003
+    title: Tích hợp CSS bằng stylesheet ngoài, style nội bộ và thuộc tính style
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-integration-004
+    title: Đường dẫn tài nguyên, URL tương đối và cách tổ chức stylesheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-integration-005
+    title: Thứ tự nạp CSS bằng @import với điều kiện media, supports() và layer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-integration-006
+    title: Comment, khoảng trắng và cách trình duyệt bỏ qua khai báo không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-integration-007
+    title: Phân biệt shorthand với longhand và tác động của giá trị được đặt lại ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-integration-008
+    title: Các giai đoạn xác định giá trị từ khai báo đến giá trị dùng để hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-and-integration-009
+    title: Sử dụng DevTools để xem stylesheet, thử thuộc tính và nhận biết lỗi cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: selectors
+  title: Bộ chọn
+  childs:
+  - slug: selectors-001
+    title: Bộ chọn phần tử, class, ID và universal selector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-002
+    title: Bộ chọn thuộc tính với điều kiện tồn tại, giá trị và cách so khớp chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-003
+    title: Kết hợp bộ chọn hậu duệ, con trực tiếp và phần tử anh em
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-004
+    title: Pseudo-class trạng thái cho hover, active, checked, disabled và focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-005
+    title: Tạo kiểu cho đích liên kết và vùng chứa focus bằng :target và :focus-within
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-006
+    title: Giới hạn tạo kiểu cho liên kết đã truy cập bằng :visited
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-007
+    title: Pseudo-class cấu trúc với first-child, last-child, nth-child và nth-of-type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-008
+    title: Dùng :nth-child(even of :not([hidden])) để tô xen kẽ các hàng còn lại sau khi lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-009
+    title: Nhóm và phủ định điều kiện bằng :is(), :where() và :not()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-010
+    title: Dùng :has() để mô tả quan hệ theo phần tử con hoặc phần tử liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-011
+    title: Pseudo-element ::before, ::after, ::first-line, ::marker và ::selection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-012
+    title: CSS nesting, ký hiệu & và cách suy luận bộ chọn sau khi lồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: selectors-013
+    title: Thiết kế bộ chọn có phạm vi rõ ràng và tránh phụ thuộc quá chặt vào cấu trúc DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cascade-and-inheritance
+  title: Cascade và kế thừa
+  childs:
+  - slug: cascade-and-inheritance-001
+    title: Thứ tự áp dụng theo origin, mức quan trọng và các giai đoạn của cascade
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cascade-and-inheritance-002
+    title: Tính specificity và phân biệt với thứ tự xuất hiện trong stylesheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cascade-and-inheritance-003
+    title: Ảnh hưởng của :is(), :not(), :has() và :where() đến specificity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cascade-and-inheritance-004
+    title: Thuộc tính kế thừa mặc định và cách truy tìm giá trị từ phần tử cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cascade-and-inheritance-005
+    title: Dùng inherit, initial, unset, revert và revert-layer theo mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cascade-and-inheritance-006
+    title: Khai báo cascade layer bằng @layer và thiết lập thứ tự lớp kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cascade-and-inheritance-007
+    title: Thứ tự ưu tiên của khai báo thường và !important bên trong cascade layer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cascade-and-inheritance-008
+    title: Tác động của inline style, animation và transition khi phân giải giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cascade-and-inheritance-009
+    title: Giới hạn phạm vi bằng @scope và xét độ gần khi phân giải cascade
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cascade-and-inheritance-010
+    title: Chẩn đoán xung đột kiểu và giảm nhu cầu dùng !important
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: units-and-math
+  title: Đơn vị và phép tính
+  childs:
+  - slug: units-and-math-001
+    title: Phân biệt độ dài tuyệt đối, tương đối và đơn vị dùng cho góc hoặc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-002
+    title: Sử dụng px, em và rem theo nhu cầu kích thước thành phần và chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-003
+    title: Hiểu phần trăm được tính theo tham chiếu khác nhau tùy thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-004
+    title: Dùng vw, vh, vmin, vmax và các đơn vị viewport sv, lv, dv
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-005
+    title: Đơn vị ch, ex, lh và rlh trong bố cục phụ thuộc kiểu chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-006
+    title: Tính toán giá trị bằng calc() và kiểm tra kiểu đơn vị tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-007
+    title: Đặt giới hạn và kích thước linh hoạt bằng min(), max() và clamp()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-008
+    title: Làm tròn kích thước và tính phần dư bằng round(), mod() và rem()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-009
+    title: Tính tọa độ và khoảng cách bằng hàm lượng giác, pow() và hypot()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-010
+    title: Phân biệt auto, số không và giá trị không hợp lệ trong tính kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: units-and-math-011
+    title: Lựa chọn đơn vị theo khả năng phóng to, tính thích ứng và độ dễ bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: box-model
+  title: Mô hình hộp
+  childs:
+  - slug: box-model-001
+    title: Các vùng content, padding, border và margin của hộp phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: box-model-002
+    title: Khác biệt giữa content-box với border-box và thiết lập box-sizing nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: box-model-003
+    title: Tính kích thước ngoài khi kết hợp width, padding và border
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: box-model-004
+    title: Margin dương, margin âm và tác động đến khoảng cách bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: box-model-005
+    title: Margin collapsing và các điều kiện khiến lề dọc gộp hoặc không gộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: box-model-006
+    title: Phân biệt khoảng cách bằng margin, padding và gap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: box-model-007
+    title: Border, outline và ảnh hưởng khác nhau đến kích thước bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: box-model-008
+    title: Hiểu hộp của phần tử inline, replaced element và nội dung xuống dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: box-model-009
+    title: Quan sát mô hình hộp trong DevTools để tìm nguyên nhân lệch kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flow-and-display
+  title: Luồng và hiển thị
+  childs:
+  - slug: flow-and-display-001
+    title: Luồng tài liệu thông thường và vai trò của block với inline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-002
+    title: Phân biệt các giá trị display bên ngoài và mô hình bố cục bên trong
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-003
+    title: Sử dụng inline-block, flow-root và các trường hợp cần tạo formatting context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-004
+    title: Block formatting context và ảnh hưởng đến float, tràn nội dung hoặc margin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-005
+    title: Inline formatting context, line box và cách vertical-align căn ảnh theo baseline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-006
+    title: Float và clear trong bố cục nội dung văn bản bao quanh hình ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-007
+    title: Chia văn bản thành nhiều cột bằng column-count, column-width và column-gap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-008
+    title: Cân bằng cột, đặt tiêu đề bằng column-span và kiểm soát ngắt cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-009
+    title: 'Khác biệt giữa display: none, visibility: hidden và opacity: 0'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-010
+    title: 'Tác động của display: contents đến hộp hiển thị và kiểm tra khả năng tiếp cận'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-011
+    title: Phân biệt thay đổi thứ tự trực quan với thứ tự DOM và thứ tự đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flow-and-display-012
+    title: Lựa chọn normal flow, Flexbox hoặc Grid theo quan hệ giữa các phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sizing-and-overflow
+  title: Kích thước và tràn
+  childs:
+  - slug: sizing-and-overflow-001
+    title: Width, height, min-width, max-width, min-height và max-height
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-002
+    title: Kích thước nội tại với min-content, max-content và fit-content
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-003
+    title: Giữ tỉ lệ hộp bằng aspect-ratio và phối hợp với kích thước nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-004
+    title: Hiểu automatic minimum size trong Flexbox và Grid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-005
+    title: Điều khiển overflow theo từng trục bằng visible, hidden, clip, auto và scroll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-006
+    title: Phân biệt hộp bị cắt, vùng cuộn và ảnh hưởng đến phần tử định vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-007
+    title: Xử lý chuỗi dài bằng overflow-wrap, word-break và hyphens
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-008
+    title: Đặt text-overflow cùng điều kiện tạo dấu rút gọn văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-009
+    title: Giữ chỗ cho thanh cuộn bằng scrollbar-gutter và hạn chế cuộn lan bằng overscroll-behavior
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-010
+    title: Phân biệt scroll-margin trên đích với scroll-padding trên vùng cuộn khi có thanh đầu sticky
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-011
+    title: Dùng scroll-behavior cho liên kết neo và tắt cuộn mượt khi người dùng chọn giảm chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sizing-and-overflow-012
+    title: Cuộn theo điểm dừng bằng scroll snap và kiểm tra khả năng sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: positioning-and-stacking
+  title: Định vị và xếp lớp
+  childs:
+  - slug: positioning-and-stacking-001
+    title: Phân biệt static, relative, absolute, fixed và sticky
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positioning-and-stacking-002
+    title: Xác định containing block cho phần tử định vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positioning-and-stacking-003
+    title: Đặt vị trí bằng inset hoặc các thuộc tính cạnh theo hệ tọa độ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positioning-and-stacking-004
+    title: Điều kiện hoạt động của sticky và tác động của ancestor có overflow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positioning-and-stacking-005
+    title: Stacking context, stacking order và giới hạn tác dụng của z-index
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positioning-and-stacking-006
+    title: Những thuộc tính tạo stacking context như transform, opacity và isolation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positioning-and-stacking-007
+    title: Phân biệt vị trí trong luồng với lớp phủ và xử lý không gian bị chiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positioning-and-stacking-008
+    title: Top layer, ::backdrop và kiểu hiển thị cho dialog hoặc popover
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: positioning-and-stacking-009
+    title: Thiết kế tooltip, menu nổi và lớp phủ không che khuất nội dung quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: anchor-positioning
+  title: Định vị theo điểm neo
+  childs:
+  - slug: anchor-positioning-001
+    title: Phân biệt điểm neo ngầm định và điểm neo khai báo bằng anchor-name và position-anchor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anchor-positioning-002
+    title: Chọn vùng đặt lớp nổi bằng position-area và căn cạnh bằng anchor()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anchor-positioning-003
+    title: Dùng anchor-size() để lớp nổi theo kích thước phần tử gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anchor-positioning-004
+    title: Xử lý va chạm ở mép vùng cuộn bằng position-try-fallbacks và @position-try
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anchor-positioning-005
+    title: Giới hạn tên neo bằng anchor-scope khi cùng một thành phần xuất hiện nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: flexbox
+  title: Flexbox
+  childs:
+  - slug: flexbox-001
+    title: Thiết lập flex container, flex item, trục chính và trục phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexbox-002
+    title: Điều khiển hướng bằng flex-direction và xuống dòng bằng flex-wrap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexbox-003
+    title: Cơ chế phân phối không gian của flex-basis, flex-grow và flex-shrink
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexbox-004
+    title: Đọc shorthand flex và chọn giá trị theo ý định co giãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexbox-005
+    title: Căn chỉnh bằng justify-content, align-items, align-self và align-content
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexbox-006
+    title: Sử dụng gap và auto margin để tạo khoảng cách hoặc đẩy phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexbox-007
+    title: 'Khắc phục tràn nội dung do min-width: auto và kích thước nội tại'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexbox-008
+    title: Hiểu kích thước phần trăm, nhiều dòng và giới hạn của bố cục một chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexbox-009
+    title: Ảnh hưởng của order và hướng đảo chiều đến thứ tự đọc hoặc điều hướng bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: flexbox-010
+    title: Xây dựng thanh điều hướng, hàng nút và bố cục chia vùng bằng Flexbox
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: grid
+  title: Grid
+  childs:
+  - slug: grid-001
+    title: Thiết lập grid container và định nghĩa hàng, cột cùng khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-002
+    title: Phân phối track bằng fr, auto, minmax() và kích thước nội tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-003
+    title: Sử dụng repeat(), auto-fit và auto-fill cho lưới thích ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-004
+    title: Định vị phần tử bằng đường lưới, span và tên đường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-005
+    title: Tạo khu vực bố cục bằng grid-template-areas
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-006
+    title: Phân biệt explicit grid, implicit grid và quy tắc tạo track tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-007
+    title: Điều khiển auto-placement bằng grid-auto-flow và đánh giá chế độ dense
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-008
+    title: Căn chỉnh item, track và toàn lưới theo hai trục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-009
+    title: Dùng subgrid để đồng bộ hàng hoặc cột giữa các thành phần lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-010
+    title: Khắc phục tràn track do min-content và dùng minmax(0, 1fr) đúng ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grid-011
+    title: Giữ thứ tự đọc hợp lý khi bố trí phần tử khác thứ tự DOM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: responsive-design
+  title: Giao diện thích ứng
+  childs:
+  - slug: responsive-design-001
+    title: Thiết kế bố cục linh hoạt theo nội dung trước khi thêm breakpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-design-002
+    title: Viết media query theo chiều rộng, chiều cao, hướng màn hình và cú pháp khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-design-003
+    title: Lựa chọn breakpoint tại điểm bố cục không còn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-design-004
+    title: Kết hợp kích thước linh hoạt, giới hạn chiều rộng và khoảng cách có thể co giãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-design-005
+    title: Thiết kế chữ và khoảng cách thích ứng bằng clamp() có giới hạn dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-design-006
+    title: Truy vấn hover và pointer để điều chỉnh tương tác theo khả năng thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-design-007
+    title: Phân biệt viewport bố cục, vùng nhìn thấy và ảnh hưởng của thanh giao diện di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-design-008
+    title: Xử lý safe area bằng env() trong giao diện sát mép thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-design-009
+    title: Kiểm tra nội dung dài, bản dịch, xoay màn hình và phóng to giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: responsive-design-010
+    title: Tránh phụ thuộc vào tên thiết bị hoặc tập độ phân giải cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: container-queries
+  title: Truy vấn vùng chứa
+  childs:
+  - slug: container-queries-001
+    title: Phân biệt container query với media query trong thiết kế thành phần tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-queries-002
+    title: Thiết lập container-type và hiểu tác động của containment
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-queries-003
+    title: Đặt container-name để chọn đúng vùng chứa trong cây phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-queries-004
+    title: Viết @container theo inline-size hoặc kích thước được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-queries-005
+    title: Hiểu việc truy vấn ancestor container thay vì kích thước của chính phần tử được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-queries-006
+    title: Sử dụng cqw, cqh, cqi, cqb, cqmin và cqmax theo vùng chứa tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-queries-007
+    title: Phối hợp nhiều container lồng nhau mà vẫn kiểm soát phạm vi truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-queries-008
+    title: Đánh giá style query theo khả năng hỗ trợ và chuẩn bị cách trình bày dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-queries-009
+    title: Truy vấn scroll-state để nhận biết phần tử đang bám cạnh, khớp điểm dừng hoặc còn cuộn được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-queries-010
+    title: Thiết kế card, thanh công cụ và khối nội dung tự thích ứng theo không gian được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: typography
+  title: Kiểu chữ
+  childs:
+  - slug: typography-001
+    title: Font stack, font-family và lựa chọn phông dự phòng phù hợp nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-002
+    title: Tải web font bằng @font-face và khai báo weight, style hoặc unicode-range
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-003
+    title: Dùng font-display để cân bằng thời điểm hiển thị chữ và việc thay phông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-004
+    title: Điều khiển font-size, font-weight, font-style và font-stretch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-005
+    title: Phông biến thiên và các trục điều chỉnh được phông hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-006
+    title: Thiết lập line-height, độ dài dòng và nhịp khoảng cách cho văn bản dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-007
+    title: Text-align, text-indent, letter-spacing và word-spacing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-008
+    title: White-space, text-wrap và cách xuống dòng theo mục đích trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-009
+    title: Gạch chân, text-decoration và biểu diễn liên kết vẫn nhận biết được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-010
+    title: Xử lý dấu tiếng Việt, phông dự phòng và khác biệt chỉ số phông gây xê dịch bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: typography-011
+    title: Điều chỉnh size-adjust và ascent-override của phông dự phòng để giảm xê dịch khi đổi phông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: color
+  title: Màu sắc
+  childs:
+  - slug: color-001
+    title: Khai báo màu bằng tên màu, hex, rgb() và hsl()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: color-002
+    title: Alpha, opacity và sự khác nhau khi làm trong suốt màu với cả phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: color-003
+    title: Dùng currentColor để đồng bộ màu chữ, đường viền và biểu tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: color-004
+    title: Không gian màu lab, lch, oklab, oklch và lựa chọn màu theo khả năng cảm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: color-005
+    title: Phạm vi màu hiển thị, gamut và kiểm tra cách trình duyệt xử lý màu ngoài phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: color-006
+    title: Pha màu bằng color-mix() cùng phương án dự phòng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: color-007
+    title: Điều chỉnh từng kênh của màu gốc bằng cú pháp màu tương đối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: color-008
+    title: Thiết kế hệ màu theo vai trò thay vì gắn trực tiếp tên màu vào thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: color-009
+    title: Kiểm tra tương phản của chữ, thành phần điều khiển và trạng thái tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: color-010
+    title: Kết hợp prefers-color-scheme, color-scheme và light-dark() với lựa chọn chủ đề của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: backgrounds-and-borders
+  title: Nền và đường viền
+  childs:
+  - slug: backgrounds-and-borders-001
+    title: Màu nền, ảnh nền và thứ tự chồng nhiều lớp background
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-borders-002
+    title: Điều khiển background-position, background-size và background-repeat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-borders-003
+    title: Background-origin, background-clip và ranh giới vùng tô nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-borders-004
+    title: Tạo gradient tuyến tính, xuyên tâm và hình nón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-borders-005
+    title: Thiết kế border, border-radius và các hình dạng hộp thông dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-borders-006
+    title: Sử dụng box-shadow và text-shadow với mức tương phản phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-borders-007
+    title: Outline và outline-offset cho chỉ báo focus hoặc trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-borders-008
+    title: Phân biệt filter, backdrop-filter và ảnh hưởng đến vùng được xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-borders-009
+    title: Phân biệt background-blend-mode với mix-blend-mode và giới hạn vùng hòa trộn bằng isolation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backgrounds-and-borders-010
+    title: Dùng clip-path hoặc mask cho hiệu ứng hình ảnh và kiểm tra phần nội dung bị che
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: images-and-media
+  title: Hình ảnh và media
+  childs:
+  - slug: images-and-media-001
+    title: Giữ ảnh trong giới hạn vùng chứa mà không làm sai tỉ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-media-002
+    title: Dùng object-fit và object-position cho ảnh hoặc video trong hộp cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-media-003
+    title: Kết hợp aspect-ratio với kích thước phần tử để dành chỗ trước khi media tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-media-004
+    title: Phân biệt ảnh nội dung trong HTML với ảnh trang trí bằng CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-media-005
+    title: Chọn nguồn ảnh nền theo độ phân giải và định dạng bằng image-set()
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-media-006
+    title: Điều khiển kích thước biểu tượng SVG và kế thừa màu qua currentColor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-media-007
+    title: Hiểu giới hạn tạo kiểu cho SVG được nhúng theo các hình thức khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-media-008
+    title: Thiết kế nội dung video hoặc iframe thích ứng trong bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-media-009
+    title: Tránh kéo giãn ảnh, cắt mất thông tin và phụ thuộc vào kích thước mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: images-and-media-010
+    title: Kiểm tra ảnh lỗi, ảnh chưa tải và nội dung thay thế trong thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tables-and-lists
+  title: Bảng và danh sách
+  childs:
+  - slug: tables-and-lists-001
+    title: Tạo kiểu danh sách bằng list-style và pseudo-element ::marker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-lists-002
+    title: Điều chỉnh vị trí marker mà vẫn giữ căn lề và xuống dòng dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-lists-003
+    title: Sử dụng CSS counter cho mục được đánh số theo cấu trúc nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-lists-004
+    title: Phân biệt generated content dùng để trang trí với nội dung cần có trong HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-lists-005
+    title: Tạo kiểu bảng bằng border-collapse, border-spacing và table-layout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-lists-006
+    title: Điều khiển độ rộng cột cùng nội dung dài trong bảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-lists-007
+    title: Thiết kế bảng có vùng cuộn trên màn hình hẹp mà vẫn giữ ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-lists-008
+    title: Tạo hàng xen kẽ, trạng thái được chọn và cột hoặc tiêu đề sticky
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tables-and-lists-009
+    title: Kiểm tra bảng khi phóng to, điều hướng bàn phím và in ra giấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms-and-interaction
+  title: Biểu mẫu và tương tác
+  childs:
+  - slug: forms-and-interaction-001
+    title: Tạo kiểu input, select, textarea và button với font cùng kích thước nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-002
+    title: Chuẩn hóa appearance có chọn lọc và giữ dấu hiệu tương tác quen thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-003
+    title: 'Tùy biến select và ::picker(select) bằng appearance: base-select, giữ kiểu gốc khi thiếu hỗ trợ'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-004
+    title: Phân biệt hover, focus, focus-visible và active trong trạng thái điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-005
+    title: Biểu diễn disabled, readonly, checked, indeterminate và trạng thái xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-006
+    title: Phân biệt :placeholder-shown, :invalid và :user-invalid trong quá trình nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-007
+    title: Dùng accent-color cho điều khiển có hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-008
+    title: Tạo kiểu placeholder mà vẫn phân biệt được với nhãn hoặc dữ liệu nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-009
+    title: Thiết kế vùng bấm, khoảng cách và focus ring cho thao tác bàn phím hoặc cảm ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-010
+    title: Chọn touch-action cho vùng vuốt ngang mà vẫn cho phép cuộn dọc và phóng to bằng hai ngón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-011
+    title: Hiển thị lỗi, gợi ý và trạng thái thành công mà không chỉ dựa vào màu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-012
+    title: Hiểu pointer-events và tránh làm giao diện có vẻ hoạt động khi thao tác đã bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-interaction-013
+    title: Kiểm tra giao diện biểu mẫu với chế độ tương phản cao và kiểu mặc định hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: variables-and-themes
+  title: Biến và chủ đề
+  childs:
+  - slug: variables-and-themes-001
+    title: Khai báo custom property và sử dụng var() với giá trị dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-themes-002
+    title: Phạm vi, cascade và tính kế thừa của custom property
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-themes-003
+    title: Phân biệt fallback của var() với khai báo bị vô hiệu ở thời điểm tính giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-themes-004
+    title: Phối hợp custom property với calc(), màu sắc và kích thước thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-themes-005
+    title: Tổ chức design token theo giá trị gốc, ý nghĩa sử dụng và thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-themes-006
+    title: Thiết kế chủ đề sáng, tối và tùy chọn chủ đề do người dùng điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-themes-007
+    title: Dùng @property để khai báo cú pháp, giá trị khởi tạo và quy tắc kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-themes-008
+    title: Kiểm soát vòng tham chiếu và sự phụ thuộc giữa các biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-themes-009
+    title: Phân biệt custom property của CSS với biến được xử lý trước khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transforms-and-transitions
+  title: Biến đổi và chuyển tiếp
+  childs:
+  - slug: transforms-and-transitions-001
+    title: Dịch chuyển, xoay, co giãn và skew bằng transform
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-002
+    title: Thứ tự phép biến đổi, transform-origin và hệ tọa độ của phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-003
+    title: Sử dụng các thuộc tính translate, rotate và scale theo nhu cầu kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-004
+    title: Biến đổi 3D với perspective, transform-style và backface-visibility
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-005
+    title: Điều khiển quỹ đạo bằng offset-path, offset-distance và offset-rotate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-006
+    title: Thiết lập transition-property, duration, delay và timing-function
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-007
+    title: Chọn thuộc tính nội suy được và nhận biết chuyển đổi rời rạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-008
+    title: Chuyển tiếp khi hiện và ẩn phần tử với @starting-style và transition-behavior ở chế độ allow-discrete
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-009
+    title: Chuyển tiếp tới kích thước nội tại bằng interpolate-size hoặc calc-size() khi có hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-010
+    title: 'Tránh transition: all khi không kiểm soát được thuộc tính thay đổi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transforms-and-transitions-011
+    title: Đảm bảo trạng thái cuối vẫn rõ ràng khi chuyển động bị giảm hoặc bị tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: animation
+  title: Hoạt ảnh
+  childs:
+  - slug: animation-001
+    title: Định nghĩa @keyframes và áp dụng animation cho phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-002
+    title: Điều khiển duration, delay, iteration-count, direction và fill-mode
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-003
+    title: Lựa chọn timing-function và đường cong chuyển động theo mục đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-004
+    title: Tạm dừng hoặc tiếp tục hoạt ảnh bằng animation-play-state
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-005
+    title: Phối hợp nhiều hoạt ảnh và hiểu xung đột khi cùng tác động một thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-006
+    title: Thiết kế phản hồi tương tác, trạng thái đang tải và chuyển cảnh vừa đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-007
+    title: Chọn scroll() hoặc view() cho animation-timeline và chuẩn bị hiệu ứng dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-008
+    title: Đặt tên timeline, chia sẻ bằng timeline-scope và giới hạn khoảng chạy với animation-range
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-009
+    title: Áp dụng prefers-reduced-motion và tránh dùng chuyển động làm nguồn thông tin duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-010
+    title: Kiểm tra tác động của hoạt ảnh lên layout, paint, compositing và mức sử dụng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: animation-011
+    title: Cách View Transitions ghép ảnh chụp trước và sau khi đổi nội dung hoặc chuyển trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accessibility
+  title: Khả năng tiếp cận
+  childs:
+  - slug: accessibility-001
+    title: Giữ nội dung sử dụng được khi phóng to chữ hoặc phóng to toàn trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-002
+    title: Thiết kế reflow để giảm cuộn hai chiều trong nội dung thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-003
+    title: Giữ thứ tự trực quan phù hợp thứ tự DOM và trình tự focus
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-004
+    title: Cung cấp chỉ báo focus dễ thấy và tránh bị vùng cắt hoặc lớp phủ che khuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-005
+    title: Kiểm tra kích thước đích bấm, khoảng cách và các ngoại lệ theo WCAG 2.2 mục 2.5.8
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-006
+    title: Đảm bảo tương phản đủ rõ cho văn bản, đường viền và trạng thái điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-007
+    title: Hỗ trợ forced-colors, màu hệ thống và hạn chế vô hiệu hóa điều chỉnh của người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-008
+    title: Tăng độ rõ của chữ và đường viền theo prefers-contrast, phân biệt với forced-colors
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-009
+    title: Không dùng riêng màu sắc, vị trí, hover hoặc chuyển động để truyền đạt ý nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-010
+    title: Lựa chọn cách ẩn nội dung theo nhu cầu hiển thị và truy cập bằng công nghệ hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-011
+    title: Kiểm tra việc người dùng thay đổi khoảng cách chữ, dòng, từ và đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accessibility-012
+    title: Phối hợp CSS với HTML có ngữ nghĩa thay vì dùng kiểu trình bày để thay thế ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: logical-properties
+  title: Thuộc tính logic
+  childs:
+  - slug: logical-properties-001
+    title: Phân biệt các trục inline, block với các cạnh vật lý trái, phải, trên, dưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logical-properties-002
+    title: Dùng margin, padding, border và inset theo thuộc tính logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logical-properties-003
+    title: Thay width hoặc height bằng inline-size hoặc block-size khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logical-properties-004
+    title: Điều chỉnh căn chỉnh theo start và end thay cho giả định trái hoặc phải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logical-properties-005
+    title: Thiết lập direction và writing-mode cho nội dung có hướng viết khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logical-properties-006
+    title: Kiểm soát văn bản trộn hướng và hiểu vai trò của unicode-bidi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logical-properties-007
+    title: Phối hợp thuộc tính logic với Flexbox, Grid và container query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: logical-properties-008
+    title: Kiểm tra bố cục khi chuyển ngôn ngữ, hướng viết hoặc độ dài bản dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: print-and-pagination
+  title: In và phân trang
+  childs:
+  - slug: print-and-pagination-001
+    title: Tạo stylesheet in bằng @media print và chọn nội dung cần xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-pagination-002
+    title: Thiết lập kích thước trang, hướng giấy và lề bằng @page theo khả năng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-pagination-003
+    title: Điều khiển ngắt trang bằng break-before, break-after và break-inside
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-pagination-004
+    title: Giảm dòng lẻ trong đoạn bằng widows và orphans
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-pagination-005
+    title: Điều chỉnh màu, nền và tương phản khi in với print-color-adjust cùng giới hạn thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-pagination-006
+    title: Hiển thị địa chỉ liên kết hoặc thông tin bổ sung khi tài liệu cần dùng ngoại tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-pagination-007
+    title: Đưa vùng cuộn, phần tử fixed hoặc sticky về cách trình bày phù hợp khi in
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-pagination-008
+    title: Giữ bảng, hình ảnh và khối nội dung trong giới hạn vùng trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: print-and-pagination-009
+    title: Kiểm tra print preview, xuất PDF và khác biệt phân trang giữa môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: css-architecture
+  title: Kiến trúc CSS
+  childs:
+  - slug: css-architecture-001
+    title: Tổ chức stylesheet theo nền tảng, bố cục, thành phần và tiện ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-architecture-002
+    title: Đặt tên class theo BEM và tách cấu trúc khỏi diện mạo theo OOCSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-architecture-003
+    title: So sánh cách phân lớp quy tắc của SMACSS, ITCSS và CUBE CSS trên một giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-architecture-004
+    title: Thiết kế độ ưu tiên thấp có kiểm soát bằng class, :where() và cascade layer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-architecture-005
+    title: Chọn cách reset hoặc normalize theo nhu cầu mà vẫn giữ hành vi hữu ích của trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-architecture-006
+    title: Tách biến thể, trạng thái và chủ đề để tránh nhân bản toàn bộ rule
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-architecture-007
+    title: Dùng CSS nesting có giới hạn để giữ bộ chọn dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-architecture-008
+    title: Phân định kiểu toàn cục với kiểu thành phần trong ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-architecture-009
+    title: Tài liệu hóa token, ràng buộc bố cục và hợp đồng giao diện giữa các thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-architecture-010
+    title: Rà soát mã CSS chết, khai báo lặp và các ngoại lệ cần giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cssom-and-rendered-values
+  title: CSSOM và giá trị hiển thị
+  childs:
+  - slug: cssom-and-rendered-values-001
+    title: Đọc cấu trúc CSSOM từ CSSStyleSheet qua cssRules đến từng CSSRule
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cssom-and-rendered-values-002
+    title: Đối chiếu giá trị do CSSOM trả về với kích thước thực tế của hộp sau layout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cssom-and-rendered-values-003
+    title: Phân biệt stylesheet gắn với tài liệu và stylesheet dùng chung giữa các shadow root
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cssom-and-rendered-values-004
+    title: Đọc kích thước có đơn vị bằng CSS Typed OM và đối chiếu với chuỗi CSS khi thiếu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compiled-css-analysis
+  title: Phân tích CSS đầu ra
+  childs:
+  - slug: compiled-css-analysis-001
+    title: Đọc bộ chọn sau khi biên dịch Sass và so sánh độ ưu tiên với CSS nesting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-002
+    title: Nhận diện xung đột bộ chọn CSS giữa hai module Sass có namespace riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-003
+    title: Nhận diện selector và khai báo lặp trong CSS sinh từ mixin, hàm và vòng lặp Sass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-004
+    title: Truy ngược khai báo đang áp dụng về tệp SCSS bằng source map của bản build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-005
+    title: So sánh thứ tự khai báo trước và sau khi plugin PostCSS tách các quy tắc lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-006
+    title: Đọc tiền tố do Autoprefixer sinh theo Browserslist và phân biệt với giá trị dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-007
+    title: Phân biệt utility Tailwind bị thiếu do ghép tên class với quy tắc bị ghi đè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-008
+    title: Truy từ utility Tailwind về biến chủ đề và cascade layer trong stylesheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-009
+    title: Truy tìm biến CSS quyết định màu nút Bootstrap khi ứng dụng ghi đè chủ đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-010
+    title: Dự đoán kết quả khi reset, kiểu thư viện và kiểu ứng dụng nằm ở các layer khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compiled-css-analysis-011
+    title: Đối chiếu hai bản build để tìm quy tắc bị lược bỏ hoặc bị trình duyệt bỏ qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: compatibility-and-fallbacks
+  title: Tương thích và dự phòng
+  childs:
+  - slug: compatibility-and-fallbacks-001
+    title: Xác định môi trường trình duyệt cần hỗ trợ trước khi chọn tính năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-002
+    title: Kiểm tra hỗ trợ thuộc tính hoặc giá trị bằng @supports
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-003
+    title: Thiết kế progressive enhancement từ bố cục cơ bản đến khả năng nâng cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-004
+    title: Khai báo giá trị dự phòng theo thứ tự phù hợp với cách trình duyệt bỏ qua cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-005
+    title: Đọc trạng thái tính năng và kiểm tra hành vi thực tế sau khi trình duyệt nhận cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-006
+    title: Sử dụng tiền tố hoặc công cụ xử lý CSS khi có căn cứ về môi trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-007
+    title: Kiểm tra khác biệt phông chữ, điều khiển biểu mẫu và cách làm tròn kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-008
+    title: Chuẩn bị cách trình bày dự phòng cho Grid nâng cao, container query, màu hoặc chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-009
+    title: Kiểm tra giao diện thực tế trên nhiều engine thay vì chỉ dựa vào kích thước mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-010
+    title: Chọn tập thuộc tính CSS cho email theo client và phân biệt hỗ trợ inline style với khối style
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-011
+    title: Chuyển các rule phù hợp thành inline style và kiểm tra thứ tự ưu tiên sau xử lý email
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-012
+    title: Thiết kế kiểu email có dự phòng khi media query, web font, ảnh nền hoặc chế độ tối bị giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: compatibility-and-fallbacks-013
+    title: Kiểm thử email đã gửi khi style bị loại, hình bị chặn hoặc client tự đổi màu và cỡ chữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experimental-css
+  title: Thử nghiệm CSS mới
+  childs:
+  - slug: experimental-css-001
+    title: Thử bố cục grid-lanes và đối chiếu thứ tự đọc với Grid và bố cục nhiều cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-css-002
+    title: Viết hàm CSS bằng @function và so sánh thời điểm tính với hàm Sass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-css-003
+    title: Thử giá trị có điều kiện bằng if() và kiểm tra kết quả khi nhánh không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimental-css-004
+    title: Thử ::scroll-button() và ::scroll-marker với liên kết điều hướng dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debugging-tools
+  title: Công cụ chẩn đoán
+  childs:
+  - slug: debugging-tools-001
+    title: Đọc Styles và Computed để truy tìm khai báo thắng trong cascade
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-tools-002
+    title: Xem box model và kích thước thực tế để phát hiện padding hoặc margin ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-tools-003
+    title: Dùng overlay Flexbox và Grid để quan sát trục, track, gap và vùng bố trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-tools-004
+    title: Chẩn đoán phần tử tràn ngang, chuỗi dài và giới hạn min-content
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-tools-005
+    title: Tìm containing block hoặc stacking context khiến định vị và z-index không như mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-tools-006
+    title: Mô phỏng viewport, media preference và trạng thái pseudo-class
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-tools-007
+    title: Kiểm tra web font, thay phông và nguyên nhân nội dung bị dịch chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-tools-008
+    title: Ghi lại ví dụ tái hiện tối thiểu để phân biệt lỗi CSS với cấu trúc HTML hoặc nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-tools-009
+    title: So sánh ảnh giao diện theo các kích thước, trạng thái và chế độ hiển thị đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rendering-performance
+  title: Hiệu năng hiển thị
+  childs:
+  - slug: rendering-performance-001
+    title: Hiểu các bước style calculation, layout, paint và compositing trong quá trình hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-002
+    title: Đo bằng công cụ hiệu năng trước khi thay đổi cấu trúc hoặc hiệu ứng CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-003
+    title: Nhận biết thay đổi CSS khiến tính lại bố cục, vẽ lại hoặc tạo lớp tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-004
+    title: Ưu tiên chuyển động phù hợp bằng transform hoặc opacity nhưng kiểm tra chi phí thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-005
+    title: Giảm vùng vẽ lớn và chi phí của shadow, filter, blur hoặc lớp phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-006
+    title: Dùng contain theo phạm vi layout, paint, size hoặc style và hiểu tác động đến bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-007
+    title: Dùng content-visibility cùng contain-intrinsic-size khi phù hợp để giảm công việc ngoài màn hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-008
+    title: Đánh giá will-change có giới hạn để tránh tạo quá nhiều lớp và tăng bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-009
+    title: Dành chỗ cho ảnh, font và nội dung động để giảm xê dịch bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-010
+    title: Tối ưu phân phối stylesheet, mã không dùng và tài nguyên CSS chặn hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rendering-performance-011
+    title: Kiểm tra hiệu năng cuộn, chuyển động và phản hồi trên thiết bị có tài nguyên hạn chế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interface-projects
+  title: Thực hành giao diện
+  childs:
+  - slug: interface-projects-001
+    title: Xây dựng trang nội dung có hệ chữ, nhịp khoảng cách và chiều rộng đọc phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-002
+    title: Xây dựng thanh điều hướng thích ứng bằng Flexbox với focus rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-003
+    title: Xây dựng lưới card bằng Grid và thành phần thay đổi theo container query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-004
+    title: Thiết kế biểu mẫu có đủ trạng thái nhập liệu, lỗi và điều hướng bàn phím
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-005
+    title: Xây dựng hệ chủ đề sáng tối dựa trên token và custom property
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-006
+    title: Thiết kế bảng dữ liệu có cuộn, tiêu đề sticky và cách in sử dụng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-007
+    title: Thêm chuyển tiếp hoặc hoạt ảnh cùng chế độ giảm chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-008
+    title: Chuyển bố cục sang hướng viết khác bằng thuộc tính logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-009
+    title: Chẩn đoán và sửa lỗi cascade, tràn nội dung hoặc xếp lớp trong giao diện mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-010
+    title: Chuyển bố cục float có chiều rộng cố định sang Grid và thuộc tính logic theo từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-011
+    title: Đánh giá sản phẩm qua khả năng tiếp cận, bản in, tương thích và số đo hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-projects-012
+    title: Đồ án trang hội thảo có chủ đề sáng tối, bố cục RTL, bản in và báo cáo hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

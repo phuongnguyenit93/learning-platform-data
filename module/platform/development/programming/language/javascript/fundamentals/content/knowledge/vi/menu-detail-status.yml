@@ -1,0 +1,3097 @@
+menu:
+- slug: javascript-basics
+  title: Nền tảng JavaScript
+  childs:
+  - slug: javascript-basics-001
+    title: Vai trò của JavaScript và mối quan hệ với tiêu chuẩn ECMAScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-basics-002
+    title: Phân biệt ngôn ngữ JavaScript với môi trường trình duyệt và Node.js
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-basics-003
+    title: Chạy tệp JavaScript đầu tiên bằng Node.js và đối chiếu kết quả trong bảng điều khiển trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-basics-004
+    title: Sửa một lỗi gõ sai tên biến bằng cách đọc thông báo, tên tệp và số dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-basics-005
+    title: Tập lệnh, mô-đun và các giai đoạn phân tích cú pháp, thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-basics-006
+    title: Chế độ nghiêm ngặt và các thay đổi hành vi so với mã không nghiêm ngặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-basics-007
+    title: Quy ước đặt tên, chú thích và cách trình bày mã dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: javascript-basics-008
+    title: Nhận diện tính năng chuẩn và kiểm tra khả năng hỗ trợ của môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: syntax
+  title: Cú pháp cơ bản
+  childs:
+  - slug: syntax-001
+    title: Câu lệnh, biểu thức, khối lệnh và giá trị của biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-002
+    title: Từ khóa, định danh và các tên dành riêng của ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-003
+    title: Literal cho số, chuỗi, boolean, null, mảng và đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-004
+    title: Dấu chấm phẩy tự động và các tình huống xuống dòng dễ gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-005
+    title: Thứ tự ưu tiên, tính kết hợp và cách dùng dấu ngoặc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-006
+    title: Biểu thức dấu phẩy và sự khác nhau giữa toán tử với dấu phân cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: syntax-007
+    title: Khoảng trắng, chú thích một dòng và chú thích nhiều dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: variables-and-constants
+  title: Biến và hằng
+  childs:
+  - slug: variables-and-constants-001
+    title: Khai báo, khởi tạo, đọc và gán lại giá trị của biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-constants-002
+    title: Phân biệt var, let và const theo phạm vi và khả năng khai báo lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-constants-003
+    title: Quy tắc khởi tạo const và thay đổi nội dung đối tượng được tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-constants-004
+    title: Hoisting của khai báo var, let, const và vùng chết tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-constants-005
+    title: Biến toàn cục và nguy cơ tạo biến ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-constants-006
+    title: Khai báo nhiều biến, gán chuỗi và các lỗi nhầm lẫn thường gặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: variables-and-constants-007
+    title: Lựa chọn const hoặc let theo vòng đời và mục đích của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-types
+  title: Kiểu dữ liệu
+  childs:
+  - slug: data-types-001
+    title: 'Các kiểu nguyên thủy: undefined, null, boolean, number, bigint, string và symbol'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-002
+    title: Kiểu object và cách biểu diễn đối tượng, mảng, hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-003
+    title: Kiểu động và sự thay đổi kiểu của giá trị được gán cho biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-004
+    title: Dùng typeof và hiểu các trường hợp null, mảng, hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-005
+    title: Phân biệt null, undefined, thuộc tính không tồn tại và ô trống trong mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-006
+    title: Giá trị nguyên thủy, đối tượng bao và cơ chế truy cập phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-007
+    title: Kiểm tra kiểu bằng Array.isArray, instanceof và giới hạn của từng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-types-008
+    title: Phân biệt giá trị, kiểu dữ liệu và cách hiển thị trên bảng điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: type-coercion
+  title: Chuyển kiểu
+  childs:
+  - slug: type-coercion-001
+    title: Chuyển kiểu tường minh và chuyển kiểu ngầm trong biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-coercion-002
+    title: Chuyển sang chuỗi bằng String và phương thức toString
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-coercion-003
+    title: Chuyển sang số bằng Number, toán tử cộng một ngôi, parseInt và parseFloat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-coercion-004
+    title: Chuyển sang boolean và tập hợp các giá trị falsy, truthy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-coercion-005
+    title: Quy tắc chuyển kiểu của toán tử cộng và các toán tử số học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-coercion-006
+    title: So sánh lỏng, so sánh nghiêm ngặt và các trường hợp ép kiểu dễ nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-coercion-007
+    title: Chuyển đối tượng thành giá trị nguyên thủy với valueOf, toString và Symbol.toPrimitive
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-coercion-008
+    title: Giới hạn chuyển đổi giữa Number, BigInt và chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: type-coercion-009
+    title: Lựa chọn quy tắc chuyển kiểu rõ ràng cho dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operators
+  title: Toán tử
+  childs:
+  - slug: operators-001
+    title: Toán tử số học, lũy thừa, tăng giảm và giá trị trước sau cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-002
+    title: Toán tử gán và gán kết hợp trong biểu thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-003
+    title: Toán tử so sánh và cách so sánh chuỗi, số, đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-004
+    title: Toán tử logic và cơ chế đánh giá ngắn mạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-005
+    title: Toán tử nullish coalescing và phân biệt với toán tử OR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-006
+    title: Truy cập tùy chọn và các giới hạn của optional chaining
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-007
+    title: 'Toán tử gán logic: AND, OR và nullish'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-008
+    title: Toán tử bit, phép dịch bit và quy tắc xử lý số nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operators-009
+    title: Toán tử typeof, instanceof, in, delete, void và new
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: numbers-and-math
+  title: Số và toán học
+  childs:
+  - slug: numbers-and-math-001
+    title: Biểu diễn Number, độ chính xác số thực và sai số tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-math-002
+    title: Phân biệt NaN, Infinity, +0 và -0 bằng Number.isNaN, Number.isFinite và Object.is
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-math-003
+    title: Số nguyên an toàn, giới hạn Number và lựa chọn BigInt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-math-004
+    title: Phép toán BigInt, giới hạn tương tác với Number và phép chia nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-math-005
+    title: Làm tròn với Math.floor, Math.ceil, Math.round và Math.trunc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-math-006
+    title: Giá trị nhỏ nhất, lớn nhất, trị tuyệt đối, lũy thừa và căn bậc hai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-math-007
+    title: Lấy mẫu trong một khoảng bằng Math.random và nhận biết khi nào cần Web Crypto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-math-008
+    title: Định dạng số bằng toFixed, toPrecision và chuyển đổi hệ cơ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: numbers-and-math-009
+    title: So sánh số thực với ngưỡng sai số phù hợp ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: strings-and-unicode
+  title: Chuỗi và Unicode
+  childs:
+  - slug: strings-and-unicode-001
+    title: Tạo chuỗi bằng dấu nháy và template literal
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-002
+    title: Nội suy biểu thức, chuỗi nhiều dòng và ký tự escape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-003
+    title: Tính bất biến của chuỗi và truy cập phần tử theo chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-004
+    title: Độ dài UTF-16, code unit, code point và ký tự hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-005
+    title: Tìm kiếm, kiểm tra tiền tố, hậu tố và vị trí xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-006
+    title: Cắt chuỗi, thay thế, chia tách và ghép chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-007
+    title: Chuẩn hóa khoảng trắng, chữ hoa chữ thường và độ dài hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-008
+    title: Duyệt Unicode, dùng codePointAt, fromCodePoint và normalize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: strings-and-unicode-009
+    title: Tagged template và phân biệt nội dung chuỗi thô với chuỗi đã xử lý escape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conditionals
+  title: Điều kiện
+  childs:
+  - slug: conditionals-001
+    title: Cấu trúc if, else if, else và cách xác định nhánh thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditionals-002
+    title: Điều kiện kết hợp và cách làm rõ thứ tự đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditionals-003
+    title: Cấu trúc switch, nhãn case, default và hành vi rơi xuống nhánh tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditionals-004
+    title: So sánh nghiêm ngặt trong switch và phạm vi khai báo trong case
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditionals-005
+    title: Toán tử điều kiện ba ngôi và lựa chọn cách viết dễ đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditionals-006
+    title: Guard clause, trả về sớm và giảm mức lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conditionals-007
+    title: Xử lý null, undefined, chuỗi rỗng và số không trong điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loops
+  title: Vòng lặp
+  childs:
+  - slug: loops-001
+    title: Vòng lặp for và ba thành phần khởi tạo, điều kiện, cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loops-002
+    title: Vòng lặp while, do...while và thời điểm kiểm tra điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loops-003
+    title: Duyệt giá trị bằng for...of và yêu cầu iterable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loops-004
+    title: Duyệt khóa bằng for...in và ảnh hưởng của thuộc tính kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loops-005
+    title: Điều khiển vòng lặp với break, continue và nhãn lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loops-006
+    title: Phạm vi biến trong vòng lặp và closure theo từng lượt lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loops-007
+    title: Vòng lặp lồng nhau, điều kiện dừng và phòng tránh vòng lặp vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loops-008
+    title: Lựa chọn vòng lặp theo nhu cầu dừng sớm, lấy chỉ số và xử lý bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: functions
+  title: Hàm
+  childs:
+  - slug: functions-001
+    title: Khai báo hàm, biểu thức hàm và gọi hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-002
+    title: Hàm có tên, hàm ẩn danh và tham chiếu đến hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-003
+    title: Arrow function, cú pháp ngắn và các khác biệt về hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-004
+    title: Hoisting của khai báo hàm và thời điểm khởi tạo biểu thức hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-005
+    title: 'Hàm là giá trị: gán biến, truyền tham số và trả về từ hàm'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-006
+    title: Callback, hàm bậc cao và cách tách hành vi dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-007
+    title: Hàm gọi ngay và cách tạo phạm vi cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-008
+    title: Đệ quy, điều kiện cơ sở và giới hạn ngăn xếp lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: functions-009
+    title: Hàm thuần, tác dụng phụ và cách thiết kế trách nhiệm của hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parameters-and-returns
+  title: Tham số và kết quả
+  childs:
+  - slug: parameters-and-returns-001
+    title: Phân biệt tham số hình thức với đối số khi gọi hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parameters-and-returns-002
+    title: Tham số thiếu, đối số dư và giá trị undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parameters-and-returns-003
+    title: Tham số mặc định, thời điểm đánh giá và quan hệ với null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parameters-and-returns-004
+    title: Rest parameter và cách thu thập số lượng đối số thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parameters-and-returns-005
+    title: Đối tượng arguments và khác biệt giữa hàm thường với arrow function
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parameters-and-returns-006
+    title: Truyền giá trị nguyên thủy và truyền giá trị tham chiếu đến đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parameters-and-returns-007
+    title: Câu lệnh return, kết quả mặc định và trả về nhiều dữ liệu qua cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parameters-and-returns-008
+    title: Kiểm tra đầu vào và thiết kế hợp đồng giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scope-and-closures
+  title: Phạm vi và closure
+  childs:
+  - slug: scope-and-closures-001
+    title: Phạm vi toàn cục, mô-đun, hàm và khối lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-and-closures-002
+    title: Phạm vi từ vựng và chuỗi tra cứu biến qua các phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-and-closures-003
+    title: Che khuất tên biến và ảnh hưởng của khai báo lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-and-closures-004
+    title: Closure và việc giữ tham chiếu đến môi trường từ vựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-and-closures-005
+    title: Factory function, bộ đếm và trạng thái riêng bằng closure
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-and-closures-006
+    title: Closure trong callback, vòng lặp và xử lý bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-and-closures-007
+    title: Thời gian tồn tại của biến, đối tượng và dữ liệu được closure giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scope-and-closures-008
+    title: Nhận diện lỗi truy cập trước khởi tạo và xung đột tên trong phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: this-and-call-context
+  title: this và ngữ cảnh gọi
+  childs:
+  - slug: this-and-call-context-001
+    title: Giá trị this được xác định theo cách gọi hàm thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-and-call-context-002
+    title: Gọi hàm độc lập và ảnh hưởng của chế độ nghiêm ngặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-and-call-context-003
+    title: Gọi phương thức, tách phương thức và mất ngữ cảnh this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-and-call-context-004
+    title: Arrow function kế thừa this từ phạm vi bao quanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-and-call-context-005
+    title: Chỉ định this bằng call, apply và bind
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-and-call-context-006
+    title: Partial application với bind và các đối số được cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-and-call-context-007
+    title: Hàm khởi tạo, toán tử new và đối tượng được tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: this-and-call-context-008
+    title: Callback, phương thức đối tượng và lựa chọn cách giữ this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: arrays
+  title: Mảng
+  childs:
+  - slug: arrays-001
+    title: Tạo mảng, truy cập phần tử và cập nhật theo chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-002
+    title: Thuộc tính length, thêm phần tử và thay đổi kích thước mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-003
+    title: Phân biệt mảng rỗng, phần tử undefined và mảng có ô trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-004
+    title: Thêm bớt phần tử bằng push, pop, shift và unshift
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-005
+    title: Cắt, chèn, xóa và thay thế với slice và splice
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-006
+    title: Đảo mảng, điền giá trị và sao chép phần tử trong cùng mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-007
+    title: Tạo mảng bằng Array.from, Array.of và khởi tạo theo độ dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: arrays-008
+    title: Mảng nhiều chiều, cấu trúc lồng nhau và lỗi dùng chung tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: array-processing
+  title: Xử lý mảng
+  childs:
+  - slug: array-processing-001
+    title: Duyệt mảng bằng forEach và giới hạn của giá trị callback trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-002
+    title: Biến đổi phần tử bằng map và giữ quan hệ đầu vào đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-003
+    title: Lọc phần tử bằng filter và xây dựng điều kiện lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-004
+    title: Gộp dữ liệu bằng reduce, reduceRight và giá trị khởi đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-005
+    title: Tìm phần tử, chỉ số với find, findIndex và các biến thể tìm từ cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-006
+    title: Kiểm tra phần tử bằng some, every, includes, indexOf và lastIndexOf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-007
+    title: Sắp xếp bằng sort, hàm so sánh và tác động lên mảng gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-008
+    title: Các phương thức tạo bản sao khi sắp xếp, đảo, thay thế và cắt chèn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-009
+    title: Làm phẳng, nối và biến đổi kết hợp bằng flat, flatMap và concat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-010
+    title: Chuỗi xử lý dữ liệu, tránh biến đổi ngoài ý muốn và chọn phương thức phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: array-processing-011
+    title: Thực hành lọc đơn hàng đã thanh toán, tính tổng và kiểm tra trường hợp danh sách rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: objects
+  title: Đối tượng
+  childs:
+  - slug: objects-001
+    title: Tạo object literal và truy cập thuộc tính bằng dấu chấm hoặc dấu ngoặc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-002
+    title: Khóa dạng chuỗi, symbol và chuyển đổi khóa khi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-003
+    title: Thêm, cập nhật, xóa thuộc tính và dùng tên khóa tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-004
+    title: Thuộc tính viết tắt, phương thức viết ngắn và đối tượng lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-005
+    title: Kiểm tra thuộc tính riêng bằng Object.hasOwn và thuộc tính kế thừa bằng in
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-006
+    title: Duyệt khóa, giá trị, cặp khóa giá trị với Object.keys, values và entries
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-007
+    title: Chuyển đổi giữa danh sách cặp dữ liệu và đối tượng với Object.fromEntries
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: objects-008
+    title: Chọn object, mảng hoặc Map theo cấu trúc dữ liệu cần biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: object-properties
+  title: Thuộc tính đối tượng
+  childs:
+  - slug: object-properties-001
+    title: Thuộc tính dữ liệu và thuộc tính truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-properties-002
+    title: Đọc và định nghĩa property descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-properties-003
+    title: Các cờ writable, enumerable và configurable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-properties-004
+    title: Getter, setter và quản lý việc đọc ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-properties-005
+    title: Object.defineProperty, Object.defineProperties và giá trị mặc định của descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-properties-006
+    title: Khóa chuỗi, khóa symbol, thuộc tính không enumerable và cách liệt kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-properties-007
+    title: Ngăn mở rộng, niêm phong, đóng băng đối tượng và giới hạn đóng băng nông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: object-properties-008
+    title: Khác biệt giữa gán thuộc tính, sao chép giá trị và sao chép descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: destructuring-and-spread
+  title: Destructuring và spread
+  childs:
+  - slug: destructuring-and-spread-001
+    title: Tách gán phần tử mảng, bỏ qua phần tử và đổi chỗ biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: destructuring-and-spread-002
+    title: Tách gán thuộc tính đối tượng, đổi tên biến và khóa tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: destructuring-and-spread-003
+    title: Giá trị mặc định trong destructuring và hành vi với null, undefined
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: destructuring-and-spread-004
+    title: Tách gán cấu trúc lồng nhau và cách tránh lỗi khi thiếu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: destructuring-and-spread-005
+    title: Rest trong mẫu tách gán và các quy tắc vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: destructuring-and-spread-006
+    title: Spread khi gọi hàm, tạo mảng và sao chép đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: destructuring-and-spread-007
+    title: Thứ tự ghi đè thuộc tính khi ghép đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: destructuring-and-spread-008
+    title: Phân biệt spread, rest và giới hạn sao chép nông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: references-and-copying
+  title: Tham chiếu và sao chép
+  childs:
+  - slug: references-and-copying-001
+    title: So sánh giá trị nguyên thủy và so sánh danh tính đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-and-copying-002
+    title: Chia sẻ tham chiếu và tác động của việc cập nhật dữ liệu qua nhiều biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-and-copying-003
+    title: Sao chép nông bằng spread, slice và Object.assign
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-and-copying-004
+    title: Sao chép cấu trúc lồng nhau và giới hạn của từng cách tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-and-copying-005
+    title: Dùng structuredClone với dữ liệu lồng nhau, tham chiếu vòng và giá trị không sao chép được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-and-copying-006
+    title: Cập nhật bất biến với mảng và đối tượng lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-and-copying-007
+    title: Tham chiếu vòng và lỗi khi tuần tự hóa hoặc duyệt cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-and-copying-008
+    title: Khả năng truy cập của đối tượng, thu gom rác và tránh giữ tham chiếu không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: references-and-copying-009
+    title: Cập nhật một đơn hàng trong danh sách và kiểm tra đối tượng nào còn dùng chung tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prototypes
+  title: Prototype
+  childs:
+  - slug: prototypes-001
+    title: Prototype của đối tượng và chuỗi kế thừa thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-002
+    title: Thuộc tính riêng, thuộc tính kế thừa và cách phân giải tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-003
+    title: Object.getPrototypeOf, Object.create và đối tượng không có prototype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-004
+    title: Hàm khởi tạo và mối quan hệ giữa prototype với đối tượng được tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-005
+    title: Chia sẻ phương thức qua prototype và tránh dữ liệu khả biến dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-006
+    title: Toán tử instanceof và các giới hạn khi kiểm tra chuỗi prototype
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-007
+    title: Ghi đè thuộc tính, che khuất phương thức và hành vi this trong kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prototypes-008
+    title: Tránh thay đổi prototype tích hợp sẵn và kiểm soát dữ liệu khóa không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: classes
+  title: Lớp
+  childs:
+  - slug: classes-001
+    title: Khai báo lớp, biểu thức lớp, constructor và khởi tạo đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-002
+    title: Phương thức instance, trường dữ liệu và thời điểm khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-003
+    title: Trường riêng, phương thức riêng và kiểm soát truy cập bằng cú pháp dấu thăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-004
+    title: Thành viên static và khối khởi tạo static
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-005
+    title: Getter, setter và cách xây dựng giao diện truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-006
+    title: Kế thừa bằng extends và gọi constructor, phương thức cha bằng super
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-007
+    title: Ghi đè phương thức và quan hệ prototype của lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-008
+    title: So sánh lớp, hàm khởi tạo và factory function
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: classes-009
+    title: Lựa chọn kết hợp đối tượng hoặc kế thừa theo nhu cầu tổ chức mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: symbols
+  title: Symbol
+  childs:
+  - slug: symbols-001
+    title: Tạo symbol, tính duy nhất và mô tả dùng khi quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: symbols-002
+    title: Symbol làm khóa thuộc tính và cách truy cập, liệt kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: symbols-003
+    title: Symbol.for, Symbol.keyFor và sổ đăng ký symbol dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: symbols-004
+    title: Well-known symbol và vai trò mở rộng hành vi của đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: symbols-005
+    title: Symbol.iterator, Symbol.toPrimitive và Symbol.toStringTag
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: symbols-006
+    title: Phân biệt symbol, khóa chuỗi và trường riêng của lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: maps-and-sets
+  title: Map và Set
+  childs:
+  - slug: maps-and-sets-001
+    title: Tạo Map, thêm sửa, truy xuất, kiểm tra và xóa cặp khóa giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-002
+    title: Khóa đối tượng trong Map và quy tắc so sánh SameValueZero
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-003
+    title: Duyệt Map theo thứ tự chèn và chuyển đổi với mảng, đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-004
+    title: Gom nhóm theo khóa thuộc tính với Object.groupBy và đọc kết quả có prototype null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-005
+    title: Dùng Map.groupBy khi cần giữ danh tính đối tượng làm khóa nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-006
+    title: Tạo Set, thêm xóa, kiểm tra phần tử và loại bỏ giá trị trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-007
+    title: Duyệt Set và xây dựng các phép hợp, giao, hiệu tập hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-008
+    title: Kiểm tra quan hệ tập con, tập cha và hai tập rời nhau với các phương thức của Set
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-009
+    title: So sánh Map với object và Set với mảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-010
+    title: WeakMap, WeakSet và quản lý liên kết với đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: maps-and-sets-011
+    title: Lựa chọn bộ sưu tập theo truy cập, tính duy nhất và vòng đời dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-algorithms
+  title: Thuật toán trên dữ liệu
+  childs:
+  - slug: data-algorithms-001
+    title: Xác định đầu vào, đầu ra và các trường hợp biên trước khi chọn thuật toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-algorithms-002
+    title: Đếm lượt so sánh và ước lượng chi phí thời gian, bộ nhớ khi kích thước đầu vào tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-algorithms-003
+    title: Đếm tần suất bằng Map và tìm phần tử lặp đầu tiên bằng Set
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-algorithms-004
+    title: So sánh ghép hai danh sách bằng find với lập chỉ mục Map khi khóa thiếu hoặc trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-algorithms-005
+    title: Dùng hai con trỏ để ghép hai dãy đã sắp xếp mà vẫn giữ đủ phần tử trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-algorithms-006
+    title: Tính tổng lớn nhất của một cửa sổ trượt và xử lý kích thước cửa sổ không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-algorithms-007
+    title: Tìm kiếm nhị phân trên mảng đã sắp xếp và xác định vị trí đầu tiên khi có giá trị trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-algorithms-008
+    title: Duyệt cây thư mục bằng ngăn xếp hoặc hàng đợi và so sánh thứ tự kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-algorithms-009
+    title: Biểu diễn đồ thị bằng Map và Set, đánh dấu đỉnh đã thăm để vòng lặp kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-algorithms-010
+    title: Kiểm tra thuật toán tối ưu bằng cách đối chiếu với lời giải đơn giản trên nhiều bộ dữ liệu nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iterators-and-generators
+  title: Iterator và generator
+  childs:
+  - slug: iterators-and-generators-001
+    title: Iterable, iterator và giao thức next với value, done
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-and-generators-002
+    title: Tạo đối tượng có thể duyệt bằng Symbol.iterator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-and-generators-003
+    title: 'Các cấu trúc tiêu thụ iterable: for...of, spread và destructuring'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-and-generators-004
+    title: Hàm generator, yield và trạng thái tạm dừng thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-and-generators-005
+    title: Truyền giá trị qua next và ủy quyền bằng yield*
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-and-generators-006
+    title: Kết thúc iterator, return, throw và dọn dẹp tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-and-generators-007
+    title: Xây dựng chuỗi dữ liệu lười bằng generator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iterators-and-generators-008
+    title: Async iterable, async generator và duyệt bằng for await...of
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-handling
+  title: Xử lý lỗi
+  childs:
+  - slug: error-handling-001
+    title: Phân biệt lỗi cú pháp, lỗi thực thi và lỗi logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-002
+    title: Các lớp lỗi chuẩn và thông tin name, message, stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-003
+    title: Ném lỗi bằng throw và lựa chọn đối tượng Error
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-004
+    title: Bắt lỗi bằng try...catch và phạm vi biến lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-005
+    title: Khối finally, dọn dẹp và ảnh hưởng của return hoặc throw trong finally
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-006
+    title: Tạo lớp lỗi riêng và bảo toàn nguyên nhân lỗi bằng cause
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-007
+    title: Phân loại lỗi, bổ sung ngữ cảnh và ném lại lỗi cần xử lý ở tầng ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-008
+    title: Giá trị lỗi, ngoại lệ và cách chọn hợp đồng báo thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-handling-009
+    title: Xử lý lỗi đồng bộ, Promise bị từ chối và giới hạn của try...catch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-model
+  title: Mô hình thực thi
+  childs:
+  - slug: execution-model-001
+    title: Execution context, ngăn xếp lời gọi và thứ tự thực thi đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-002
+    title: Chạy đến khi hoàn tất và tác động của tác vụ tính toán kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-003
+    title: Vai trò của môi trường chủ trong lập lịch tác vụ bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-004
+    title: Phân biệt tác vụ và microtask trong thứ tự xử lý hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-005
+    title: Thứ tự thực thi callback Promise và các hàm lập lịch do môi trường cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-006
+    title: Chia nhỏ công việc và phối hợp các bước xử lý bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-007
+    title: Dự đoán kết quả từ mã trộn thao tác đồng bộ và bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promises
+  title: Promise
+  childs:
+  - slug: promises-001
+    title: Trạng thái pending, fulfilled, rejected và quá trình giải quyết Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promises-002
+    title: Tạo Promise bằng executor, resolve và reject
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promises-003
+    title: Chuỗi then, giá trị trả về và sự tiếp nối giữa các Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promises-004
+    title: Lan truyền lỗi qua catch, throw và Promise bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promises-005
+    title: Dọn dẹp bằng finally và bảo toàn kết quả của chuỗi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promises-006
+    title: Promise.resolve, Promise.reject và tiếp nhận thenable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promises-007
+    title: Phối hợp bằng Promise.all và thu thập kết quả bằng allSettled
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promises-008
+    title: Cạnh tranh bằng Promise.race, Promise.any và xử lý AggregateError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promises-009
+    title: Chuyển API callback thành Promise và tránh lồng chuỗi không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promises-010
+    title: Nhận diện Promise chưa được xử lý và giới hạn của cơ chế hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-await
+  title: Async và await
+  childs:
+  - slug: async-await-001
+    title: Khai báo async function và Promise luôn được trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-await-002
+    title: Dùng await, tạm dừng hàm và tiếp tục qua microtask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-await-003
+    title: Trả về giá trị, trả về Promise và lan truyền lỗi từ hàm async
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-await-004
+    title: Try...catch...finally trong luồng xử lý có await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-await-005
+    title: Chạy tuần tự hoặc đồng thời và xác định phụ thuộc giữa các công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-await-006
+    title: Duyệt danh sách bất đồng bộ với for...of và các nhóm Promise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-await-007
+    title: Giới hạn đồng thời, giữ thứ tự kết quả và thu thập lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-await-008
+    title: Top-level await trong mô-đun và ảnh hưởng đến mô-đun phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-await-009
+    title: Thiết kế timeout, hủy và thử lại với khả năng của môi trường chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-await-010
+    title: Tải đơn hàng theo từng trang và giữ kết quả của các trang thành công khi một trang báo lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: json
+  title: JSON
+  childs:
+  - slug: json-001
+    title: Cú pháp JSON và khác biệt với object literal trong JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-002
+    title: Phân tích dữ liệu bằng JSON.parse và xử lý dữ liệu không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-003
+    title: Chuyển dữ liệu thành chuỗi bằng JSON.stringify
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-004
+    title: Tùy biến dữ liệu bằng replacer, reviver và phương thức toJSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-005
+    title: Định dạng khoảng trắng và lựa chọn thuộc tính được tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-006
+    title: Giới hạn với undefined, hàm, symbol, BigInt và tham chiếu vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-007
+    title: Bảo toàn kiểu dữ liệu và lý do JSON không thay thế mọi cách sao chép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dates-and-times
+  title: Ngày và giờ
+  childs:
+  - slug: dates-and-times-001
+    title: Tạo Date từ thời gian hiện tại, timestamp và các thành phần lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-002
+    title: Timestamp theo mili giây và phân biệt với đơn vị giây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-003
+    title: Đọc, cập nhật thành phần ngày giờ theo giờ địa phương và UTC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-004
+    title: Chuỗi ISO, phân tích ngày giờ và tránh định dạng đầu vào mơ hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-005
+    title: So sánh thời điểm, tính khoảng thời gian và kiểm tra Invalid Date
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-006
+    title: Múi giờ, thay đổi giờ theo mùa và giới hạn khi cộng trừ ngày lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dates-and-times-007
+    title: Lựa chọn biểu diễn thời điểm, ngày lịch và khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: temporal
+  title: Thời gian với Temporal
+  childs:
+  - slug: temporal-001
+    title: Kiểm tra môi trường có Temporal và chọn cách chạy ví dụ với API có sẵn hoặc polyfill
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-002
+    title: Chọn Temporal.Instant, PlainDate, PlainTime hay PlainDateTime cho từng loại dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-003
+    title: Biểu diễn kỳ thanh toán bằng PlainYearMonth và ngày kỷ niệm hằng năm bằng PlainMonthDay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-004
+    title: Chuyển một thời điểm sang giờ địa phương với Temporal.ZonedDateTime và múi giờ IANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-005
+    title: Xử lý giờ địa phương bị lặp hoặc bị bỏ qua khi đổi giờ theo mùa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-006
+    title: Dùng Temporal.Duration để so sánh cộng một ngày lịch với cộng 24 giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-007
+    title: Tính chênh lệch giữa hai mốc bằng until và chọn đơn vị làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-008
+    title: Lưu và phục hồi ngày lịch, thời điểm và múi giờ qua chuỗi ISO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temporal-009
+    title: Chuyển Date sang Temporal.Instant rồi đối chiếu mốc thời gian trước và sau khi chuyển đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regular-expressions
+  title: Biểu thức chính quy
+  childs:
+  - slug: regular-expressions-001
+    title: Tạo RegExp bằng literal hoặc constructor và xử lý escape
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regular-expressions-002
+    title: Chèn văn bản tìm kiếm vào mẫu động bằng RegExp.escape và kiểm tra ký tự đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regular-expressions-003
+    title: Cờ biểu thức chính quy và ảnh hưởng tới việc tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regular-expressions-004
+    title: Lớp ký tự, tập ký tự, khoảng lặp và lựa chọn nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regular-expressions-005
+    title: Nhóm bắt, nhóm có tên, nhóm không bắt và tham chiếu ngược
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regular-expressions-006
+    title: Ranh giới, neo vị trí và lookaround
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regular-expressions-007
+    title: Kiểm tra, trích xuất bằng test, exec, match và matchAll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regular-expressions-008
+    title: Tìm kiếm, thay thế, chia tách chuỗi với biểu thức chính quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regular-expressions-009
+    title: Trạng thái lastIndex khi dùng cờ global hoặc sticky
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regular-expressions-010
+    title: Unicode, dữ liệu đầu vào và tránh mẫu có chi phí khớp quá lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: internationalization
+  title: Quốc tế hóa
+  childs:
+  - slug: internationalization-001
+    title: Locale, danh sách ưu tiên và tùy chọn định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-002
+    title: Định dạng số, phần trăm và tiền tệ với Intl.NumberFormat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-003
+    title: Định dạng ngày giờ và chỉ định múi giờ với Intl.DateTimeFormat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-004
+    title: So sánh, sắp xếp chuỗi theo ngôn ngữ với Intl.Collator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-005
+    title: Quy tắc số nhiều và thời gian tương đối với các API Intl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-006
+    title: Tách từ, câu và cụm ký tự bằng Intl.Segmenter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: internationalization-007
+    title: Tách dữ liệu gốc khỏi chuỗi hiển thị đã được định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: binary-data
+  title: Dữ liệu nhị phân
+  childs:
+  - slug: binary-data-001
+    title: ArrayBuffer và cách biểu diễn vùng nhớ nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-002
+    title: TypedArray, kiểu phần tử và phạm vi giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-003
+    title: Tạo view dùng chung vùng đệm và nhận diện tác động của việc ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-004
+    title: Phân biệt subarray, slice và sao chép dữ liệu nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-005
+    title: Đọc ghi số với DataView và thứ tự byte
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-006
+    title: Chuyển đổi giữa mảng thường, typed array và vùng đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-007
+    title: Ranh giới giữa cấu trúc nhị phân của ngôn ngữ và API mã hóa của môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: binary-data-008
+    title: Đọc và ghi dữ liệu Base64 hoặc hex bằng Uint8Array khi môi trường hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: es-modules
+  title: Mô-đun ECMAScript
+  childs:
+  - slug: es-modules-001
+    title: Khác biệt giữa script và module về phạm vi, strict mode và this
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-002
+    title: Export có tên, export mặc định và cách thiết kế giao diện mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-003
+    title: Import có tên, import mặc định, đổi tên và import namespace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-004
+    title: Import để thực thi tác dụng phụ và thứ tự thực thi mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-005
+    title: Live binding và giới hạn gán lại giá trị được import
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-006
+    title: Tái xuất, gom export và kiểm soát bề mặt công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-007
+    title: Phụ thuộc vòng, thời điểm khởi tạo và lỗi truy cập binding quá sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-008
+    title: Dynamic import, Promise kết quả và tải mô-đun theo điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-009
+    title: Top-level await và phối hợp khởi tạo dữ liệu giữa các mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-010
+    title: Module specifier, import.meta và sự khác nhau trong phân giải của môi trường chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: es-modules-011
+    title: Nhận diện khác biệt cơ bản giữa ECMAScript module và CommonJS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: code-organization
+  title: Tổ chức mã
+  childs:
+  - slug: code-organization-001
+    title: Chia mô-đun theo trách nhiệm và hướng phụ thuộc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-organization-002
+    title: Tách xử lý dữ liệu, trạng thái và tác dụng phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-organization-003
+    title: Thiết kế hàm nhỏ, tên dễ hiểu và giao diện đầu vào đầu ra nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-organization-004
+    title: Chọn cấu trúc dữ liệu và gom nhóm các thao tác liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-organization-005
+    title: Tránh biến toàn cục và đóng gói trạng thái bằng mô-đun, closure hoặc lớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-organization-006
+    title: Trích xuất logic dùng lại và xử lý phụ thuộc qua tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-organization-007
+    title: Thiết kế luồng lỗi xuyên qua các hàm và mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: code-organization-008
+    title: Tái cấu trúc mã lồng sâu, dữ liệu dùng chung và logic trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: debugging-and-practice
+  title: Gỡ lỗi và thực hành
+  childs:
+  - slug: debugging-and-practice-001
+    title: Đọc thông báo lỗi, lần theo stack trace và xác định vị trí phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-practice-002
+    title: Dùng log có chủ đích, breakpoint và quan sát giá trị trong phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-practice-003
+    title: Tạo ví dụ tái hiện tối thiểu và thu hẹp nguyên nhân lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-practice-004
+    title: Kiểm tra trường hợp biên của số, chuỗi, mảng, đối tượng và dữ liệu thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-practice-005
+    title: Kiểm chứng kết quả hàm và phát hiện tác dụng phụ ngoài dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-practice-006
+    title: Thực hành xử lý danh sách dữ liệu bằng hàm, mảng và đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-practice-007
+    title: Thực hành tổng hợp giao dịch theo khách hàng và kiểm tra tổng tiền sau khi gom nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-practice-008
+    title: Thực hành xây dựng luồng Promise, xử lý lỗi và kết quả từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-practice-009
+    title: Thực hành tổ chức chương trình nhiều mô-đun với trạng thái và phụ thuộc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: debugging-and-practice-010
+    title: Kiểm thử lịch hẹn đa múi giờ khi ngày ở nơi hiển thị khác ngày tại nơi đặt lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

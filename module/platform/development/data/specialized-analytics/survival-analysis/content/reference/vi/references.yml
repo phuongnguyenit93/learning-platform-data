@@ -1,0 +1,13 @@
+references:
+  - title: "lifelines – Estimating univariate models"
+    url: "https://lifelines.readthedocs.io/en/latest/Survival%20analysis%20with%20lifelines.html"
+    description: "Dựng ước lượng sống còn với quan sát bị kiểm duyệt và tham gia muộn."
+  - title: "lifelines – Time varying survival regression"
+    url: "https://lifelines.readthedocs.io/en/latest/Time%20varying%20survival%20regression.html"
+    description: "Tách thời gian theo dõi khi đặc điểm đối tượng thay đổi."
+  - title: "lifelines – AalenJohansenFitter"
+    url: "https://lifelines.readthedocs.io/en/latest/fitters/univariate/AalenJohansenFitter.html"
+    description: "Ước lượng xác suất tích lũy của một loại biến cố khi có các biến cố cạnh tranh."
+  - title: "Therneau, Crowson và Atkinson – Multi-state models and competing risks"
+    url: "https://cran.r-project.org/web/packages/survival/vignettes/compete.pdf"
+    description: "Tái tạo ước lượng Aalen–Johansen, so với dự báo Fine–Gray và theo dõi xác suất chuyển trạng thái."

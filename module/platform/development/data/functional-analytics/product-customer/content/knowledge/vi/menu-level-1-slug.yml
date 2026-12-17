@@ -1,0 +1,103 @@
+menu:
+  - title: "Khung quyết định"
+    slug: decision-framework
+    index: 0
+  - title: "Danh tính và tài khoản"
+    slug: identity-and-accounts
+    index: 1
+  - title: "Cơ hội sử dụng"
+    slug: usage-eligibility
+    index: 2
+  - title: "Độ tin cậy dữ liệu"
+    slug: data-reliability
+    index: 3
+  - title: "Hành trình sản phẩm"
+    slug: product-journeys
+    index: 4
+  - title: "Thu hút người dùng"
+    slug: user-acquisition
+    index: 5
+  - title: "Kích hoạt giá trị"
+    slug: value-activation
+    index: 6
+  - title: "Khám phá tính năng"
+    slug: feature-discovery
+    index: 7
+  - title: "Mức độ tương tác"
+    slug: user-engagement
+    index: 8
+  - title: "Phễu chuyển đổi"
+    slug: conversion-funnels
+    index: 9
+  - title: "Giữ chân sử dụng"
+    slug: product-retention
+    index: 10
+  - title: "Quay lại sản phẩm"
+    slug: product-reactivation
+    index: 11
+  - title: "Chất lượng trải nghiệm"
+    slug: experience-quality
+    index: 12
+  - title: "Khám phá nội dung"
+    slug: content-discovery
+    index: 13
+  - title: "Cộng tác trong tài khoản"
+    slug: account-collaboration
+    index: 14
+  - title: "Gói và doanh thu"
+    slug: plans-and-revenue
+    index: 15
+  - title: "Thay đổi sản phẩm"
+    slug: product-changes
+    index: 16
+  - title: "Hồ sơ quan hệ"
+    slug: relationship-records
+    index: 17
+  - title: "Phân khúc hành động"
+    slug: actionable-segmentation
+    index: 18
+  - title: "Vòng đời khách hàng"
+    slug: customer-lifecycle
+    index: 19
+  - title: "Giá trị quan hệ"
+    slug: relationship-value
+    index: 20
+  - title: "Gia hạn và mở rộng"
+    slug: renewal-and-expansion
+    index: 21
+  - title: "Rời bỏ khách hàng"
+    slug: customer-churn
+    index: 22
+  - title: "Sức khỏe tài khoản"
+    slug: account-health
+    index: 23
+  - title: "Hỗ trợ và phục hồi"
+    slug: support-and-recovery
+    index: 24
+  - title: "Phản hồi đa kênh"
+    slug: multichannel-feedback
+    index: 25
+  - title: "Hành trình quan hệ"
+    slug: relationship-journeys
+    index: 26
+  - title: "Can thiệp giữ chân"
+    slug: retention-interventions
+    index: 27
+  - title: "Hiệu quả chăm sóc"
+    slug: customer-care-economics
+    index: 28
+  - title: "Điều hành danh mục"
+    slug: customer-portfolio-management
+    index: 29
+  - title: "Dự án quyền truy cập"
+    slug: access-entitlements-project
+    index: 30
+  - title: "Dự án phản hồi khách hàng"
+    slug: customer-feedback-project
+    index: 31
+  - title: "Dự án duy trì quan hệ"
+    slug: relationship-retention-project
+    index: 32
+  - title: "Dự án tăng trưởng sản phẩm"
+    slug: product-growth-project
+    index: 33

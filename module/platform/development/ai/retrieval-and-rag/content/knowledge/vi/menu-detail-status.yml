@@ -1,0 +1,2737 @@
+menu:
+- slug: rag-foundations
+  title: Nền tảng RAG
+  childs:
+  - slug: rag-foundations-001
+    title: Khái niệm RAG và luồng truy xuất rồi sinh câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rag-foundations-002
+    title: Vai trò của RAG trong hỏi đáp và khai thác tri thức nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rag-foundations-003
+    title: So sánh RAG với tìm kiếm thuần túy, ngữ cảnh dài và tinh chỉnh mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rag-foundations-004
+    title: Các thành phần của pipeline lập chỉ mục và pipeline truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rag-foundations-005
+    title: Phân biệt chất lượng truy xuất, chất lượng sinh và chất lượng trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rag-foundations-006
+    title: Các dạng thất bại thường gặp và giới hạn của RAG
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rag-foundations-007
+    title: 'Thuật ngữ cốt lõi: tài liệu, đoạn, embedding, chỉ mục và bằng chứng'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rag-foundations-008
+    title: Xây dựng bài toán RAG mẫu và tiêu chí thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: requirements-and-architecture
+  title: Yêu cầu và kiến trúc
+  childs:
+  - slug: requirements-and-architecture-001
+    title: Xác định người dùng, nhiệm vụ và phạm vi tri thức được phép trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-architecture-002
+    title: Phân tích loại câu hỏi, nhu cầu trích dẫn và yêu cầu cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-architecture-003
+    title: Thiết kế kiến trúc RAG cơ bản và xác định ranh giới thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-architecture-004
+    title: Tách luồng xử lý ngoại tuyến, cập nhật dữ liệu và phục vụ trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-architecture-005
+    title: Xác định ngân sách độ trễ, chi phí và kích thước ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-architecture-006
+    title: Lựa chọn dịch vụ quản lý sẵn hoặc các thành phần tự vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-architecture-007
+    title: Thiết kế hợp đồng dữ liệu giữa bộ nạp, bộ truy xuất và bộ sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: requirements-and-architecture-008
+    title: Đặt tiêu chí nghiệm thu và đường cơ sở trước khi tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-sources
+  title: Nguồn dữ liệu
+  childs:
+  - slug: data-sources-001
+    title: Khảo sát kho tài liệu và lập danh mục nguồn tri thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-002
+    title: Đánh giá độ tin cậy, tính đầy đủ và mức độ cập nhật của nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-003
+    title: Thu thập dữ liệu từ tệp, website, API và hệ thống tài liệu nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-004
+    title: Phân biệt dữ liệu phi cấu trúc, bán cấu trúc và có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-005
+    title: Xử lý nội dung trùng lặp, phiên bản cũ và tài liệu mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-006
+    title: Quản lý quyền sử dụng dữ liệu và phạm vi truy cập theo nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-007
+    title: Nhận diện dữ liệu nhạy cảm trước khi đưa vào pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-sources-008
+    title: Xác định chính sách lưu giữ, xóa và đồng bộ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ingestion-and-normalization
+  title: Nạp và chuẩn hóa
+  childs:
+  - slug: ingestion-and-normalization-001
+    title: Thiết kế bộ kết nối dữ liệu và quy trình nạp có thể chạy lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ingestion-and-normalization-002
+    title: Trích xuất văn bản từ PDF, tài liệu văn phòng và trang HTML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ingestion-and-normalization-003
+    title: Làm sạch mã hóa, khoảng trắng, ký tự lỗi và nội dung trang trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ingestion-and-normalization-004
+    title: Nhận dạng văn bản từ tài liệu quét và đánh giá lỗi OCR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ingestion-and-normalization-005
+    title: Giữ cấu trúc tiêu đề, đoạn văn, danh sách và thứ tự đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ingestion-and-normalization-006
+    title: Xử lý bảng, chú thích, liên kết và khối mã trong tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ingestion-and-normalization-007
+    title: Phát hiện ngôn ngữ và chuẩn hóa văn bản tiếng Việt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ingestion-and-normalization-008
+    title: Kiểm tra chất lượng đầu vào và cách ly tài liệu xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ingestion-and-normalization-009
+    title: Ghi nhận nguồn gốc và báo cáo kết quả mỗi lần nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: document-structure
+  title: Cấu trúc tài liệu
+  childs:
+  - slug: document-structure-001
+    title: Mô hình hóa cấu trúc tài liệu theo trang, mục và đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-002
+    title: Phân tách nội dung chính với mục lục, đầu trang và chân trang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-003
+    title: Nhận diện quan hệ giữa tiêu đề và phần nội dung bên dưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-004
+    title: Bảo toàn ngữ cảnh của bảng và các ô có tiêu đề nhiều tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-005
+    title: Gắn chú thích ảnh và tham chiếu chéo với nội dung liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-006
+    title: Giữ vị trí trang, đoạn và tọa độ để truy vết về tài liệu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-007
+    title: Đánh giá ảnh hưởng của lỗi phân tích cấu trúc đến truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-structure-008
+    title: Thiết kế biểu diễn trung gian trước bước chia đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: chunking
+  title: Chia đoạn
+  childs:
+  - slug: chunking-001
+    title: Lựa chọn đơn vị chia đoạn theo ký tự, token, câu và đoạn văn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chunking-002
+    title: Chia đoạn theo cửa sổ cố định và thiết lập phần chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chunking-003
+    title: Chia đoạn đệ quy theo cấu trúc và dấu phân cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chunking-004
+    title: Chia đoạn theo tiêu đề, mục và ranh giới ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chunking-005
+    title: Đánh đổi giữa kích thước đoạn, độ chính xác và lượng ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chunking-006
+    title: Bổ sung tiêu đề và ngữ cảnh tài liệu vào đoạn độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chunking-007
+    title: Xử lý bảng, danh sách và khối mã vượt giới hạn kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chunking-008
+    title: Thiết kế đoạn cha, đoạn con và cửa sổ các đoạn lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chunking-009
+    title: Phát hiện đoạn quá ngắn, trùng lặp hoặc thiếu ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: chunking-010
+    title: So sánh chiến lược chia đoạn bằng tập truy vấn đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metadata-and-identifiers
+  title: Metadata và định danh
+  childs:
+  - slug: metadata-and-identifiers-001
+    title: Thiết kế schema metadata cho tài liệu và đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-identifiers-002
+    title: Quản lý định danh ổn định của nguồn, tài liệu và đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-identifiers-003
+    title: Lưu tiêu đề, đường dẫn, ngôn ngữ và loại nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-identifiers-004
+    title: Lưu thời điểm hiệu lực, thời điểm cập nhật và phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-identifiers-005
+    title: Gắn nhãn đơn vị sở hữu, miền kiến thức và phạm vi phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-identifiers-006
+    title: Liên kết đoạn với tài liệu cha và các đoạn liền kề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-identifiers-007
+    title: Thiết kế metadata phục vụ lọc, trích dẫn và kiểm toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metadata-and-identifiers-008
+    title: Kiểm tra tính đầy đủ, nhất quán và hợp lệ của metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: embeddings
+  title: Embedding
+  childs:
+  - slug: embeddings-001
+    title: Nguyên lý biểu diễn văn bản trong không gian vector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embeddings-002
+    title: Phân biệt embedding truy vấn và embedding tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embeddings-003
+    title: Lựa chọn mô hình theo ngôn ngữ, miền tri thức và độ dài đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embeddings-004
+    title: Đánh giá embedding tiếng Việt và truy vấn đa ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embeddings-005
+    title: Ảnh hưởng của tokenizer, cắt ngắn và chuẩn hóa đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embeddings-006
+    title: Hiểu số chiều vector, chuẩn hóa vector và hàm tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embeddings-007
+    title: Tạo embedding theo lô và xử lý giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embeddings-008
+    title: Lưu đệm embedding và tránh tính lại nội dung không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embeddings-009
+    title: Quản lý phiên bản mô hình và khả năng tương thích giữa các vector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embeddings-010
+    title: Đo chất lượng embedding trên dữ liệu của bài toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: vector-stores-and-indexes
+  title: Kho vector và chỉ mục
+  childs:
+  - slug: vector-stores-and-indexes-001
+    title: Vai trò của kho vector trong lưu trữ và truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-stores-and-indexes-002
+    title: Lựa chọn cơ sở dữ liệu vector hoặc hệ quản trị có hỗ trợ vector
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-stores-and-indexes-003
+    title: So sánh tìm kiếm chính xác và tìm kiếm láng giềng gần đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-stores-and-indexes-004
+    title: Nguyên lý chỉ mục HNSW và các tham số ảnh hưởng đến truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-stores-and-indexes-005
+    title: Nguyên lý chỉ mục IVF, lượng tử hóa và đánh đổi tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-stores-and-indexes-006
+    title: Thiết kế collection, namespace, phân vùng và schema chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-stores-and-indexes-007
+    title: Kết hợp lưu vector, nội dung đoạn và metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-stores-and-indexes-008
+    title: Nạp dữ liệu hàng loạt và kiểm tra tính toàn vẹn chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: vector-stores-and-indexes-009
+    title: Đo độ chính xác, tốc độ và dung lượng của cấu hình chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: keyword-search
+  title: Tìm kiếm từ khóa
+  childs:
+  - slug: keyword-search-001
+    title: Vai trò của truy xuất từ vựng đối với thuật ngữ và mã định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-search-002
+    title: Nguyên lý chỉ mục đảo và chấm điểm BM25
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-search-003
+    title: Tách từ tiếng Việt, xử lý dấu và chuẩn hóa truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-search-004
+    title: Xử lý từ đồng nghĩa, từ viết tắt và biến thể thuật ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-search-005
+    title: Tìm kiếm cụm từ, tên riêng, mã sản phẩm và chuỗi chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-search-006
+    title: Thiết lập trọng số cho tiêu đề, nội dung và các trường dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-search-007
+    title: Đánh giá các trường hợp tìm kiếm từ khóa vượt trội hoặc thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: keyword-search-008
+    title: Xây dựng đường cơ sở truy xuất từ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: semantic-search
+  title: Tìm kiếm ngữ nghĩa
+  childs:
+  - slug: semantic-search-001
+    title: Biến đổi truy vấn thành vector và truy xuất ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: semantic-search-002
+    title: Lựa chọn cosine similarity, dot product và khoảng cách Euclid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: semantic-search-003
+    title: Thiết lập số lượng ứng viên và ngưỡng chấp nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: semantic-search-004
+    title: Hiệu chỉnh tham số tìm kiếm gần đúng cho từng loại chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: semantic-search-005
+    title: Xử lý truy vấn ngắn, mơ hồ và thiếu ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: semantic-search-006
+    title: Phân tích điểm tương đồng và giới hạn khi diễn giải độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: semantic-search-007
+    title: Kiểm tra lỗi lệch miền giữa truy vấn và tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: semantic-search-008
+    title: So sánh truy xuất ngữ nghĩa với đường cơ sở từ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hybrid-search
+  title: Tìm kiếm kết hợp
+  childs:
+  - slug: hybrid-search-001
+    title: Khi nào cần kết hợp tín hiệu từ vựng và tín hiệu ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hybrid-search-002
+    title: Thiết kế luồng truy xuất song song từ nhiều bộ tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hybrid-search-003
+    title: Hợp nhất thứ hạng bằng Reciprocal Rank Fusion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hybrid-search-004
+    title: Hợp nhất theo trọng số và xử lý thang điểm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hybrid-search-005
+    title: Loại bỏ ứng viên trùng trước khi chuyển sang tái xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hybrid-search-006
+    title: Phân bổ số lượng ứng viên cho từng nhánh truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hybrid-search-007
+    title: Kết hợp tìm kiếm với bộ lọc metadata và điều kiện thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hybrid-search-008
+    title: Điều chỉnh tỷ trọng theo loại truy vấn và miền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hybrid-search-009
+    title: Đánh giá lợi ích của tìm kiếm kết hợp so với từng nhánh riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: query-processing
+  title: Xử lý truy vấn
+  childs:
+  - slug: query-processing-001
+    title: Phân loại ý định và xác định nhu cầu truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-processing-002
+    title: Chuẩn hóa truy vấn và giữ nguyên điều kiện, tên riêng, mã định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-processing-003
+    title: Viết lại truy vấn dựa trên ngữ cảnh hội thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-processing-004
+    title: Mở rộng truy vấn bằng từ đồng nghĩa và thuật ngữ miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-processing-005
+    title: Tạo nhiều biến thể truy vấn và hợp nhất kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-processing-006
+    title: Phân rã câu hỏi phức tạp thành các truy vấn thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-processing-007
+    title: Tạo tài liệu giả định để hỗ trợ truy xuất và kiểm soát sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-processing-008
+    title: Chuyển truy vấn tự nhiên thành bộ lọc có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-processing-009
+    title: Phát hiện truy vấn ngoài phạm vi hoặc cần làm rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-processing-010
+    title: Đánh giá ảnh hưởng của bước viết lại đến ý định ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: filtering-and-routing
+  title: Lọc và định tuyến
+  childs:
+  - slug: filtering-and-routing-001
+    title: Lọc theo loại tài liệu, ngôn ngữ, thời gian và miền tri thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filtering-and-routing-002
+    title: Phân biệt lọc trước truy xuất và lọc sau truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filtering-and-routing-003
+    title: Áp dụng quyền truy cập trong từng nhánh tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filtering-and-routing-004
+    title: Định tuyến đến chỉ mục hoặc nguồn dữ liệu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filtering-and-routing-005
+    title: Kết hợp nhiều kho tri thức có schema và độ tin cậy khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filtering-and-routing-006
+    title: Xử lý bộ lọc quá chặt gây thiếu bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filtering-and-routing-007
+    title: Ưu tiên tài liệu còn hiệu lực và nguồn có thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filtering-and-routing-008
+    title: Kiểm thử định tuyến và điều kiện lọc bằng các tình huống biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reranking
+  title: Tái xếp hạng
+  childs:
+  - slug: reranking-001
+    title: Vai trò của tái xếp hạng trong pipeline truy xuất nhiều giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reranking-002
+    title: Phân biệt bộ truy xuất bi-encoder và bộ xếp hạng cross-encoder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reranking-003
+    title: Lựa chọn mô hình tái xếp hạng theo ngôn ngữ và miền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reranking-004
+    title: Xếp hạng theo cặp truy vấn và đoạn tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reranking-005
+    title: Tái xếp hạng bằng mô hình ngôn ngữ và kiểm soát chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reranking-006
+    title: Lựa chọn kích thước tập ứng viên và số đoạn trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reranking-007
+    title: Kết hợp độ liên quan với tính mới, độ tin cậy và mức độ đa dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reranking-008
+    title: Xử lý giới hạn chiều dài và cắt ngắn đầu vào bộ xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reranking-009
+    title: Phân tích thay đổi thứ hạng và những ứng viên bị loại nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reranking-010
+    title: Đo mức cải thiện truy xuất và ảnh hưởng đến độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: context-assembly
+  title: Lắp ghép ngữ cảnh
+  childs:
+  - slug: context-assembly-001
+    title: Lựa chọn bằng chứng trong giới hạn token của mô hình sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-assembly-002
+    title: Loại bỏ đoạn trùng lặp và giảm dư thừa giữa các nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-assembly-003
+    title: Bổ sung đoạn lân cận và mở rộng từ đoạn con lên đoạn cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-assembly-004
+    title: Sắp xếp bằng chứng theo độ liên quan, nguồn và trình tự nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-assembly-005
+    title: Cân bằng mức độ bao phủ với độ tập trung của ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-assembly-006
+    title: Nén ngữ cảnh và trích xuất phần liên quan đến câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-assembly-007
+    title: Giữ nguyên định danh nguồn khi cắt gọn hoặc nén nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-assembly-008
+    title: Xử lý tài liệu mâu thuẫn và phiên bản có hiệu lực khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-assembly-009
+    title: Đánh giá mất mát bằng chứng sau bước lắp ghép ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: answer-generation
+  title: Sinh câu trả lời
+  childs:
+  - slug: answer-generation-001
+    title: Thiết kế prompt phân tách chỉ dẫn, câu hỏi và dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-002
+    title: Yêu cầu mô hình trả lời dựa trên bằng chứng được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-003
+    title: Quy định cấu trúc câu trả lời và định dạng đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-004
+    title: Tổng hợp thông tin từ nhiều đoạn và nhiều tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-005
+    title: Xử lý trường hợp thiếu bằng chứng hoặc câu hỏi vượt phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-006
+    title: Biểu đạt sự không chắc chắn và yêu cầu người dùng làm rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-007
+    title: Trình bày mâu thuẫn giữa các nguồn và căn cứ lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-008
+    title: Kiểm soát độ dài, ngôn ngữ và mức chi tiết của câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-009
+    title: Kiểm tra phát biểu quan trọng trước khi trả kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-generation-010
+    title: Phân tích ảnh hưởng của mô hình sinh và tham số sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: citations-and-traceability
+  title: Trích dẫn và truy vết
+  childs:
+  - slug: citations-and-traceability-001
+    title: Thiết kế định danh nguồn nhất quán từ chỉ mục đến câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-traceability-002
+    title: Liên kết phát biểu với đoạn bằng chứng cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-traceability-003
+    title: Phân biệt nguồn được truy xuất, nguồn được dùng và nguồn được trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-traceability-004
+    title: Tạo trích dẫn theo tài liệu, trang, mục và đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-traceability-005
+    title: Trích dẫn cho câu trả lời tổng hợp từ nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-traceability-006
+    title: Kiểm tra trích dẫn có thực sự hỗ trợ phát biểu đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-traceability-007
+    title: Ngăn tạo nguồn không tồn tại hoặc dẫn sai vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-traceability-008
+    title: Hiển thị liên kết mở tài liệu và phần văn bản được viện dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citations-and-traceability-009
+    title: Bảo toàn quyền truy cập và phiên bản khi mở nguồn trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conversational-rag
+  title: RAG hội thoại
+  childs:
+  - slug: conversational-rag-001
+    title: Phân biệt lịch sử hội thoại với kho tri thức truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversational-rag-002
+    title: Giải quyết đại từ, tham chiếu và câu hỏi nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversational-rag-003
+    title: Viết lại câu hỏi độc lập từ ngữ cảnh hội thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversational-rag-004
+    title: Lựa chọn và tóm tắt lịch sử trong giới hạn token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversational-rag-005
+    title: Quản lý bộ nhớ theo phiên, người dùng và phạm vi quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversational-rag-006
+    title: Truy xuất lại khi người dùng đổi chủ đề hoặc sửa điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversational-rag-007
+    title: Giữ liên kết giữa câu trả lời, trích dẫn và lượt hội thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conversational-rag-008
+    title: Đánh giá tính nhất quán và độ chính xác qua nhiều lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-retrieval
+  title: Truy xuất nâng cao
+  childs:
+  - slug: advanced-retrieval-001
+    title: Truy xuất lặp khi bằng chứng ban đầu chưa đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-retrieval-002
+    title: Truy xuất nhiều bước cho câu hỏi cần nối thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-retrieval-003
+    title: Thiết kế bộ điều phối lựa chọn công cụ và nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-retrieval-004
+    title: Đặt điều kiện dừng và giới hạn số lần gọi truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-retrieval-005
+    title: Truy xuất theo phân cấp tài liệu và chỉ mục tóm tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-retrieval-006
+    title: Khai thác đồ thị thực thể và quan hệ để bổ sung bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-retrieval-007
+    title: Kết hợp tìm kiếm văn bản với truy vấn dữ liệu có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-retrieval-008
+    title: Phân tích lan truyền lỗi và chi phí trong pipeline nhiều bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: specialized-data
+  title: Dữ liệu đặc thù
+  childs:
+  - slug: specialized-data-001
+    title: Truy xuất bảng và bảo toàn quan hệ giữa hàng, cột, đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-data-002
+    title: Truy xuất mã nguồn theo hàm, lớp và quan hệ phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-data-003
+    title: Truy xuất tài liệu nhiều ngôn ngữ và câu hỏi chéo ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-data-004
+    title: Xử lý dữ liệu có thời hạn hiệu lực và câu hỏi theo thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-data-005
+    title: Lập chỉ mục ảnh, chú thích và nội dung văn bản trích từ ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-data-006
+    title: Kết hợp embedding văn bản và embedding đa phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-data-007
+    title: Liên kết kết quả từ dữ liệu có cấu trúc với tài liệu giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: specialized-data-008
+    title: Đánh giá chất lượng riêng cho từng loại dữ liệu đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: evaluation-datasets
+  title: Bộ dữ liệu đánh giá
+  childs:
+  - slug: evaluation-datasets-001
+    title: Thiết kế tập câu hỏi đại diện cho nhu cầu sử dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluation-datasets-002
+    title: Xây dựng đáp án tham chiếu và tập bằng chứng đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluation-datasets-003
+    title: Gán nhãn độ liên quan ở mức tài liệu và mức đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluation-datasets-004
+    title: Tạo câu hỏi về thuật ngữ, tổng hợp, suy luận nhiều bước và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluation-datasets-005
+    title: Bổ sung câu hỏi không có đáp án, ngoài phạm vi và có nguồn mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluation-datasets-006
+    title: Khai thác nhật ký truy vấn có bảo vệ dữ liệu người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluation-datasets-007
+    title: Tạo dữ liệu đánh giá tổng hợp và kiểm tra chất lượng bằng con người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluation-datasets-008
+    title: Chia tập phát triển, kiểm thử và kiểm soát rò rỉ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluation-datasets-009
+    title: Quản lý phiên bản nhãn, hướng dẫn gán nhãn và bất đồng đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: evaluation-datasets-010
+    title: Phân tầng kết quả theo ngôn ngữ, nguồn, chủ đề và độ khó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retrieval-evaluation
+  title: Đánh giá truy xuất
+  childs:
+  - slug: retrieval-evaluation-001
+    title: Đo Recall@k và khả năng tìm đủ bằng chứng cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retrieval-evaluation-002
+    title: Đo Precision@k và mức độ nhiễu trong tập kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retrieval-evaluation-003
+    title: Đo MRR cho vị trí xuất hiện của kết quả phù hợp đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retrieval-evaluation-004
+    title: Đo nDCG cho nhãn liên quan nhiều mức độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retrieval-evaluation-005
+    title: Đánh giá truy xuất ở mức tài liệu và mức đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retrieval-evaluation-006
+    title: Đo độ bao phủ bằng chứng cho câu hỏi cần nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retrieval-evaluation-007
+    title: Đánh giá riêng bước tìm ứng viên, hợp nhất và tái xếp hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retrieval-evaluation-008
+    title: Đo tỷ lệ không tìm thấy nguồn đúng và phân tích nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retrieval-evaluation-009
+    title: Đánh giá độ đa dạng, tính mới và khả năng tuân thủ bộ lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retrieval-evaluation-010
+    title: Kết hợp chất lượng truy xuất với độ trễ và tài nguyên sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: answer-evaluation
+  title: Đánh giá câu trả lời
+  childs:
+  - slug: answer-evaluation-001
+    title: Phân biệt tính đúng đắn, tính đầy đủ, độ liên quan và độ bám nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-evaluation-002
+    title: Chia câu trả lời thành các phát biểu có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-evaluation-003
+    title: Kiểm tra từng phát biểu có được bằng chứng hỗ trợ hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-evaluation-004
+    title: Đo mức độ bám sát nguồn và tỷ lệ phát biểu không có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-evaluation-005
+    title: Đánh giá tính đúng đắn với đáp án tham chiếu và quy tắc miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-evaluation-006
+    title: Đánh giá khả năng trả lời đủ các phần của câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-evaluation-007
+    title: Đánh giá từ chối trả lời khi thiếu bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-evaluation-008
+    title: Sử dụng mô hình chấm điểm và hiệu chỉnh bằng nhãn con người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-evaluation-009
+    title: Phân biệt lỗi mô hình sinh với lỗi thiếu bằng chứng truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: answer-evaluation-010
+    title: Kiểm tra độ ổn định của kết quả khi thay đổi ngữ cảnh và cách hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: citation-evaluation
+  title: Đánh giá trích dẫn
+  childs:
+  - slug: citation-evaluation-001
+    title: Đánh giá sự tồn tại và khả năng truy cập của nguồn được trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citation-evaluation-002
+    title: Đo độ chính xác của liên kết giữa phát biểu và bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citation-evaluation-003
+    title: Đo mức bao phủ trích dẫn đối với các phát biểu cần chứng minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citation-evaluation-004
+    title: Kiểm tra độ chính xác của trang, mục, đoạn và vị trí trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citation-evaluation-005
+    title: Đánh giá phát biểu cần phối hợp nhiều nguồn bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citation-evaluation-006
+    title: Phát hiện trích dẫn đúng tài liệu nhưng không hỗ trợ nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citation-evaluation-007
+    title: Phát hiện nguồn cũ, liên kết hỏng và sai phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citation-evaluation-008
+    title: Thiết kế bộ nhãn riêng cho lỗi trích dẫn và lỗi bám nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: citation-evaluation-009
+    title: Xây dựng báo cáo tách biệt truy xuất, câu trả lời và trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experimentation-and-optimization
+  title: Thử nghiệm và tối ưu
+  childs:
+  - slug: experimentation-and-optimization-001
+    title: Xây dựng đường cơ sở và bộ đo có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-optimization-002
+    title: So sánh kích thước đoạn, độ chồng lấn và cách bổ sung tiêu đề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-optimization-003
+    title: So sánh mô hình embedding và cấu hình chỉ mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-optimization-004
+    title: Tối ưu số ứng viên, trọng số hợp nhất và ngưỡng truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-optimization-005
+    title: Đánh giá giá trị của tái xếp hạng bằng thử nghiệm loại bỏ thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-optimization-006
+    title: So sánh chiến lược lắp ghép ngữ cảnh và prompt sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-optimization-007
+    title: Kiểm soát biến thử nghiệm, phiên bản dữ liệu và sai số đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-optimization-008
+    title: Phân tích kết quả theo nhóm truy vấn và mức độ khó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experimentation-and-optimization-009
+    title: Thực hiện đánh giá ngoại tuyến và thử nghiệm trực tuyến có giám sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: security-and-access-control
+  title: An toàn và phân quyền
+  childs:
+  - slug: security-and-access-control-001
+    title: Thiết kế ranh giới tin cậy giữa chỉ dẫn hệ thống và tài liệu truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-and-access-control-002
+    title: Nhận diện prompt injection trong tài liệu và kết quả tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-and-access-control-003
+    title: Kiểm soát tài liệu độc hại, nguồn giả mạo và đầu độc dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-and-access-control-004
+    title: Áp dụng quyền truy cập ở mức nguồn, tài liệu và đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-and-access-control-005
+    title: Ngăn rò rỉ dữ liệu giữa người dùng, tổ chức và phiên hội thoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-and-access-control-006
+    title: Xử lý dữ liệu cá nhân trong embedding, nhật ký và bộ nhớ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-and-access-control-007
+    title: Bảo vệ bí mật truy cập các kho dữ liệu và dịch vụ mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-and-access-control-008
+    title: Kiểm tra rò rỉ thông tin qua câu trả lời và trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: security-and-access-control-009
+    title: Thiết kế kiểm thử đối kháng và xử lý sự cố đặc thù RAG
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-and-cost
+  title: Hiệu năng và chi phí
+  childs:
+  - slug: performance-and-cost-001
+    title: Lập ngân sách độ trễ cho từng bước của pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-002
+    title: Đo độ trễ đầu cuối và các phân vị dưới tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-003
+    title: Phân tích chi phí nạp dữ liệu, embedding, lưu trữ và suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-004
+    title: Tối ưu xử lý theo lô, mức song song và giới hạn tốc độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-005
+    title: Thiết kế bộ nhớ đệm truy vấn, kết quả truy xuất và câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-006
+    title: Ràng buộc bộ nhớ đệm theo quyền truy cập và phiên bản dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-007
+    title: Cân bằng số ứng viên, số lần tái xếp hạng và token ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-008
+    title: Lựa chọn mô hình theo chất lượng, chi phí và mức tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-and-cost-009
+    title: Kiểm thử tải và thiết kế cơ chế suy giảm dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: knowledge-lifecycle
+  title: Vòng đời tri thức
+  childs:
+  - slug: knowledge-lifecycle-001
+    title: Phát hiện nội dung mới, nội dung sửa đổi và tài liệu bị xóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-lifecycle-002
+    title: Thiết kế cập nhật tăng dần và xử lý sự kiện trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-lifecycle-003
+    title: Đồng bộ thay đổi metadata và quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-lifecycle-004
+    title: Quản lý phiên bản tài liệu, bộ chia đoạn và embedding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-lifecycle-005
+    title: Lập chỉ mục lại khi thay đổi mô hình hoặc schema
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-lifecycle-006
+    title: Chuyển đổi chỉ mục và quay lui khi bản cập nhật có lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-lifecycle-007
+    title: Xóa đồng bộ nội dung, vector, trích dẫn và bộ nhớ đệm liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-lifecycle-008
+    title: Đối soát kho nguồn với chỉ mục để phát hiện thiếu hoặc sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: knowledge-lifecycle-009
+    title: Đánh giá ảnh hưởng của độ trễ cập nhật đến câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment-and-observability
+  title: Triển khai và quan sát
+  childs:
+  - slug: deployment-and-observability-001
+    title: Đóng gói pipeline và cung cấp API truy vấn RAG
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-observability-002
+    title: Quản lý cấu hình và tách môi trường phát triển, kiểm thử, vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-observability-003
+    title: Thiết kế timeout, retry, giới hạn đồng thời và xử lý lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-observability-004
+    title: Theo dõi toàn bộ lượt chạy từ truy vấn đến nguồn và câu trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-observability-005
+    title: Ghi nhận phiên bản dữ liệu, embedding, bộ xếp hạng, mô hình và prompt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-observability-006
+    title: Giám sát lỗi, độ trễ, chi phí và tỷ lệ không có bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-observability-007
+    title: Thu thập phản hồi người dùng và liên kết với lượt truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-observability-008
+    title: Cảnh báo suy giảm chất lượng và điều tra thay đổi phân phối truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-observability-009
+    title: Tự động kiểm tra chất lượng trước khi phát hành pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: error-diagnosis
+  title: Chẩn đoán lỗi
+  childs:
+  - slug: error-diagnosis-001
+    title: Điều tra câu hỏi không tìm thấy tài liệu liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-diagnosis-002
+    title: Phân tích trường hợp tìm đúng tài liệu nhưng chọn sai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-diagnosis-003
+    title: Chẩn đoán kết quả nhiễu do chia đoạn hoặc embedding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-diagnosis-004
+    title: Phát hiện lỗi bộ lọc, định tuyến và phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-diagnosis-005
+    title: Phân tích lỗi hợp nhất và tái xếp hạng làm mất bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-diagnosis-006
+    title: Kiểm tra ngữ cảnh bị cắt, dư thừa hoặc sắp xếp kém
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-diagnosis-007
+    title: Điều tra câu trả lời sai khi bằng chứng đúng đã có trong ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-diagnosis-008
+    title: Chẩn đoán trích dẫn sai, thiếu nguồn và liên kết hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: error-diagnosis-009
+    title: Xây dựng quy trình tái hiện lỗi từ nhật ký và tập hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pipeline-practice
+  title: Thực hành pipeline
+  childs:
+  - slug: pipeline-practice-001
+    title: Chuẩn bị tập tài liệu tiếng Việt và tập câu hỏi kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-practice-002
+    title: Xây dựng bộ nạp, chuẩn hóa và kiểm tra chất lượng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-practice-003
+    title: So sánh các cách chia đoạn và thiết kế metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-practice-004
+    title: Tạo embedding, lập chỉ mục và thực hiện truy xuất ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-practice-005
+    title: Bổ sung BM25 và hợp nhất kết quả tìm kiếm kết hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-practice-006
+    title: Tích hợp bộ tái xếp hạng và lắp ghép ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-practice-007
+    title: Sinh câu trả lời có trích dẫn đến tài liệu và vị trí nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-practice-008
+    title: Đánh giá riêng truy xuất, bám nguồn và độ chính xác trích dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipeline-practice-009
+    title: Lưu cấu hình, kết quả và hướng dẫn tái lập thí nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: capstone-project
+  title: Dự án tổng hợp
+  childs:
+  - slug: capstone-project-001
+    title: Xây dựng trợ lý hỏi đáp tài liệu nội bộ bằng tiếng Việt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-project-002
+    title: Thiết kế trường hợp sử dụng, phạm vi tri thức và tiêu chí nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-project-003
+    title: Triển khai cập nhật tài liệu và phân quyền theo người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-project-004
+    title: Hỗ trợ hội thoại nhiều lượt và câu hỏi cần tổng hợp nhiều nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-project-005
+    title: Xây dựng bảng đánh giá chất lượng theo từng tầng của pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-project-006
+    title: Kiểm thử thiếu bằng chứng, nguồn mâu thuẫn và tài liệu độc hại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-project-007
+    title: Tối ưu chất lượng trong ngân sách độ trễ và chi phí cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: capstone-project-008
+    title: Hoàn thiện bản trình diễn, báo cáo sai sót và kế hoạch vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

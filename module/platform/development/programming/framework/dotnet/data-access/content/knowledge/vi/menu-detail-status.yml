@@ -1,0 +1,2842 @@
+menu:
+- slug: data-access-fundamentals
+  title: Nền tảng truy cập dữ liệu
+  childs:
+  - slug: data-access-fundamentals-001
+    title: Vai trò của lớp lưu trữ trong ứng dụng .NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-fundamentals-002
+    title: So sánh cách làm việc của ADO.NET, Dapper và Entity Framework Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-fundamentals-003
+    title: Phân biệt mô hình nghiệp vụ, mô hình lưu trữ và kết quả truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-fundamentals-004
+    title: Theo dõi vòng đời một thao tác từ mã C# đến hệ quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-fundamentals-005
+    title: Xác định ranh giới giao dịch theo yêu cầu nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-fundamentals-006
+    title: Đánh đổi giữa tính nhất quán, độ trễ và thông lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-fundamentals-007
+    title: Nhận diện chi phí kết nối, truyền dữ liệu và materialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-fundamentals-008
+    title: Tổ chức solution và môi trường thực hành lớp dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-access-fundamentals-009
+    title: Đặt tiêu chí đúng đắn và hiệu năng trước khi chọn công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sql-and-relational-models
+  title: SQL và mô hình quan hệ
+  childs:
+  - slug: sql-and-relational-models-001
+    title: Thiết kế bảng, khóa chính và khóa ngoại theo nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-relational-models-002
+    title: Dùng ràng buộc để bảo vệ tính hợp lệ của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-relational-models-003
+    title: Chọn kiểu dữ liệu cho tiền tệ, thời gian và định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-relational-models-004
+    title: Xử lý NULL và logic ba giá trị trong điều kiện truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-relational-models-005
+    title: Kết hợp bảng bằng INNER JOIN, LEFT JOIN và RIGHT JOIN
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-relational-models-006
+    title: Tổng hợp dữ liệu bằng GROUP BY, HAVING và hàm cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-relational-models-007
+    title: Viết truy vấn con, EXISTS và biểu thức bảng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-relational-models-008
+    title: Thiết kế chỉ mục theo điều kiện lọc và thứ tự sắp xếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-relational-models-009
+    title: Đọc execution plan để nhận diện scan, seek và chi phí join
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-and-relational-models-010
+    title: Phân trang ổn định bằng offset và khóa tiếp nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: providers-and-configuration
+  title: Provider và cấu hình
+  childs:
+  - slug: providers-and-configuration-001
+    title: Phân biệt ADO.NET provider và EF Core provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-configuration-002
+    title: Chọn provider theo hệ quản trị và tính năng cần dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-configuration-003
+    title: Cài đặt gói dữ liệu và kiểm soát tương thích phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-configuration-004
+    title: Tạo kết nối dùng chung qua DbConnection và DbProviderFactory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-configuration-005
+    title: Xây dựng connection string bằng trình dựng của provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-configuration-006
+    title: Ánh xạ khác biệt kiểu dữ liệu giữa C# và cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-configuration-007
+    title: Phân biệt cú pháp SQL và quy tắc đặt tên của các hệ quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-configuration-008
+    title: Cấu hình TLS, xác thực và thông số kết nối theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-configuration-009
+    title: Lập ma trận tính năng cần kiểm chứng trên provider đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: connections-and-pooling
+  title: Kết nối và connection pool
+  childs:
+  - slug: connections-and-pooling-001
+    title: Mở kết nối muộn và giải phóng sớm bằng using
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-and-pooling-002
+    title: Phân định quyền sở hữu kết nối giữa các thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-and-pooling-003
+    title: Hiểu cơ chế thuê và trả kết nối trong connection pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-and-pooling-004
+    title: Nhận diện connection string làm tách pool kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-and-pooling-005
+    title: Điều chỉnh kích thước pool theo tải và giới hạn máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-and-pooling-006
+    title: Phân biệt timeout mở kết nối và timeout thực thi lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-and-pooling-007
+    title: Phát hiện kết nối bị giữ lâu và tình trạng cạn pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-and-pooling-008
+    title: Kiểm soát trạng thái phiên khi tái sử dụng kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: connections-and-pooling-009
+    title: Xử lý kết nối hỏng và thay đổi thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sql-commands-and-parameters
+  title: Lệnh SQL và tham số
+  childs:
+  - slug: sql-commands-and-parameters-001
+    title: Tạo DbCommand và chọn CommandType phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-commands-and-parameters-002
+    title: Truyền giá trị bằng DbParameter thay vì ghép chuỗi SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-commands-and-parameters-003
+    title: Khai báo kiểu, kích thước và độ chính xác của tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-commands-and-parameters-004
+    title: Chuyển đổi null trong C# thành DBNull và ngược lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-commands-and-parameters-005
+    title: Phân biệt tham số đầu vào, đầu ra và giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-commands-and-parameters-006
+    title: Truyền tập giá trị bằng cơ chế mà provider hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-commands-and-parameters-007
+    title: Dựng điều kiện lọc động và kiểm soát tên bảng, tên cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-commands-and-parameters-008
+    title: Gọi stored procedure và đọc các dạng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-commands-and-parameters-009
+    title: Đánh giá prepared statement và khả năng tái sử dụng execution plan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sql-commands-and-parameters-010
+    title: Thiết lập timeout và quản lý vòng đời lệnh SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ado-net-data-reading
+  title: Đọc dữ liệu bằng ADO.NET
+  childs:
+  - slug: ado-net-data-reading-001
+    title: Đọc một giá trị bằng ExecuteScalar
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-reading-002
+    title: Duyệt từng bản ghi bằng DbDataReader
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-reading-003
+    title: Đọc cột theo ordinal và dùng bộ đọc đúng kiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-reading-004
+    title: Ánh xạ bản ghi sang đối tượng C# có kiểm soát NULL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-reading-005
+    title: Xử lý nhiều tập kết quả bằng NextResult
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-reading-006
+    title: Đọc dữ liệu lớn bằng SequentialAccess và luồng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-reading-007
+    title: Quản lý vòng đời reader khi kết nối vẫn đang được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-reading-008
+    title: Chọn DataTable và DataSet cho nhu cầu dữ liệu ngắt kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-reading-009
+    title: Phân biệt đọc toàn bộ kết quả và xử lý từng bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ado-net-data-writing
+  title: Ghi dữ liệu bằng ADO.NET
+  childs:
+  - slug: ado-net-data-writing-001
+    title: Thêm, sửa và xóa dữ liệu bằng ExecuteNonQuery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-writing-002
+    title: Kiểm tra số dòng bị ảnh hưởng theo ngữ nghĩa của provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-writing-003
+    title: Lấy khóa sinh tự động và giá trị mặc định sau khi thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-writing-004
+    title: Cập nhật có điều kiện để bảo vệ trạng thái nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-writing-005
+    title: Dùng giá trị phiên bản trong điều kiện cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-writing-006
+    title: Gộp nhiều lệnh ghi trong một đơn vị xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-writing-007
+    title: Nhập dữ liệu hàng loạt bằng công cụ đặc thù của provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-writing-008
+    title: Thiết kế upsert theo ràng buộc duy nhất và cơ chế của hệ quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ado-net-data-writing-009
+    title: Phân loại lỗi ràng buộc và chuyển thành kết quả nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-and-cancellation
+  title: Bất đồng bộ và hủy tác vụ
+  childs:
+  - slug: async-and-cancellation-001
+    title: Dùng OpenAsync, ExecuteReaderAsync và ReadAsync xuyên suốt luồng đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-and-cancellation-002
+    title: Thực thi lệnh ghi bất đồng bộ và giải phóng tài nguyên bằng await using
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-and-cancellation-003
+    title: Truyền CancellationToken qua các lớp truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-and-cancellation-004
+    title: Phân biệt hủy thao tác, timeout và lỗi kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-and-cancellation-005
+    title: Xử lý kết quả giao dịch chưa xác định sau khi hủy hoặc mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-and-cancellation-006
+    title: Xuất dữ liệu dạng IAsyncEnumerable với vòng đời kết nối rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-and-cancellation-007
+    title: Giới hạn số thao tác dữ liệu chạy đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-and-cancellation-008
+    title: Tránh chia sẻ kết nối, reader và DbContext giữa tác vụ song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-and-cancellation-009
+    title: Kiểm chứng mức hỗ trợ async và hủy lệnh của provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transactions-and-isolation
+  title: Giao dịch và mức cô lập
+  childs:
+  - slug: transactions-and-isolation-001
+    title: Bắt đầu, commit và rollback giao dịch cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-isolation-002
+    title: Gắn nhiều lệnh vào cùng kết nối và giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-isolation-003
+    title: Nhận diện dirty read, nonrepeatable read và phantom read
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-isolation-004
+    title: Chọn mức cô lập dựa trên bất biến nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-isolation-005
+    title: So sánh khóa bi quan và cơ chế nhiều phiên bản dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-isolation-006
+    title: Xử lý lost update và write skew trong thao tác đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-isolation-007
+    title: Dùng savepoint và kiểm tra giới hạn của provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-isolation-008
+    title: Phân tích deadlock và tổ chức thứ tự truy cập tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-isolation-009
+    title: Sử dụng TransactionScope và đánh giá nguy cơ nâng cấp giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transactions-and-isolation-010
+    title: Giữ giao dịch ngắn và tách tác vụ ngoài cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dapper-basics
+  title: Dapper căn bản
+  childs:
+  - slug: dapper-basics-001
+    title: Tích hợp Dapper trên kết nối ADO.NET có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-basics-002
+    title: Đọc danh sách và một bản ghi bằng các biến thể Query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-basics-003
+    title: Chọn QuerySingle hoặc QueryFirst theo hợp đồng kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-basics-004
+    title: Thực thi lệnh ghi bằng Execute và kiểm tra kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-basics-005
+    title: Truyền tham số bằng đối tượng và DynamicParameters
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-basics-006
+    title: Truyền tham số có kiểu tường minh khi gọi QueryAsync và ExecuteAsync bằng Dapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-basics-007
+    title: Truy vấn với danh sách tham số và xử lý tập rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-basics-008
+    title: Gọi stored procedure bằng Dapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-basics-009
+    title: Truyền timeout và CancellationToken qua CommandDefinition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-basics-010
+    title: Tách câu SQL và đối tượng kết quả khỏi luồng nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-dapper-mapping
+  title: Ánh xạ Dapper nâng cao
+  childs:
+  - slug: advanced-dapper-mapping-001
+    title: Ánh xạ cột SQL vào property và constructor của đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-002
+    title: Thiết kế alias để xử lý tên cột khác tên thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-003
+    title: Ghép nhiều đối tượng bằng multi-mapping và splitOn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-004
+    title: Dựng quan hệ một nhiều mà không lặp đối tượng cha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-005
+    title: Đọc nhiều tập kết quả bằng QueryMultiple
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-006
+    title: Quản lý GridReader và thứ tự tiêu thụ các tập kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-007
+    title: Chuyển đổi kiểu dữ liệu riêng bằng TypeHandler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-008
+    title: Kiểm soát NULL và kiểu dữ liệu trong ánh xạ phức tạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-009
+    title: Đối chiếu cách DbDataReader và Dapper đọc cùng một hàng chứa NULL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-010
+    title: So sánh buffered và unbuffered theo bộ nhớ và thời gian giữ kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-dapper-mapping-011
+    title: Kiểm thử ánh xạ khi cấu trúc truy vấn hoặc schema thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dapper-in-business-workflows
+  title: Dapper trong nghiệp vụ
+  childs:
+  - slug: dapper-in-business-workflows-001
+    title: Tổ chức query object cho màn hình và báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-in-business-workflows-002
+    title: Xây dựng bộ lọc động với tham số an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-in-business-workflows-003
+    title: Trả kết quả phân trang và tổng số dòng theo yêu cầu sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-in-business-workflows-004
+    title: Truyền cùng giao dịch qua nhiều thao tác Dapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-in-business-workflows-005
+    title: Bảo vệ cập nhật đồng thời bằng điều kiện phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-in-business-workflows-006
+    title: Phối hợp Dapper và ADO.NET khi cần ghi hàng loạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-in-business-workflows-007
+    title: Kiểm soát số lần khứ hồi khi tải dữ liệu liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-in-business-workflows-008
+    title: Chia lô dữ liệu để tránh vượt giới hạn tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dapper-in-business-workflows-009
+    title: Quản lý phiên bản SQL và thay đổi schema trong ứng dụng Dapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ef-core-and-dbcontext
+  title: EF Core và DbContext
+  childs:
+  - slug: ef-core-and-dbcontext-001
+    title: Hiểu mô hình làm việc của DbContext, DbSet và cơ chế ORM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-and-dbcontext-002
+    title: Khởi tạo DbContextOptions và cấu hình provider đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-and-dbcontext-003
+    title: Đăng ký DbContext theo vòng đời của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-and-dbcontext-004
+    title: Tạo context theo đơn vị công việc bằng IDbContextFactory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-and-dbcontext-005
+    title: Giải phóng DbContext và tránh sử dụng đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-and-dbcontext-006
+    title: Phân biệt context pooling với connection pooling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-and-dbcontext-007
+    title: Quản lý trạng thái tùy biến khi tái sử dụng DbContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-and-dbcontext-008
+    title: Tạo DbContext ở design time cho công cụ EF Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-and-dbcontext-009
+    title: Chọn Code First hoặc reverse engineering cho cơ sở dữ liệu hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ef-core-modeling
+  title: Mô hình EF Core
+  childs:
+  - slug: ef-core-modeling-001
+    title: Cấu hình mô hình bằng convention, attribute và Fluent API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-modeling-002
+    title: Tách cấu hình thực thể bằng IEntityTypeConfiguration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-modeling-003
+    title: Ánh xạ bảng, schema, tên cột và kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-modeling-004
+    title: Cấu hình khóa chính, khóa ghép và khóa thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-modeling-005
+    title: Khai báo thuộc tính bắt buộc, độ dài và độ chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-modeling-006
+    title: Ánh xạ giá trị sinh tự động, mặc định và cột tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-modeling-007
+    title: Định nghĩa chỉ mục, tính duy nhất và check constraint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-modeling-008
+    title: Dùng value converter và value comparer cho kiểu giá trị riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-modeling-009
+    title: Lựa chọn complex type và owned entity theo vòng đời dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-modeling-010
+    title: Ánh xạ kế thừa bằng TPH, TPT và TPC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ef-core-relationships
+  title: Quan hệ EF Core
+  childs:
+  - slug: ef-core-relationships-001
+    title: Cấu hình quan hệ một nhiều với khóa ngoại tường minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-relationships-002
+    title: Cấu hình quan hệ một một và xác định phía phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-relationships-003
+    title: Ánh xạ quan hệ nhiều nhiều bằng bảng nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-relationships-004
+    title: Bổ sung thuộc tính nghiệp vụ cho thực thể liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-relationships-005
+    title: Phân biệt quan hệ bắt buộc và quan hệ tùy chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-relationships-006
+    title: Sử dụng shadow property cho khóa ngoại không công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-relationships-007
+    title: Ánh xạ quan hệ tự tham chiếu và cấu trúc phân cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-relationships-008
+    title: Chọn hành vi cascade delete và xử lý bản ghi mồ côi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-relationships-009
+    title: Thiết kế quan hệ theo khóa thay thế và khóa ngoại ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-relationships-010
+    title: Kiểm tra relationship fixup khi thay đổi navigation và khóa ngoại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: linq-and-query-translation
+  title: LINQ và dịch truy vấn
+  childs:
+  - slug: linq-and-query-translation-001
+    title: Phân biệt IQueryable, IEnumerable và thời điểm thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linq-and-query-translation-002
+    title: Viết điều kiện lọc có thể dịch thành SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linq-and-query-translation-003
+    title: Chiếu dữ liệu bằng Select để giảm cột và tránh tải thực thể thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linq-and-query-translation-004
+    title: Sắp xếp và phân trang với thứ tự xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linq-and-query-translation-005
+    title: Viết join và kiểm tra LeftJoin, RightJoin của EF Core 10 theo provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linq-and-query-translation-006
+    title: Dịch GroupBy, phép tổng hợp và truy vấn tương quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linq-and-query-translation-007
+    title: Dùng Any, All và Contains theo ngữ nghĩa dữ liệu cần kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linq-and-query-translation-008
+    title: Xử lý NULL, collation và phép so sánh chuỗi trong truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linq-and-query-translation-009
+    title: Xác định ranh giới client evaluation và xử lý truy vấn không dịch được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linq-and-query-translation-010
+    title: Kết hợp SQL trực tiếp, kiểu kết quả và truy vấn LINQ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loading-related-data
+  title: Tải dữ liệu liên quan
+  childs:
+  - slug: loading-related-data-001
+    title: Tải trước quan hệ bằng Include và ThenInclude
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-related-data-002
+    title: Giới hạn dữ liệu liên quan bằng filtered Include
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-related-data-003
+    title: Tải tường minh khi nghiệp vụ cần thêm dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-related-data-004
+    title: Cấu hình lazy loading và nhận diện truy vấn phát sinh ngầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-related-data-005
+    title: Phát hiện và loại bỏ mẫu truy vấn N cộng một
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-related-data-006
+    title: So sánh single query và split query khi tải nhiều collection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-related-data-007
+    title: Kiểm soát tính nhất quán và phân trang trong split query
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-related-data-008
+    title: Chiếu đồ thị kết quả bằng DTO thay cho tải toàn bộ thực thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loading-related-data-009
+    title: Thiết kế AutoInclude theo phạm vi sử dụng và chi phí truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: change-tracking
+  title: Theo dõi thay đổi
+  childs:
+  - slug: change-tracking-001
+    title: Đọc trạng thái thực thể trong ChangeTracker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-tracking-002
+    title: Hiểu identity map và một thực thể cho mỗi khóa trong context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-tracking-003
+    title: Chọn tracking, AsNoTracking và identity resolution
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-tracking-004
+    title: Phân biệt giá trị hiện tại và giá trị gốc của thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-tracking-005
+    title: Đưa thực thể rời vào context bằng Attach và Update
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-tracking-006
+    title: Theo dõi đồ thị thực thể có cả bản ghi mới và đã tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-tracking-007
+    title: Điều khiển DetectChanges khi xử lý tập dữ liệu lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-tracking-008
+    title: Xử lý xung đột khi context nhận nhiều đối tượng cùng khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: change-tracking-009
+    title: Làm sạch ChangeTracker và xác định thời điểm tạo context mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ef-core-data-persistence
+  title: Lưu dữ liệu với EF Core
+  childs:
+  - slug: ef-core-data-persistence-001
+    title: Thêm, sửa và xóa thực thể bằng SaveChanges
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-data-persistence-002
+    title: Cập nhật một phần thuộc tính để giữ nguyên dữ liệu ngoài phạm vi sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-data-persistence-003
+    title: Lưu đồ thị quan hệ và quản lý khóa tạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-data-persistence-004
+    title: Đọc giá trị do cơ sở dữ liệu sinh sau khi lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-data-persistence-005
+    title: Hiểu giao dịch tự động và savepoint của SaveChanges
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-data-persistence-006
+    title: Bao nhiều lần SaveChanges trong một giao dịch nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-data-persistence-007
+    title: Chia sẻ giao dịch giữa EF Core, Dapper và ADO.NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-data-persistence-008
+    title: Cập nhật và xóa theo tập bằng ExecuteUpdate, ExecuteDelete
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-data-persistence-009
+    title: Đồng bộ trạng thái theo dõi sau thao tác ghi bỏ qua ChangeTracker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-data-persistence-010
+    title: Phân loại DbUpdateException và xử lý lỗi ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: optimistic-concurrency
+  title: Cập nhật đồng thời
+  childs:
+  - slug: optimistic-concurrency-001
+    title: Xác định thao tác cần bảo vệ khỏi lost update
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimistic-concurrency-002
+    title: Cấu hình concurrency token trong mô hình EF Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimistic-concurrency-003
+    title: Sử dụng rowversion trên SQL Server và lựa chọn tương ứng ở provider khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimistic-concurrency-004
+    title: Tạo và thay đổi token phiên bản do ứng dụng quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimistic-concurrency-005
+    title: Bắt DbUpdateConcurrencyException và đọc giá trị trong cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimistic-concurrency-006
+    title: Chọn giữ dữ liệu người dùng, dữ liệu lưu trữ hoặc hợp nhất thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimistic-concurrency-007
+    title: Giữ token gốc khi cập nhật thực thể rời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimistic-concurrency-008
+    title: Bảo vệ cập nhật theo tập khi không có kiểm tra đồng thời tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimistic-concurrency-009
+    title: Kiểm chứng xung đột cập nhật và xóa bằng nhiều DbContext độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: migrations-and-schema
+  title: Migration và schema
+  childs:
+  - slug: migrations-and-schema-001
+    title: Tạo migration và hiểu vai trò của model snapshot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-schema-002
+    title: Đọc và chỉnh sửa mã Up, Down trước khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-schema-003
+    title: Xử lý đổi tên bảng, cột và nguy cơ mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-schema-004
+    title: Sinh script có điều kiện và migration bundle cho môi trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-schema-005
+    title: Tách tài khoản triển khai schema khỏi tài khoản chạy ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-schema-006
+    title: Triển khai thay đổi schema theo quy trình mở rộng rồi thu hẹp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-schema-007
+    title: Backfill dữ liệu và chuyển đổi cột trên bảng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-schema-008
+    title: Giải quyết migration xung đột khi phát triển theo nhiều nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-schema-009
+    title: Xử lý dữ liệu khởi tạo, dữ liệu tham chiếu và tính lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: migrations-and-schema-010
+    title: Lập phương án phục hồi khi migration triển khai thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ef-core-performance
+  title: Hiệu năng EF Core
+  childs:
+  - slug: ef-core-performance-001
+    title: Đo số lệnh SQL, số dòng trả về và thời gian materialization
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-performance-002
+    title: Giữ hình dạng truy vấn ổn định để tận dụng bộ nhớ đệm biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-performance-003
+    title: Sử dụng compiled query cho đường truy cập thường xuyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-performance-004
+    title: Đánh giá compiled model khi mô hình lớn và khởi động chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-performance-005
+    title: Tối ưu truy vấn LINQ dựa trên SQL và execution plan thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-performance-006
+    title: Giảm bộ nhớ bằng projection, no tracking và xử lý luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-performance-007
+    title: Điều chỉnh kích thước batch ghi theo provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-performance-008
+    title: Chọn ExecuteUpdate, ExecuteDelete hoặc công cụ bulk theo khối lượng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-performance-009
+    title: Dùng keyset pagination cho tập dữ liệu thay đổi liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ef-core-performance-010
+    title: Đo tác động của context pooling trong tải ứng dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: filters-and-interceptors
+  title: Filter và interceptor
+  childs:
+  - slug: filters-and-interceptors-001
+    title: Đặt global query filter cho dữ liệu xóa mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filters-and-interceptors-002
+    title: Áp dụng tenant trong query filter và vòng đời DbContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filters-and-interceptors-003
+    title: Quản lý nhiều filter và kiểm chứng khả năng tắt theo phiên bản EF Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filters-and-interceptors-004
+    title: Kiểm tra ảnh hưởng của filter tới navigation bắt buộc và kết quả join
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filters-and-interceptors-005
+    title: Dùng SaveChangesInterceptor để bổ sung dấu thời gian và thông tin kiểm toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filters-and-interceptors-006
+    title: Chặn và quan sát lệnh bằng DbCommandInterceptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filters-and-interceptors-007
+    title: Theo dõi kết nối và giao dịch bằng interceptor phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filters-and-interceptors-008
+    title: Quản lý trạng thái interceptor và tránh thực thi tác dụng phụ nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filters-and-interceptors-009
+    title: Kiểm thử đường truy cập bỏ qua filter hoặc SaveChanges
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: provider-specific-ef-core
+  title: EF Core theo provider
+  childs:
+  - slug: provider-specific-ef-core-001
+    title: Kiểm tra khả năng dịch LINQ trên SQL Server, PostgreSQL và SQLite
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-specific-ef-core-002
+    title: Ánh xạ thời gian, múi giờ, decimal và GUID theo hệ quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-specific-ef-core-003
+    title: Sử dụng JSON, mảng và kiểu dữ liệu riêng khi provider hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-specific-ef-core-004
+    title: Ánh xạ hàm cơ sở dữ liệu bằng DbFunction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-specific-ef-core-005
+    title: Khai thác full text search và tìm kiếm đặc thù của hệ quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-specific-ef-core-006
+    title: Đánh giá temporal table và dữ liệu lịch sử trên provider hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-specific-ef-core-007
+    title: Ánh xạ view và kết quả chỉ đọc bằng keyless entity type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-specific-ef-core-008
+    title: Quản lý migration riêng khi ứng dụng hỗ trợ nhiều provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-specific-ef-core-009
+    title: Đặt ranh giới giữa mã dùng chung và SQL đặc thù hệ quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-layer-architecture
+  title: Kiến trúc lớp dữ liệu
+  childs:
+  - slug: data-layer-architecture-001
+    title: Thiết kế hợp đồng lưu trữ theo thao tác nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-architecture-002
+    title: Đánh giá repository khi đã sử dụng DbContext và DbSet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-architecture-003
+    title: Xác định Unit of Work và điểm commit của ca sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-architecture-004
+    title: Tách luồng đọc và luồng ghi với mức độ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-architecture-005
+    title: Đóng gói truy vấn phức tạp bằng query object và specification
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-architecture-006
+    title: Giữ aggregate và bất biến nhất quán trong ranh giới giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-architecture-007
+    title: Lựa chọn kiểu kết quả và tránh để IQueryable vượt ranh giới sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-architecture-008
+    title: Phối hợp EF Core cho luồng ghi và Dapper cho truy vấn chuyên biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-architecture-009
+    title: Thiết kế cache đọc và cơ chế vô hiệu hóa sau khi ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-architecture-010
+    title: Phân chia trách nhiệm kiểm tra dữ liệu giữa ứng dụng và cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resilience-and-retries
+  title: Phục hồi và thử lại
+  childs:
+  - slug: resilience-and-retries-001
+    title: Phân biệt lỗi tạm thời, lỗi cấu hình và lỗi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-and-retries-002
+    title: Áp dụng retry có giới hạn và khoảng chờ tăng dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-and-retries-003
+    title: Dùng execution strategy của EF Core theo provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-and-retries-004
+    title: Thực thi lại toàn bộ đơn vị giao dịch khi cần retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-and-retries-005
+    title: Ngăn retry lồng nhau giữa provider và lớp ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-and-retries-006
+    title: Bảo vệ thao tác ghi bằng khóa idempotency và ràng buộc duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-and-retries-007
+    title: Xác minh kết quả khi mất kết nối trong thời điểm commit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-and-retries-008
+    title: Kiểm soát áp lực lên cơ sở dữ liệu trong giai đoạn phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-and-retries-009
+    title: Mô phỏng lỗi mạng, timeout và deadlock để kiểm chứng chính sách thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-layer-testing
+  title: Kiểm thử lớp dữ liệu
+  childs:
+  - slug: data-layer-testing-001
+    title: Phân biệt unit test, integration test và kiểm thử hợp đồng lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-testing-002
+    title: Khởi tạo hệ quản trị đích bằng Testcontainers for .NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-testing-003
+    title: Chuẩn bị schema và dữ liệu kiểm thử có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-testing-004
+    title: Cô lập dữ liệu giữa các test và khi chạy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-testing-005
+    title: Kiểm thử SQL và ánh xạ kết quả của ADO.NET, Dapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-testing-006
+    title: Kiểm thử LINQ, ràng buộc và transaction trên EF Core provider thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-testing-007
+    title: Đánh giá giới hạn của EF Core InMemory và SQLite thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-testing-008
+    title: Tái hiện tranh chấp bằng nhiều kết nối và điểm đồng bộ có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-testing-009
+    title: Kiểm thử nâng cấp từ schema đã phát hành và đối chiếu số bản ghi cùng ràng buộc sau migration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layer-testing-010
+    title: Vận hành bộ test cơ sở dữ liệu trong CI với tài nguyên giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostics-and-operations
+  title: Chẩn đoán và vận hành
+  childs:
+  - slug: diagnostics-and-operations-001
+    title: Ghi log lệnh SQL, thời gian thực thi và kết quả theo cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-operations-002
+    title: Liên kết thao tác nghiệp vụ với truy vấn bằng tracing và query tag
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-operations-003
+    title: Quan sát lớp dữ liệu bằng DiagnosticSource và OpenTelemetry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-operations-004
+    title: Che giá trị tham số nhạy cảm trong log và telemetry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-operations-005
+    title: Theo dõi truy vấn chậm, lock wait và deadlock trên hệ quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-operations-006
+    title: Giám sát mức sử dụng pool và số kết nối đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-operations-007
+    title: Phân biệt độ trễ mạng, chờ khóa và thời gian thực thi SQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-operations-008
+    title: Thiết kế kiểm tra khả dụng của cơ sở dữ liệu với chi phí phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-operations-009
+    title: Xây dựng benchmark công bằng cho đường truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-and-operations-010
+    title: Điều tra sự cố bằng log, trace và execution plan cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: storage-security
+  title: Bảo mật lớp lưu trữ
+  childs:
+  - slug: storage-security-001
+    title: Lưu và cấp phát bí mật kết nối theo môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-security-002
+    title: Áp dụng quyền tối thiểu cho tài khoản đọc và ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-security-003
+    title: Rà soát SQL injection trong truy vấn động và SQL trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-security-004
+    title: Bảo vệ đường truyền dữ liệu và xác minh chứng chỉ máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-security-005
+    title: Phân biệt mã hóa ở tầng ứng dụng và mã hóa tại cơ sở dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-security-006
+    title: Ngăn truy cập chéo tenant trong các đường đọc và ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-security-007
+    title: Đánh giá row level security cùng bộ lọc của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-security-008
+    title: Thiết kế lưu giữ, ẩn danh và xóa dữ liệu cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: storage-security-009
+    title: Ghi nhận thao tác dữ liệu để phục vụ truy vết và kiểm toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-management-project
+  title: Dự án quản lý đơn hàng
+  childs:
+  - slug: order-management-project-001
+    title: Xác định ca sử dụng, bất biến và ranh giới giao dịch của đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-002
+    title: Thiết kế schema cho sản phẩm, tồn kho, đơn hàng và dòng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-003
+    title: Xây dựng migration và dữ liệu tham chiếu cho dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-004
+    title: Tạo đơn hàng và giữ tồn kho trong cùng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-005
+    title: Ngăn bán vượt tồn khi nhiều yêu cầu đặt hàng đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-006
+    title: Chuyển trạng thái đơn hàng bằng cập nhật có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-007
+    title: Viết truy vấn danh sách và chi tiết đơn hàng bằng Dapper
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-008
+    title: Xây dựng báo cáo doanh thu bằng SQL và ADO.NET
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-009
+    title: Dùng EF Core để quản lý thay đổi aggregate đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-management-project-010
+    title: Kiểm thử đặt hàng, hủy đơn và xung đột trên hệ quản trị đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: outbox-and-consistency
+  title: Outbox và tính nhất quán
+  childs:
+  - slug: outbox-and-consistency-001
+    title: Nhận diện khoảng trống nhất quán giữa ghi dữ liệu và phát sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbox-and-consistency-002
+    title: Thiết kế bảng outbox, định danh sự kiện và trạng thái xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbox-and-consistency-003
+    title: Lưu đơn hàng và bản ghi outbox trong cùng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbox-and-consistency-004
+    title: Xây dựng worker lấy sự kiện theo lô và giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbox-and-consistency-005
+    title: Phân chia bản ghi cho nhiều worker bằng khóa hoặc cơ chế thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbox-and-consistency-006
+    title: Xử lý tình huống gửi thành công nhưng chưa đánh dấu hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbox-and-consistency-007
+    title: Thiết kế consumer chịu được sự kiện lặp bằng inbox hoặc khóa duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbox-and-consistency-008
+    title: Quản lý thứ tự sự kiện theo aggregate và kiểm tra phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbox-and-consistency-009
+    title: Thử lại sự kiện lỗi, cách ly lỗi kéo dài và dọn dữ liệu outbox
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: outbox-and-consistency-010
+    title: Kiểm thử mất kết nối, worker dừng đột ngột và phục hồi tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: choosing-data-access
+  title: Lựa chọn cách truy cập
+  childs:
+  - slug: choosing-data-access-001
+    title: Triển khai cùng một truy vấn bằng ADO.NET, Dapper và EF Core
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choosing-data-access-002
+    title: So sánh ba cách ghi dữ liệu trong cùng ranh giới giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choosing-data-access-003
+    title: Đo thời gian, bộ nhớ và số lần khứ hồi trên cùng tập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choosing-data-access-004
+    title: Đánh giá chi phí bảo trì khi schema và nghiệp vụ thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choosing-data-access-005
+    title: Chọn công cụ cho CRUD, báo cáo, bulk và truy vấn đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choosing-data-access-006
+    title: Xác định phần cần SQL tường minh trong ứng dụng dùng ORM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choosing-data-access-007
+    title: Lập phương án chuyển đổi từng phần giữa ba cách truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choosing-data-access-008
+    title: Ghi quyết định kiến trúc dựa trên bằng chứng đo đạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: choosing-data-access-009
+    title: Rà soát lớp lưu trữ trước khi đưa vào vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

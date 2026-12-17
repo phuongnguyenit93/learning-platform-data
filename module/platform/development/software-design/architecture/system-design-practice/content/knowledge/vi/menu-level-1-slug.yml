@@ -1,0 +1,91 @@
+menu:
+  - title: "Cách làm bài thiết kế"
+    slug: design-exercise-workflow
+    index: 0
+  - title: "Làm rõ yêu cầu"
+    slug: clarifying-requirements
+    index: 1
+  - title: "Ước lượng tải"
+    slug: load-estimation
+    index: 2
+  - title: "Hợp đồng API"
+    slug: api-contracts
+    index: 3
+  - title: "Mô hình dữ liệu"
+    slug: data-modeling
+    index: 4
+  - title: "Kiến trúc và luồng chính"
+    slug: architecture-and-core-flows
+    index: 5
+  - title: "Cache và phân phối dữ liệu"
+    slug: caching-and-content-delivery
+    index: 6
+  - title: "Phân vùng và nhân bản"
+    slug: partitioning-and-replication
+    index: 7
+  - title: "Sự kiện và tác vụ nền"
+    slug: events-and-background-jobs
+    index: 8
+  - title: "Độ tin cậy"
+    slug: reliability
+    index: 9
+  - title: "Nhất quán và cạnh tranh"
+    slug: consistency-and-concurrency
+    index: 10
+  - title: "Chi phí và năng lực"
+    slug: cost-and-capacity
+    index: 11
+  - title: "Quan sát và kiểm chứng"
+    slug: observability-and-validation
+    index: 12
+  - title: "Rút gọn URL"
+    slug: url-shortener
+    index: 13
+  - title: "Hệ thống nhắn tin"
+    slug: messaging-system
+    index: 14
+  - title: "Bảng tin"
+    slug: news-feed
+    index: 15
+  - title: "Gọi xe"
+    slug: ride-hailing
+    index: 16
+  - title: "Dịch vụ thông báo"
+    slug: notification-service
+    index: 17
+  - title: "Lưu trữ và đồng bộ tệp"
+    slug: file-storage-and-sync
+    index: 18
+  - title: "Tìm kiếm"
+    slug: search-service
+    index: 19
+  - title: "Giới hạn tốc độ"
+    slug: rate-limiting
+    index: 20
+  - title: "Đặt chỗ và tồn kho"
+    slug: reservations-and-inventory
+    index: 21
+  - title: "Xử lý media"
+    slug: media-processing
+    index: 22
+  - title: "Lập lịch công việc"
+    slug: job-scheduling
+    index: 23
+  - title: "Thu thập và phân tích sự kiện"
+    slug: event-ingestion-and-analytics
+    index: 24
+  - title: "Thay đổi quy mô"
+    slug: scaling-scenarios
+    index: 25
+  - title: "Thay đổi ngân sách"
+    slug: adapting-to-budget-changes
+    index: 26
+  - title: "Di chuyển kiến trúc"
+    slug: architecture-migration
+    index: 27
+  - title: "Bảo vệ lựa chọn kiến trúc"
+    slug: defending-design-decisions
+    index: 28
+  - title: "Mô phỏng và tự đánh giá"
+    slug: mock-interviews-and-self-assessment
+    index: 29

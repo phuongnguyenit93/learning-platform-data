@@ -1,0 +1,2494 @@
+menu:
+- slug: systems-programming-foundations
+  title: Nền tảng lập trình hệ thống
+  childs:
+  - slug: systems-programming-foundations-001
+    title: Phân biệt thư viện ISO C, giao diện POSIX và phần mở rộng Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-programming-foundations-002
+    title: Quan hệ giữa chương trình, tiến trình và nhân hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-programming-foundations-003
+    title: Không gian địa chỉ và tài nguyên riêng của tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-programming-foundations-004
+    title: Lời gọi hệ thống và hàm bao của thư viện C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-programming-foundations-005
+    title: Chế độ chặn và không chặn trong thao tác hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-programming-foundations-006
+    title: Kiểu dữ liệu size_t, ssize_t, off_t và pid_t
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-programming-foundations-007
+    title: Giới hạn chuyển đổi số nguyên khi biểu diễn kích thước và vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-programming-foundations-008
+    title: Định nghĩa feature test macro _POSIX_C_SOURCE trước khi nạp header
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-programming-foundations-009
+    title: Tra cứu trang hướng dẫn và nhận biết cam kết khả chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: command-line-tools
+  title: Công cụ dòng lệnh
+  childs:
+  - slug: command-line-tools-001
+    title: Thiết kế giao diện tham số cho công cụ xử lý tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-002
+    title: Phân tích tùy chọn bằng getopt và xử lý đối số còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-003
+    title: Chuyển chuỗi thành số có kiểm tra bằng strtol và strtoull
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-004
+    title: Quy ước sử dụng đầu vào, đầu ra và lỗi chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-005
+    title: Mã thoát và hợp đồng thành công của chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-006
+    title: Báo lỗi với errno mà không làm mất lỗi ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-007
+    title: Tổ chức quyền sở hữu tài nguyên và đường dọn dẹp trong C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-008
+    title: Xử lý tên tệp có khoảng trắng, ký tự đặc biệt và dấu gạch đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-tools-009
+    title: Thiết kế đầu ra ổn định để ghép nối công cụ trong shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: descriptors-and-stdio
+  title: Descriptor và luồng chuẩn
+  childs:
+  - slug: descriptors-and-stdio-001
+    title: Descriptor, bảng descriptor và mô tả tệp mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-and-stdio-002
+    title: Tài nguyên được chia sẻ khi nhiều descriptor trỏ cùng tệp mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-and-stdio-003
+    title: Phân biệt descriptor POSIX với luồng FILE của ISO C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-and-stdio-004
+    title: Bộ đệm stdio và thời điểm dữ liệu được chuyển xuống hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-and-stdio-005
+    title: Chuyển đổi giữa descriptor và FILE bằng fdopen và fileno
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-and-stdio-006
+    title: Quy tắc phối hợp stdio với thao tác trực tiếp trên descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-and-stdio-007
+    title: Đặc điểm I/O của tệp thường, thiết bị, pipe và socket
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-and-stdio-008
+    title: Descriptor chuẩn và ảnh hưởng của chuyển hướng trong shell
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: descriptors-and-stdio-009
+    title: Theo dõi vòng đời descriptor và ngăn rò rỉ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-opening-and-management
+  title: Mở và quản lý tệp
+  childs:
+  - slug: file-opening-and-management-001
+    title: Mở tệp bằng open với chế độ truy cập phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-opening-and-management-002
+    title: Tạo tệp có kiểm soát bằng O_CREAT và O_EXCL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-opening-and-management-003
+    title: Quyền của tệp mới dưới tác động của mode và umask
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-opening-and-management-004
+    title: Tác động của O_TRUNC và O_APPEND lên dữ liệu tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-opening-and-management-005
+    title: Tạo tệp tạm an toàn bằng mkstemp và dọn tên sau khi mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-opening-and-management-006
+    title: Nhân bản descriptor bằng dup, dup2 và fcntl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-opening-and-management-007
+    title: Phân biệt cờ descriptor với cờ trạng thái tệp mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-opening-and-management-008
+    title: Đặt close-on-exec ngay khi tạo descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-opening-and-management-009
+    title: Đóng descriptor và kiểm tra lỗi ghi được báo muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-opening-and-management-010
+    title: Xử lý close bị EINTR theo cam kết của từng hệ điều hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: robust-read-write
+  title: Đọc ghi vững chắc
+  childs:
+  - slug: robust-read-write-001
+    title: Diễn giải giá trị trả về của read và write
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robust-read-write-002
+    title: Phân biệt kết thúc dữ liệu, đọc thiếu và lỗi đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robust-read-write-003
+    title: Tiếp tục ghi khi write chỉ nhận một phần dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robust-read-write-004
+    title: Xử lý EINTR theo tiến độ thực tế của thao tác I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robust-read-write-005
+    title: Xử lý EAGAIN và EWOULDBLOCK mà không lặp chiếm CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robust-read-write-006
+    title: Xây dựng hàm đọc và ghi với hợp đồng tiến độ rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robust-read-write-007
+    title: Giữ phần dữ liệu chưa xử lý giữa các lần đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robust-read-write-008
+    title: Giới hạn kích thước yêu cầu I/O và kiểm tra tràn bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robust-read-write-009
+    title: Phân biệt xử lý văn bản theo dòng với sao chép dữ liệu nhị phân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robust-read-write-010
+    title: Phục hồi trạng thái khi lỗi xuất hiện sau một phần dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-offsets-and-layout
+  title: Vị trí và bố trí dữ liệu
+  childs:
+  - slug: file-offsets-and-layout-001
+    title: Di chuyển vị trí tệp bằng lseek với SEEK_SET, SEEK_CUR và SEEK_END
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-offsets-and-layout-002
+    title: Nhận biết tài nguyên không hỗ trợ định vị qua lỗi ESPIPE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-offsets-and-layout-003
+    title: Đọc tại vị trí xác định bằng pread mà không đổi offset chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-offsets-and-layout-004
+    title: Ghi tại vị trí xác định bằng pwrite và xử lý ghi thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-offsets-and-layout-005
+    title: Tương tác giữa pwrite và O_APPEND trên Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-offsets-and-layout-006
+    title: Đọc nhiều vùng nhớ bằng readv và cập nhật iovec sau đọc thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-offsets-and-layout-007
+    title: Ghi nhiều vùng nhớ bằng writev và giữ đúng tiến độ từng vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-offsets-and-layout-008
+    title: Thay đổi độ dài tệp bằng ftruncate và truncate
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-offsets-and-layout-009
+    title: Tệp thưa và việc nhận diện vùng trống bằng SEEK_DATA và SEEK_HOLE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-offsets-and-layout-010
+    title: Xử lý tệp lớn với off_t và kiểm tra phép tính vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: filesystem-model
+  title: Mô hình hệ thống tệp
+  childs:
+  - slug: filesystem-model-001
+    title: Quan hệ giữa tên tệp, thư mục, inode và liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-model-002
+    title: Đường dẫn tuyệt đối, đường dẫn tương đối và thư mục làm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-model-003
+    title: Đọc metadata bằng stat, lstat và fstat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-model-004
+    title: Nhận biết loại tệp qua trường mode và các macro S_IS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-model-005
+    title: Quyền đọc, ghi và thực thi trên tệp và thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-model-006
+    title: Thay đổi quyền và chủ sở hữu bằng các giao diện POSIX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-model-007
+    title: Dấu thời gian của tệp và cập nhật bằng utimensat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-model-008
+    title: Phân biệt kích thước logic với dung lượng khối được cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-model-009
+    title: Liên kết cứng, số liên kết và tuổi thọ của tệp đã mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: filesystem-model-010
+    title: Liên kết tượng trưng và cách đọc đích bằng readlink
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: directory-tree-operations
+  title: Duyệt và sửa cây thư mục
+  childs:
+  - slug: directory-tree-operations-001
+    title: Mở và đóng luồng thư mục bằng opendir và closedir
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-tree-operations-002
+    title: Duyệt bằng readdir và phân biệt hết mục với lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-tree-operations-003
+    title: Xử lý tên mục thư mục như chuỗi byte có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-tree-operations-004
+    title: Không phụ thuộc vào d_type khi xác định loại mục thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-tree-operations-005
+    title: Dùng dirfd và fdopendir để nối luồng thư mục với descriptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-tree-operations-006
+    title: Tạo cây thư mục và xử lý thư mục đã tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-tree-operations-007
+    title: Xóa tên tệp bằng unlink và xóa thư mục rỗng bằng rmdir
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-tree-operations-008
+    title: Đổi tên bằng rename và xử lý khác biệt giữa các hệ thống tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-tree-operations-009
+    title: Duyệt đệ quy với chính sách rõ ràng cho liên kết tượng trưng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-tree-operations-010
+    title: Xử lý cây thư mục thay đổi trong lúc đang duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: directory-relative-file-access
+  title: Truy cập tệp theo thư mục
+  childs:
+  - slug: directory-relative-file-access-001
+    title: Mở đường dẫn tương đối theo descriptor thư mục bằng openat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-relative-file-access-002
+    title: Đọc metadata tương đối bằng fstatat với cờ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-relative-file-access-003
+    title: Tạo, xóa và đổi tên tương đối bằng họ hàm at
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-relative-file-access-004
+    title: Giữ điểm neo thư mục ổn định khi đường dẫn bị đổi tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-relative-file-access-005
+    title: Kiểm tra loại tệp trên descriptor sau khi mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-relative-file-access-006
+    title: Giới hạn của O_NOFOLLOW khi đường dẫn có nhiều thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-relative-file-access-007
+    title: Tránh khoảng đua giữa kiểm tra đường dẫn và sử dụng tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-relative-file-access-008
+    title: Ràng buộc phân giải đường dẫn bằng openat2 trên Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: directory-relative-file-access-009
+    title: Thiết kế phương án khả chuyển khi thiếu cơ chế phân giải Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-durability-and-locking
+  title: Độ bền và khóa tệp
+  childs:
+  - slug: file-durability-and-locking-001
+    title: Phân biệt hoàn tất write với dữ liệu đã bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-durability-and-locking-002
+    title: Đồng bộ dữ liệu và metadata bằng fsync và fdatasync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-durability-and-locking-003
+    title: Lưu thay thế bằng tệp tạm và đổi tên nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-durability-and-locking-004
+    title: Đồng bộ thư mục để bảo toàn thay đổi tên sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-durability-and-locking-005
+    title: Phân biệt tính nguyên tử, độ bền và tính nhất quán của nhiều tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-durability-and-locking-006
+    title: Ghi nhật ký tiến độ với bản ghi có thể kiểm tra hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-durability-and-locking-007
+    title: Khóa vùng tệp theo tiến trình bằng fcntl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-durability-and-locking-008
+    title: Ảnh hưởng của fork, dup và close lên khóa POSIX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-durability-and-locking-009
+    title: Khóa theo mô tả tệp mở và flock trên Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-durability-and-locking-010
+    title: Thiết kế giao thức khóa tư vấn và xử lý tranh chấp giữa tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-and-file-mapping
+  title: Bộ nhớ và ánh xạ tệp
+  childs:
+  - slug: memory-and-file-mapping-001
+    title: Quản lý bộ đệm động với malloc, realloc và free
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-file-mapping-002
+    title: Kiểm tra tràn kích thước trước khi cấp phát bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-file-mapping-003
+    title: Kích thước trang và căn chỉnh offset khi gọi mmap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-file-mapping-004
+    title: Chọn MAP_PRIVATE hoặc MAP_SHARED và kiểm tra mmap trả MAP_FAILED trước khi truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-file-mapping-005
+    title: Giải phóng ánh xạ bằng munmap và quản lý con trỏ còn tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-file-mapping-006
+    title: Thay đổi quyền truy cập trang bằng mprotect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-file-mapping-007
+    title: Đồng bộ vùng ánh xạ bằng msync và đánh giá giới hạn độ bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-file-mapping-008
+    title: Nguy cơ SIGBUS khi truy cập ngoài kích thước tệp ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-file-mapping-009
+    title: Phối hợp thay đổi kích thước tệp với người dùng ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-file-mapping-010
+    title: Chọn mmap hoặc read và write theo mẫu truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-creation-and-exec
+  title: Tạo và thay thế tiến trình
+  childs:
+  - slug: process-creation-and-exec-001
+    title: Tạo tiến trình con bằng fork và phân nhánh theo giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-creation-and-exec-002
+    title: Sao chép khi ghi và quan hệ bộ nhớ giữa cha với con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-creation-and-exec-003
+    title: Descriptor kế thừa và vị trí tệp dùng chung sau fork
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-creation-and-exec-004
+    title: Bộ đệm stdio bị sao chép và nguy cơ xuất dữ liệu lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-creation-and-exec-005
+    title: Thay ảnh tiến trình bằng execve với argv và envp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-creation-and-exec-006
+    title: Chọn hàm trong họ exec theo yêu cầu đường dẫn và môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-creation-and-exec-007
+    title: Báo lỗi exec về tiến trình cha qua kênh có close-on-exec
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-creation-and-exec-008
+    title: Dọn descriptor trước exec và ngăn kế thừa ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-creation-and-exec-009
+    title: Dùng posix_spawn với file actions để khởi chạy chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-creation-and-exec-010
+    title: Giới hạn thao tác sau fork trong chương trình có nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-lifecycle-and-groups
+  title: Vòng đời và nhóm tiến trình
+  childs:
+  - slug: process-lifecycle-and-groups-001
+    title: Phân biệt return từ main, exit và _exit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-and-groups-002
+    title: Thu hồi tiến trình con bằng wait và waitpid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-and-groups-003
+    title: Giải mã trạng thái thoát và nguyên nhân kết thúc bởi tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-and-groups-004
+    title: Chờ không chặn bằng WNOHANG và xử lý EINTR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-and-groups-005
+    title: Ngăn tiến trình zombie khi nhiều tiến trình con kết thúc cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-and-groups-006
+    title: Quan hệ cha con khi tiến trình cha kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-and-groups-007
+    title: Tổ chức nhóm tiến trình bằng setpgid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-and-groups-008
+    title: Tạo phiên bằng setsid và hiểu vai trò của terminal điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-and-groups-009
+    title: Gửi tín hiệu đến tiến trình và nhóm tiến trình bằng kill
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-and-groups-010
+    title: Thiết kế trình tự dừng tiến trình con có thời hạn chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: posix-signals
+  title: Tín hiệu POSIX
+  childs:
+  - slug: posix-signals-001
+    title: Hành vi mặc định và vòng đời của tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-signals-002
+    title: Cài đặt bộ xử lý bằng sigaction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-signals-003
+    title: Mặt nạ tín hiệu và tập tín hiệu đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-signals-004
+    title: Giới hạn của tín hiệu thường và hàng đợi tín hiệu thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-signals-005
+    title: Hàm an toàn trong bộ xử lý tín hiệu và việc bảo toàn errno
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-signals-006
+    title: Trao đổi cờ đơn giản bằng volatile sig_atomic_t
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-signals-007
+    title: Ảnh hưởng của SA_RESTART lên các lời gọi bị ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-signals-008
+    title: Chờ tín hiệu không có khoảng đua bằng sigsuspend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-signals-009
+    title: Tiếp nhận tín hiệu đồng bộ bằng sigwait trong chương trình nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-signals-010
+    title: Thiết kế yêu cầu dừng an toàn qua SIGINT và SIGTERM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pipes-and-fifos
+  title: Pipe và FIFO
+  childs:
+  - slug: pipes-and-fifos-001
+    title: Tạo pipe và xác định chiều truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-fifos-002
+    title: Đóng đúng đầu pipe sau fork để EOF xuất hiện đúng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-fifos-003
+    title: Điều kiện EOF và quan hệ với số đầu ghi còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-fifos-004
+    title: PIPE_BUF và giới hạn bảo đảm ghi nguyên tử giữa nhiều bên ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-fifos-005
+    title: Phân biệt sức chứa pipe với kích thước ghi nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-fifos-006
+    title: Xử lý SIGPIPE và EPIPE khi phía đọc đã đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-fifos-007
+    title: Ngăn bế tắc khi ghép nhiều pipe có sức chứa hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-fifos-008
+    title: Nối các chương trình thành pipeline bằng fork, dup2 và exec
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-fifos-009
+    title: Tạo FIFO bằng mkfifo và hiểu hành vi chặn khi mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-fifos-010
+    title: Quản lý nhiều bên tham gia và vòng đời tên FIFO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: local-and-loopback-sockets
+  title: Socket cục bộ và loopback
+  childs:
+  - slug: local-and-loopback-sockets-001
+    title: Phân biệt socket dòng và socket datagram trong giao tiếp nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-002
+    title: Tạo cặp socket hai chiều bằng socketpair
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-003
+    title: Giao tiếp giữa tiến trình bằng socket miền UNIX
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-004
+    title: Quản lý đường dẫn và dọn socket miền UNIX sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-005
+    title: Thiết lập máy chủ TCP chỉ lắng nghe trên địa chỉ loopback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-006
+    title: Kết nối TCP bằng connect và tiếp nhận bằng accept
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-007
+    title: Đóng khung thông điệp trên luồng byte không có ranh giới bản tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-008
+    title: Ghép dữ liệu nhận rời rạc và tiếp tục gửi sau ghi thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-009
+    title: Dùng shutdown để đóng một chiều và hoàn tất giao thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-010
+    title: Trao descriptor giữa tiến trình qua SCM_RIGHTS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: local-and-loopback-sockets-011
+    title: Xử lý bên ngang hàng ngắt kết nối và giới hạn kích thước thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: posix-threads
+  title: Luồng POSIX
+  childs:
+  - slug: posix-threads-001
+    title: Tạo luồng bằng pthread_create và truyền ngữ cảnh có vòng đời hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-threads-002
+    title: Thu kết quả bằng pthread_join và chọn luồng detached
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-threads-003
+    title: Bộ nhớ dùng chung và tài nguyên riêng của từng luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-threads-004
+    title: Xử lý mã lỗi pthread khác với giao diện trả lỗi qua errno
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-threads-005
+    title: Quyền sở hữu bộ đệm khi chuyển công việc giữa các luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-threads-006
+    title: Cấu hình thuộc tính luồng và giới hạn kích thước stack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-threads-007
+    title: Lưu dữ liệu riêng của luồng bằng _Thread_local và pthread_key_create
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-threads-008
+    title: Khởi tạo dùng chung một lần bằng pthread_once
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-threads-009
+    title: Hủy luồng trì hoãn và dọn dẹp bằng pthread_cleanup_push cùng pthread_cleanup_pop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: posix-threads-010
+    title: Chọn mô hình dừng hợp tác để kiểm soát tài nguyên của luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: synchronization-and-contention
+  title: Đồng bộ và tranh chấp
+  childs:
+  - slug: synchronization-and-contention-001
+    title: Nhận diện data race và quan hệ đồng bộ theo mô hình bộ nhớ C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-002
+    title: Bảo vệ bất biến dữ liệu bằng pthread_mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-003
+    title: Chọn phạm vi khóa và thứ tự lấy khóa để tránh deadlock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-004
+    title: Chờ điều kiện bằng pthread_cond_wait trong vòng lặp kiểm tra trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-005
+    title: Phân biệt signal và broadcast khi đánh thức luồng chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-006
+    title: Giới hạn hàng đợi công việc bằng mutex và biến điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-007
+    title: Chọn khóa đọc ghi khi số bên đọc và ghi chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-008
+    title: Điều phối số lượng tài nguyên bằng semaphore không tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-009
+    title: Đồng bộ các pha công việc bằng pthread_barrier khi nền tảng hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-010
+    title: Dùng atomic của ISO C cho cờ và bộ đếm dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: synchronization-and-contention-011
+    title: Phối hợp truy cập descriptor và offset tệp giữa nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-memory-and-ipc
+  title: Bộ nhớ dùng chung và IPC
+  childs:
+  - slug: shared-memory-and-ipc-001
+    title: Chọn kênh truyền thông điệp hoặc bộ nhớ dùng chung theo nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-and-ipc-002
+    title: Tạo vùng dùng chung bằng shm_open, ftruncate và mmap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-and-ipc-003
+    title: Thiết kế cấu trúc dùng offset thay cho con trỏ giữa các tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-and-ipc-004
+    title: Đồng bộ khởi tạo vùng dùng chung trước khi bên khác truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-and-ipc-005
+    title: Thiết lập mutex và biến điều kiện với thuộc tính process-shared
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-and-ipc-006
+    title: Phục hồi bất biến sau EOWNERDEAD của robust mutex
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-and-ipc-007
+    title: Dùng semaphore có tên và quản lý vòng đời bằng sem_unlink
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-and-ipc-008
+    title: Trao thông điệp qua hàng đợi POSIX với giới hạn và mức ưu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-memory-and-ipc-009
+    title: Thu hồi tài nguyên IPC và phát hiện trạng thái bỏ lại sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: io-multiplexing
+  title: Chờ nhiều nguồn I/O
+  childs:
+  - slug: io-multiplexing-001
+    title: Phân biệt khả năng sẵn sàng với việc hoàn tất thao tác I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-002
+    title: Đặt O_NONBLOCK mà vẫn giữ các cờ trạng thái đang có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-003
+    title: Chờ nhiều descriptor bằng select và nhận biết giới hạn FD_SETSIZE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-004
+    title: Theo dõi sự kiện đọc và ghi bằng poll
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-005
+    title: Xử lý POLLHUP và POLLERR cùng dữ liệu còn có thể đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-006
+    title: Lưu phần đầu ra đang chờ và đăng ký sự kiện ghi khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-007
+    title: Hoàn tất connect không chặn bằng sự kiện sẵn sàng và SO_ERROR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-008
+    title: Dùng pselect hoặc ppoll để chờ I/O cùng thay đổi mặt nạ tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-009
+    title: Đưa yêu cầu từ bộ xử lý tín hiệu vào vòng lặp qua self-pipe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-010
+    title: Tránh bỏ đói nguồn I/O bằng giới hạn công việc mỗi lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: io-multiplexing-011
+    title: Hiểu vì sao poll không biến I/O tệp thường thành bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: linux-event-loops
+  title: Vòng lặp sự kiện Linux
+  childs:
+  - slug: linux-event-loops-001
+    title: Tạo và quản lý tập theo dõi bằng epoll_create1 và epoll_ctl
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-event-loops-002
+    title: Tiếp nhận sự kiện bằng epoll_wait và xử lý gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-event-loops-003
+    title: Thiết kế xử lý sẵn sàng theo chế độ level-triggered
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-event-loops-004
+    title: Đọc và ghi đến EAGAIN trong chế độ edge-triggered
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-event-loops-005
+    title: Dùng EPOLLONESHOT khi phân phối nguồn I/O cho nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-event-loops-006
+    title: Quản lý tuổi thọ kết nối khi descriptor có thể được tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-event-loops-007
+    title: Đánh thức vòng lặp từ luồng khác bằng eventfd
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-event-loops-008
+    title: Tích hợp thời hạn chờ bằng timerfd
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-event-loops-009
+    title: Nhận tín hiệu qua signalfd với mặt nạ tín hiệu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-event-loops-010
+    title: Theo dõi thay đổi tệp bằng inotify và xử lý tràn hàng đợi sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-and-resource-limits
+  title: Thời gian và giới hạn tài nguyên
+  childs:
+  - slug: time-and-resource-limits-001
+    title: Đọc thời gian bằng clock_gettime và chọn loại đồng hồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-resource-limits-002
+    title: Dùng CLOCK_MONOTONIC cho khoảng thời gian và thời hạn chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-resource-limits-003
+    title: Tính toán timespec và xử lý phép cộng có tràn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-resource-limits-004
+    title: Ngủ tương đối và ngủ đến mốc tuyệt đối bằng clock_nanosleep
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-resource-limits-005
+    title: Giữ đúng thời hạn khi thao tác chờ bị tín hiệu ngắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-resource-limits-006
+    title: Phân biệt thời gian thực trôi qua với thời gian CPU tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-resource-limits-007
+    title: Đọc và thiết lập giới hạn mềm, giới hạn cứng bằng getrlimit và setrlimit
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-resource-limits-008
+    title: Xử lý cạn descriptor, hết bộ nhớ và hết dung lượng lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-resource-limits-009
+    title: Truy vấn giới hạn khả chuyển bằng sysconf, pathconf và fpathconf
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-and-resource-limits-010
+    title: Đo tài nguyên của tiến trình và tiến trình con bằng getrusage
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-path-optimization
+  title: Tối ưu đường đi dữ liệu
+  childs:
+  - slug: data-path-optimization-001
+    title: Page cache và ảnh hưởng của mẫu truy cập tuần tự hoặc ngẫu nhiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-path-optimization-002
+    title: Gợi ý sử dụng dữ liệu tệp bằng posix_fadvise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-path-optimization-003
+    title: Gợi ý sử dụng trang ánh xạ bằng madvise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-path-optimization-004
+    title: Chuyển dữ liệu từ tệp sang socket bằng sendfile trên Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-path-optimization-005
+    title: Sao chép giữa các tệp bằng copy_file_range và xử lý phương án dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-path-optimization-006
+    title: Chuyển dữ liệu qua pipe bằng splice và hiểu giới hạn zero-copy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-path-optimization-007
+    title: Đánh giá O_DIRECT với yêu cầu căn chỉnh và tính nhất quán bộ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-path-optimization-008
+    title: Phân biệt POSIX AIO, vòng lặp sẵn sàng và io_uring của Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-path-optimization-009
+    title: Đánh giá chi phí gọi hệ thống, sao chép bộ nhớ và kích thước khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: systems-diagnostics
+  title: Chẩn đoán chương trình hệ thống
+  childs:
+  - slug: systems-diagnostics-001
+    title: Ghi thông tin lỗi có tên thao tác, tài nguyên và mã lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-diagnostics-002
+    title: Theo dõi lời gọi hệ thống và tiến trình con bằng strace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-diagnostics-003
+    title: Đọc trạng thái tiến trình và descriptor qua procfs trên Linux
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-diagnostics-004
+    title: Xác định tệp và socket đang mở bằng lsof và công cụ tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-diagnostics-005
+    title: Dùng GDB để theo dõi fork, exec và nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-diagnostics-006
+    title: Phân tích core dump và vị trí kết thúc bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-diagnostics-007
+    title: Phát hiện lỗi bộ nhớ bằng AddressSanitizer và UndefinedBehaviorSanitizer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-diagnostics-008
+    title: Phát hiện tranh chấp dữ liệu bằng ThreadSanitizer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-diagnostics-009
+    title: Chẩn đoán deadlock và tiến trình chờ I/O vô hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systems-diagnostics-010
+    title: Theo dõi descriptor, ánh xạ và tài nguyên IPC bị rò rỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: testing-and-benchmarking
+  title: Kiểm thử và đo hiệu năng
+  childs:
+  - slug: testing-and-benchmarking-001
+    title: Tạo bộ dữ liệu kiểm thử gồm tệp rỗng, tệp nhị phân và tệp lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-002
+    title: Kiểm thử tên tệp khó, liên kết và cây thư mục thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-003
+    title: Mô phỏng short I/O, EINTR và EAGAIN có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-004
+    title: Kiểm thử hết dung lượng, cạn descriptor và quyền truy cập bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-005
+    title: Kiểm thử mất kết nối, tiến trình con lỗi và yêu cầu dừng giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-006
+    title: Dừng cưỡng bức tại từng mốc lưu để kiểm tra phục hồi sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-007
+    title: So sánh nội dung, metadata cần giữ và mã thoát theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-008
+    title: Thiết lập phép đo lặp lại được với dữ liệu và cấu hình cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-009
+    title: Phân biệt phép đo khi page cache nóng và lạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-010
+    title: Dùng perf để tìm điểm nghẽn CPU, lời gọi hệ thống và tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: testing-and-benchmarking-011
+    title: Đánh giá thông lượng, độ trễ, bộ nhớ và số descriptor cực đại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sequential-file-processor
+  title: Bộ xử lý tệp tuần tự
+  childs:
+  - slug: sequential-file-processor-001
+    title: Đặc tả công cụ biến đổi tệp theo khối với đầu ra xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-file-processor-002
+    title: Lập danh sách đầu vào và quy tắc xử lý cây thư mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-file-processor-003
+    title: Cố định chính sách đối với tệp bị đổi trong lúc xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-file-processor-004
+    title: Xây dựng bộ đọc và biến đổi giữ đúng ranh giới dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-file-processor-005
+    title: Ghi kết quả vào tệp tạm và công bố sau khi hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-file-processor-006
+    title: Lưu manifest gắn đầu vào với trạng thái xử lý từng tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-file-processor-007
+    title: Tạo checkpoint bền vững với định danh công việc và phiên bản định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-file-processor-008
+    title: Khởi động lại mà không dùng nhầm kết quả từ đầu vào đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sequential-file-processor-009
+    title: Thiết lập kết quả tham chiếu và số liệu của phiên bản tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parallel-file-processing
+  title: Điều phối xử lý tệp song song
+  childs:
+  - slug: parallel-file-processing-001
+    title: Chọn worker là tiến trình hoặc luồng theo mức cô lập cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-002
+    title: Thiết kế giao thức giao việc, xác nhận và báo lỗi của worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-003
+    title: Giới hạn công việc đang chạy theo bộ nhớ, descriptor và tải lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-004
+    title: Chia việc theo tệp hoặc vùng dữ liệu có ranh giới độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-005
+    title: Theo dõi trạng thái chờ, đang chạy và đã hoàn tất của công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-006
+    title: Phát hiện worker chết và thu hồi tài nguyên của công việc dở dang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-007
+    title: Giao lại công việc an toàn và ngăn công bố kết quả trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-008
+    title: Phối hợp công bố kết quả với checkpoint để phục hồi nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-009
+    title: Dừng điều phối có kiểm soát khi nhận tín hiệu hoặc gặp lỗi nghiêm trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-010
+    title: Kiểm tra kết quả song song khớp với bản tuần tự qua các kịch bản sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-011
+    title: So sánh hiệu năng với bản tuần tự và giải thích giới hạn tăng tốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

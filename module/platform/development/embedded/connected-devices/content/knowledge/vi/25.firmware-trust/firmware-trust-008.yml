@@ -1,0 +1,3 @@
+menuLevel1: Tin cậy firmware
+menuLevel2: Tách bài thử có factory vì anti-rollback ESP-IDF trên ESP32 không hỗ trợ phân vùng factory/test
+status: ""

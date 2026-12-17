@@ -1,0 +1,3 @@
+menuLevel1: Closure
+menuLevel2: Lưu closure khác kiểu bằng Box<dyn Fn>, FnMut hoặc FnOnce
+status: ""

@@ -1,0 +1,3 @@
+menuLevel1: QuerySet cho CRUD
+menuLevel2: Sử dụng select_related và prefetch_related để tránh N cộng một trong trang danh sách
+status: ""

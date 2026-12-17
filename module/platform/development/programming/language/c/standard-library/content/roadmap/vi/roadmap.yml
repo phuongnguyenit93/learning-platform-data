@@ -1,0 +1,29 @@
+roadmap:
+- id: contracts
+  title: Hợp đồng thư viện
+  purpose: Xác định cách dùng API theo chuẩn C.
+  objectives:
+  - Tra header và loại dữ liệu.
+  - Nhận biết hàm trả về dữ liệu mượn có thể bị ghi đè ở lần gọi sau.
+  - Phân biệt giá trị trả về, errno và chỉ báo lỗi trên luồng.
+- id: streams
+  title: Xử lý đầu vào
+  purpose: Đọc và chuẩn hóa dữ liệu dạng byte.
+  objectives:
+  - Ghép dòng qua nhiều khối.
+  - Kiểm tra biên bộ đệm và miền số.
+  - Tách trường bằng hàm xử lý chuỗi và kiểm tra phần còn lại sau strtol.
+- id: processing
+  title: Biến đổi dữ liệu
+  purpose: Xây dựng báo cáo có thể tái lập.
+  objectives:
+  - Viết comparator cho qsort và bsearch.
+  - Loại số đo không hữu hạn trước khi tính giá trị trung bình.
+  - Chọn định dạng thời gian và cách làm tròn dùng chung cho các trạm.
+- id: report
+  title: Đối chiếu báo cáo
+  purpose: Xác nhận chương trình xử lý nhất quán.
+  objectives:
+  - So sánh kết quả giữa nhiều kích thước khối.
+  - Ghi nhận vị trí và nguyên nhân dòng sai.
+  - Đối chiếu số bản ghi hợp lệ và thứ tự đầu ra khi đổi thiết lập vùng.

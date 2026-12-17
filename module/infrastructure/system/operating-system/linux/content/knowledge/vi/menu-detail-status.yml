@@ -1,0 +1,4061 @@
+menu:
+- slug: linux-fundamentals
+  title: Tổng quan Linux
+  childs:
+  - slug: linux-fundamentals-001
+    title: 'Kiến trúc Linux: nhân, không gian người dùng và các thành phần hệ điều hành'
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-fundamentals-002
+    title: GNU/Linux, phần mềm tự do và giấy phép sử dụng trong thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-fundamentals-003
+    title: Vai trò của Linux trên máy trạm, máy chủ và hạ tầng đám mây
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-fundamentals-004
+    title: Phân biệt kernel, shell, terminal và môi trường desktop
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-fundamentals-005
+    title: Mô hình đa người dùng, đa nhiệm và tài nguyên dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-fundamentals-006
+    title: Đặc điểm của Ubuntu Desktop, Ubuntu Server và Ubuntu Minimal
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-fundamentals-007
+    title: Tài liệu man, info, trợ giúp lệnh và tài liệu Ubuntu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: linux-fundamentals-008
+    title: Quy ước đường dẫn, tên tệp và phân biệt chữ hoa chữ thường
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distributions
+  title: Bản phân phối
+  childs:
+  - slug: distributions-001
+    title: So sánh các họ Debian, Red Hat, Arch và SUSE
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-002
+    title: So sánh Ubuntu với Debian, Fedora, RHEL, Arch Linux và openSUSE
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-003
+    title: Phân biệt mô hình phát hành cố định và rolling release
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-004
+    title: So sánh gói DEB, RPM, Snap, Flatpak và AppImage
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-005
+    title: Chu kỳ phát hành Ubuntu LTS và các bản phát hành trung gian
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-006
+    title: Phạm vi hỗ trợ, kho phần mềm và lựa chọn phiên bản phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-007
+    title: Lựa chọn bản phân phối cho máy cá nhân, máy chủ và hệ thống cũ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-008
+    title: Kiểm tra phiên bản hệ điều hành, kiến trúc CPU và thông tin bản phân phối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-009
+    title: Tra cứu phiên bản, nguồn gói và tệp do gói cung cấp trên Ubuntu với APT và Fedora với DNF
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-010
+    title: Đối chiếu tên gói và cách tra cứu phụ thuộc bằng apk trên Alpine, pacman trên Arch và Zypper trên openSUSE
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributions-011
+    title: Đọc lịch sử giao dịch APT và DNF để xác định thay đổi trước khi dịch vụ gặp lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practice-environment
+  title: Môi trường thực hành
+  childs:
+  - slug: practice-environment-001
+    title: Lập phòng lab Linux an toàn bằng máy ảo và snapshot
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-002
+    title: Chuẩn bị CPU, RAM, dung lượng đĩa và khả năng ảo hóa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-003
+    title: Cài Ubuntu trong VirtualBox hoặc KVM theo điều kiện máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-004
+    title: Thiết lập mạng NAT, bridge và host-only cho máy ảo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-005
+    title: Chia sẻ tệp, clipboard và tích hợp guest tools
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-006
+    title: Sử dụng WSL để thực hành Linux và nhận biết giới hạn so với máy ảo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-007
+    title: Tạo máy Ubuntu Server không giao diện và kết nối từ máy trạm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practice-environment-008
+    title: Quản lý snapshot, bản sao máy ảo và quy trình hoàn tác bài thực hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ubuntu-installation
+  title: Cài đặt Ubuntu
+  childs:
+  - slug: ubuntu-installation-001
+    title: Chọn Ubuntu Desktop hoặc Server và tải bộ cài đúng kiến trúc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-002
+    title: Kiểm tra checksum và nguồn gốc ảnh ISO trước khi cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-003
+    title: Tạo USB khởi động và chọn chế độ UEFI hoặc BIOS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-004
+    title: Khảo sát ổ đĩa, sao lưu dữ liệu và chuẩn bị phương án dual boot
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-005
+    title: Lập kế hoạch phân vùng EFI, root, home, boot và swap
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-006
+    title: Cài Ubuntu với phân vùng tự động hoặc phân vùng thủ công
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-007
+    title: Thiết lập mã hóa đĩa, LVM và mật khẩu khôi phục khi cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-008
+    title: Cấu hình hostname, tài khoản quản trị, múi giờ và bàn phím
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-009
+    title: Thiết lập mạng và OpenSSH trong trình cài Ubuntu Server
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-010
+    title: Cài driver bổ sung và xử lý yêu cầu Secure Boot
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-011
+    title: Kiểm tra hệ thống sau cài đặt và áp dụng cập nhật ban đầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-installation-012
+    title: Tạo cấu hình chuẩn và danh sách kiểm tra bàn giao máy mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-boot
+  title: Khởi động hệ thống
+  childs:
+  - slug: system-boot-001
+    title: Chuỗi khởi động từ firmware đến bootloader, kernel và systemd
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-boot-002
+    title: Phân biệt UEFI, BIOS, bảng phân vùng GPT và MBR
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-boot-003
+    title: Cấu trúc GRUB, menu khởi động và lựa chọn hệ điều hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-boot-004
+    title: Tham số kernel trong GRUB và cách áp dụng cấu hình an toàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-boot-005
+    title: Vai trò của initramfs và cập nhật ảnh khởi động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-boot-006
+    title: Systemd targets và chuyển đổi giữa chế độ đồ họa, dòng lệnh và cứu hộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-boot-007
+    title: Đo thời gian khởi động bằng systemd-analyze
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-boot-008
+    title: Tắt máy, khởi động lại và lên lịch bảo trì bằng systemctl
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-boot-009
+    title: Kiểm tra nhật ký boot trước và nguyên nhân khởi động chậm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-boot-010
+    title: Quản lý khởi động kép Ubuntu và Windows
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: command-line
+  title: Dòng lệnh
+  childs:
+  - slug: command-line-001
+    title: Làm quen với terminal, console TTY và phiên đăng nhập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-002
+    title: Cấu trúc câu lệnh, tùy chọn, đối số và mã thoát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-003
+    title: Đường dẫn tuyệt đối, đường dẫn tương đối và thư mục làm việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-004
+    title: Trích dẫn chuỗi, ký tự escape và mở rộng biến trong shell
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-005
+    title: Globbing, brace expansion và command substitution
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-006
+    title: Đầu vào, đầu ra, lỗi chuẩn và chuyển hướng dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-007
+    title: Pipeline, tee và kết hợp lệnh với toán tử điều kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-008
+    title: Lịch sử lệnh, phím tắt, hoàn thành tự động và tìm lại lệnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-009
+    title: Biến môi trường, PATH và tệp cấu hình phiên Bash
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-010
+    title: Chạy lệnh với sudo và kiểm soát ngữ cảnh quyền quản trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: command-line-011
+    title: Thiết lập locale, mã hóa UTF-8 và hiển thị tiếng Việt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-directories
+  title: Tệp và thư mục
+  childs:
+  - slug: files-and-directories-001
+    title: Cấu trúc thư mục Linux và vai trò của /etc, /var, /usr, /home
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-002
+    title: Duyệt và kiểm tra tệp bằng ls, file, stat và realpath
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-003
+    title: Tạo, sao chép, di chuyển và xóa tệp bằng các lệnh cơ bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-004
+    title: Thao tác an toàn với tệp ẩn, dấu cách và tên bắt đầu bằng dấu gạch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-005
+    title: Hard link, symbolic link và hành vi khi di chuyển hoặc xóa đích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-006
+    title: Tìm tệp bằng find, locate và bộ lọc theo thời gian, kích thước
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-007
+    title: Đọc nội dung bằng cat, less, head và tail
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-008
+    title: Biên tập tệp cấu hình bằng nano hoặc Vim
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-009
+    title: Nén, giải nén và lưu trữ bằng tar, gzip, xz và zip
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-010
+    title: Kiểm tra dung lượng bằng du, df và phát hiện tệp chiếm chỗ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-directories-011
+    title: Truyền tệp và đồng bộ dữ liệu bằng rsync
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: text-processing
+  title: Xử lý văn bản
+  childs:
+  - slug: text-processing-001
+    title: Tìm nội dung bằng grep và biểu thức chính quy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-processing-002
+    title: Cắt cột, ghép dòng và chuyển đổi ký tự bằng cut, paste và tr
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-processing-003
+    title: Sắp xếp, loại trùng và thống kê bằng sort, uniq và wc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-processing-004
+    title: Chỉnh sửa luồng văn bản bằng sed
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-processing-005
+    title: Trích xuất trường và tính toán đơn giản bằng awk
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-processing-006
+    title: So sánh tệp, thư mục và áp dụng bản vá bằng diff và patch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-processing-007
+    title: Kết hợp find với xargs và xử lý an toàn tên tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-processing-008
+    title: Đọc và lọc dữ liệu JSON bằng jq
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-processing-009
+    title: Xử lý mã xuống dòng Windows, BOM và chuyển đổi bảng mã
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: text-processing-010
+    title: Xây dựng pipeline phân tích nhật ký từ nhiều tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bash-scripting
+  title: Script Bash
+  childs:
+  - slug: bash-scripting-001
+    title: Tạo script, shebang, quyền thực thi và truyền tham số
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-002
+    title: Biến, mảng, số học và phạm vi biến trong Bash
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-003
+    title: Điều kiện kiểm tra chuỗi, số, tệp và thư mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-004
+    title: Cấu trúc if, case, for, while và until
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-005
+    title: Hàm, tham số hàm và mã trả về
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-006
+    title: Đọc dữ liệu từ bàn phím, tệp và đầu vào chuẩn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-007
+    title: Xử lý lỗi, pipefail và các giới hạn của set -e
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-008
+    title: Trap, tín hiệu và dọn dẹp tệp tạm bằng mktemp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-009
+    title: Quoting an toàn, kiểm tra đầu vào và bảo vệ thông tin bí mật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-010
+    title: Ghi nhật ký, gỡ lỗi bằng bash -x và kiểm tra bằng ShellCheck
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bash-scripting-011
+    title: Viết script có thể chạy lại cho tác vụ quản trị
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: users-and-groups
+  title: Người dùng và nhóm
+  childs:
+  - slug: users-and-groups-001
+    title: UID, GID, tài khoản hệ thống và tài khoản đăng nhập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-002
+    title: Cấu trúc /etc/passwd, /etc/shadow, /etc/group và /etc/gshadow
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-003
+    title: Tạo tài khoản bằng adduser, chỉnh sửa bằng usermod và xóa bằng deluser trên Ubuntu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-004
+    title: Quản lý nhóm chính, nhóm bổ sung và quyền truy cập dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-005
+    title: Quản lý mật khẩu, thời hạn mật khẩu và khóa tài khoản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-006
+    title: Thư mục home, skeleton, shell mặc định và cấu hình hồ sơ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-007
+    title: Sudoers, visudo và cấp quyền theo nhiệm vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-008
+    title: Chuyển danh tính bằng su, sudo và kiểm tra quyền hiệu lực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-009
+    title: Kiểm tra người đăng nhập và lịch sử đăng nhập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-010
+    title: Quản lý tài khoản dịch vụ và thu hồi quyền khi bàn giao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-011
+    title: Dùng getent và id để phân biệt lỗi tra cứu tài khoản qua SSSD với lỗi quyền trên Ubuntu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: users-and-groups-012
+    title: Đối chiếu nhóm và UID giữa tài khoản cục bộ với danh tính LDAP hoặc Active Directory khi truy cập thư mục dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: permission-management
+  title: Phân quyền
+  childs:
+  - slug: permission-management-001
+    title: Quyền đọc, ghi, thực thi trên tệp và thư mục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permission-management-002
+    title: Chủ sở hữu, nhóm sở hữu và thay đổi bằng chown, chgrp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permission-management-003
+    title: Thiết lập quyền bằng chmod theo ký hiệu và hệ bát phân
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permission-management-004
+    title: Umask và quyền mặc định của tệp, thư mục mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permission-management-005
+    title: Setuid, setgid, sticky bit và các rủi ro thường gặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permission-management-006
+    title: ACL với getfacl, setfacl và quyền kế thừa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permission-management-007
+    title: Linux capabilities và cấp quyền tối thiểu cho chương trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permission-management-008
+    title: Extended attributes và cờ immutable với chattr, lsattr
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permission-management-009
+    title: Chẩn đoán lỗi Permission denied trên toàn bộ đường dẫn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: permission-management-010
+    title: Thiết kế thư mục chia sẻ cho nhóm làm việc và dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-management
+  title: Tiến trình
+  childs:
+  - slug: process-management-001
+    title: Vòng đời tiến trình, PID, PPID và quan hệ cha con
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-002
+    title: Xem tiến trình bằng ps, pstree, top và htop
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-003
+    title: Foreground, background, jobs, bg, fg và nohup
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-004
+    title: Tín hiệu, kill, pkill và kết thúc tiến trình có kiểm soát
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-005
+    title: Độ ưu tiên CPU với nice và renice
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-006
+    title: Nhận biết tiến trình zombie, orphan và trạng thái chờ I/O
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-007
+    title: Kiểm tra tệp mở, cổng mạng và thư mục làm việc của tiến trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-008
+    title: Giới hạn tài nguyên bằng ulimit và cấu hình limits
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-009
+    title: Giới thiệu cgroups và giới hạn tài nguyên qua systemd
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-010
+    title: Duy trì phiên làm việc từ xa bằng tmux hoặc screen
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-011
+    title: Từ PID đến cgroup v2 của dịch vụ systemd và các giới hạn tài nguyên được kế thừa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-management-012
+    title: Đọc cpu.stat và cpu.max để nhận ra dịch vụ bị giới hạn CPU dù máy còn nhàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: systemd-services
+  title: Dịch vụ systemd
+  childs:
+  - slug: systemd-services-001
+    title: Unit types, vòng đời dịch vụ và quan hệ phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-002
+    title: Quản lý start, stop, restart, reload, enable và mask
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-003
+    title: Đọc trạng thái dịch vụ và phân biệt active với enabled
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-004
+    title: Viết service unit cho ứng dụng tự triển khai
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-005
+    title: Cấu hình User, WorkingDirectory, EnvironmentFile và ExecStart
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-006
+    title: Thiết lập khởi động lại, thời gian chờ và giới hạn tần suất lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-007
+    title: Ghi đè cấu hình bằng drop-in và áp dụng daemon-reload
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-008
+    title: Socket activation, path units và dịch vụ khởi chạy theo sự kiện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-009
+    title: Chạy dịch vụ theo người dùng và quản lý phiên user systemd
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-010
+    title: Gia cố service unit và giới hạn tài nguyên cho dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: systemd-services-011
+    title: Chẩn đoán lỗi phụ thuộc và dịch vụ không khởi động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: apt-packages
+  title: Gói APT
+  childs:
+  - slug: apt-packages-001
+    title: Mối quan hệ giữa DEB, dpkg, APT và kho phần mềm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-002
+    title: Cập nhật chỉ mục và phân biệt update, upgrade, full-upgrade
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-003
+    title: Tìm kiếm gói, xem phiên bản và kiểm tra phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-004
+    title: Cài đặt, cài lại, gỡ bỏ và purge gói bằng apt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-005
+    title: Liệt kê tệp trong gói và xác định gói sở hữu một tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-006
+    title: Quản lý sources.list và nguồn phần mềm định dạng deb822
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-007
+    title: Hiểu các thành phần kho Ubuntu và lựa chọn mirror
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-008
+    title: Quản lý khóa ký bằng keyring và Signed-By
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-009
+    title: Thêm kho bên thứ ba hoặc PPA và đánh giá khả năng tương thích
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-010
+    title: Pin phiên bản, đặt hold và xử lý thay đổi phiên bản gói
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-011
+    title: Giải quyết phụ thuộc hỏng, gói cấu hình dở và lỗi khóa APT
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-012
+    title: Dọn cache, autoremove và kiểm tra lịch sử thay đổi gói
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-013
+    title: Cài gói DEB cục bộ và chuẩn bị gói cho môi trường hạn chế mạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-014
+    title: Phân biệt cập nhật APT theo đợt với gói bị hold, pin phiên bản và xung đột phụ thuộc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: apt-packages-015
+    title: So sánh phiên bản ứng viên trên hai máy Ubuntu cùng bản phát hành trước khi quyết định cập nhật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: snap-applications
+  title: Ứng dụng Snap
+  childs:
+  - slug: snap-applications-001
+    title: Kiến trúc snapd, snap, base snap và Snap Store
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-002
+    title: Cài đặt, liệt kê, cập nhật và gỡ bỏ ứng dụng Snap
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-003
+    title: Phân biệt channel, track, risk và revision
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-004
+    title: Strict confinement, classic confinement và quyền truy cập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-005
+    title: Kiểm tra, kết nối và ngắt kết nối Snap interfaces
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-006
+    title: Quản lý dịch vụ Snap và xem nhật ký ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-007
+    title: Thiết lập thời điểm refresh và kiểm soát cập nhật theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-008
+    title: Quay lại revision trước bằng snap revert
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-009
+    title: Sao lưu, khôi phục dữ liệu và quản lý snapshots của Snap
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-010
+    title: So sánh lựa chọn APT và Snap cho cùng một ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: snap-applications-011
+    title: Chẩn đoán lỗi khởi chạy, phân quyền và dung lượng của Snap
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: kernel-management
+  title: Nhân Linux
+  childs:
+  - slug: kernel-management-001
+    title: Vai trò của kernel, system call và giao tiếp với phần cứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-002
+    title: Kiểm tra kernel đang chạy và các kernel đã cài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-003
+    title: Phân biệt kernel GA, HWE và các biến thể phù hợp khối lượng công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-004
+    title: Cập nhật kernel Ubuntu qua gói và xác nhận sau khởi động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-005
+    title: Giữ kernel dự phòng, chọn kernel trong GRUB và hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-006
+    title: Liệt kê, nạp và gỡ module bằng lsmod, modprobe, modinfo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-007
+    title: Thiết lập module tự nạp, blacklist và tham số module
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-008
+    title: DKMS, driver bên ngoài và tương thích sau cập nhật kernel
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-009
+    title: Secure Boot, chữ ký module và quy trình đăng ký MOK
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-010
+    title: Cấu hình sysctl tạm thời, lâu dài và kiểm tra tác động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-011
+    title: Đọc /proc, /sys và thông báo kernel bằng dmesg
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kernel-management-012
+    title: Giới thiệu cấu hình, biên dịch kernel và giới hạn hỗ trợ khi tùy biến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hardware-devices
+  title: Thiết bị phần cứng
+  childs:
+  - slug: hardware-devices-001
+    title: Khảo sát CPU, RAM, bo mạch và firmware bằng công cụ hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-devices-002
+    title: Liệt kê thiết bị PCI, USB và block bằng lspci, lsusb, lsblk
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-devices-003
+    title: Phân biệt driver kernel, firmware và gói driver bổ sung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-devices-004
+    title: Chẩn đoán thiết bị không nhận diện hoặc thiếu firmware
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-devices-005
+    title: Quản lý thiết bị và liên kết tên với udev
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-devices-006
+    title: Viết quy tắc udev đơn giản cho thiết bị có định danh ổn định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-devices-007
+    title: Kiểm tra sức khỏe ổ đĩa bằng SMART và đọc dấu hiệu lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-devices-008
+    title: Theo dõi nhiệt độ, pin và chế độ tiết kiệm điện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hardware-devices-009
+    title: Chẩn đoán GPU, âm thanh, Bluetooth và thiết bị ngoại vi trên Ubuntu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: disks-and-partitions
+  title: Đĩa và phân vùng
+  childs:
+  - slug: disks-and-partitions-001
+    title: Định danh ổ đĩa SATA, NVMe, thiết bị ảo và phân vùng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-002
+    title: Đọc bảng phân vùng GPT, MBR và thông tin sector
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-003
+    title: Lập kế hoạch phân vùng theo dữ liệu, hệ điều hành và nhu cầu mở rộng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-004
+    title: Tạo và chỉnh sửa phân vùng bằng parted, fdisk hoặc công cụ đồ họa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-005
+    title: Định dạng phân vùng và gán nhãn, UUID
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-006
+    title: Mount, umount và kiểm tra thiết bị đang được sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-007
+    title: Cấu hình /etc/fstab bằng UUID và kiểm tra trước khi khởi động lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-008
+    title: Gắn đĩa mới, mở rộng phân vùng và theo dõi giới hạn thao tác trực tuyến
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-009
+    title: Quản lý đĩa mã hóa LUKS với cryptsetup
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-010
+    title: Cấu hình mở khóa đĩa và kết hợp /etc/crypttab với fstab
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disks-and-partitions-011
+    title: Chuẩn bị, kiểm tra và tháo thiết bị lưu trữ rời an toàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: file-systems
+  title: Hệ thống tệp
+  childs:
+  - slug: file-systems-001
+    title: So sánh ext4, XFS, Btrfs, FAT và exFAT theo nhu cầu sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-002
+    title: Inode, block, metadata và nguyên nhân hết dung lượng khi đĩa còn trống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-003
+    title: Quyền mount, bind mount và các tùy chọn noexec, nosuid, nodev
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-004
+    title: Kiểm tra, sửa lỗi hệ thống tệp và điều kiện unmount
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-005
+    title: Mở rộng hoặc thu nhỏ hệ thống tệp theo khả năng của từng loại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-006
+    title: Phân biệt sparse file, hard link và copy-on-write
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-007
+    title: Thiết lập quota dung lượng và inode cho người dùng hoặc nhóm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-008
+    title: TRIM, discard và bảo trì ổ SSD bằng fstrim
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-009
+    title: Phát hiện tệp đã xóa nhưng tiến trình vẫn giữ mở
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-010
+    title: Mount thư mục từ xa bằng NFS hoặc SMB và bảo vệ thông tin xác thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: file-systems-011
+    title: Thiết kế bố trí dữ liệu cho log, ứng dụng và thư mục dùng chung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lvm-and-raid
+  title: LVM và RAID
+  childs:
+  - slug: lvm-and-raid-001
+    title: Khái niệm physical volume, volume group và logical volume
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-002
+    title: Tạo PV, VG, LV và gắn hệ thống tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-003
+    title: Mở rộng LV cùng hệ thống tệp và kiểm tra kết quả
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-004
+    title: Thu nhỏ LV có kiểm soát theo khả năng hệ thống tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-005
+    title: Di chuyển dữ liệu, thay đĩa và mở rộng volume group
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-006
+    title: Snapshot LVM, mục đích sử dụng và giới hạn về tính nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-007
+    title: Thin provisioning và theo dõi dung lượng pool
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-008
+    title: So sánh RAID 0, RAID 1, RAID 5, RAID 6 và RAID 10
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-009
+    title: Tạo, giám sát và khôi phục software RAID bằng mdadm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-010
+    title: Thay thành viên lỗi và theo dõi quá trình rebuild
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lvm-and-raid-011
+    title: Kết hợp LVM, RAID, mã hóa và sao lưu trong thiết kế lưu trữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-and-swap
+  title: Bộ nhớ và swap
+  childs:
+  - slug: memory-and-swap-001
+    title: Phân biệt RAM dùng bởi ứng dụng, cache, buffer và bộ nhớ khả dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-swap-002
+    title: Đọc free, vmstat, /proc/meminfo và thông tin bộ nhớ tiến trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-swap-003
+    title: Tạo swapfile, swap partition và bật swap lâu dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-swap-004
+    title: Điều chỉnh kích thước swap và thay swap khi hệ thống hoạt động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-swap-005
+    title: Hiểu swappiness và điều chỉnh theo tải thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-swap-006
+    title: Zram, swap trên đĩa và các lựa chọn cho máy ít RAM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-swap-007
+    title: Chẩn đoán OOM killer, rò rỉ bộ nhớ và áp lực bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-swap-008
+    title: Giới hạn bộ nhớ dịch vụ bằng systemd và xác nhận hành vi khi vượt ngưỡng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-and-swap-009
+    title: Đối chiếu memory.current, memory.high, memory.max và memory.events khi một dịch vụ thiếu bộ nhớ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: networking
+  title: Mạng Linux
+  childs:
+  - slug: networking-001
+    title: Mô hình TCP/IP, địa chỉ MAC, IPv4, IPv6 và subnet
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-002
+    title: Nhận diện interface, địa chỉ và route bằng bộ lệnh ip
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-003
+    title: Kiểm tra kết nối theo từng lớp bằng ping, tracepath và traceroute
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-004
+    title: TCP, UDP, socket, cổng lắng nghe và trạng thái kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-005
+    title: Kiểm tra cổng bằng ss, lsof và nc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-006
+    title: Phân biệt địa chỉ tĩnh, DHCP, SLAAC và default gateway
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-007
+    title: Định tuyến cơ bản, nhiều interface và lựa chọn đường đi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-008
+    title: MTU, ARP, neighbor discovery và các lỗi kết nối thường gặp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-009
+    title: Bắt gói bằng tcpdump và phân tích cơ bản với Wireshark
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-010
+    title: Hiểu network namespaces, bridge, VLAN và bonding
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: networking-011
+    title: Chẩn đoán xung đột địa chỉ và khác biệt giữa lỗi mạng với lỗi ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: netplan-configuration
+  title: Cấu hình Netplan
+  childs:
+  - slug: netplan-configuration-001
+    title: Vai trò Netplan và quan hệ với systemd-networkd, NetworkManager
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-002
+    title: Vị trí tệp YAML, thứ tự hợp nhất và quyền truy cập tệp cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-003
+    title: Nhận diện tên interface và đối chiếu với địa chỉ MAC
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-004
+    title: Cấu hình Ethernet bằng DHCP cho IPv4 và IPv6
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-005
+    title: Cấu hình địa chỉ tĩnh, DNS, search domain và default route
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-006
+    title: Cấu hình Wi-Fi và bảo vệ thông tin xác thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-007
+    title: Kiểm tra YAML và cấu hình sinh ra bằng netplan generate
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-008
+    title: Áp dụng từ xa bằng netplan try và chuẩn bị phương án hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-009
+    title: Cấu hình nhiều card mạng, route metric và định tuyến theo chính sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-010
+    title: Cấu hình VLAN, bridge và bond trong Netplan
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-011
+    title: Quản lý IPv6, SLAAC, DHCPv6 và link-local theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-012
+    title: Phối hợp Netplan với cloud-init và tránh cấu hình bị ghi đè
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: netplan-configuration-013
+    title: Chẩn đoán lỗi renderer, interface không lên và mất mạng sau reboot
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dns-and-time
+  title: DNS và thời gian
+  childs:
+  - slug: dns-and-time-001
+    title: Hostname, FQDN, /etc/hosts và cấu hình hostnamectl
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dns-and-time-002
+    title: Luồng phân giải tên qua NSS, hosts và DNS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dns-and-time-003
+    title: Quản lý systemd-resolved và kiểm tra bằng resolvectl
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dns-and-time-004
+    title: Phân biệt /etc/resolv.conf với nguồn cấu hình DNS lâu dài
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dns-and-time-005
+    title: Tra cứu DNS bằng dig, host và getent
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dns-and-time-006
+    title: Chẩn đoán DNS timeout, cache cũ và split DNS khi dùng VPN
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dns-and-time-007
+    title: Cấu hình proxy cho shell, APT và dịch vụ systemd
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dns-and-time-008
+    title: Quản lý múi giờ, đồng hồ hệ thống và đồng hồ phần cứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dns-and-time-009
+    title: Đồng bộ thời gian bằng systemd-timesyncd hoặc chrony
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dns-and-time-010
+    title: Chẩn đoán sai lệch thời gian gây lỗi chứng chỉ và xác thực
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ssh-access
+  title: Truy cập SSH
+  childs:
+  - slug: ssh-access-001
+    title: Cài đặt OpenSSH Server và kiểm tra cổng dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-002
+    title: Kết nối SSH, xác minh host key và quản lý known_hosts
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-003
+    title: Tạo, phân phối và bảo vệ cặp khóa SSH
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-004
+    title: Cấu hình SSH client, alias và nhiều danh tính
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-005
+    title: Quản lý ssh-agent và giới hạn chuyển tiếp agent
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-006
+    title: Cấu hình sshd, kiểm tra cú pháp và reload an toàn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-007
+    title: Giới hạn tài khoản đăng nhập và cấu hình xác thực theo chính sách
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-008
+    title: Truyền tệp bằng SFTP, SCP và rsync qua SSH
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-009
+    title: Local forwarding, remote forwarding, SOCKS và jump host
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-010
+    title: Chẩn đoán lỗi kết nối, host key và xác thực bằng chế độ verbose
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ssh-access-011
+    title: Giữ đường truy cập dự phòng khi thay đổi SSH hoặc tường lửa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: firewalls
+  title: Tường lửa
+  childs:
+  - slug: firewalls-001
+    title: Netfilter, nftables và quan hệ với các công cụ quản lý tường lửa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firewalls-002
+    title: Xem quy tắc hiện có và xác định công cụ đang quản lý
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firewalls-003
+    title: Thiết lập UFW với chính sách mặc định cho lưu lượng vào và ra
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firewalls-004
+    title: Cho phép dịch vụ theo cổng, giao thức, nguồn và interface
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firewalls-005
+    title: Quản lý quy tắc cho IPv6 và kiểm tra tính nhất quán
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firewalls-006
+    title: Giới hạn tốc độ kết nối và quản lý nhật ký UFW
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firewalls-007
+    title: Phân biệt firewall máy chủ, router, NAT và security group
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firewalls-008
+    title: Cấu hình chuyển tiếp IP và NAT trong phòng lab
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firewalls-009
+    title: Kiểm tra truy cập từ máy khác và xử lý quy tắc gây khóa SSH
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: firewalls-010
+    title: Hiểu tác động của container và công cụ mạng đến quy tắc firewall
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-security
+  title: Bảo mật hệ thống
+  childs:
+  - slug: system-security-001
+    title: Nguyên tắc đặc quyền tối thiểu và giảm bề mặt tấn công
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-002
+    title: Kiểm kê tài khoản, dịch vụ, cổng mở và phần mềm không cần thiết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-003
+    title: Cấu hình cập nhật bảo mật tự động bằng unattended-upgrades
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-004
+    title: Cơ chế PAM và chính sách xác thực ở mức hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-005
+    title: Đọc trạng thái AppArmor và phân biệt enforce với complain
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-006
+    title: Điều chỉnh AppArmor profile khi dịch vụ bị chặn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-007
+    title: Quản lý bí mật, khóa riêng, quyền tệp cấu hình và dữ liệu nhạy cảm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-008
+    title: Mã hóa dữ liệu khi lưu trữ và khi truyền qua mạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-009
+    title: Kiểm tra chứng chỉ TLS, trust store và thời hạn chứng chỉ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-010
+    title: Theo dõi sự kiện bảo mật và giới thiệu auditd
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-011
+    title: Giảm dò mật khẩu với giới hạn truy cập và công cụ như Fail2ban
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-security-012
+    title: Xây dựng cấu hình bảo mật cơ sở và quy trình phản ứng khi nghi xâm nhập
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-logs
+  title: Nhật ký hệ thống
+  childs:
+  - slug: system-logs-001
+    title: Phân loại nhật ký kernel, hệ thống, xác thực và ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-logs-002
+    title: Tra cứu journalctl theo unit, thời gian, mức độ và lần khởi động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-logs-003
+    title: Thiết lập journald lưu bền, giới hạn dung lượng và thời gian giữ log
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-logs-004
+    title: Theo dõi log thời gian thực và liên kết với trạng thái dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-logs-005
+    title: Đọc syslog, auth.log và nhật ký riêng trong /var/log
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-logs-006
+    title: Quản lý rsyslog và chuyển tiếp log tới máy chủ tập trung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-logs-007
+    title: Xoay vòng nhật ký bằng logrotate và kiểm tra cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-logs-008
+    title: Xử lý log tăng nhanh, thiếu dung lượng hoặc mất quyền ghi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-logs-009
+    title: Thu thập bằng chứng, mốc thời gian và thông tin hệ thống khi có sự cố
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-logs-010
+    title: Bảo vệ log khỏi lộ bí mật và thiết lập thời gian lưu phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: troubleshooting
+  title: Chẩn đoán sự cố
+  childs:
+  - slug: troubleshooting-001
+    title: Quy trình xác định triệu chứng, phạm vi, thay đổi gần nhất và giả thuyết
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-002
+    title: Thu thập trạng thái hệ thống trước khi khởi động lại hoặc sửa cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-003
+    title: Xử lý lỗi dịch vụ không chạy, restart liên tục và phụ thuộc bị lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-004
+    title: Chẩn đoán hệ thống chậm theo CPU, RAM, I/O và mạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-005
+    title: Xử lý đầy đĩa, hết inode và phân vùng chuyển sang chỉ đọc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-006
+    title: Xử lý lỗi phân quyền, ownership và cơ chế bảo mật bổ sung
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-007
+    title: Phân biệt mất kết nối mạng, lỗi DNS và lỗi ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-008
+    title: Chẩn đoán cập nhật APT hoặc Snap thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-009
+    title: Kiểm tra crash, core dump và thông tin lỗi của tiến trình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-010
+    title: Sử dụng strace để quan sát system call khi chương trình bị treo
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-011
+    title: Đối chiếu cấu hình trước và sau thay đổi, hoàn tác và kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: troubleshooting-012
+    title: Lập báo cáo nguyên nhân gốc và biện pháp ngăn sự cố tái diễn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-analysis
+  title: Hiệu năng
+  childs:
+  - slug: performance-analysis-001
+    title: Thiết lập đường cơ sở và chỉ số đáp ứng theo khối lượng công việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-002
+    title: Hiểu load average, CPU utilization, iowait và steal time
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-003
+    title: Đo tải CPU và tiến trình bằng top, pidstat, mpstat
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-004
+    title: Phân tích I/O lưu trữ bằng iostat, iotop và vmstat
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-005
+    title: Phân tích RAM, swap, page fault và áp lực tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-006
+    title: Đo băng thông, độ trễ và retransmission mạng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-007
+    title: Theo dõi lịch sử tài nguyên bằng sysstat
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-008
+    title: Xác định giới hạn file descriptor, tiến trình và kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-009
+    title: Điều chỉnh cấu hình dịch vụ và sysctl dựa trên số liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-010
+    title: Kiểm thử tải có kiểm soát và so sánh trước, sau tối ưu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-011
+    title: Phân biệt vấn đề tài nguyên máy chủ với giới hạn của ứng dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-012
+    title: Đọc chỉ số PSI của CPU, bộ nhớ và I/O để xác định thời gian tác vụ phải chờ tài nguyên
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-analysis-013
+    title: So sánh áp lực tài nguyên của một cgroup v2 với toàn máy trước và sau khi thay đổi tải
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: backup-and-recovery
+  title: Sao lưu và phục hồi
+  childs:
+  - slug: backup-and-recovery-001
+    title: Xác định dữ liệu cần sao lưu, RPO, RTO và chính sách lưu giữ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-002
+    title: Phân biệt sao lưu đầy đủ, tăng dần, đồng bộ và snapshot
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-003
+    title: Áp dụng quy tắc nhiều bản sao và bản sao tách khỏi máy nguồn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-004
+    title: Sao lưu tệp bằng tar và rsync có bảo toàn metadata
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-005
+    title: Thiết lập sao lưu tăng dần, mã hóa và chống trùng lặp bằng công cụ phù hợp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-006
+    title: Sao lưu /etc, danh sách gói, dữ liệu người dùng và cấu hình dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-007
+    title: Đảm bảo tính nhất quán khi sao lưu cơ sở dữ liệu và ứng dụng đang chạy
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-008
+    title: Lập lịch sao lưu, kiểm tra mã thoát và thông báo thất bại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-009
+    title: Khôi phục tệp, thư mục và quyền truy cập từ bản sao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-010
+    title: Diễn tập phục hồi toàn hệ thống sang máy mới
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: backup-and-recovery-011
+    title: Kiểm tra khả năng giải mã, tính toàn vẹn và thời gian phục hồi định kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ubuntu-workstation
+  title: Máy trạm Ubuntu
+  childs:
+  - slug: ubuntu-workstation-001
+    title: Môi trường GNOME, phiên đồ họa và công cụ Settings
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-002
+    title: Quản lý màn hình, độ phân giải, nhiều màn hình và DPI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-003
+    title: Thiết lập bàn phím, bộ gõ tiếng Việt và ngôn ngữ hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-004
+    title: Cấu hình âm thanh, Bluetooth, webcam và thiết bị ngoại vi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-005
+    title: Cài máy in, máy quét và kiểm tra dịch vụ in
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-006
+    title: Quản lý NetworkManager, Wi-Fi và kết nối VPN qua giao diện
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-007
+    title: Quản lý ứng dụng, mặc định mở tệp và chương trình tự khởi động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-008
+    title: Chia sẻ tệp, mount SMB và truy cập tài nguyên trong mạng nội bộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-009
+    title: Quản lý pin, suspend, hibernate và sự cố sau khi đánh thức
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-010
+    title: Phân biệt Xorg, Wayland và chẩn đoán lỗi phiên đồ họa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-011
+    title: Bảo vệ tài khoản cá nhân, khóa màn hình và sao lưu dữ liệu làm việc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-012
+    title: Điều hướng GNOME bằng bàn phím và kiểm tra thứ tự focus khi mở ứng dụng, hộp thoại và cài đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-013
+    title: Kiểm tra tên điều khiển, thông báo và thao tác biểu mẫu bằng trình đọc màn hình Orca trên Ubuntu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-014
+    title: Phối hợp phóng đại, tương phản cao và cỡ chữ để kiểm tra giao diện trên màn hình nhỏ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-015
+    title: Dựng máy trạm lập trình Ubuntu từ danh sách gói, phiên bản công cụ và cấu hình người dùng đã tách bí mật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ubuntu-workstation-016
+    title: Khôi phục môi trường lập trình trên máy mới và kiểm tra bằng bản dựng cùng bộ kiểm thử của dự án mẫu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: server-service-administration
+  title: Dịch vụ máy chủ
+  childs:
+  - slug: server-service-administration-001
+    title: Chuẩn bị Ubuntu Server, tài khoản vận hành và cấu hình nền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-002
+    title: Cài Nginx hoặc Apache và triển khai website tĩnh
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-003
+    title: Thiết lập virtual host, reverse proxy và TLS cho dịch vụ web
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-004
+    title: Quản lý cấu hình, quyền thư mục và nhật ký máy chủ web
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-005
+    title: Cài PostgreSQL hoặc MariaDB và giới hạn kết nối theo nhu cầu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-006
+    title: Sao lưu dữ liệu ứng dụng và phối hợp dừng, khởi động dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-007
+    title: Thiết lập chia sẻ tệp bằng NFS và Samba
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-008
+    title: Quản lý dịch vụ DNS hoặc DHCP trong môi trường lab
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-009
+    title: Triển khai ứng dụng tự viết dưới tài khoản dịch vụ bằng systemd
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-010
+    title: Thiết lập health check, giám sát tài nguyên và cảnh báo cơ bản
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-011
+    title: Tổ chức cấu hình, dữ liệu và quy trình bảo trì máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-012
+    title: Dựng cụm HA Ubuntu trong phòng lab với Pacemaker, Corosync, mạng liên lạc và đường quản trị tách biệt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-013
+    title: Thiết lập thành viên và quorum phù hợp số nút rồi kiểm thử mất liên lạc để nhận diện nguy cơ split-brain
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-014
+    title: Cấu hình và kiểm chứng fencing STONITH bằng cơ chế phù hợp môi trường ảo hóa trước khi cho phép tài nguyên ghi dữ
+      liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-015
+    title: Bảo vệ lưu trữ dùng chung bằng kiểm soát chủ ghi và tránh mount đồng thời hệ thống tệp không hỗ trợ truy cập theo
+      cụm
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-016
+    title: Khai báo tài nguyên qua resource agent với thao tác start, stop, monitor và thời gian chờ được kiểm chứng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-017
+    title: Thiết lập ràng buộc thứ tự, cùng vị trí và ưu tiên nút để điều phối IP ảo, mount và dịch vụ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-018
+    title: Diễn tập lỗi nút và chuyển dịch vụ rồi xác minh điểm truy cập, tính liên tục dữ liệu và chỉ một chủ ghi hoạt động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: server-service-administration-019
+    title: Khôi phục nút, xác nhận điều kiện chuyển dịch vụ về và kiểm thử quorum, fencing cùng tính nhất quán dữ liệu sau thay
+      đổi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: virtualization-and-containers
+  title: Ảo hóa và container
+  childs:
+  - slug: virtualization-and-containers-001
+    title: Phân biệt máy ảo, container và cách ly bằng kernel
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtualization-and-containers-002
+    title: Kiểm tra khả năng hỗ trợ KVM và cài libvirt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtualization-and-containers-003
+    title: Tạo, quản lý và truy cập máy ảo bằng virsh hoặc virt-manager
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtualization-and-containers-004
+    title: Quản lý mạng, storage pool và đĩa ảo trong libvirt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtualization-and-containers-005
+    title: Snapshot máy ảo, clone và lưu ý tính nhất quán dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtualization-and-containers-006
+    title: Giới thiệu LXD hoặc Incus cho system container
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtualization-and-containers-007
+    title: Sử dụng Docker hoặc Podman để chạy ứng dụng trong container
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtualization-and-containers-008
+    title: Quản lý image, volume, network và nhật ký container
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtualization-and-containers-009
+    title: Quyền truy cập socket, rootless và giới hạn bảo mật container
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: virtualization-and-containers-010
+    title: Phân biệt tài nguyên, tường lửa và dữ liệu của host với guest
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operations-automation
+  title: Tự động hóa vận hành
+  childs:
+  - slug: operations-automation-001
+    title: Lên lịch tác vụ bằng crontab và phân biệt cron của người dùng, hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-002
+    title: Quản lý anacron, at và tác vụ không chạy đúng lịch
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-003
+    title: Tạo systemd timer và theo dõi lần thực thi gần nhất
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-004
+    title: Thiết lập môi trường, khóa chống chạy trùng và log cho tác vụ định kỳ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-005
+    title: Tự động kiểm tra dung lượng, dịch vụ và thời hạn chứng chỉ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-006
+    title: Quản lý cấu hình bằng Git và bảo vệ dữ liệu bí mật
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-007
+    title: Giới thiệu Ansible để quản lý nhiều máy Ubuntu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-008
+    title: Cấp phát cấu hình ban đầu bằng cloud-init
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-009
+    title: Tự động cài Ubuntu Server bằng autoinstall trong phòng lab
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-010
+    title: Thiết kế thay đổi có kiểm tra, có thể chạy lại và có phương án hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-011
+    title: Kiểm tra kết quả autoinstall và lần chạy đầu của cloud-init qua trạng thái, nhật ký và cấu hình thực tế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-012
+    title: Tạo lại hai máy ảo từ cùng cấu hình rồi đối chiếu tài khoản, mạng, DNS và dịch vụ sau khi khởi động lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operations-automation-013
+    title: Phân loại chênh lệch cấu hình giữa các máy Ubuntu bằng báo cáo kiểm kê của Landscape và xác định máy cần kiểm tra
+      lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: updates-and-upgrades
+  title: Cập nhật và nâng cấp
+  childs:
+  - slug: updates-and-upgrades-001
+    title: Phân biệt cập nhật gói, cập nhật kernel và nâng cấp bản phát hành
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-002
+    title: Lập kế hoạch bảo trì, yêu cầu khởi động lại và thông báo gián đoạn
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-003
+    title: Kiểm tra vòng đời hỗ trợ của bản Ubuntu đang sử dụng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-004
+    title: Kiểm kê phần mềm, PPA, driver và ứng dụng trước khi nâng cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-005
+    title: Sao lưu dữ liệu, cấu hình và xác nhận phương án phục hồi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-006
+    title: Cập nhật hoàn chỉnh bản hiện tại và kiểm tra sức khỏe hệ thống
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-007
+    title: Thiết lập đường nâng cấp LTS được hỗ trợ bằng update-manager-core
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-008
+    title: Nâng cấp Ubuntu Server bằng do-release-upgrade trong phiên từ xa ổn định
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-009
+    title: Nâng cấp Ubuntu Desktop và xử lý lựa chọn giữ hoặc thay tệp cấu hình
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-010
+    title: Xử lý kho bên thứ ba bị vô hiệu hóa và gói lỗi thời sau nâng cấp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-011
+    title: Kiểm tra kernel, mạng, SSH, dữ liệu và dịch vụ sau nâng cấp LTS
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-012
+    title: Xử lý nâng cấp bị gián đoạn và quyết định phục hồi từ bản sao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-013
+    title: Lập biên bản thay đổi, kiểm thử ứng dụng và xác nhận hoàn tất bảo trì
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-014
+    title: Đọc phạm vi hỗ trợ của gói trong Main và Universe theo bản Ubuntu LTS, Ubuntu Pro, ESM Infra và ESM Apps
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-015
+    title: Đối chiếu trạng thái Livepatch với kernel đang chạy và xác định khi nào vẫn cần khởi động lại
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: updates-and-upgrades-016
+    title: Lập lịch bảo trì cho nhóm máy Ubuntu có mức hỗ trợ và yêu cầu khởi động lại khác nhau
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-rescue
+  title: Cứu hộ hệ thống
+  childs:
+  - slug: system-rescue-001
+    title: Chuẩn bị USB live, bộ công cụ cứu hộ và thông tin khôi phục
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-002
+    title: Vào recovery mode, emergency target và rescue target
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-003
+    title: Mount hệ thống từ live ISO và sửa cấu hình bằng chroot
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-004
+    title: Khôi phục GRUB và mục khởi động UEFI
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-005
+    title: Khôi phục initramfs khi kernel không tìm được phân vùng gốc
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-006
+    title: Xử lý /etc/fstab hoặc /etc/crypttab sai khiến máy không khởi động
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-007
+    title: Quay lại kernel trước khi driver hoặc kernel mới gây lỗi
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-008
+    title: Đặt lại mật khẩu quản trị khi có quyền truy cập console hợp lệ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-009
+    title: Khôi phục hệ thống sau mất điện, lỗi ổ đĩa hoặc hỏng hệ thống tệp
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-010
+    title: Phục hồi mạng hoặc SSH khi cấu hình từ xa làm mất kết nối
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-rescue-011
+    title: Khôi phục toàn bộ máy từ bản sao và kiểm tra tính toàn vẹn dữ liệu
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-labs
+  title: Thực hành tổng hợp
+  childs:
+  - slug: integrated-labs-001
+    title: Cài Ubuntu Desktop và Ubuntu Server với sơ đồ phân vùng đã thiết kế
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-002
+    title: So sánh hai bản phân phối qua hệ thống gói, dịch vụ và vòng đời hỗ trợ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-003
+    title: Thiết lập nhóm người dùng, sudo và thư mục chia sẻ theo phân quyền
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-004
+    title: Triển khai ứng dụng bằng APT và Snap rồi thực hành cập nhật, hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-005
+    title: Cấu hình IP tĩnh, DNS, route và kiểm tra hoàn tác Netplan từ xa
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-006
+    title: Xây dựng máy chủ web có SSH bằng khóa, TLS và quy tắc UFW
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-007
+    title: Mở rộng lưu trữ bằng LVM và phục hồi dữ liệu từ bản sao
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-008
+    title: Chẩn đoán các tình huống đầy đĩa, lỗi dịch vụ, mất DNS và OOM
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-009
+    title: Cập nhật kernel, kiểm thử driver và quay lại kernel dự phòng
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-010
+    title: Diễn tập nâng cấp Ubuntu LTS trên bản sao máy chủ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-011
+    title: Viết script kiểm tra sức khỏe và thiết lập lịch chạy có nhật ký
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-012
+    title: Hoàn thiện tài liệu vận hành, hồ sơ cấu hình và phương án cứu hộ
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-013
+    title: Nghiệm thu máy Ubuntu vừa cấp phát bằng danh sách kiểm tra có kết quả mong đợi, bằng chứng và tiêu chí hoàn tác
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-labs-014
+    title: Diễn tập bàn giao dịch vụ sau chuyển nút trong cụm HA và đối chiếu thời gian phục hồi với mục tiêu đã đặt
+    status: WRITTEN
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

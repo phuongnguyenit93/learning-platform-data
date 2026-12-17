@@ -1,0 +1,50 @@
+roadmap:
+  - id: nen-tang-dong-thoi
+    title: "Nền tảng đồng thời và luồng"
+    purpose: "Phân biệt đồng thời với song song và quản lý vòng đời luồng an toàn trong C++."
+    objectives:
+      - "Phân biệt đồng thời (concurrency) và song song (parallelism) theo ngữ cảnh bài toán."
+      - "Khởi tạo, kết nối (join), tách (detach) và truyền tham số an toàn cho std::thread và std::jthread."
+      - "Tránh rò rỉ luồng hoặc truy cập tham chiếu treo thông qua quản lý vòng đời theo RAII."
+  - id: mo-hinh-bo-nho-tranh-chap
+    title: "Mô hình bộ nhớ và tranh chấp dữ liệu"
+    purpose: "Hiểu mô hình bộ nhớ C++ để nhận diện tranh chấp dữ liệu và quan hệ thứ tự giữa các luồng."
+    objectives:
+      - "Giải thích khái niệm vị trí bộ nhớ (memory location) và điều kiện gây ra data race."
+      - "Áp dụng quan hệ sequenced-before, synchronizes-with và happens-before để suy luận tính khả kiến."
+      - "Phân biệt hành vi bất định do data race với lỗi logic mức cao như race condition."
+  - id: khoa-va-be-tac
+    title: "Khóa loại trừ tương hỗ và phòng tránh bế tắc"
+    purpose: "Bảo vệ dữ liệu dùng chung bằng mutex và ngăn ngừa bế tắc khi khóa nhiều tài nguyên."
+    objectives:
+      - "Sử dụng std::mutex, std::shared_mutex cùng các lớp RAII như lock_guard, unique_lock và scoped_lock."
+      - "Phân tích bốn điều kiện gây bế tắc (deadlock) và phát hiện nguy cơ đảo thứ tự khóa."
+      - "Áp dụng thứ tự khóa nhất quán hoặc std::scoped_lock để loại bỏ bế tắc."
+  - id: dieu-phoi-va-bien-dieu-kien
+    title: "Điều phối luồng với biến điều kiện"
+    purpose: "Đồng bộ hóa luồng theo sự kiện trạng thái mà không lãng phí chu kỳ CPU vào vòng lặp chờ."
+    objectives:
+      - "Kết hợp std::condition_variable với std::unique_lock và vị từ kiểm tra điều kiện."
+      - "Xử lý hiện tượng thức dậy giả (spurious wakeup) và mất tín hiệu (lost wakeup)."
+      - "Lựa chọn công cụ điều phối phù hợp giữa condition_variable, latch, barrier và semaphore."
+  - id: tac-vu-bat-dong-bo-va-song-song
+    title: "Tác vụ bất đồng bộ và thực thi song song"
+    purpose: "Tổ chức công việc ở mức tác vụ với future, promise và các thuật toán song song chuẩn."
+    objectives:
+      - "Truyền kết quả và ngoại lệ giữa các luồng thông qua std::promise và std::future."
+      - "Điều phối tác vụ bằng std::packaged_task, std::async và hiểu ngữ nghĩa chính sách khởi chạy."
+      - "Áp dụng execution policy (par, par_unseq) cho thuật toán chuẩn khi bài toán phù hợp dữ liệu song song."
+  - id: nguyen-tu-va-memory-order
+    title: "Phép toán nguyên tử và thứ tự bộ nhớ"
+    purpose: "Thực hiện đồng bộ nhẹ bằng std::atomic và kiểm soát chi phí rào cản bộ nhớ."
+    objectives:
+      - "Sử dụng std::atomic, std::atomic_flag và thao tác CAS (compare_exchange) cho biến dùng chung."
+      - "Phân biệt ngữ nghĩa của relaxed, acquire-release và seq_cst trên các kiến trúc CPU."
+      - "Xây dựng các mẫu đồng bộ không khóa cơ bản mà vẫn đảm bảo quan hệ happens-before."
+  - id: chi-phi-dong-bo-va-toi-uu
+    title: "Chi phí đồng bộ và lựa chọn kiến trúc"
+    purpose: "Đánh giá chi phí đồng bộ hóa và chọn chiến lược chia sẻ dữ liệu hiệu quả."
+    objectives:
+      - "Phân tích chi phí tranh chấp khóa, chuyển ngữ cảnh và hiện tượng false sharing trên cache line."
+      - "So sánh đánh đổi giữa chia sẻ có khóa, thuật toán nguyên tử và mô hình tách biệt hoặc truyền thông điệp."
+      - "Xây dựng tiêu chí đo đạc và kiểm chứng tính đúng đắn trước khi tối ưu hiệu năng đa luồng."

@@ -1,0 +1,28 @@
+references:
+  - title: "Managed Execution Process — Tài liệu .NET (Microsoft Learn)"
+    url: "https://learn.microsoft.com/en-us/dotnet/standard/managed-execution-process"
+    description: "Giải thích quy trình biên dịch C# sang IL, metadata và thực thi qua JIT trên CLR."
+
+  - title: "Fundamentals of Garbage Collection — Microsoft Learn"
+    url: "https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/fundamentals"
+    description: "Tổng quan managed heap, các thế hệ Gen 0/1/2, Large Object Heap và cơ chế thu gom rác .NET."
+
+  - title: "Boxing and Unboxing — C# Programming Guide"
+    url: "https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/types/boxing-and-unboxing"
+    description: "Cơ chế đóng hộp/mở hộp kiểu giá trị sang `object` hoặc interface cùng chi phí cấp phát đi kèm."
+
+  - title: "The ref keyword — C# Language Reference"
+    url: "https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/keywords/ref"
+    description: "Cách truyền, trả về và giữ tham chiếu trực tiếp tới vùng nhớ bằng từ khóa `ref` trong C#."
+
+  - title: "ref struct types — C# Language Reference"
+    url: "https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct"
+    description: "Quy tắc an toàn bộ nhớ cho kiểu cấu trúc chỉ nằm trên stack như `Span<T>`."
+
+  - title: "Memory<T> and Span<T> usage guidelines — Microsoft Learn"
+    url: "https://learn.microsoft.com/en-us/dotnet/standard/memory-and-spans/memory-t-usage-guidelines"
+    description: "Hướng dẫn chọn giữa `Span<T>` và `Memory<T>`, mô hình sở hữu và tránh lỗi vòng đời bộ đệm."
+
+  - title: "Span<T> Struct — .NET API Reference"
+    url: "https://learn.microsoft.com/en-us/dotnet/api/system.span-1"
+    description: "Tài liệu API chính thức của `System.Span<T>` để thao tác vùng nhớ liên tiếp an toàn kiểu."

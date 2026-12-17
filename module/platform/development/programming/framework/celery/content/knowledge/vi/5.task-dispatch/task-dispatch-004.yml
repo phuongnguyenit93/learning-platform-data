@@ -1,0 +1,3 @@
+menuLevel1: Gửi tác vụ
+menuLevel2: Gửi task theo tên bằng send_task và celery call
+status: ""

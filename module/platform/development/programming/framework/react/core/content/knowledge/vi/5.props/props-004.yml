@@ -1,0 +1,3 @@
+menuLevel1: Props
+menuLevel2: Hiểu props là dữ liệu chỉ đọc trong mỗi lần render
+status: ""

@@ -1,0 +1,2527 @@
+menu:
+- slug: market-decisions
+  title: Quyết định thị trường
+  childs:
+  - slug: market-decisions-001
+    title: Chuyển câu hỏi thị trường tăng giá hay khó bán thành đại lượng giá, tồn cung và thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-decisions-002
+    title: Phân biệt giá tài sản thay đổi với cơ cấu tài sản được đưa ra bán hoặc được giao dịch thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-decisions-003
+    title: Chọn đơn vị phân tích theo tài sản, đợt chào bán, tin đăng và giao dịch hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-decisions-004
+    title: Liên kết nguồn cung mới, lượng giao dịch và thời gian tìm người mua trong cùng phạm vi thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-decisions-005
+    title: Xác định thời điểm dữ liệu đủ hoàn thiện để đánh giá một kỳ giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-decisions-006
+    title: Chọn chỉ số phù hợp với quyết định theo dõi phân khúc hoặc so sánh các giai đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-decisions-007
+    title: Đặt giới hạn khi dùng dữ liệu tin đăng để diễn giải toàn bộ thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-decisions-008
+    title: Lập giả định về độ bao phủ, đặc tính tài sản và lịch sử trạng thái trước khi công bố kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-identity
+  title: Định danh tài sản
+  childs:
+  - slug: property-identity-001
+    title: Nối nhiều tin của nhiều môi giới về cùng một bất động sản thực sự được chào bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-identity-002
+    title: Phân biệt tòa nhà, dự án, căn hộ, thửa đất và phần tài sản là đối tượng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-identity-003
+    title: Kết hợp định danh nguồn và thuộc tính ổn định để ghép tài sản qua thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-identity-004
+    title: Xử lý địa chỉ thiếu, địa chỉ được ẩn và số căn bị nhập theo nhiều cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-identity-005
+    title: Tách các căn tương tự trong cùng dự án khỏi các bản tin trùng của một căn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-identity-006
+    title: Giữ lịch sử mã tài sản khi có tách thửa, hợp thửa hoặc chia nhỏ đơn vị chào bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-identity-007
+    title: Phân biệt một tin đại diện nhiều căn với tin chào bán một căn cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-identity-008
+    title: Đối chiếu sai ghép và bỏ sót bằng tập trường hợp đã được xác minh độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-identity-009
+    title: Đánh giá độ nhạy của tồn cung và giao dịch lặp khi thay đổi ngưỡng ghép danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-identity-010
+    title: Giữ nguồn gốc liên kết để có thể kiểm tra lại việc gộp hoặc tách tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: property-attribute-history
+  title: Đặc tính theo thời gian
+  childs:
+  - slug: property-attribute-history-001
+    title: Dựng lịch sử loại hình, diện tích, công năng và tình trạng hoàn thiện của tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-attribute-history-002
+    title: Phân biệt diện tích đất, diện tích sàn, diện tích sử dụng và đơn vị được dùng để chào giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-attribute-history-003
+    title: Xử lý diện tích hoặc số phòng khác nhau giữa các môi giới cùng đăng một tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-attribute-history-004
+    title: Giữ thời điểm có hiệu lực của sửa chữa lớn, mở rộng hoặc thay đổi công năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-attribute-history-005
+    title: Tách thông tin được bổ sung muộn khỏi đặc tính thực sự mới xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-attribute-history-006
+    title: Nối tầng, hướng, vị trí trong dự án và tiện ích bằng danh mục nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-attribute-history-007
+    title: Theo dõi tình trạng sử dụng và các thuộc tính quyền tài sản do nguồn nghiệp vụ cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-attribute-history-008
+    title: Đánh dấu đặc tính không chắc chắn thay vì coi dữ liệu thiếu là một loại tài sản riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: property-attribute-history-009
+    title: Xác định các thay đổi khiến hai lần bán không còn là cùng một tài sản có chất lượng tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: listing-episodes
+  title: Đợt chào bán
+  childs:
+  - slug: listing-episodes-001
+    title: Ghép các tin đăng đồng thời thành một đợt chào bán của cùng tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-episodes-002
+    title: Phân biệt gia hạn tin, đăng lại và bắt đầu một đợt chào bán mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-episodes-003
+    title: Theo dõi đổi môi giới hoặc đổi nền tảng mà không tự đặt lại thời gian tìm người mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-episodes-004
+    title: Xử lý tài sản được chào bán lại sau khoảng tạm rút khỏi thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-episodes-005
+    title: Chọn khoảng gián đoạn được nối liên tục và kiểm tra độ nhạy với quy tắc đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-episodes-006
+    title: Giữ giá chào và trạng thái của từng nguồn khi các tin cùng tài sản không thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-episodes-007
+    title: Đánh dấu tin tiếp tục hiển thị sau khi tài sản đã được xác nhận bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-episodes-008
+    title: Tách đợt chào bán từng phần với đợt chào bán toàn bộ tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-episodes-009
+    title: Lập dòng thời gian tài sản để giải thích vì sao số tin nhiều hơn số nguồn cung duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-episodes-010
+    title: Đối chiếu số đợt chào bán trước và sau khử trùng lặp theo từng nguồn dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: listing-status-and-outcomes
+  title: Trạng thái và kết quả
+  childs:
+  - slug: listing-status-and-outcomes-001
+    title: Phân biệt còn chào bán, tạm rút, hết hạn tin và giao dịch đã xác nhận hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-status-and-outcomes-002
+    title: Tách tin biến mất khỏi bằng chứng tài sản đã bán thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-status-and-outcomes-003
+    title: Theo dõi tài sản quay lại thị trường sau khi từng được ghi nhận đã tìm được người mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-status-and-outcomes-004
+    title: Giữ mức tin cậy của trạng thái do môi giới khai báo và trạng thái được đối chiếu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-status-and-outcomes-005
+    title: Xử lý các nguồn báo kết quả khác nhau cho cùng một tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-status-and-outcomes-006
+    title: Phân biệt thay đổi nhu cầu của chủ tài sản với kết thúc chào bán do giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-status-and-outcomes-007
+    title: Nối đầu ra trạng thái hợp đồng được cung cấp mà không dựng lại quy trình hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-status-and-outcomes-008
+    title: Lập cầu nối từ tập đang mở đến bán, rút, hết hạn và chưa rõ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-status-and-outcomes-009
+    title: Đánh giá sai lệch khi chỉ những giao dịch thành công được cập nhật kết quả đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: listing-status-and-outcomes-010
+    title: Duy trì lịch sử sửa trạng thái để có thể phục hồi bức tranh đã biết tại mỗi kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-timing-and-reporting-lags
+  title: Thời điểm và độ trễ
+  childs:
+  - slug: event-timing-and-reporting-lags-001
+    title: Phân biệt ngày bắt đầu chào bán, ngày đạt thỏa thuận và ngày giao dịch được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-timing-and-reporting-lags-002
+    title: Chọn mốc thời gian giao dịch phù hợp trước khi so sánh giá với điều kiện thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-timing-and-reporting-lags-003
+    title: Giữ ngày sự kiện thực sự xảy ra và ngày dữ liệu trở nên khả dụng cho phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-timing-and-reporting-lags-004
+    title: Xử lý tin đăng xuất hiện trước thời điểm hệ thống bắt đầu thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-timing-and-reporting-lags-005
+    title: Theo dõi giao dịch của kỳ cũ được bổ sung ở các đợt dữ liệu sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-timing-and-reporting-lags-006
+    title: Đo phân bố độ trễ cập nhật theo nguồn, loại tài sản và khu vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-timing-and-reporting-lags-007
+    title: Phân biệt thị trường ít giao dịch với dữ liệu giao dịch gần đây còn chưa hoàn thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-timing-and-reporting-lags-008
+    title: Đóng băng ảnh chụp dữ liệu theo ngày công bố để kiểm tra lại chỉ số lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-timing-and-reporting-lags-009
+    title: Đối chiếu kết quả theo ngày giao dịch và ngày đăng ký mà không trộn hai lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-data-validation
+  title: Kiểm tra dữ liệu thị trường
+  childs:
+  - slug: market-data-validation-001
+    title: Đối chiếu dữ liệu tin đăng, giao dịch và đặc tính tài sản trên cùng tập định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-validation-002
+    title: Phát hiện sai đơn vị tiền, diện tích và giá trên đơn vị diện tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-validation-003
+    title: Tách giá chào tổng, giá theo diện tích và mức giá chỉ mang tính quảng cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-validation-004
+    title: Nhận diện tin không có tài sản cụ thể hoặc tin mồi không đại diện nguồn cung thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-validation-005
+    title: Kiểm tra giao dịch trùng do nhiều nguồn ghi nhận cùng một lần chuyển nhượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-validation-006
+    title: Đánh dấu giao dịch giữa các bên liên quan hoặc gói nhiều tài sản khi thông tin cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-validation-007
+    title: Phân biệt giá cực đoan thật với sai đặc tính, nhầm tiền tệ hoặc lỗi ghép tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-validation-008
+    title: Theo dõi nguồn mới gia nhập làm tăng số quan sát nhưng không làm thị trường mở rộng tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-validation-009
+    title: Lập quy tắc giữ, loại hoặc báo cáo riêng các quan sát không đủ điều kiện so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-data-validation-010
+    title: Công bố mức bao phủ và phần dữ liệu chưa thể xác minh bên cạnh kết quả tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-and-listing-flows
+  title: Tồn cung và luồng vào ra
+  childs:
+  - slug: inventory-and-listing-flows-001
+    title: Đếm nguồn cung theo tài sản duy nhất còn thực sự chào bán tại ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-listing-flows-002
+    title: Lập cầu nối tồn đầu kỳ, tài sản mới, tài sản quay lại, bán, rút và tồn cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-listing-flows-003
+    title: Phân biệt nguồn cung mới đối với thị trường với tin mới của tài sản đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-listing-flows-004
+    title: Xử lý một tài sản chuyển phân khúc hoặc khu vực báo cáo giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-listing-flows-005
+    title: Đối chiếu tồn tại một thời điểm với nguồn cung đã xuất hiện ít nhất một ngày trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-listing-flows-006
+    title: Tính tồn bình quân theo thời gian để so sánh kỳ có số ngày và biến động nguồn cung khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-listing-flows-007
+    title: Giữ phần chưa rõ trạng thái trong bảng cân bằng thay vì tự gán đã bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-listing-flows-008
+    title: Tách tăng tồn vì nhiều tài sản gia nhập khỏi tăng tồn vì bán chậm hoặc rút ít hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-listing-flows-009
+    title: Kiểm tra tuổi tồn sau khi khử các lần gia hạn và đăng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-listing-flows-010
+    title: Đối chiếu nguồn cung theo nền tảng với tồn duy nhất của toàn bộ tập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-to-sale
+  title: Thời gian tìm người mua
+  childs:
+  - slug: time-to-sale-001
+    title: Chọn mốc bắt đầu từ đợt chào bán đầu tiên thay vì ngày đăng lại gần nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-002
+    title: Phân biệt thời gian lịch từ chào bán với tổng số ngày thực sự có mặt trên thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-003
+    title: Đưa tài sản còn mở cuối kỳ vào phân tích thay vì chỉ lấy thời gian của tài sản đã bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-004
+    title: Xử lý tài sản đã chào bán trước lúc hệ thống bắt đầu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-005
+    title: Tách kết thúc do bán khỏi rút hoặc hết hạn khi mô tả khả năng tìm được người mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-006
+    title: Đo xác suất còn chào bán, bán được và rút khỏi thị trường theo tuổi đợt chào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-007
+    title: Theo dõi thời gian chưa có kết quả của tài sản đã giảm giá nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-008
+    title: Đối chiếu trung vị thời gian của giao dịch đã bán với phân bố thời gian trên toàn bộ lứa chào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-009
+    title: Kiểm tra ảnh hưởng của nối khoảng rút tạm và cập nhật kết quả muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-010
+    title: Báo cáo trường hợp thời gian quan sát chưa đủ để xác định trung vị tìm người mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-to-sale-011
+    title: So sánh tốc độ bán theo lứa bắt đầu chào trong cùng điều kiện thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: absorption-rates
+  title: Tốc độ hấp thụ
+  childs:
+  - slug: absorption-rates-001
+    title: Định nghĩa tỷ lệ hấp thụ theo giao dịch đã xác nhận và tập tài sản thực sự có cơ hội bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absorption-rates-002
+    title: Phân biệt giao dịch trong kỳ trên tồn đầu kỳ với giao dịch trên nguồn cung xuất hiện trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absorption-rates-003
+    title: Đối chiếu tốc độ hấp thụ theo lứa chào với chỉ số tính từ luồng giao dịch toàn thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absorption-rates-004
+    title: Tính số tháng tồn cung theo nhịp giao dịch đã chọn và nêu rõ giả định duy trì nhịp đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absorption-rates-005
+    title: Xử lý kỳ không có giao dịch mà không báo một mức thanh khoản chắc chắn bằng phép chia tùy ý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absorption-rates-006
+    title: Tách bán nhanh của tài sản mới với giải phóng phần tồn lâu ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absorption-rates-007
+    title: Kiểm tra rút tin nhiều có làm tỷ lệ hấp thụ tính trên tồn cuối tăng giả tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absorption-rates-008
+    title: So sánh các phân khúc có mùa vụ và thời gian cập nhật giao dịch khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: absorption-rates-009
+    title: Đọc tồn cung, lượng bán và thời gian tìm người mua cùng nhau trước khi kết luận nóng hoặc nguội
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asking-price-paths
+  title: Đường giá chào
+  childs:
+  - slug: asking-price-paths-001
+    title: Giữ giá chào ban đầu, các lần điều chỉnh và giá chào cuối cùng của từng đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asking-price-paths-002
+    title: Phân biệt giảm giá thật với sửa lỗi nhập, đổi đơn vị hoặc thay phạm vi tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asking-price-paths-003
+    title: Xử lý nhiều môi giới cùng chào các mức khác nhau cho một tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asking-price-paths-004
+    title: Đo số lần, mức giảm và thời gian đến lần điều chỉnh đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asking-price-paths-005
+    title: Tách thay đổi giá của tài sản đang chào khỏi thay đổi cơ cấu nguồn cung mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asking-price-paths-006
+    title: Theo dõi rút tin rồi đăng lại với giá mới mà không mất lịch sử điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asking-price-paths-007
+    title: Phân tích tỷ trọng tài sản giảm giá theo tuổi tồn và phân khúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asking-price-paths-008
+    title: Đối chiếu giá chào tại thời điểm ra quyết định với kết quả bán được biết về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asking-price-paths-009
+    title: Ghi rõ điều chỉnh giá thường phản ứng với khả năng bán nên quan hệ quan sát không tự chỉ ra tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transaction-prices
+  title: Giá giao dịch
+  childs:
+  - slug: transaction-prices-001
+    title: Tách giá chào khỏi giá giao dịch được xác nhận và giá trị kê khai có giới hạn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-prices-002
+    title: Chuẩn hóa giá tổng và giá trên diện tích bằng cùng loại diện tích đã được xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-prices-003
+    title: Giữ thông tin phạm vi tài sản, quyền lợi và cấu phần đi kèm trong giá giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-prices-004
+    title: Xử lý giao dịch theo gói khi không phân bổ được giá tin cậy cho từng tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-prices-005
+    title: Phân biệt giá danh nghĩa với giá sau ưu đãi hoặc hỗ trợ được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-prices-006
+    title: Nối giá giao dịch với giá chào ban đầu và giá chào gần nhất trước khi bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-prices-007
+    title: Đo chênh lệch chào và bán trên tập được ghép đầy đủ thay vì hai bình quân không cùng tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-prices-008
+    title: Tách giao dịch đặc biệt khỏi tập giao dịch có thể đại diện mặt bằng thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-prices-009
+    title: Đánh giá giới hạn khi giá quan sát chỉ bao phủ một phần loại hình hoặc kênh giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prices-and-composition-shifts
+  title: Giá và thay đổi cơ cấu
+  childs:
+  - slug: prices-and-composition-shifts-001
+    title: Phân rã thay đổi giá bình quân thành giá trong nhóm và tỷ trọng tài sản giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-composition-shifts-002
+    title: Đối chiếu trung vị giá, bình quân giá và bình quân trên đơn vị diện tích khi cơ cấu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-composition-shifts-003
+    title: Bài đối chiếu hai loại căn giữ nguyên giá nhưng đổi mạnh tỷ trọng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-composition-shifts-004
+    title: Giữ cố định cơ cấu kỳ gốc để đo thay đổi giá không do dịch chuyển loại tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-composition-shifts-005
+    title: Chuẩn hóa đồng thời loại hình, quy mô và khu vực trong phạm vi còn đủ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-composition-shifts-006
+    title: Tách thay đổi cơ cấu bên trong nhóm khi phân tầng còn quá rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-composition-shifts-007
+    title: Xử lý nhóm chỉ có giao dịch ở một kỳ mà không tự coi giá đã tăng hoặc giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-composition-shifts-008
+    title: Kiểm tra nghịch lý tổng hợp khi kết quả toàn thị trường khác với các phân khúc chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-composition-shifts-009
+    title: Lập cầu nối giúp người đọc thấy phần biến động chỉ do cơ cấu tài sản được bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-composition-shifts-010
+    title: Phân biệt điều chỉnh cơ cấu quan sát được với giữ nguyên toàn bộ chất lượng tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stratified-price-indexes
+  title: Chỉ số phân tầng
+  childs:
+  - slug: stratified-price-indexes-001
+    title: Thiết kế nhóm loại hình và khu vực bằng phạm vi có ý nghĩa thị trường và có dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratified-price-indexes-002
+    title: Chọn trọng số từ tồn tài sản, nguồn cung chào hay lượng giao dịch phù hợp mục tiêu chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratified-price-indexes-003
+    title: So sánh giỏ cố định với giỏ được cập nhật khi thị trường xuất hiện loại tài sản mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratified-price-indexes-004
+    title: Tổng hợp biến động trong nhóm thay vì lấy thay đổi giá bình quân toàn mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratified-price-indexes-005
+    title: Xử lý ô ít giao dịch, ô trống và ô có chất lượng tài sản thay đổi mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratified-price-indexes-006
+    title: Kiểm tra độ nhạy với năm gốc, độ chi tiết phân tầng và cách gộp nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratified-price-indexes-007
+    title: Phân biệt chỉ số giá giao dịch với chỉ số giá của toàn bộ tồn tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratified-price-indexes-008
+    title: Đối chiếu chỉ số giá tổng và giá trên diện tích để phát hiện cơ cấu quy mô còn sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratified-price-indexes-009
+    title: Giữ lịch sử trọng số và quy tắc nối chỉ số khi cập nhật cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repeat-sales-pairs
+  title: Cặp giao dịch lặp
+  childs:
+  - slug: repeat-sales-pairs-001
+    title: Ghép các lần bán của cùng tài sản bằng định danh và lịch sử đặc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-pairs-002
+    title: Loại hoặc đánh dấu cặp có cải tạo lớn, mở rộng, chia tách hay thay đổi công năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-pairs-003
+    title: Phân biệt bán lặp thực sự với nhiều nguồn ghi cùng một giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-pairs-004
+    title: Xử lý tài sản có hơn hai lần bán mà không coi các cặp dùng chung giao dịch là độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-pairs-005
+    title: Đánh giá khoảng cách giữa hai lần bán và độ không chắc chắn của thay đổi chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-pairs-006
+    title: Nhận diện cặp giao dịch đặc biệt hoặc quá gần nhau cần xem lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-pairs-007
+    title: Phân tích mức đại diện của tài sản được bán nhiều lần so với toàn bộ giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-pairs-008
+    title: Theo dõi phần cặp bị mất khi không đủ đặc tính hoặc không nối được định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-pairs-009
+    title: Lập tập cặp kiểm tra thủ công để xác minh biến động giá thực sự cùng tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repeat-sales-indexes
+  title: Chỉ số giao dịch lặp
+  childs:
+  - slug: repeat-sales-indexes-001
+    title: Ước lượng biến động theo thời kỳ từ thay đổi giá của các cặp tài sản đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-indexes-002
+    title: Kiểm tra mức liên kết giữa các kỳ khi một số khoảng thời gian có rất ít cặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-indexes-003
+    title: Đánh giá ảnh hưởng của khoảng cách giữa các lần bán đến trọng số và độ bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-indexes-004
+    title: Xử lý giao dịch cực đoan bằng đối chiếu cặp thay vì loại chỉ vì mức tăng khác số đông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-indexes-005
+    title: Tách sai ghép và thay đổi chất lượng khỏi biến động thị trường mà chỉ số cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-indexes-006
+    title: Đối chiếu chỉ số trên toàn bộ cặp với tập tài sản có lịch sử đặc tính rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-indexes-007
+    title: Kiểm tra sai lệch do tài sản bán lại thường xuyên có đặc điểm riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-indexes-008
+    title: Đánh giá sửa đổi các kỳ trước khi một giao dịch mới tạo thêm cặp bán lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-indexes-009
+    title: Trình bày khoảng bất định cùng số tài sản và mức phủ thời kỳ của từng ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeat-sales-indexes-010
+    title: Nêu rõ chỉ số giao dịch lặp không tự loại bỏ được mọi thay đổi chất lượng không quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hedonic-price-adjustment
+  title: Giá điều chỉnh đặc tính
+  childs:
+  - slug: hedonic-price-adjustment-001
+    title: Mô hình hóa giá theo loại hình, diện tích, chất lượng và khu vực trong dữ liệu giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-002
+    title: Chọn dạng quan hệ diện tích và giá phù hợp thay vì mặc định mỗi mét vuông có cùng giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-003
+    title: Đưa thời điểm giao dịch vào mô hình để tách biến động theo kỳ khỏi khác biệt tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-004
+    title: Phân biệt thay đổi hệ số đặc tính theo thị trường với thay đổi cơ cấu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-005
+    title: Kiểm tra độ bao phủ chung khi so sánh hai kỳ có tập tài sản rất khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-006
+    title: Xử lý thuộc tính thiếu và cách ghi nhận thay đổi mà không tạo xu hướng giá giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-007
+    title: Đánh giá phần khác biệt vị trí chưa được giải thích từ phân vùng đã được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-008
+    title: Kiểm tra sai số theo loại tài sản, quy mô và khu vực thay vì chỉ nhìn mức phù hợp chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-009
+    title: Ước lượng chỉ số trên tập đặc tính tham chiếu và nêu rõ phạm vi có thể so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-010
+    title: Ngăn dùng đặc tính hoặc trạng thái được biết sau giao dịch để đánh giá dữ liệu tại thời điểm công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hedonic-price-adjustment-011
+    title: Phân biệt mô hình lập chỉ số thị trường với định giá chính xác cho từng tài sản riêng lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: price-index-comparisons
+  title: Đối chiếu chỉ số giá
+  childs:
+  - slug: price-index-comparisons-001
+    title: So sánh trung vị thô, chỉ số phân tầng, giao dịch lặp và điều chỉnh đặc tính trên cùng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-comparisons-002
+    title: Đồng nhất loại hình, khu vực và phạm vi giao dịch trước khi giải thích chênh lệch phương pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-comparisons-003
+    title: Tách ảnh hưởng khác mẫu khỏi ảnh hưởng cách tính bằng tập giao dịch giao nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-comparisons-004
+    title: Đánh giá vì sao chỉ số bán lặp phản ứng khác khi giao dịch tập trung vào tài sản mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-comparisons-005
+    title: Đối chiếu kết quả khi tài sản được cải tạo nhưng thay đổi chất lượng không được ghi đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-comparisons-006
+    title: Kiểm tra độ nhạy với năm gốc, trọng số và cách nối chỉ số qua các kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-comparisons-007
+    title: So sánh độ ổn định và độ trễ phát hiện biến động ở các phương pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-comparisons-008
+    title: Trình bày phạm vi đại diện của từng chỉ số thay vì chọn chỉ số có xu hướng dễ diễn giải nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-comparisons-009
+    title: Lập cầu nối định lượng cho phần chênh do cơ cấu, mẫu lặp và đặc tính được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-comparisons-010
+    title: Xác định trường hợp các chỉ số chưa đủ bằng chứng để kết luận thị trường đổi hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thin-markets
+  title: Thị trường ít giao dịch
+  childs:
+  - slug: thin-markets-001
+    title: Đo mức tập trung số quan sát và giá trị giao dịch để nhận diện kỳ bị vài tài sản chi phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-002
+    title: Phân biệt không có giao dịch được ghi nhận với không có người muốn mua hoặc bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-003
+    title: Đánh giá đánh đổi giữa mở rộng cửa sổ thời gian và làm mờ thay đổi gần đây
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-004
+    title: Gộp phân khúc hoặc kỳ có cơ sở thị trường thay vì ghép chỉ để đạt đủ số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-005
+    title: Kiểm tra tác động của một giao dịch lên trung vị, bình quân và chỉ số điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-006
+    title: Ước lượng khoảng bất định khi cặp bán lặp ít và cùng tài sản xuất hiện nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-007
+    title: Phân biệt chỉ số không được cập nhật với mặt bằng giá được chứng minh là không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-008
+    title: Đánh giá độ trễ và mức làm trơn khi bổ sung thông tin từ khu vực hoặc nhóm tài sản liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-009
+    title: Đặt ngưỡng công bố, gộp kỳ hoặc chỉ báo khoảng thay vì đưa một mức tăng giảm thiếu vững chắc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-010
+    title: Theo dõi mức đại diện suy giảm khi giao dịch thị trường chuyển sang nhóm chưa được bao phủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-markets-011
+    title: Ghi rõ kết luận nào bền vững và kết luận nào phụ thuộc một số ít giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regional-comparisons
+  title: So sánh khu vực
+  childs:
+  - slug: regional-comparisons-001
+    title: Sử dụng phân vùng và đặc trưng vị trí được cung cấp để so sánh các thị trường tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-comparisons-002
+    title: Giữ phạm vi địa lý cố định khi đơn vị hành chính hoặc ranh giới báo cáo thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-comparisons-003
+    title: Tách thay đổi giá trong khu vực khỏi chuyển giao dịch sang vị trí đắt hơn bên trong vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-comparisons-004
+    title: Đánh giá độ bao phủ theo loại tài sản ở từng vùng trước khi xếp thứ hạng biến động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-comparisons-005
+    title: So sánh giá và thanh khoản của khu vực bằng cùng mốc giao dịch và mức hoàn thiện dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-comparisons-006
+    title: Nhận diện ảnh hưởng ranh giới khi các tài sản tương tự nằm ở hai vùng báo cáo khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-comparisons-007
+    title: Đối chiếu kết quả ở nhiều mức gộp vùng mà không tái giảng phương pháp phân tích không gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-comparisons-008
+    title: Kiểm tra giao dịch ít và bất động sản đặc biệt làm một vùng có mức tăng giảm cực đoan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-comparisons-009
+    title: Trình bày khác biệt khu vực với cơ cấu tài sản và khoảng bất định tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: primary-and-secondary-markets
+  title: Sơ cấp và thứ cấp
+  childs:
+  - slug: primary-and-secondary-markets-001
+    title: Tách nguồn cung mở bán mới khỏi tài sản đã có chủ được đưa ra bán lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: primary-and-secondary-markets-002
+    title: Phân biệt số căn được công bố, số căn thực sự được chào và số căn còn có thể mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: primary-and-secondary-markets-003
+    title: Theo dõi đợt mở bán, giai đoạn dự án và thời điểm tài sản có thể được sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: primary-and-secondary-markets-004
+    title: Đối chiếu giá công bố với giá sau các quyền lợi và ưu đãi quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: primary-and-secondary-markets-005
+    title: Tách đặt chỗ, giao dịch được xác nhận và trường hợp quay lại nguồn cung theo đầu ra nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: primary-and-secondary-markets-006
+    title: Xử lý một tin dự án đại diện nhiều căn mà không đếm như một tài sản giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: primary-and-secondary-markets-007
+    title: Phân tích hấp thụ theo lứa mở bán để tránh tăng giả vì thay đổi số căn được đưa ra thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: primary-and-secondary-markets-008
+    title: So sánh sơ cấp và thứ cấp sau khi điều chỉnh chất lượng, thời điểm bàn giao và vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: primary-and-secondary-markets-009
+    title: Kiểm tra chỉ số chung khi một dự án lớn chiếm phần lớn giao dịch của kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cycles-and-seasonality
+  title: Chu kỳ và mùa vụ
+  childs:
+  - slug: cycles-and-seasonality-001
+    title: Đối chiếu biến động tháng, quý và cùng kỳ trên chuỗi có đủ thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-seasonality-002
+    title: Tách mùa vụ đưa tài sản ra bán khỏi mùa vụ hoàn tất và ghi nhận giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-seasonality-003
+    title: Kiểm tra ảnh hưởng của số ngày làm việc và các kỳ nghỉ đến luồng cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-seasonality-004
+    title: Phân biệt thay đổi giá sớm ở tin chào với diễn biến giá giao dịch được ghi nhận trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-seasonality-005
+    title: Đọc giá, tồn cung, hấp thụ và thời gian chào bán để nhận diện trạng thái chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-seasonality-006
+    title: Đánh giá độ trễ của chỉ số làm trơn khi thị trường chuyển hướng nhanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-seasonality-007
+    title: Tách quan hệ với điều kiện tài chính khỏi kết luận nhân quả về biến động thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-seasonality-008
+    title: So sánh chu kỳ giữa phân khúc trên cùng mức độ hoàn thiện và phương pháp điều chỉnh cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cycles-and-seasonality-009
+    title: Ghi rõ giới hạn khi chuỗi lịch sử quá ngắn hoặc nguồn dữ liệu thay đổi giữa chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transaction-selection-bias
+  title: Chọn mẫu giao dịch
+  childs:
+  - slug: transaction-selection-bias-001
+    title: So sánh đặc tính tài sản được bán với tập đang chào và tồn tài sản được biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-selection-bias-002
+    title: Nhận diện nhóm chỉ bán được khi giảm giá sâu hoặc có điều kiện giao dịch đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-selection-bias-003
+    title: Đánh giá sai lệch khi chỉ tin bán thành công mới có giá và đặc tính đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-selection-bias-004
+    title: Kiểm tra mức bao phủ khác nhau giữa môi giới, nền tảng và dữ liệu ghi nhận chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-selection-bias-005
+    title: Phân biệt điều chỉnh trọng số theo cơ cấu quan sát với khôi phục phần thị trường hoàn toàn không quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-selection-bias-006
+    title: Đánh giá độ nhạy khi loại các nguồn hoặc nhóm tài sản có lịch sử cập nhật không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-selection-bias-007
+    title: Đối chiếu tập giá chào và giá giao dịch được ghép với toàn bộ các tập ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-selection-bias-008
+    title: Tránh diễn giải tỷ lệ bán trên một nền tảng thành xác suất bán của toàn thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-selection-bias-009
+    title: Lập hồ sơ đại diện dữ liệu để giới hạn phạm vi kết luận của từng chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-updates-and-revisions
+  title: Cập nhật và sửa đổi
+  childs:
+  - slug: data-updates-and-revisions-001
+    title: Lập bảng phiên bản chỉ số theo kỳ giao dịch và ngày dữ liệu được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-updates-and-revisions-002
+    title: Đo mức hoàn thiện số giao dịch theo thời gian kể từ cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-updates-and-revisions-003
+    title: Tách sửa đổi do thêm giao dịch khỏi sửa đặc tính, khử trùng lặp và đổi phương pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-updates-and-revisions-004
+    title: Theo dõi việc cặp bán mới làm thay đổi chỉ số giao dịch lặp của các kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-updates-and-revisions-005
+    title: Kiểm tra thiên lệch khi giao dịch cập nhật chậm có loại hình hoặc giá khác phần đến sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-updates-and-revisions-006
+    title: Đánh giá ước lượng sớm bằng các ảnh chụp lịch sử có sẵn tại đúng thời điểm công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-updates-and-revisions-007
+    title: So sánh tín hiệu sơ bộ với chuỗi đã hoàn thiện để đo tần suất kết luận bị đảo chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-updates-and-revisions-008
+    title: Đặt mốc sơ bộ, điều chỉnh và hoàn thiện cùng phạm vi có thể tiếp tục sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-updates-and-revisions-009
+    title: Công bố lịch sửa đổi và cầu nối chênh lệch để người dùng không nhầm dữ liệu mới với biến động thị trường mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: conclusion-robustness
+  title: Độ vững của kết luận
+  childs:
+  - slug: conclusion-robustness-001
+    title: Kiểm tra độ bất định có xét tài sản bán nhiều lần và giao dịch tập trung trong cùng dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conclusion-robustness-002
+    title: Đối chiếu kết quả theo tập tài sản ổn định với toàn bộ mẫu quan sát từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conclusion-robustness-003
+    title: Phân tích độ nhạy với ghép tin, nối đợt chào và quy tắc tài sản cải tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conclusion-robustness-004
+    title: Đánh giá tác động của ngoại lệ bằng cả sai số dữ liệu và đặc điểm thị trường thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conclusion-robustness-005
+    title: Kiểm tra kết luận khi đổi khoảng thời gian, mức phân tầng và phạm vi nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conclusion-robustness-006
+    title: Phân biệt biến động có ý nghĩa thị trường với dao động nhỏ nằm trong sai số ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conclusion-robustness-007
+    title: Giữ các phép kiểm tra đã xác định trước thay vì chọn phương pháp có xu hướng mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conclusion-robustness-008
+    title: Trình bày trường hợp giá tăng nhưng thanh khoản suy giảm mà không ép thành một đánh giá duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: conclusion-robustness-009
+    title: Xác định bằng chứng cần bổ sung khi chỉ số giá và chỉ số nguồn cung còn mâu thuẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-information-monitoring
+  title: Điều hành thông tin thị trường
+  childs:
+  - slug: market-information-monitoring-001
+    title: Thiết kế bảng theo dõi nối giá chào, giá giao dịch, tồn cung và thời gian tìm người mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-information-monitoring-002
+    title: Hiển thị số tin, số tài sản duy nhất và số giao dịch hợp lệ cạnh nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-information-monitoring-003
+    title: Gắn mức hoàn thiện dữ liệu, khoảng bất định và số quan sát cho từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-information-monitoring-004
+    title: Cho phép đối chiếu chỉ số thô với chỉ số đã điều chỉnh cơ cấu trên cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-information-monitoring-005
+    title: Cảnh báo biến động do nguồn mới, tin đăng lại hoặc cập nhật giao dịch muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-information-monitoring-006
+    title: Giữ phiên bản định danh, phân vùng, trọng số và đặc tính dùng cho mỗi lần công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-information-monitoring-007
+    title: Bảo vệ địa chỉ chi tiết và thông tin người liên quan khi chia sẻ dữ liệu kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-information-monitoring-008
+    title: Lập bộ tình huống nhỏ có thể tính tay để đối chiếu chỉ số và cầu nối nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-information-monitoring-009
+    title: Trình bày phát hiện theo câu hỏi quyết định cùng giới hạn quan sát của dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: price-index-project
+  title: Dự án chỉ số giá
+  childs:
+  - slug: price-index-project-001
+    title: Đề bài xây chỉ số giao dịch lặp và so với chỉ số đã chuẩn hóa cơ cấu tài sản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-project-002
+    title: Thiết kế dữ liệu tài sản, lịch sử đặc tính và giao dịch theo các phiên bản cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-project-003
+    title: Lập cặp bán lặp với kiểm tra trùng giao dịch và thay đổi chất lượng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-project-004
+    title: Đối chiếu bài toán giá hai loại căn không đổi nhưng trung vị toàn mẫu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-project-005
+    title: Tính chỉ số phân tầng và điều chỉnh đặc tính trên cùng phạm vi thời gian và khu vực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-project-006
+    title: So chỉ số bán lặp và chỉ số chuẩn hóa cơ cấu trước sau loại cặp cải tạo lớn để đo chênh lệch do chọn mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-project-007
+    title: Kiểm tra số cặp ít, kỳ liên kết yếu và mức sửa đổi khi nhận giao dịch mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: price-index-project-008
+    title: Nộp báo cáo tái lập được cùng khoảng bất định và phạm vi đại diện của từng chỉ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inventory-and-time-to-sale-project
+  title: Dự án tồn cung và thời gian
+  childs:
+  - slug: inventory-and-time-to-sale-project-001
+    title: Đề bài đo tồn cung và thời gian tìm người mua sau khi khử tin trùng và đăng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-time-to-sale-project-002
+    title: Dựng lịch tài sản có nhiều môi giới, rút tạm, hết hạn và quay lại chào bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-time-to-sale-project-003
+    title: Xác minh trạng thái bán bằng bằng chứng tách khỏi việc tin biến mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-time-to-sale-project-004
+    title: Xuất danh sách mã tài sản đăng lại làm lệch tồn cuối kỳ và đối soát với sổ tài sản duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-time-to-sale-project-005
+    title: Đo thời gian với tin còn mở cuối kỳ và tài sản đã chào trước khi bắt đầu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-time-to-sale-project-006
+    title: Đối chiếu tỷ lệ hấp thụ theo các mẫu số và lứa chào được giải thích rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-time-to-sale-project-007
+    title: Kiểm tra độ nhạy với khoảng gián đoạn dùng để nối đăng lại và kết quả cập nhật muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inventory-and-time-to-sale-project-008
+    title: Nộp hồ sơ thanh khoản có bảng cân bằng và phân biệt bán chậm với thiếu thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thin-market-project
+  title: Dự án thị trường ít giao dịch
+  childs:
+  - slug: thin-market-project-001
+    title: Đề bài đánh giá tín hiệu tăng giá tại khu vực có rất ít giao dịch và nhiều số liệu đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-market-project-002
+    title: Tái tạo từng lần công bố từ dữ liệu đã biết và đo phần sửa chỉ số do giao dịch đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-market-project-003
+    title: Kiểm tra cơ cấu tài sản, mức tập trung dự án và tính đại diện của các giao dịch đến sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-market-project-004
+    title: So sánh chỉ số thô, chỉ số điều chỉnh và phương án gộp kỳ trên cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-market-project-005
+    title: Đo ảnh hưởng của từng giao dịch và các cặp bán lặp lên kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-market-project-006
+    title: Đối chiếu chuỗi sơ bộ với chuỗi hoàn thiện cùng nguyên nhân sửa đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-market-project-007
+    title: Đánh giá ngưỡng đủ dữ liệu để công bố mức thay đổi hoặc chỉ công bố khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thin-market-project-008
+    title: Nộp kết luận có điều kiện cùng lịch theo dõi và bằng chứng cần bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

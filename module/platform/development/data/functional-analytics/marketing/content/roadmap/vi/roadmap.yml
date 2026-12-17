@@ -1,0 +1,37 @@
+roadmap:
+  - id: chi-phi-va-ket-qua
+    title: "Chi phí và kết quả"
+    purpose: "Lập bảng kênh, vùng và tuần từ các nguồn khác nhau."
+    objectives:
+      - "Đối chiếu chi phí thực trả với hóa đơn."
+      - "Gắn doanh thu ròng về đúng kỳ đo."
+  - id: do-phu-da-kenh
+    title: "Độ phủ đa kênh"
+    purpose: "Xác định phần khách được nhiều kênh tiếp cận."
+    objectives:
+      - "Khử trùng lặp người tiếp xúc."
+      - "Đánh giá sai số khi thiếu định danh chung."
+  - id: do-tre-va-bao-hoa
+    title: "Độ trễ và bão hòa"
+    purpose: "Xác định cách chi tiêu tác động qua thời gian."
+    objectives:
+      - "Tách ghi nhận muộn khỏi hiệu ứng kéo dài."
+      - "Đọc độ dốc của đường đáp ứng theo mức chi."
+  - id: doanh-thu-tang-them
+    title: "Doanh thu tăng thêm"
+    purpose: "Đối chiếu kết quả mô hình với thử nghiệm theo vùng."
+    objectives:
+      - "Chọn vùng có xu hướng trước thử nghiệm tương đồng."
+      - "Đánh giá ảnh hưởng lan sang vùng đối chứng."
+  - id: hieu-qua-bien
+    title: "Hiệu quả biên"
+    purpose: "So sánh giá trị của khoản ngân sách tiếp theo."
+    objectives:
+      - "Tính đóng góp tăng thêm sau chi phí."
+      - "Xác định khoảng chi có đủ dữ liệu hỗ trợ."
+  - id: phan-bo-va-theo-doi
+    title: "Phân bổ và theo dõi"
+    purpose: "Lựa chọn phương án chi trong giới hạn kinh doanh."
+    objectives:
+      - "So kịch bản giữ nguyên và chuyển ngân sách."
+      - "Kiểm tra kết quả sau triển khai theo vùng."

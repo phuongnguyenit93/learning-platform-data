@@ -1,0 +1,38 @@
+roadmap:
+  - id: nguoi-va-tai-khoan
+    title: "Người và tài khoản"
+    purpose: "Dựng lịch sử quan hệ giữa người dùng, thiết bị và tài khoản."
+    objectives:
+      - "Nối hoạt động trước và sau đăng nhập."
+      - "Giữ đúng thời điểm hợp nhất danh tính."
+  - id: quyen-tiep-can
+    title: "Quyền tiếp cận"
+    purpose: "Xác định tập đủ điều kiện cho từng tính năng."
+    objectives:
+      - "Tái dựng quyền theo phiên bản gói."
+      - "Tính thời gian có cơ hội dùng trong kỳ."
+  - id: hanh-vi-san-pham
+    title: "Hành vi sản phẩm"
+    purpose: "Tìm điểm gián đoạn trên đường đến giá trị sử dụng."
+    objectives:
+      - "Tách người chưa thấy tính năng khỏi người đã thử."
+      - "So sánh mức dùng lặp lại của các nhóm cùng cơ hội."
+  - id: gia-tri-quan-he
+    title: "Giá trị quan hệ"
+    purpose: "Theo dõi kết quả của tài khoản qua nhiều lần gia hạn."
+    objectives:
+      - "Phân biệt thay đổi thành viên và mất khách."
+      - "Đối chiếu giá trị dài hạn với chi phí phục vụ."
+  - id: phan-hoi-da-kenh
+    title: "Phản hồi đa kênh"
+    purpose: "Đo mức phổ biến của vấn đề khi nguồn phản hồi thay đổi."
+    objectives:
+      - "So tỷ lệ theo tin, theo vụ việc và theo khách."
+      - "Kiểm tra cơ cấu kênh và phiên bản bộ mã chủ đề."
+  - id: hieu-qua-giu-chan
+    title: "Hiệu quả giữ chân"
+    purpose: "Đánh giá quyết định hỗ trợ hoặc can thiệp."
+    objectives:
+      - "Chọn nhóm so sánh cùng mức rủi ro ban đầu."
+      - "Đo tỷ lệ dùng lại tính năng sau khi khắc phục sự cố."
+      - "Đo phần giá trị giữ lại sau chi phí can thiệp."

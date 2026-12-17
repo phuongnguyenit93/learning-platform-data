@@ -1,0 +1,3 @@
+menuLevel1: Kiểm thử component
+menuLevel2: Tránh kiểm thử dựa quá nhiều vào state nội bộ hoặc snapshot
+status: ""

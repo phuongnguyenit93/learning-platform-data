@@ -1,0 +1,91 @@
+menu:
+  - title: "Quyết định phòng ngừa"
+    slug: prevention-decisions
+    index: 0
+  - title: "Hồ sơ giả lập và ẩn danh"
+    slug: synthetic-and-anonymized-records
+    index: 1
+  - title: "Cảnh báo và vụ việc"
+    slug: alerts-and-cases
+    index: 2
+  - title: "Mốc thời gian quyết định"
+    slug: decision-timelines
+    index: 3
+  - title: "Trạng thái xác minh"
+    slug: verification-statuses
+    index: 4
+  - title: "Kết quả đến chậm"
+    slug: delayed-outcomes
+    index: 5
+  - title: "Lứa đánh giá đồng tuổi"
+    slug: maturity-matched-cohorts
+    index: 6
+  - title: "Thiên lệch chọn kiểm tra"
+    slug: review-selection-bias
+    index: 7
+  - title: "Mẫu kiểm chứng độc lập"
+    slug: independent-validation-samples
+    index: 8
+  - title: "Ước lượng có trọng số"
+    slug: weighted-estimation
+    index: 9
+  - title: "Chưa kết luận và độ nhạy"
+    slug: unresolved-outcomes-and-sensitivity
+    index: 10
+  - title: "Chất lượng cảnh báo"
+    slug: alert-quality
+    index: 11
+  - title: "Chi phí từ chối nhầm"
+    slug: false-rejection-costs
+    index: 12
+  - title: "Tổn thất và thu hồi"
+    slug: losses-and-recoveries
+    index: 13
+  - title: "Giá trị phòng ngừa"
+    slug: prevention-value
+    index: 14
+  - title: "Phiên bản điểm và quy tắc"
+    slug: score-and-rule-versions
+    index: 15
+  - title: "Chất lượng xác minh"
+    slug: verification-quality
+    index: 16
+  - title: "Tồn và công suất rà soát"
+    slug: review-backlog-and-capacity
+    index: 17
+  - title: "Phân bổ công suất"
+    slug: review-capacity-allocation
+    index: 18
+  - title: "So sánh chính sách lịch sử"
+    slug: historical-policy-comparisons
+    index: 19
+  - title: "Kiểm chứng theo thời gian"
+    slug: temporal-validation
+    index: 20
+  - title: "Đánh giá thay đổi rà soát"
+    slug: review-change-evaluation
+    index: 21
+  - title: "Khác biệt giữa nhóm"
+    slug: group-disparities
+    index: 22
+  - title: "Theo dõi thay đổi"
+    slug: change-monitoring
+    index: 23
+  - title: "Kịch bản nguồn lực"
+    slug: resource-scenarios
+    index: 24
+  - title: "Đối soát và tái lập"
+    slug: reconciliation-and-reproducibility
+    index: 25
+  - title: "Báo cáo hiệu quả phòng ngừa"
+    slug: prevention-effectiveness-reporting
+    index: 26
+  - title: "Tình huống đối chiếu"
+    slug: validation-cases
+    index: 27
+  - title: "Dự án độ trễ xác minh"
+    slug: verification-delay-project
+    index: 28
+  - title: "Dự án phân bổ rà soát"
+    slug: review-allocation-project
+    index: 29

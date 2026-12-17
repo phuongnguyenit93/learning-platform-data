@@ -1,0 +1,67 @@
+roadmap:
+  - id: nen-tang-linux
+    title: "Nền tảng Linux"
+    purpose: "Hiểu cấu trúc hệ điều hành Linux và cách lựa chọn bản phân phối."
+    objectives:
+      - "Phân biệt nhân Linux, không gian người dùng và bản phân phối."
+      - "So sánh bản phân phối theo chu kỳ phát hành, hệ quản lý gói và hỗ trợ."
+      - "Chọn Ubuntu Desktop hoặc Server theo nhu cầu thực hành."
+      - "Tra cứu nguồn gói trên các bản phân phối và đối chiếu kết quả giữa APT, DNF, apk, pacman và Zypper."
+  - id: cai-dat-ubuntu
+    title: "Cài đặt Ubuntu"
+    purpose: "Chuẩn bị một môi trường Ubuntu có thể kiểm tra và khôi phục."
+    objectives:
+      - "Chọn bản LTS còn hỗ trợ và kiểm tra ảnh cài đặt từ nguồn chính thức."
+      - "Chuẩn bị sao lưu, phương án phân vùng và cài đặt trên máy ảo hoặc máy thật."
+      - "Kiểm tra khởi động, thiết bị, tài khoản và cập nhật sau cài đặt."
+      - "Tạo lại máy ảo bằng autoinstall và kiểm tra trạng thái cloud-init, tài khoản, DNS và dịch vụ sau lần khởi động đầu."
+      - "Thử điều hướng bằng bàn phím và Orca, sau đó dựng lại môi trường lập trình từ cấu hình đã lưu."
+  - id: quan-tri-co-ban
+    title: "Quản trị cơ bản"
+    purpose: "Làm chủ các thành phần thường gặp khi vận hành máy trạm và máy chủ."
+    objectives:
+      - "Thao tác với cây thư mục, điểm gắn kết và quyền truy cập tệp."
+      - "Quản lý người dùng, nhóm và quyền quản trị bằng sudo."
+      - "Theo dõi tiến trình, quản lý dịch vụ systemd và truy cập qua SSH."
+  - id: quan-ly-goi
+    title: "Gói APT và Snap"
+    purpose: "Cài đặt và duy trì phần mềm từ các nguồn có thể kiểm soát."
+    objectives:
+      - "Phân biệt gói DEB qua APT với Snap về phụ thuộc, cập nhật và cách ly."
+      - "Quản lý nguồn APT, chỉ mục gói, cài đặt, nâng cấp và gỡ phần mềm."
+      - "Cài Snap, chọn kênh phát hành và kiểm tra lịch làm mới."
+      - "Xác định nguyên nhân gói chưa được nâng cấp qua lịch phát hành theo đợt, phiên bản ứng viên và chính sách giữ gói."
+  - id: quan-ly-nhan
+    title: "Quản lý nhân Linux"
+    purpose: "Duy trì nhân và trình điều khiển phù hợp với phần cứng và vòng đời hỗ trợ."
+    objectives:
+      - "Xác định phiên bản nhân đang chạy và vai trò của mô-đun, trình điều khiển."
+      - "Phân biệt nhân GA và HWE trong Ubuntu LTS."
+      - "Cập nhật nhân qua gói được hỗ trợ và kiểm tra sau khởi động lại."
+      - "Chuẩn bị khởi động bằng nhân trước đó khi bản cập nhật gây lỗi."
+  - id: cau-hinh-mang
+    title: "Mạng với Netplan"
+    purpose: "Thiết lập kết nối mạng và kiểm chứng cấu hình trước khi sử dụng lâu dài."
+    objectives:
+      - "Đọc địa chỉ IP, tuyến mặc định và cấu hình DNS của giao diện mạng."
+      - "Cấu hình DHCP hoặc IP tĩnh bằng YAML và xác định renderer của Netplan."
+      - "Kiểm tra cú pháp, thử cấu hình và xác nhận kết nối trước khi áp dụng."
+  - id: chan-doan-he-thong
+    title: "Chẩn đoán hệ thống"
+    purpose: "Khoanh vùng sự cố bằng trạng thái hệ thống, nhật ký và phép kiểm tra cụ thể."
+    objectives:
+      - "Đối chiếu trạng thái dịch vụ với nhật ký journalctl và thông báo của nhân."
+      - "Kiểm tra CPU, bộ nhớ, dung lượng và inode khi hệ thống hoạt động bất thường."
+      - "Phân biệt lỗi địa chỉ, định tuyến, DNS, cổng dịch vụ và tường lửa."
+      - "Ghi lại triệu chứng, thay đổi gần nhất và kết quả xác minh sau xử lý."
+      - "Đối chiếu giới hạn cgroup v2 và chỉ số PSI của dịch vụ với áp lực tài nguyên của toàn máy."
+      - "Đánh giá tính liên tục của dịch vụ và tính nhất quán dữ liệu sau khi chuyển nút trong cụm HA thử nghiệm."
+  - id: nang-cap-lts
+    title: "Nâng cấp LTS"
+    purpose: "Lập và thực hiện quy trình nâng cấp Ubuntu có phương án phục hồi."
+    objectives:
+      - "Phân biệt cập nhật gói, cập nhật nhân và nâng cấp bản phát hành Ubuntu."
+      - "Kiểm tra lộ trình LTS được hỗ trợ, ghi chú phát hành và tương thích ứng dụng."
+      - "Chuẩn bị sao lưu, dung lượng, kho bên thứ ba và quyền truy cập dự phòng."
+      - "Thực hành nâng cấp, kiểm tra dịch vụ sau khởi động lại và khôi phục khi cần."
+      - "Phân biệt phạm vi hỗ trợ tiêu chuẩn, ESM và Livepatch để lập kế hoạch bảo trì cho từng nhóm máy."

@@ -1,0 +1,3 @@
+menuLevel1: GraphQL
+menuLevel2: Dùng batching hoặc DataLoader để giảm truy vấn N+1
+status: ""

@@ -1,0 +1,2537 @@
+menu:
+- slug: load-decisions
+  title: Quyết định phụ tải
+  childs:
+  - slug: load-decisions-001
+    title: Chuyển câu hỏi nhu cầu điện tăng thành quyết định về điện năng, công suất và thời điểm cần đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-decisions-002
+    title: Phân biệt tiêu thụ điện trong kỳ với mức công suất cần có trong một khoảng đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-decisions-003
+    title: Chọn đơn vị phân tích theo điểm đo, khách hàng, nhóm sử dụng và vùng phụ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-decisions-004
+    title: Liên kết dạng phụ tải với khả năng giảm đỉnh hoặc dịch chuyển nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-decisions-005
+    title: Xác định mốc thời gian và độ phân giải phù hợp cho quyết định theo dõi đỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-decisions-006
+    title: Đặt chỉ số bảo vệ khi giảm công suất giờ đỉnh có thể tạo đỉnh mới hoặc tiêu thụ tăng về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-decisions-007
+    title: Tách thay đổi mức sử dụng trong cùng nhóm khỏi thay đổi cơ cấu khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-decisions-008
+    title: Giới hạn phân tích ở nhu cầu phụ tải và sử dụng đầu ra chỉ số công tơ từ nghiệp vụ điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metering-points-and-scope
+  title: Điểm đo và phạm vi
+  childs:
+  - slug: metering-points-and-scope-001
+    title: Nối điểm đo, thiết bị đo, khách hàng và vị trí cấp điện theo lịch sử hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-points-and-scope-002
+    title: Phân biệt thay công tơ với bắt đầu một chuỗi nhu cầu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-points-and-scope-003
+    title: Xử lý một khách có nhiều điểm đo và một địa điểm thay đổi người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-points-and-scope-004
+    title: Giữ lịch sử điểm đo chuyển nhóm khách hàng hoặc vùng tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-points-and-scope-005
+    title: Phân biệt điểm đo chính, điểm đo nhánh và điểm đo tổng để tránh cộng trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-points-and-scope-006
+    title: Ghi rõ ranh giới nhu cầu ở phía khách hàng và ranh giới năng lượng tại điểm đo tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-points-and-scope-007
+    title: Tách điện lấy từ lưới, điện phát lên lưới và dòng điện năng ròng trong dữ liệu đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-points-and-scope-008
+    title: Theo dõi thời điểm điểm đo bắt đầu, tạm ngừng và kết thúc thuộc phạm vi báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-points-and-scope-009
+    title: Đối chiếu mức bao phủ chuỗi đo trước khi so sánh phụ tải các vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: measurement-intervals-and-units
+  title: Khoảng đo và đơn vị
+  childs:
+  - slug: measurement-intervals-and-units-001
+    title: Đổi điện năng kWh trong từng khoảng đo thành công suất trung bình kW theo thời lượng thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-intervals-and-units-002
+    title: Phân biệt kW, kWh và các đại lượng phản kháng để tránh dùng nhầm chỉ tiêu phụ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-intervals-and-units-003
+    title: Tổng hợp điện năng bằng phép cộng và tổng hợp công suất trung bình bằng trọng số thời lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-intervals-and-units-004
+    title: Đối chiếu khoảng mười lăm phút, nửa giờ và một giờ trên cùng chuỗi năng lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-intervals-and-units-005
+    title: Xử lý khoảng đo ngắn hoặc dài bất thường thay vì mặc định mọi bản ghi có cùng thời lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-intervals-and-units-006
+    title: Kiểm tra hệ số nhân và phiên bản quy đổi do nguồn nghiệp vụ cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-intervals-and-units-007
+    title: Phân biệt công suất trung bình trong khoảng với công suất tức thời và đỉnh ngắn hơn khoảng đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-intervals-and-units-008
+    title: Tách lượng điện giao nhận hai chiều trước khi quy đổi thành công suất ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-intervals-and-units-009
+    title: Đánh giá phần đỉnh bị làm trơn khi chỉ có dữ liệu ở độ phân giải thô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-intervals-and-units-010
+    title: Lập bộ đối chiếu năng lượng và công suất cho các khoảng đo có thời lượng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-alignment
+  title: Căn chỉnh thời gian
+  childs:
+  - slug: time-alignment-001
+    title: Xác định dấu thời gian là đầu khoảng, cuối khoảng hay thời điểm bản ghi được nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-alignment-002
+    title: Chuẩn hóa múi giờ và mốc bắt đầu khoảng trước khi cộng các điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-alignment-003
+    title: Xử lý ngày có số khoảng đo khác thường do điều chỉnh đồng hồ hoặc thay đổi giờ địa phương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-alignment-004
+    title: Ghép chuỗi khác độ phân giải trên lưới thời gian chung với giả định phân bổ được ghi rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-alignment-005
+    title: Phân biệt khoảng không có dữ liệu với khoảng chưa đến thời điểm được cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-alignment-006
+    title: Kiểm tra lệch đồng hồ làm đỉnh của các điểm đo xuất hiện ở những khung giờ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-alignment-007
+    title: Giữ ranh giới ngày địa phương khi ghép thời tiết, lịch nghỉ và lịch sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-alignment-008
+    title: Xử lý khoảng đo qua ranh giới ngày, tháng hoặc thời gian sự kiện giảm phụ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-alignment-009
+    title: Đối chiếu tổng năng lượng trước và sau căn chỉnh để phát hiện mất hoặc nhân đôi khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-alignment-010
+    title: Đo độ nhạy của đỉnh đồng thời với độ lệch thời gian giả định giữa các nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reading-versions-and-quality
+  title: Phiên bản và chất lượng số đọc
+  childs:
+  - slug: reading-versions-and-quality-001
+    title: Giữ cờ số đọc thực tế, ước tính và hiệu chỉnh do hệ thống nghiệp vụ cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-versions-and-quality-002
+    title: Chọn phiên bản số đọc nhất quán tại ngày chốt phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-versions-and-quality-003
+    title: Theo dõi một khoảng đo bị thay thế nhiều lần mà không cộng lặp các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-versions-and-quality-004
+    title: Phát hiện giá trị âm không phù hợp chiều đo và bước nhảy do sai đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-versions-and-quality-005
+    title: Phân biệt phụ tải bằng không thật với công tơ mất kết nối hoặc chuỗi chưa được truyền về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-versions-and-quality-006
+    title: Kiểm tra đoạn giữ nguyên bất thường, khoảng lặp và thay đổi mức do thay thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-versions-and-quality-007
+    title: Đối chiếu điểm đo mất dữ liệu trong ngày cực đoan với mức mất dữ liệu ngày thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-versions-and-quality-008
+    title: Bảo lưu ảnh chụp đã công bố khi số đọc lịch sử được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-versions-and-quality-009
+    title: Phân tích thay đổi chỉ số do sửa dữ liệu tách khỏi thay đổi nhu cầu thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-versions-and-quality-010
+    title: Đặt điều kiện đủ dữ liệu để công bố năng lượng, dạng phụ tải và công suất cực đại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: missing-intervals-and-imputation
+  title: Khoảng thiếu và bù dữ liệu
+  childs:
+  - slug: missing-intervals-and-imputation-001
+    title: Phân loại khoảng thiếu đơn lẻ, mất nhiều giờ và mất trọn ngày theo ảnh hưởng đến mục tiêu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-002
+    title: Chọn ngày so sánh theo loại ngày, nhiệt độ và lịch sử dụng khi bù khoảng thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-003
+    title: Phân biệt bù để khôi phục tổng điện năng với bù để phân tích hình dạng và đỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-004
+    title: Giữ phần quan sát thật và phần bù riêng trong chuỗi sau xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-005
+    title: Kiểm tra nội suy làm giảm đỉnh hoặc tạo đỉnh giả ở hai đầu đoạn mất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-006
+    title: Xử lý khoảng thiếu đúng lúc sự kiện giảm tải hoặc ngày nhiệt độ cực đoan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-007
+    title: Dùng ràng buộc năng lượng đã được đối soát để giới hạn phân bổ trong ngày khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-008
+    title: Đánh giá phương pháp bù bằng cách che các khoảng còn biết trên ngày có điều kiện tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-009
+    title: So sánh tác động của từng cách bù lên tổng ngày, giờ đỉnh và công suất lớn nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-010
+    title: Đưa độ bất định của phần bù vào khoảng ước lượng đỉnh thay vì coi là số đo thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: missing-intervals-and-imputation-011
+    title: Xác định trường hợp dữ liệu không đủ để khôi phục đỉnh dù tổng năng lượng có thể đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: energy-reconciliation
+  title: Đối soát điện năng
+  childs:
+  - slug: energy-reconciliation-001
+    title: Đối soát tổng điện năng khoảng đo với tổng ngày và tổng kỳ do nguồn nghiệp vụ cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-reconciliation-002
+    title: Kiểm tra tổng năng lượng trước và sau đổi độ phân giải hoặc bù khoảng thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-reconciliation-003
+    title: Phân biệt chênh lệch do mốc thời gian chốt với chênh lệch do số đọc được hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-reconciliation-004
+    title: Đối chiếu điểm đo tổng và tập điểm đo thành viên theo cùng ranh giới thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-reconciliation-005
+    title: Giữ phần tổn thất, nhu cầu không được đo riêng và khác biệt ranh giới khi giải thích số dư đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-reconciliation-006
+    title: Xử lý điểm đo gia nhập hoặc rời vùng giữa ngày trong bảng cân bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-reconciliation-007
+    title: Tách điện nhập, điện xuất và điện ròng khi kiểm tra tổng năng lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-reconciliation-008
+    title: Lập cầu nối các phiên bản dữ liệu để giải thích vì sao tổng kỳ được sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: energy-reconciliation-009
+    title: Giới hạn ở kiểm tra đầu ra dữ liệu thay vì tái dựng quy trình ghi chỉ số và hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: load-aggregation
+  title: Tổng hợp phụ tải
+  childs:
+  - slug: load-aggregation-001
+    title: Cộng công suất của các điểm đo ở cùng khoảng thời gian để dựng chuỗi phụ tải vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-aggregation-002
+    title: Phân biệt tổng của tập điểm đầy đủ với chuỗi tổng trên tập điểm thay đổi theo khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-aggregation-003
+    title: Theo dõi tỷ lệ thời gian và quy mô phụ tải bị thiếu trong mỗi lần tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-aggregation-004
+    title: Tách điểm đo chính và nhánh để không đếm hai lần cùng một nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-aggregation-005
+    title: Giữ quan hệ điểm đo và vùng theo thời điểm thay vì áp cơ cấu mới cho toàn bộ quá khứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-aggregation-006
+    title: Chuẩn hóa tập điểm ổn định khi so sánh phụ tải trước sau mở rộng vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-aggregation-007
+    title: Kiểm tra phép cộng điện năng và công suất trên cùng độ phân giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-aggregation-008
+    title: Đối chiếu phụ tải vùng từ điểm thành viên với điểm đo tổng mà không mặc định phải bằng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-aggregation-009
+    title: Đánh giá ảnh hưởng của trọng số mở rộng mẫu khi chỉ có một phần khách hàng được đo chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coincident-peaks
+  title: Đỉnh đồng thời
+  childs:
+  - slug: coincident-peaks-001
+    title: So sánh tổng đỉnh riêng của các điểm với đỉnh của chuỗi tổng đã căn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-002
+    title: Xác định thời điểm đỉnh vùng và phần đóng góp của từng nhóm tại đúng khoảng đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-003
+    title: Phân biệt đóng góp tại đỉnh vùng với đỉnh lớn nhất riêng của từng khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-004
+    title: Đo mức đồng thời và mức đa dạng của phụ tải bằng các mẫu số được nêu rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-005
+    title: Đối chiếu đỉnh theo ngày, tháng và mùa trên cửa sổ có dữ liệu hoàn thiện tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-006
+    title: Phân tích nhiều khoảng cao nhất để tránh kết luận chỉ dựa vào một điểm cực đại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-007
+    title: Xử lý các khoảng bằng đỉnh và ngày đỉnh thay đổi sau khi hiệu chỉnh số đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-008
+    title: Bài đối chiếu hai điểm đo trong hai khoảng nửa giờ với đỉnh riêng không cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-009
+    title: Kiểm tra đỉnh tính từ dữ liệu thô và dữ liệu đã bù thiếu hoặc làm trơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-010
+    title: Đánh giá nhóm giảm đỉnh riêng nhưng không giảm mức công suất cần đáp ứng của toàn vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coincident-peaks-011
+    title: Trình bày đỉnh đo được cùng độ phân giải và phần thời gian chưa có dữ liệu chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: daily-load-profiles
+  title: Dạng phụ tải ngày
+  childs:
+  - slug: daily-load-profiles-001
+    title: Dựng đường phụ tải ngày theo công suất thực và theo tỷ trọng năng lượng trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-load-profiles-002
+    title: Phân biệt thay đổi mức tiêu thụ với thay đổi hình dạng khi chuẩn hóa từng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-load-profiles-003
+    title: Đo giờ xuất hiện đỉnh, độ rộng vùng đỉnh và mức phụ tải thấp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-load-profiles-004
+    title: Tính hệ số phụ tải từ công suất bình quân và công suất lớn nhất trên cùng kỳ hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-load-profiles-005
+    title: Đối chiếu công suất bình quân từ năng lượng với bình quân theo các khoảng có thời lượng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-load-profiles-006
+    title: Phân tích chênh lệch ngày làm việc, cuối tuần và ngày nghỉ theo loại khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-load-profiles-007
+    title: So sánh đường phụ tải trung bình với các ngày đại diện và ngày cực đoan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-load-profiles-008
+    title: Kiểm tra đường bình quân che mất đỉnh vì giờ đỉnh khác nhau giữa các ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: daily-load-profiles-009
+    title: Giữ lượng dữ liệu và độ bao phủ khi tổng hợp hình dạng của nhiều điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: base-load-and-ramp-rates
+  title: Nền tải và tốc độ biến thiên
+  childs:
+  - slug: base-load-and-ramp-rates-001
+    title: Đo nền phụ tải theo khung giờ thấp ổn định thay vì coi một khoảng cực tiểu là nhu cầu nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-load-and-ramp-rates-002
+    title: Phân biệt tải nền thay đổi với dịch chuyển giờ bắt đầu và kết thúc sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-load-and-ramp-rates-003
+    title: Tính tốc độ tăng giảm công suất theo thời lượng thực giữa các khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-load-and-ramp-rates-004
+    title: Xử lý khoảng thiếu để không coi bước nối dữ liệu là biến động phụ tải thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-load-and-ramp-rates-005
+    title: Dựng đường thời lượng phụ tải để đo số giờ duy trì trên các mức công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-load-and-ramp-rates-006
+    title: Đối chiếu đường thời lượng với đường theo giờ vì sắp xếp lại làm mất thông tin thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-load-and-ramp-rates-007
+    title: Phân tích nhu cầu công suất cao ngắn hạn và nhu cầu cao kéo dài nhiều giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-load-and-ramp-rates-008
+    title: Đo điện năng nằm trên một ngưỡng công suất bằng tích phân theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-load-and-ramp-rates-009
+    title: Kiểm tra biến động tăng nhanh ở cấp vùng có bị khuếch đại do lệch giờ điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: usage-schedules-and-holidays
+  title: Lịch sử dụng và ngày nghỉ
+  childs:
+  - slug: usage-schedules-and-holidays-001
+    title: Ghép lịch làm việc, lịch học, ngày nghỉ và thời gian đóng mở với phụ tải theo khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-schedules-and-holidays-002
+    title: Phân biệt ngày nghỉ chính thức với ngày khách hàng thực sự ngừng hoặc giảm hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-schedules-and-holidays-003
+    title: Theo dõi ngày trước nghỉ, sau nghỉ và giai đoạn khởi động lại có dạng tải riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-schedules-and-holidays-004
+    title: Xử lý ca qua nửa đêm và hoạt động liên tục không tuân theo lịch hành chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-schedules-and-holidays-005
+    title: So sánh cùng loại ngày và khung giờ trước khi quy thay đổi cho thời tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-schedules-and-holidays-006
+    title: Tách thay đổi lịch sử dụng lâu dài khỏi sự kiện tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-schedules-and-holidays-007
+    title: Kiểm tra ảnh hưởng của lịch nghỉ khác nhau giữa các vùng hoặc nhóm khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-schedules-and-holidays-008
+    title: Giữ lịch được biết tại ngày ra dự báo thay vì bổ sung hồi tố thông tin hoạt động thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: usage-schedules-and-holidays-009
+    title: Đánh giá mức tiêu thụ ngoài giờ có thay đổi sau khi lịch vận hành được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: weather-data
+  title: Dữ liệu thời tiết
+  childs:
+  - slug: weather-data-001
+    title: Ghép nhiệt độ và biến thời tiết với điểm đo hoặc vùng theo nguồn đại diện phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-data-002
+    title: Căn chỉnh mốc đo thời tiết với khoảng phụ tải thay vì chỉ ghép theo ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-data-003
+    title: Kiểm tra khoảng trống, thay trạm và thay đổi cách tổng hợp dữ liệu thời tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-data-004
+    title: Phân biệt nhiệt độ ngoài trời với nhiệt độ cảm nhận và các biến liên quan độ ẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-data-005
+    title: Theo dõi ảnh hưởng trễ của nhiệt độ trong nhiều giờ hoặc nhiều ngày trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-data-006
+    title: Đối chiếu nhiệt độ bình quân ngày với cực đại và diễn biến theo giờ khi phân tích đỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-data-007
+    title: Chọn dữ liệu thời tiết đã quan sát hoặc dự báo đúng với thời điểm thông tin được dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-data-008
+    title: Đánh giá vùng rộng có nhiều điều kiện nhiệt độ mà một trạm không thể đại diện đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-data-009
+    title: Kiểm tra độ nhạy của kết quả khi đổi nguồn thời tiết hoặc cách gộp vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: temperature-sensitivity
+  title: Độ nhạy nhiệt độ
+  childs:
+  - slug: temperature-sensitivity-001
+    title: Ước lượng quan hệ phi tuyến giữa nhiệt độ và phụ tải theo giờ hoặc nhóm khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-sensitivity-002
+    title: Phân biệt vùng nhiệt độ ít phản ứng với vùng tăng nhu cầu làm mát hoặc sưởi ấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-sensitivity-003
+    title: Chọn ngưỡng nhiệt độ theo bằng chứng của nhóm sử dụng thay vì dùng một ngưỡng chung mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-sensitivity-004
+    title: Tách mức nhạy thay đổi theo mùa, loại ngày và giờ sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-sensitivity-005
+    title: Đưa nhiệt độ trễ vào mô tả quán tính nhiệt của phụ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-sensitivity-006
+    title: Kiểm tra tương quan giữa nhiệt độ, độ ẩm và lịch sử dụng trước khi diễn giải hệ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-sensitivity-007
+    title: Đánh giá phản ứng tại ngày cực nóng hoặc cực lạnh có nằm ngoài vùng dữ liệu đã quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-sensitivity-008
+    title: So sánh độ nhạy theo kW và theo tỷ lệ mức nền để tránh nhầm quy mô với phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-sensitivity-009
+    title: Kiểm tra phần phụ tải không được giải thích có tập trung vào một số giờ hoặc loại ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: temperature-sensitivity-010
+    title: Phân biệt quan hệ quan sát với tác động riêng của nhiệt độ khi nhiều điều kiện cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: weather-normalization
+  title: Hiệu chỉnh thời tiết
+  childs:
+  - slug: weather-normalization-001
+    title: Chọn bộ nhiệt độ và lịch tham chiếu cố định để so sánh nhu cầu giữa các kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-normalization-002
+    title: Quy đổi phụ tải quan sát về điều kiện thời tiết tương đương trong phạm vi có dữ liệu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-normalization-003
+    title: Tách mức tiêu thụ thực tế cần đáp ứng khỏi mức đã hiệu chỉnh dùng để đọc xu hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-normalization-004
+    title: Đối chiếu chuẩn hóa theo từng khoảng với điều chỉnh tổng ngày hoặc tổng tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-normalization-005
+    title: Giữ đặc điểm lịch sử dụng khi chuẩn hóa nhiệt độ để tránh loại luôn thay đổi hành vi cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-normalization-006
+    title: Kiểm tra xu hướng thay đổi sau khi bổ sung tác động trễ và ngày nghỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-normalization-007
+    title: Đánh giá độ bất định khi điều kiện tham chiếu ít xuất hiện ở một mùa hoặc vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-normalization-008
+    title: So sánh kết quả trên mô hình riêng từng nhóm với mô hình gộp toàn vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-normalization-009
+    title: Lập cầu nối từ nhu cầu thực tế sang nhu cầu cùng thời tiết cùng lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-normalization-010
+    title: Nêu rõ chuẩn hóa thống kê không tự chứng minh hiệu quả của một chương trình tiết kiệm điện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: customer-mix
+  title: Cơ cấu khách hàng
+  childs:
+  - slug: customer-mix-001
+    title: Phân rã tăng điện năng thành số điểm đang sử dụng, mức tiêu thụ trong nhóm và cơ cấu nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-mix-002
+    title: Dựng tập điểm ổn định để theo dõi thay đổi nhu cầu không do khách gia nhập hoặc rời đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-mix-003
+    title: Tách tăng đỉnh vì thêm khách hàng khỏi tăng đóng góp tại đỉnh của khách hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-mix-004
+    title: Chuẩn hóa cơ cấu dân dụng, thương mại và sản xuất trước khi so sánh vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-mix-005
+    title: Xử lý khách đổi nhóm sử dụng hoặc thay đổi quy mô hoạt động trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-mix-006
+    title: So sánh chỉ số toàn danh mục với chỉ số giữ cố định cơ cấu tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-mix-007
+    title: Đánh giá dữ liệu đo chi tiết chỉ bao phủ một phần loại khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-mix-008
+    title: Kiểm tra thay đổi nhu cầu trong nhóm sau khi đồng thời hiệu chỉnh nhiệt độ và lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: customer-mix-009
+    title: Lập cầu nối ảnh hưởng thời tiết, cơ cấu và phần thay đổi sử dụng còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: metering-point-clustering
+  title: Phân nhóm điểm đo
+  childs:
+  - slug: metering-point-clustering-001
+    title: Thiết kế đặc trưng về mức tải, hình dạng ngày, giờ đỉnh và độ nhạy nhiệt độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-point-clustering-002
+    title: Chọn chuẩn hóa theo năng lượng hoặc công suất phù hợp câu hỏi phân nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-point-clustering-003
+    title: Tách nhóm có hình dạng giống nhau nhưng quy mô đóng góp tại đỉnh rất khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-point-clustering-004
+    title: Giữ phần chuỗi thiếu và được bù khỏi việc vô tình quyết định nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-point-clustering-005
+    title: Kiểm tra nhóm thay đổi theo mùa hoặc theo lịch hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-point-clustering-006
+    title: Đánh giá tính ổn định của phân nhóm trên các giai đoạn chưa dùng để xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-point-clustering-007
+    title: Đối chiếu nhóm hình dạng với ngành sử dụng được ghi nhận mà không coi hai cách phân loại phải trùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-point-clustering-008
+    title: Liên kết từng nhóm với cơ hội giảm nền, giảm đỉnh hoặc dịch chuyển thời gian sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: metering-point-clustering-009
+    title: Tránh dùng nhóm hình dạng để suy ra hành vi riêng tư vượt mục đích phân tích phụ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: net-load-and-self-consumption
+  title: Phụ tải ròng và tự dùng
+  childs:
+  - slug: net-load-and-self-consumption-001
+    title: Phân biệt nhu cầu sử dụng tại chỗ với điện lấy từ lưới sau tự phát và lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-load-and-self-consumption-002
+    title: Đối chiếu điện nhập, điện xuất và phát điện tại chỗ khi có đủ dữ liệu riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-load-and-self-consumption-003
+    title: Theo dõi phụ tải ròng âm mà không tự coi là sai số đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-load-and-self-consumption-004
+    title: Tách đỉnh nhu cầu sử dụng khỏi đỉnh lấy điện từ lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-load-and-self-consumption-005
+    title: Đánh giá giờ đỉnh vùng dịch chuyển khi nguồn tự phát giảm vào cuối ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-load-and-self-consumption-006
+    title: Phân biệt giảm nhu cầu thực với giảm điện lấy từ lưới nhờ xả lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-load-and-self-consumption-007
+    title: Đưa điện nạp lại sau xả vào cửa sổ đánh giá dịch chuyển phụ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-load-and-self-consumption-008
+    title: Kiểm tra quan hệ thời tiết với cả nhu cầu và nguồn phát tại chỗ khi diễn giải tải ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: net-load-and-self-consumption-009
+    title: Ghi rõ phần không thể tách khi chỉ có một chuỗi đo ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shiftable-demand
+  title: Nhu cầu có thể dịch chuyển
+  childs:
+  - slug: shiftable-demand-001
+    title: Xác định nhóm sử dụng có thể đổi giờ mà vẫn đáp ứng yêu cầu vận hành được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shiftable-demand-002
+    title: Phân biệt tải có thể tạm ngắt, tải có thể trì hoãn và tải cần hoàn thành đủ điện năng trong cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shiftable-demand-003
+    title: Đánh giá phụ tải sạc theo thời điểm đến, thời gian rời và năng lượng cần hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shiftable-demand-004
+    title: Theo dõi tải làm mát trước giờ đỉnh với mức sử dụng sau sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shiftable-demand-005
+    title: Tách công suất có thể giảm ở từng điểm khỏi tổng mức giảm đồng thời thực hiện được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shiftable-demand-006
+    title: Kiểm tra các nhóm cùng chuyển sang một khung giờ có tạo đỉnh tập trung mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shiftable-demand-007
+    title: Đưa giới hạn thời gian, công suất và mức tham gia vào ước lượng tiềm năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shiftable-demand-008
+    title: So sánh tiềm năng lý thuyết với phần thực sự sẵn sàng tại lúc cần giảm đỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shiftable-demand-009
+    title: Đánh giá khoảng bất định của năng lực linh hoạt khi lịch sử dụng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-baselines
+  title: Đường cơ sở sự kiện
+  childs:
+  - slug: event-baselines-001
+    title: Xác định phụ tải nếu không có sự kiện bằng tập ngày so sánh có lịch và nhiệt độ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-002
+    title: Chọn cửa sổ lịch sử không chứa sự kiện tương tự hoặc gián đoạn làm sai nhu cầu nền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-003
+    title: Giữ quy tắc chọn ngày và hiệu chỉnh trước khi quan sát kết quả sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-004
+    title: Kiểm tra độ bao phủ nhiệt độ và loại ngày giữa tập tham chiếu với ngày sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-005
+    title: Tách điều chỉnh mức nền cùng ngày khỏi tác động có thể đã bắt đầu trước giờ thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-006
+    title: Đánh giá đường cơ sở trên ngày không có sự kiện bằng cùng giờ và điều kiện sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-007
+    title: So sánh đường cơ sở theo từng điểm với đường cơ sở dựng trực tiếp cho nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-008
+    title: Đưa sai số đường cơ sở vào khoảng kết quả giảm phụ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-009
+    title: Phân biệt mức giảm so với đường cơ sở ước lượng với tác động đã có điều kiện nhận diện phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-010
+    title: Kiểm tra trường hợp ngày sự kiện cực đoan không có ngày so sánh đủ tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-baselines-011
+    title: Ngăn lựa chọn ngày có phụ tải cao chỉ để làm mức giảm ước lượng lớn hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: peak-reduction-and-load-shifting
+  title: Giảm đỉnh và dịch chuyển
+  childs:
+  - slug: peak-reduction-and-load-shifting-001
+    title: Đo chênh lệch công suất kW trong từng khoảng giữa đường cơ sở và phụ tải quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-reduction-and-load-shifting-002
+    title: Tích lũy chênh lệch theo thời lượng để tính điện năng giảm trong cửa sổ sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-reduction-and-load-shifting-003
+    title: Phân biệt giảm công suất lớn nhất với giảm công suất tại đúng giờ đỉnh của vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-reduction-and-load-shifting-004
+    title: Đối chiếu mức giảm theo yêu cầu với phần thực hiện đồng thời của các điểm tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-reduction-and-load-shifting-005
+    title: Theo dõi hành vi tăng sử dụng trước sự kiện khi nhu cầu được chuyển sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-reduction-and-load-shifting-006
+    title: Tách giảm điện năng tổng thể khỏi chuyển cùng lượng điện sang khoảng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-reduction-and-load-shifting-007
+    title: Giữ khoảng phụ tải cao hơn cơ sở trong kết quả thay vì chỉ cộng các khoảng giảm dương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-reduction-and-load-shifting-008
+    title: Đánh giá giờ đỉnh mới của chuỗi vùng sau khi nhóm tham gia đã thay đổi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-reduction-and-load-shifting-009
+    title: So sánh mức giảm trung bình, mức duy trì và độ tin cậy trong toàn cửa sổ cần đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-reduction-and-load-shifting-010
+    title: Lập cầu nối kết quả theo điểm, nhóm và vùng với cùng đường cơ sở và trọng số thời lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rebound-consumption
+  title: Tiêu thụ tăng bù
+  childs:
+  - slug: rebound-consumption-001
+    title: Mở cửa sổ sau sự kiện để đo điện năng tăng trở lại so với đường cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rebound-consumption-002
+    title: Phân biệt tăng bù ngay sau giờ đỉnh với phục hồi chậm qua nhiều giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rebound-consumption-003
+    title: Đối chiếu điện năng giảm trong sự kiện với điện năng tăng trước và sau sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rebound-consumption-004
+    title: Tính thay đổi ròng trên toàn cửa sổ mà không trộn kW giảm với kWh tăng bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rebound-consumption-005
+    title: Đánh giá tăng bù có tạo đỉnh mới lớn hơn hoặc dời đỉnh sang vùng còn căng thẳng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rebound-consumption-006
+    title: Kiểm tra độ nhạy khi cửa sổ kết thúc quá sớm và bỏ sót phần phục hồi nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rebound-consumption-007
+    title: Tách tăng bù thực sự khỏi nhiệt độ thay đổi hoặc lịch sử dụng khác ngày tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rebound-consumption-008
+    title: Theo dõi chuỗi sự kiện liên tiếp khi tăng bù của ngày trước ảnh hưởng đường cơ sở ngày sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rebound-consumption-009
+    title: Đánh giá mức hoàn tất nhu cầu của khách hàng cùng lợi ích giảm đỉnh cho vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rebound-consumption-010
+    title: Trình bày khoảng thay đổi ròng khi đường cơ sở sau sự kiện còn nhiều bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: demand-response-program-evaluation
+  title: Đánh giá chương trình phụ tải
+  childs:
+  - slug: demand-response-program-evaluation-001
+    title: Chọn tập đủ điều kiện, được mời và thực sự tham gia trước khi so sánh kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-program-evaluation-002
+    title: Tách khách tự chọn tham gia vốn có hình dạng hoặc khả năng linh hoạt khác nhóm còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-program-evaluation-003
+    title: Đọc điều kiện nhận diện tác động thay vì chỉ so phụ tải trước và sau thông báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-program-evaluation-004
+    title: Đối chiếu kết quả theo phân bổ ban đầu và mức tham gia thực tế đúng câu hỏi đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-program-evaluation-005
+    title: Theo dõi ảnh hưởng nhiệt độ, ngày nghỉ và gián đoạn cấp điện xảy ra cùng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-program-evaluation-006
+    title: Phân biệt giảm tự nguyện với mất phụ tải do ngừng cấp điện hoặc đóng cửa ngoài dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-program-evaluation-007
+    title: Đưa phần tăng bù và giờ đỉnh mới vào kết quả toàn vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-program-evaluation-008
+    title: So sánh chi phí chương trình được cung cấp với mức giảm đáng tin cậy trong giờ cần đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-program-evaluation-009
+    title: Đánh giá độ bền qua nhiều sự kiện và mức suy giảm tham gia theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-response-program-evaluation-010
+    title: Đặt quyết định mở rộng theo lợi ích ròng và các yêu cầu sử dụng cần được bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: peak-demand-forecasting
+  title: Dự báo tại giờ đỉnh
+  childs:
+  - slug: peak-demand-forecasting-001
+    title: Dự báo mức phụ tải và thời điểm xuất hiện đỉnh từ thông tin có sẵn tại lúc ra dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-demand-forecasting-002
+    title: Đưa lịch sử dụng, thời tiết dự báo và cơ cấu khách hiện hữu vào bài toán phụ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-demand-forecasting-003
+    title: Tách sai số do thời tiết dự báo khỏi sai số quan hệ giữa thời tiết và nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-demand-forecasting-004
+    title: Kiểm tra bỏ sót các giờ cao nhất dù dự báo điện năng cả ngày gần đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-demand-forecasting-005
+    title: Đánh giá lệch thời điểm đỉnh bên cạnh sai số độ lớn của công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-demand-forecasting-006
+    title: Đối chiếu dự báo điểm đo, nhóm và vùng để tổng các cấp nhất quán khi cần sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-demand-forecasting-007
+    title: Đưa kịch bản nhiệt độ cực đoan vào khoảng nhu cầu cần chuẩn bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-demand-forecasting-008
+    title: Áp dụng khung đánh giá dự báo dùng chung vào các lát giờ đỉnh và mùa căng thẳng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: peak-demand-forecasting-009
+    title: Theo dõi thay đổi sai số khi phụ tải ròng xuất hiện nhiều tự phát, lưu trữ hoặc sạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: regional-demand-scenarios
+  title: Kịch bản nhu cầu vùng
+  childs:
+  - slug: regional-demand-scenarios-001
+    title: Lập kịch bản nhu cầu theo tăng số khách, thay đổi lịch dùng và mức nhạy nhiệt độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-demand-scenarios-002
+    title: Giữ quan hệ đồng thời giữa các nhóm khi dự báo đỉnh thay vì cộng đỉnh dự báo riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-demand-scenarios-003
+    title: So sánh điện năng và đỉnh dưới cùng bộ thời tiết tham chiếu hoặc cực đoan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-demand-scenarios-004
+    title: Đưa thay đổi tự phát tại chỗ và lưu trữ vào nhu cầu điện lấy từ lưới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-demand-scenarios-005
+    title: Mô phỏng chuyển giờ sạc và nhóm tải linh hoạt với ràng buộc hoàn tất nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-demand-scenarios-006
+    title: Theo dõi đỉnh mới và tiêu thụ tăng bù sau mỗi phương án giảm giờ cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-demand-scenarios-007
+    title: Kiểm tra độ nhạy với mức tham gia, công suất khả dụng và cơ cấu khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-demand-scenarios-008
+    title: Phân biệt kết quả kịch bản có điều kiện với dự báo chắc chắn về hành vi tương lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: regional-demand-scenarios-009
+    title: Đặt tín hiệu cập nhật khi nhu cầu hoặc mức đồng thời lệch khỏi giả định kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: load-monitoring-and-validation
+  title: Điều hành và kiểm chứng
+  childs:
+  - slug: load-monitoring-and-validation-001
+    title: Thiết kế bảng theo dõi nối điện năng, dạng phụ tải, đỉnh riêng và đỉnh đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-monitoring-and-validation-002
+    title: Hiển thị độ phân giải, đơn vị và thời lượng hợp lệ bên cạnh chỉ số công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-monitoring-and-validation-003
+    title: Tách chuỗi đo thật, phần bù thiếu và phiên bản đã hiệu chỉnh trong báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-monitoring-and-validation-004
+    title: Đối chiếu phụ tải thực tế với phụ tải đã chuẩn hóa nhiệt độ và lịch sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-monitoring-and-validation-005
+    title: Giữ chỉ số giảm trong sự kiện cùng tăng bù và thay đổi ròng toàn cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-monitoring-and-validation-006
+    title: Cảnh báo đỉnh bất thường sau khi kiểm tra lệch giờ, mất dữ liệu và thay cơ cấu điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-monitoring-and-validation-007
+    title: Bảo vệ lịch sử sử dụng chi tiết của khách khi chia sẻ kết quả theo nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-monitoring-and-validation-008
+    title: Duy trì phiên bản tập điểm, số đọc, dữ liệu thời tiết và đường cơ sở của từng kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-monitoring-and-validation-009
+    title: Lập bộ dữ liệu nhỏ có thể tính tay để đối chiếu kW, kWh và đỉnh đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-monitoring-and-validation-010
+    title: Theo dõi quyết định cải thiện phụ tải đến kết quả ở cấp vùng với giới hạn đo lường được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interval-and-peak-project
+  title: Dự án khoảng đo và đỉnh
+  childs:
+  - slug: interval-and-peak-project-001
+    title: Đề bài đối soát năng lượng ngày và so tác động của các cách bù khoảng thiếu lên đỉnh công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-and-peak-project-002
+    title: Thiết kế chuỗi nhiều điểm đo với khoảng nửa giờ, phiên bản hiệu chỉnh và mốc giờ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-and-peak-project-003
+    title: Quy đổi kWh sang công suất trung bình bằng thời lượng thực của từng khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-and-peak-project-004
+    title: Chủ động che một khoảng đo tại đỉnh đã biết, so bù nội suy với ngày tương đồng bằng độ lệch kW đỉnh và kWh ngày
+      so với chuỗi gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-and-peak-project-005
+    title: Giữ tổng năng lượng ngày làm ràng buộc phù hợp khi thử các cách phân bổ phần thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-and-peak-project-006
+    title: So sánh đỉnh, thời điểm đỉnh và đóng góp tại đỉnh dưới từng phương án bù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-and-peak-project-007
+    title: Kiểm tra ảnh hưởng lệch đồng hồ và dữ liệu thiếu đúng khoảng cao nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interval-and-peak-project-008
+    title: Nộp bảng đối soát có thể tái lập cùng khoảng công suất chưa thể xác định chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: baseline-and-rebound-project
+  title: Dự án đường cơ sở và tăng bù
+  childs:
+  - slug: baseline-and-rebound-project-001
+    title: Đề bài ước lượng thay đổi phụ tải giờ cao điểm sau hiệu chỉnh lịch và nhiệt độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-and-rebound-project-002
+    title: Lập tập ngày tham chiếu với kiểm tra thời tiết, loại ngày và lịch sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-and-rebound-project-003
+    title: Đánh giá đường cơ sở trên ngày không có sự kiện trước khi tính mức giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-and-rebound-project-004
+    title: Đối chiếu thay đổi công suất theo khoảng với điện năng giảm tích lũy trong sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-and-rebound-project-005
+    title: Mở cửa sổ trước và sau để đo chuyển sớm, tăng bù và thay đổi ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-and-rebound-project-006
+    title: Kiểm tra giờ đỉnh mới của vùng và mức hoàn tất nhu cầu của nhóm tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-and-rebound-project-007
+    title: Đánh giá độ nhạy với chọn ngày, hiệu chỉnh cùng ngày và độ dài cửa sổ sau sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: baseline-and-rebound-project-008
+    title: Nộp kết luận có khoảng bất định và phân biệt mức giảm theo cơ sở với tác động được nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: weather-and-customer-mix-project
+  title: Dự án thời tiết và cơ cấu
+  childs:
+  - slug: weather-and-customer-mix-project-001
+    title: Đề bài giải thích phụ tải vùng tăng khi số khách, nhiệt độ và lịch hoạt động cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-and-customer-mix-project-002
+    title: Dựng tập điểm ổn định và lịch sử khách gia nhập, rời đi hoặc chuyển nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-and-customer-mix-project-003
+    title: Ước lượng mức nhạy nhiệt độ theo giờ và nhóm sử dụng với các khoảng có dữ liệu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-and-customer-mix-project-004
+    title: Quy đổi về thời tiết và lịch tham chiếu để đối chiếu biến động trong cùng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-and-customer-mix-project-005
+    title: Lập cầu nối năng lượng và đóng góp tại đỉnh do thời tiết, cơ cấu và phần thay đổi còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-and-customer-mix-project-006
+    title: So sánh kịch bản tăng trưởng có giữ quan hệ đồng thời giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-and-customer-mix-project-007
+    title: Kiểm tra kết luận theo nguồn thời tiết, mức dữ liệu thiếu và phạm vi điểm đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: weather-and-customer-mix-project-008
+    title: Nộp hồ sơ nhu cầu vùng có thể kiểm chứng cùng giả định và giới hạn của phần phân rã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,3 @@
+menuLevel1: Dựng trước và tiếp tục SSR
+menuLevel2: Dùng AbortSignal để dừng dựng trước khi một ranh giới Suspense vẫn đang chờ dữ liệu
+status: ""

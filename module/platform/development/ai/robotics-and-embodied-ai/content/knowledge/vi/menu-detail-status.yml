@@ -1,0 +1,2677 @@
+menu:
+- slug: embodied-intelligence-foundations
+  title: Robot và embodied AI
+  childs:
+  - slug: embodied-intelligence-foundations-001
+    title: Vòng cảm nhận–ước lượng–lập kế hoạch–hành động của robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embodied-intelligence-foundations-002
+    title: Phân biệt tự động hóa, robot tự hành và embodied AI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embodied-intelligence-foundations-003
+    title: Đặt bài toán robot bằng nhiệm vụ, môi trường và điều kiện thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embodied-intelligence-foundations-004
+    title: Phân rã hệ thống robot thành phần cứng, phần mềm và chính sách hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embodied-intelligence-foundations-005
+    title: Ảnh hưởng của cơ thể và tương tác vật lý đến trí tuệ của robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embodied-intelligence-foundations-006
+    title: Phân bổ chức năng giữa mô hình vật lý, thuật toán và mô hình học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: embodied-intelligence-foundations-007
+    title: Thiết kế vòng phản hồi từ kết quả thực thi đến quyết định tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: robot-morphology
+  title: Hình thái robot
+  childs:
+  - slug: robot-morphology-001
+    title: Cấu tạo, bán kính quay và giới hạn chuyển động của robot vi sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-morphology-002
+    title: Hình học lái và ràng buộc không trượt của robot lái kiểu ô tô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-morphology-003
+    title: Bố trí bánh xe và đánh đổi lực kéo của robot đa hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-morphology-004
+    title: Pha tiếp xúc, vùng đỡ và khả năng vượt địa hình của robot có chân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-morphology-005
+    title: Bậc tự do, tầm với và cấu trúc khớp của tay máy nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-morphology-006
+    title: Lựa chọn bàn tay robot và đầu gắp theo vật cần thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-morphology-007
+    title: Cấu trúc truyền động và điều kiện giữ ổn định của robot bay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-morphology-008
+    title: Thiết kế hình thái robot di động có tay máy theo tầm với và độ ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coordinate-frames-and-transforms
+  title: Tọa độ và biến đổi
+  childs:
+  - slug: coordinate-frames-and-transforms-001
+    title: Xác định hệ tọa độ thế giới, thân robot, cảm biến và công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-frames-and-transforms-002
+    title: Biểu diễn phép quay bằng ma trận, góc Euler và quaternion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-frames-and-transforms-003
+    title: Biểu diễn tư thế vật rắn bằng biến đổi thuần nhất trong SE(3)
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-frames-and-transforms-004
+    title: Hợp thành và nghịch đảo biến đổi giữa nhiều hệ tọa độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-frames-and-transforms-005
+    title: Nội suy tư thế và xử lý dấu quaternion trên chuỗi chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-frames-and-transforms-006
+    title: Dùng ánh xạ mũ và logarit để biểu diễn sai số tư thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-frames-and-transforms-007
+    title: Biến đổi vận tốc, lực và mômen giữa các hệ tọa độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coordinate-frames-and-transforms-008
+    title: Kiểm tra đơn vị, quy ước trục và tính nhất quán của cây tọa độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: kinematics
+  title: Động học
+  childs:
+  - slug: kinematics-001
+    title: Lập mô hình động học thuận cho chuỗi khớp nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kinematics-002
+    title: Giải động học nghịch và chọn nghiệm phù hợp với nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kinematics-003
+    title: Tính Jacobian để liên hệ vận tốc khớp với vận tốc công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kinematics-004
+    title: Nhận biết điểm kỳ dị và xử lý Jacobian gần suy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kinematics-005
+    title: Giải động học nghịch có giới hạn khớp và mục tiêu phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kinematics-006
+    title: Chuyển lệnh vận tốc thân robot thành tốc độ bánh xe
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kinematics-007
+    title: Tích phân odometry của robot bánh xe và mô hình hóa trượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: kinematics-008
+    title: Mô hình hóa ràng buộc động học cho robot có tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: dynamics
+  title: Động lực học
+  childs:
+  - slug: dynamics-001
+    title: Mô tả khối lượng, tâm khối lượng và tensor quán tính của robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamics-002
+    title: Lập phương trình chuyển động bằng Newton–Euler và Lagrange
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamics-003
+    title: Tách ảnh hưởng của quán tính, Coriolis, trọng lực và ma sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamics-004
+    title: Giải động lực học thuận và động lực học nghịch cho tay máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamics-005
+    title: Mô hình hóa lực kéo, tải trọng và trượt của robot di động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamics-006
+    title: Mô hình hóa tiếp xúc, va chạm và ma sát giữa vật rắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamics-007
+    title: Nhận dạng tham số động lực học từ kích thích và dữ liệu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: dynamics-008
+    title: Kiểm tra độ hợp lý của mô hình bằng cân bằng lực và năng lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sensors-and-actuators
+  title: Cảm biến và chấp hành
+  childs:
+  - slug: sensors-and-actuators-001
+    title: Chọn cảm biến theo độ chính xác, tầm đo, tần số và môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-actuators-002
+    title: Đọc encoder và nhận biết sai số lượng tử, mất xung, độ rơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-actuators-003
+    title: Hiểu phép đo IMU, độ lệch và ảnh hưởng của trọng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-actuators-004
+    title: So sánh camera đơn, camera stereo, RGB-D và lidar
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-actuators-005
+    title: Sử dụng GNSS và các nguồn định vị tuyệt đối cho robot ngoài trời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-actuators-006
+    title: Đo lực, mômen và tín hiệu xúc giác trong tương tác vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-actuators-007
+    title: Chọn động cơ, hộp số và truyền động theo tải và tốc độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sensors-and-actuators-008
+    title: Đánh giá bão hòa, vùng chết, độ trễ và giới hạn nhiệt của cơ cấu chấp hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: calibration-and-time-synchronization
+  title: Hiệu chuẩn và thời gian
+  childs:
+  - slug: calibration-and-time-synchronization-001
+    title: Hiệu chuẩn nội tại camera và đánh giá sai số chiếu lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-time-synchronization-002
+    title: Hiệu chuẩn ngoại tại camera, lidar và IMU trên thân robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-time-synchronization-003
+    title: Hiệu chuẩn tay–mắt giữa camera, tay máy và công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-time-synchronization-004
+    title: Hiệu chuẩn bán kính bánh xe, khoảng cách bánh và độ lệch encoder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-time-synchronization-005
+    title: Ước lượng độ lệch IMU và kiểm tra hiệu chuẩn khi robot đứng yên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-time-synchronization-006
+    title: Thiết kế dấu thời gian và đồng bộ đồng hồ giữa thiết bị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-time-synchronization-007
+    title: Ước lượng độ trễ cảm biến và căn chỉnh dữ liệu khác tần số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-and-time-synchronization-008
+    title: Kiểm tra độ ổn định của hiệu chuẩn và phát hiện thay đổi sau lắp ráp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ros2
+  title: ROS 2
+  childs:
+  - slug: ros2-001
+    title: Tổ chức workspace, package và phụ thuộc của ứng dụng ROS 2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ros2-002
+    title: Thiết kế node, topic và kiểu thông điệp cho luồng cảm nhận–hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ros2-003
+    title: Chọn service và action cho tác vụ có phản hồi và khả năng hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ros2-004
+    title: Cấu hình QoS theo độ trễ, độ tin cậy và tốc độ dữ liệu cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ros2-005
+    title: Quản lý tham số, launch và vòng đời node ROS 2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ros2-006
+    title: Dựng cây tf2 và truy vấn biến đổi đúng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ros2-007
+    title: Mô tả robot bằng URDF và xacro với khớp, quán tính và cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ros2-008
+    title: Ghi và phát lại rosbag2 với đồng hồ mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ros2-009
+    title: Tích hợp ros2_control, Nav2 và MoveIt 2 vào kiến trúc robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: robot-simulation
+  title: Mô phỏng robot
+  childs:
+  - slug: robot-simulation-001
+    title: Chọn môi trường mô phỏng theo robot, cảm biến và mục tiêu học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-simulation-002
+    title: Dựng robot và thế giới Gazebo kết nối với ROS 2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-simulation-003
+    title: Xây môi trường Gymnasium với MuJoCo và kiểm tra giao diện quan sát–hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-simulation-004
+    title: Cấu hình bộ giải vật lý, bước thời gian và tốc độ mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-simulation-005
+    title: Mô phỏng tiếp xúc, ma sát và giới hạn cơ cấu chấp hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-simulation-006
+    title: Mô phỏng nhiễu, mất mẫu và độ trễ của cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-simulation-007
+    title: Sinh ảnh, độ sâu, đám mây điểm và nhãn chuẩn từ cảnh tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-simulation-008
+    title: Xây dựng kịch bản mô phỏng có thể lặp lại bằng seed và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: robot-simulation-009
+    title: Kiểm tra sai lệch mô phỏng bằng các bài đo vật lý đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: uncertainty-and-sensor-fusion
+  title: Bất định và hợp nhất
+  childs:
+  - slug: uncertainty-and-sensor-fusion-001
+    title: Biểu diễn sai số đo bằng phân phối xác suất và hiệp phương sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensor-fusion-002
+    title: Lan truyền bất định qua biến đổi tọa độ và mô hình chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensor-fusion-003
+    title: Xây dựng mô hình trạng thái, mô hình đo và cập nhật Bayes
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensor-fusion-004
+    title: Kết hợp dự đoán và phép đo bằng bộ lọc Kalman
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensor-fusion-005
+    title: Chọn EKF hoặc UKF cho hệ robot phi tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensor-fusion-006
+    title: Dùng bộ lọc hạt khi phân phối tư thế có nhiều giả thuyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensor-fusion-007
+    title: Hợp nhất nhiều cảm biến bằng đồ thị nhân tố và bình phương tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensor-fusion-008
+    title: Xử lý ngoại lai, phép đo đến muộn và mất dữ liệu trong hợp nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensor-fusion-009
+    title: Phân tích tính quan sát được và cấu hình cảm biến suy biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: uncertainty-and-sensor-fusion-010
+    title: Chọn nhiễu mô hình và kiểm tra tính nhất quán của ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: localization-and-mapping
+  title: Định vị và bản đồ
+  childs:
+  - slug: localization-and-mapping-001
+    title: Chọn bản đồ lưới chiếm chỗ, bản đồ độ cao và bản đồ ngữ nghĩa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-and-mapping-002
+    title: Cập nhật xác suất ô chiếm chỗ từ phép đo khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-and-mapping-003
+    title: Định vị robot trên bản đồ có sẵn bằng mô hình chuyển động và cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-and-mapping-004
+    title: Kết hợp odometry bánh xe, IMU và lidar cho robot trong nhà
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-and-mapping-005
+    title: Kết hợp GNSS, IMU và odometry cho robot ngoài trời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-and-mapping-006
+    title: Ước lượng chuyển động thị giác và quán tính từ chuỗi ảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-and-mapping-007
+    title: Phát hiện mất định vị và tái định vị sau khi robot bị dịch chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: localization-and-mapping-008
+    title: Quản lý bản đồ nhiều tầng và cập nhật thay đổi môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: slam
+  title: SLAM
+  childs:
+  - slug: slam-001
+    title: Phân rã SLAM thành xử lý cảm biến, liên kết dữ liệu và tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slam-002
+    title: Xây dựng SLAM lidar bằng ghép quét và đồ thị tư thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slam-003
+    title: Xây dựng SLAM thị giác bằng đặc trưng và theo dõi khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slam-004
+    title: Kết hợp quán tính với thị giác hoặc lidar để giảm trôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slam-005
+    title: Nhận diện địa điểm và xác minh đóng vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slam-006
+    title: Hiệu chỉnh bó (bundle adjustment) và tối ưu đồ thị tư thế có ngoại lai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slam-007
+    title: Xử lý vật thể động, vùng ít đặc trưng và mất theo dõi trong SLAM
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slam-008
+    title: Đánh giá độ trôi quỹ đạo, sai lệch bản đồ và khả năng tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: three-dimensional-perception
+  title: Cảm nhận 3D
+  childs:
+  - slug: three-dimensional-perception-001
+    title: Khôi phục hình học 3D từ stereo, ảnh độ sâu và mô hình camera
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: three-dimensional-perception-002
+    title: Lọc nhiễu và lấy mẫu đám mây điểm theo mật độ không gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: three-dimensional-perception-003
+    title: Tách mặt phẳng, mặt đất và cụm vật thể từ dữ liệu 3D
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: three-dimensional-perception-004
+    title: Căn chỉnh đám mây điểm bằng ICP và kiểm tra chất lượng khớp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: three-dimensional-perception-005
+    title: Hợp nhất nhiều góc nhìn bằng voxel, TSDF hoặc biểu diễn bề mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: three-dimensional-perception-006
+    title: Phát hiện và phân đoạn vật thể trong ảnh và đám mây điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: three-dimensional-perception-007
+    title: Ước lượng tư thế 6D của vật thể phục vụ thao tác robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: three-dimensional-perception-008
+    title: Định lượng sai số hình học khi bị che khuất hoặc thiếu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scene-understanding-and-interaction
+  title: Hiểu cảnh và tương tác
+  childs:
+  - slug: scene-understanding-and-interaction-001
+    title: Xây dựng biểu diễn cảnh gồm vật thể, quan hệ và vùng di chuyển được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scene-understanding-and-interaction-002
+    title: Theo dõi nhiều vật thể và duy trì định danh qua các khung hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scene-understanding-and-interaction-003
+    title: Ước lượng vận tốc và dự báo chuyển động của tác nhân xung quanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scene-understanding-and-interaction-004
+    title: Suy luận khả năng đi qua, nắm, đẩy và đặt từ hình học vật thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scene-understanding-and-interaction-005
+    title: Ước lượng đặc tính tương tác từ tín hiệu lực và xúc giác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scene-understanding-and-interaction-006
+    title: Kết hợp thị giác với xúc giác để phát hiện tiếp xúc và trượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scene-understanding-and-interaction-007
+    title: Chọn góc nhìn tiếp theo để giảm bất định của vật thể và cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scene-understanding-and-interaction-008
+    title: Điều khiển hành động thăm dò để nhận biết vật liệu và cơ chế vật thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scene-understanding-and-interaction-009
+    title: Phát hiện cảnh ngoài phân phối và chuyển sang hành vi thận trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-space-and-collisions
+  title: Cấu hình và va chạm
+  childs:
+  - slug: configuration-space-and-collisions-001
+    title: Biểu diễn không gian cấu hình và số chiều của bài toán chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-space-and-collisions-002
+    title: Chuyển hình học vật cản sang vùng cấm trong không gian cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-space-and-collisions-003
+    title: Tính khoảng cách giữa robot, vật cản và các khâu tự va chạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-space-and-collisions-004
+    title: Dùng bao hình học và cấu trúc phân cấp để tăng tốc kiểm tra va chạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-space-and-collisions-005
+    title: Kiểm tra va chạm liên tục giữa hai cấu hình liên tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-space-and-collisions-006
+    title: Mở rộng biên an toàn theo bất định tư thế và hình học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-space-and-collisions-007
+    title: Áp ràng buộc khớp, động học và tiếp xúc vào miền chuyển động hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: path-planning
+  title: Lập kế hoạch đường đi
+  childs:
+  - slug: path-planning-001
+    title: Tìm đường trên lưới bằng Dijkstra và A*
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-planning-002
+    title: Lập kế hoạch với các lớp chi phí địa hình và khoảng cách vật cản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-planning-003
+    title: Xây dựng lộ trình bằng PRM cho truy vấn lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-planning-004
+    title: Tìm đường bằng RRT và RRT* trong không gian nhiều chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-planning-005
+    title: Lập kế hoạch cho robot bánh xe có ràng buộc nonholonomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-planning-006
+    title: Lập kế hoạch động học–động lực học trong không gian trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-planning-007
+    title: Tránh vật cản động bằng dự báo chuyển động và ràng buộc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-planning-008
+    title: Kết hợp kế hoạch toàn cục, kế hoạch cục bộ và tái lập kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trajectory-optimization
+  title: Tối ưu quỹ đạo
+  childs:
+  - slug: trajectory-optimization-001
+    title: Phân biệt đường đi hình học và quỹ đạo có tham số thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trajectory-optimization-002
+    title: Nội suy quỹ đạo bằng đa thức, spline và giới hạn độ giật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trajectory-optimization-003
+    title: Tham số hóa thời gian theo giới hạn vận tốc và gia tốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trajectory-optimization-004
+    title: Thiết lập chi phí độ dài, độ mượt, năng lượng và độ an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trajectory-optimization-005
+    title: Tối ưu quỹ đạo bằng direct shooting và direct collocation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trajectory-optimization-006
+    title: Đưa ràng buộc va chạm và động lực học vào bài toán tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trajectory-optimization-007
+    title: Dùng khởi tạo, warm start và tái tối ưu trong môi trường thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trajectory-optimization-008
+    title: Kiểm tra tính khả thi của quỹ đạo trước khi gửi bộ điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: task-planning
+  title: Kế hoạch nhiệm vụ
+  childs:
+  - slug: task-planning-001
+    title: Biểu diễn mục tiêu, tiền điều kiện và hậu điều kiện của hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-planning-002
+    title: Lập kế hoạch nhiệm vụ bằng trạng thái ký hiệu và kỹ năng robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-planning-003
+    title: Điều phối kỹ năng bằng máy trạng thái và cây hành vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-planning-004
+    title: Ghép lập kế hoạch nhiệm vụ với lập kế hoạch chuyển động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-planning-005
+    title: Chọn cách nắm và vị trí đặt có xét khả năng hoàn thành chuỗi thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-planning-006
+    title: Lập kế hoạch khi thiếu thông tin và cần hành động quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-planning-007
+    title: Phát hiện thực thi sai lệch và tái lập kế hoạch từ trạng thái hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: task-planning-008
+    title: Thiết kế hành vi phục hồi và điều kiện chuyển quyền cho người vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: feedback-control
+  title: Điều khiển phản hồi
+  childs:
+  - slug: feedback-control-001
+    title: Thiết lập sai số, điểm đặt và vòng điều khiển kín cho robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedback-control-002
+    title: Điều chỉnh PID từ đáp ứng bước và yêu cầu bám quỹ đạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedback-control-003
+    title: Xử lý bão hòa bằng anti-windup và giới hạn tốc độ thay đổi lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedback-control-004
+    title: Kết hợp feedforward và feedback để bù chuyển động đã biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedback-control-005
+    title: Thiết kế vòng điều khiển dòng điện, vận tốc và vị trí nối tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedback-control-006
+    title: Điều khiển robot di động bám đường với sai số ngang và sai số hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedback-control-007
+    title: Điều khiển tay máy trong không gian khớp và không gian công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedback-control-008
+    title: Đánh giá ổn định bằng cực hệ kín và độ dự trữ biên độ và pha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: feedback-control-009
+    title: Phân tích ảnh hưởng của lấy mẫu, nhiễu và độ trễ lên điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-control
+  title: Điều khiển nâng cao
+  childs:
+  - slug: advanced-control-001
+    title: Thiết lập bài toán điều khiển tối ưu với chi phí và ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-control-002
+    title: Thiết kế LQR và ghép bộ ước lượng trạng thái trong LQG
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-control-003
+    title: Xây dựng MPC tuyến tính có ràng buộc trạng thái và đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-control-004
+    title: Xây dựng MPC phi tuyến cho chuyển động robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-control-005
+    title: Điều khiển bền vững khi mô hình có sai số và nhiễu bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-control-006
+    title: Điều khiển thích nghi khi tải trọng và tham số động lực học thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-control-007
+    title: Chứng minh ổn định và thiết kế luật điều khiển bằng hàm Lyapunov
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-control-008
+    title: Dùng hàm rào cản điều khiển để giữ trạng thái trong miền an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-control-009
+    title: Chuyển chế độ điều khiển khi robot thay đổi tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-control-010
+    title: Xử lý bài toán tối ưu quá hạn và chuyển về bộ điều khiển dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: manipulation-and-contact
+  title: Thao tác và tiếp xúc
+  childs:
+  - slug: manipulation-and-contact-001
+    title: Chọn tư thế tiếp cận và điểm nắm theo hình học vật thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manipulation-and-contact-002
+    title: Phân tích độ ổn định của thế nắm và giới hạn lực tiếp xúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manipulation-and-contact-003
+    title: Lập chuỗi tiếp cận, nắm, nâng, di chuyển và đặt vật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manipulation-and-contact-004
+    title: Điều khiển trở kháng và dẫn nạp khi tương tác với môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manipulation-and-contact-005
+    title: Kết hợp điều khiển vị trí và lực trong thao tác bị ràng buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manipulation-and-contact-006
+    title: Phát hiện nắm hụt, trượt và mắc kẹt từ cảm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manipulation-and-contact-007
+    title: Thực hiện đẩy, kéo và điều chỉnh vật thể trước khi nắm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: manipulation-and-contact-008
+    title: Lập kế hoạch phối hợp đế di động và tay máy trong thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-and-demonstrations
+  title: Dữ liệu và trình diễn
+  childs:
+  - slug: data-and-demonstrations-001
+    title: Thiết kế schema dữ liệu gồm quan sát, hành động, thời gian và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-demonstrations-002
+    title: Thu thập dữ liệu trình diễn bằng thiết bị điều khiển cầm tay, thiết bị đeo và điều khiển từ xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-demonstrations-003
+    title: Ánh xạ thao tác người sang robot và giới hạn lệnh điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-demonstrations-004
+    title: Căn chỉnh dữ liệu đa cảm biến với hành động và trạng thái robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-demonstrations-005
+    title: Phân đoạn episode, gắn nhãn thành công và loại bỏ dữ liệu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-demonstrations-006
+    title: Phát lại trình diễn để kiểm tra tính khả thi và độ lệch thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-demonstrations-007
+    title: Chia dữ liệu theo nhiệm vụ, môi trường và phiên thu thập để tránh rò rỉ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-and-demonstrations-008
+    title: Quản lý phiên bản tập dữ liệu, quyền truy cập và nguồn gốc trình diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: imitation-learning
+  title: Học bắt chước
+  childs:
+  - slug: imitation-learning-001
+    title: Xây dựng behavior cloning từ quan sát đến hành động robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imitation-learning-002
+    title: Chọn lịch sử quan sát và mô hình bộ nhớ cho thông tin bị che khuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imitation-learning-003
+    title: Mô hình hóa nhiều cách hành động hợp lệ trong cùng trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imitation-learning-004
+    title: Dự đoán chuỗi hành động và ghép các đoạn khi thực thi liên tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imitation-learning-005
+    title: Bổ sung trình diễn tại các trạng thái chính sách gặp khi thực thi để giảm lệch phân phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imitation-learning-006
+    title: Học từ can thiệp và sửa lỗi của người điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imitation-learning-007
+    title: Học kỹ năng có điều kiện theo mục tiêu, vật thể và ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: imitation-learning-008
+    title: Đánh giá chính sách bắt chước ngoài tập trình diễn và khi bị nhiễu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reinforcement-learning
+  title: Học tăng cường
+  childs:
+  - slug: reinforcement-learning-001
+    title: Chọn trạng thái, quan sát và bước điều khiển cho môi trường học tăng cường của robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reinforcement-learning-002
+    title: Thiết kế phần thưởng, điều kiện kết thúc và ngân sách tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reinforcement-learning-003
+    title: Huấn luyện chính sách điều khiển liên tục bằng PPO hoặc SAC với Stable-Baselines3
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reinforcement-learning-004
+    title: Chuẩn hóa quan sát và chạy môi trường song song để ổn định huấn luyện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reinforcement-learning-005
+    title: Tăng dần độ khó của nhiệm vụ trong huấn luyện chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reinforcement-learning-006
+    title: Khai thác trình diễn và dữ liệu ngoại tuyến cho học tăng cường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reinforcement-learning-007
+    title: Học chính sách phần dư trên bộ điều khiển có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reinforcement-learning-008
+    title: Đưa giới hạn lực, va chạm và miền an toàn vào quá trình học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reinforcement-learning-009
+    title: Phát hiện khai thác lỗi phần thưởng và hành vi bất thường của chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sim-to-real-transfer
+  title: Từ mô phỏng đến thực tế
+  childs:
+  - slug: sim-to-real-transfer-001
+    title: Phân tích khoảng cách mô phỏng–thực ở cảm biến, động lực học và tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-to-real-transfer-002
+    title: Khớp mô hình mô phỏng bằng dữ liệu nhận dạng từ robot thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-to-real-transfer-003
+    title: Ngẫu nhiên hóa khối lượng, ma sát, độ trễ và giới hạn chấp hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-to-real-transfer-004
+    title: Ngẫu nhiên hóa ánh sáng, vật liệu, camera và nhiễu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-to-real-transfer-005
+    title: Huấn luyện chịu lỗi cảm biến và biến thiên điều kiện khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-to-real-transfer-006
+    title: Dùng thông tin đặc quyền khi huấn luyện và quan sát khả dụng khi chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-to-real-transfer-007
+    title: Thích nghi biểu diễn hoặc chính sách bằng dữ liệu miền đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-to-real-transfer-008
+    title: Kiểm tra chính sách trên mô phỏng khác và tập tham số chưa thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sim-to-real-transfer-009
+    title: Xác định điều kiện chuyển sang thiết bị thực theo sai số, rủi ro và quyền can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: language-grounding-and-vla
+  title: Ngôn ngữ và VLA
+  childs:
+  - slug: language-grounding-and-vla-001
+    title: Chuyển chỉ dẫn ngôn ngữ thành mục tiêu có thể kiểm tra trong môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-grounding-and-vla-002
+    title: Gắn từ ngữ với vật thể, vị trí và quan hệ trong cảnh robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-grounding-and-vla-003
+    title: Kết hợp bộ mã hóa thị giác, ngôn ngữ và đầu ra hành động trong VLA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-grounding-and-vla-004
+    title: Chuẩn bị dữ liệu chỉ dẫn, quan sát và hành động cho huấn luyện VLA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-grounding-and-vla-005
+    title: Điều kiện hóa chính sách theo ngôn ngữ và lịch sử tương tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-grounding-and-vla-006
+    title: Phân rã chỉ dẫn dài thành kỹ năng có điều kiện bắt đầu và kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-grounding-and-vla-007
+    title: Kiểm tra khả năng thực hiện trước khi chuyển chỉ dẫn thành hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-grounding-and-vla-008
+    title: Xử lý chỉ dẫn mơ hồ bằng xác nhận mục tiêu và quan sát bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: language-grounding-and-vla-009
+    title: Đánh giá VLA theo mức độ làm đúng chỉ dẫn và kết quả vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: world-models
+  title: Mô hình thế giới
+  childs:
+  - slug: world-models-001
+    title: Học mô hình chuyển trạng thái từ quan sát và hành động robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-models-002
+    title: Biểu diễn trạng thái tiềm ẩn có lịch sử cho môi trường quan sát một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-models-003
+    title: Dự đoán tiếp xúc và thay đổi vật thể sau hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-models-004
+    title: Ước lượng bất định và phát hiện dự đoán ngoài miền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-models-005
+    title: Lập kế hoạch bằng rollout mô hình và so sánh chuỗi hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-models-006
+    title: Đánh giá sai số tích lũy và cập nhật mô hình trong vòng kín
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: world-models-007
+    title: Dùng mô hình thế giới để sinh kịch bản và chọn dữ liệu cần thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: action-representations-and-transfer
+  title: Biểu diễn và chuyển giao
+  childs:
+  - slug: action-representations-and-transfer-001
+    title: So sánh hành động ở mức khớp, tư thế công cụ và kỹ năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: action-representations-and-transfer-002
+    title: Chuẩn hóa hệ tọa độ, đơn vị và nhịp hành động giữa tập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: action-representations-and-transfer-003
+    title: Mã hóa hành động rời rạc, liên tục và theo đoạn thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: action-representations-and-transfer-004
+    title: Chuyển trình diễn giữa robot có tầm với và bậc tự do khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: action-representations-and-transfer-005
+    title: Điều kiện hóa chính sách theo hình thái và giới hạn cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: action-representations-and-transfer-006
+    title: Chưng cất chính sách thành mô hình đáp ứng ngân sách suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: action-representations-and-transfer-007
+    title: Đánh giá chuyển giao kỹ năng sang vật thể, nhiệm vụ và hình thái mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: operational-safety
+  title: An toàn vận hành
+  childs:
+  - slug: operational-safety-001
+    title: Xác định phạm vi vận hành theo môi trường, con người và khả năng robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-safety-002
+    title: Phân tích mối nguy từ chuyển động, lực, nguồn năng lượng và lỗi cảm nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-safety-003
+    title: Đặt giới hạn vận tốc, lực, khoảng cách và điều kiện dừng nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-safety-004
+    title: Thiết kế quyền can thiệp và chuyển giao điều khiển cho người vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-safety-005
+    title: Thiết kế dừng khẩn cấp và kiểm tra trạng thái an toàn sau khi dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-safety-006
+    title: Giám sát lỗi cảm biến, mất liên lạc và lệnh điều khiển không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-safety-007
+    title: Thiết kế lớp bảo vệ độc lập với chính sách học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-safety-008
+    title: Tổ chức thử nghiệm theo giai đoạn với tiêu chí chuyển sang giai đoạn tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: operational-safety-009
+    title: Ghi nhật ký sự cố, phân tích nguyên nhân và theo dõi biện pháp khắc phục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: verification-and-evaluation
+  title: Kiểm chứng và đánh giá
+  childs:
+  - slug: verification-and-evaluation-001
+    title: Chuyển yêu cầu nhiệm vụ thành chỉ số và tiêu chí chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-evaluation-002
+    title: Đánh giá sai số tư thế, bám quỹ đạo và sai lệch thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-evaluation-003
+    title: Đo tỷ lệ thành công, va chạm, thời gian và năng lượng theo nhiệm vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-evaluation-004
+    title: Xây bộ kịch bản gồm tình huống thường gặp, biên và lỗi hiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-evaluation-005
+    title: Kiểm chứng giao diện và toàn hệ thống bằng mô phỏng, SIL và HIL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-evaluation-006
+    title: Tiêm lỗi cảm biến, độ trễ và chấp hành để kiểm tra khả năng chịu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-evaluation-007
+    title: So sánh thuật toán bằng cùng kịch bản, seed và ngân sách tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-evaluation-008
+    title: Định lượng độ biến thiên kết quả và phân tích đóng góp từng thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-evaluation-009
+    title: Báo cáo phạm vi áp dụng, thất bại và giới hạn suy rộng của hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: system-deployment
+  title: Triển khai hệ thống
+  childs:
+  - slug: system-deployment-001
+    title: Thiết kế giao diện và hợp đồng dữ liệu giữa các thành phần robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-deployment-002
+    title: Phân bổ ngân sách độ trễ, tần số và tài nguyên tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-deployment-003
+    title: Tối ưu suy luận trên thiết bị biên theo bộ nhớ và công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-deployment-004
+    title: Giám sát sức khỏe thành phần và điều phối khởi động, dừng, phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-deployment-005
+    title: Theo dõi toàn chuỗi từ dấu thời gian cảm biến đến lệnh chấp hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-deployment-006
+    title: Đóng gói phiên bản phần mềm, mô hình, bản đồ và cấu hình hiệu chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-deployment-007
+    title: Bảo vệ kênh điều khiển, thông tin xác thực và cấu hình mạng robot
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: system-deployment-008
+    title: Tái tạo lỗi từ log và khôi phục phiên bản hệ thống đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: mobile-robot-project
+  title: Dự án robot di động
+  childs:
+  - slug: mobile-robot-project-001
+    title: Đặt nhiệm vụ điều hướng và tiêu chí nghiệm thu cho robot vi sai mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-robot-project-002
+    title: Dựng thế giới Gazebo có hành lang, giao lộ và vật cản động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-robot-project-003
+    title: Cấu hình URDF, lidar, IMU, encoder và cây tf2 cho robot dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-robot-project-004
+    title: Tích hợp ước lượng trạng thái, lập bản đồ và định vị bằng ROS 2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-robot-project-005
+    title: Ghép bộ lập kế hoạch toàn cục và cục bộ cho cùng nhiệm vụ điều hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-robot-project-006
+    title: Xây bộ điều khiển PID bám đường với giới hạn vận tốc và gia tốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-robot-project-007
+    title: Thêm giám sát va chạm và trạng thái phục hồi vào hệ thống điều hướng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-robot-project-008
+    title: Thử dừng khẩn cấp và chuyển quyền cho người vận hành trong kịch bản lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-robot-project-009
+    title: Ghi dữ liệu tham chiếu, sai số ước lượng và sai số bám đường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: mobile-robot-project-010
+    title: Đóng gói bộ kịch bản và lệnh chạy để tái lập kết quả điều khiển cổ điển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: path-tracking-controller-comparison
+  title: So sánh điều khiển bám đường
+  childs:
+  - slug: path-tracking-controller-comparison-001
+    title: Đặt giao diện quan sát và hành động chung cho PID và chính sách học
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-002
+    title: Thu thập trình diễn điều hướng và tách kịch bản huấn luyện khỏi kịch bản đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-003
+    title: Huấn luyện chính sách bắt chước để thay bộ điều khiển bám đường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-004
+    title: Tinh chỉnh chính sách bằng học tăng cường trong mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-005
+    title: Huấn luyện với ngẫu nhiên hóa miền và dành nhóm tham số riêng cho đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-006
+    title: Áp cùng giới hạn chấp hành và lớp bảo vệ cho các bộ điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-007
+    title: Chạy so sánh lặp lại trên cùng vật cản, nhiễu, độ trễ và seed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-008
+    title: Phân tích sai số bám đường, tỷ lệ thành công, va chạm và chi phí tính toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-009
+    title: Tái hiện ca lỗi và kiểm tra phục hồi khi mất định vị hoặc đường bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-010
+    title: Xác định miền thất bại và giới hạn của kết quả mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: path-tracking-controller-comparison-011
+    title: Viết báo cáo đối chứng và điều kiện thử bộ điều khiển trên robot thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pick-and-place-project
+  title: Dự án gắp đặt
+  childs:
+  - slug: pick-and-place-project-001
+    title: Dựng tay máy, đầu gắp, bàn và vật thể trong môi trường mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pick-and-place-project-002
+    title: Hiệu chuẩn camera với tay máy và kiểm tra tư thế công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pick-and-place-project-003
+    title: Phát hiện vật thể và ước lượng tư thế từ RGB-D
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pick-and-place-project-004
+    title: Sinh thế nắm và lập quỹ đạo không va chạm bằng MoveIt 2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pick-and-place-project-005
+    title: Thực thi chuỗi gắp đặt có phản hồi lực hoặc xúc giác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pick-and-place-project-006
+    title: Phát hiện gắp hụt, trượt và va chạm để kích hoạt phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pick-and-place-project-007
+    title: Thu thập dữ liệu trình diễn và thử chính sách học cho một kỹ năng thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pick-and-place-project-008
+    title: Đánh giá độ chính xác đặt, lực tiếp xúc và khả năng xử lý vật thể chưa thấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

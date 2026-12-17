@@ -1,0 +1,31 @@
+roadmap:
+  - id: tai-san-va-tin-dang
+    title: "Tài sản và tin đăng"
+    purpose: "Theo dõi cùng một tài sản qua nhiều lần xuất hiện."
+    objectives:
+      - "Ghép tin trùng giữa các nguồn môi giới."
+      - "Phân biệt đăng lại, rút tin và bán thành công."
+  - id: nguon-cung-va-hap-thu
+    title: "Nguồn cung và hấp thụ"
+    purpose: "Đo lượng tài sản còn bán ở từng thời điểm."
+    objectives:
+      - "Cân đối tin đầu kỳ, mới, rút và đã bán."
+      - "Tính thời gian trên thị trường với tin chưa kết thúc."
+  - id: so-sanh-gia
+    title: "So sánh giá"
+    purpose: "Tách biến động giá khỏi thay đổi loại tài sản giao dịch."
+    objectives:
+      - "Đối chiếu giá chào với giá bán của cùng tài sản."
+      - "Chuẩn hóa cơ cấu theo khu vực và đặc tính."
+  - id: chi-so-ban-lap
+    title: "Chỉ số bán lặp"
+    purpose: "Đo biến động từ các cặp giao dịch của cùng tài sản."
+    objectives:
+      - "Sàng lọc cặp có thay đổi lớn về đặc tính."
+      - "So kết quả với chỉ số theo cơ cấu cố định."
+  - id: do-tin-cay-thi-truong
+    title: "Độ tin cậy thị trường"
+    purpose: "Xác định giới hạn khi số giao dịch ít hoặc đến muộn."
+    objectives:
+      - "Đo mức sửa đổi giữa các lần công bố."
+      - "Nêu phạm vi có thể so sánh giữa các khu vực."

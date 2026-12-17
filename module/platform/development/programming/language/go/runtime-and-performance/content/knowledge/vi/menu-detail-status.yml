@@ -1,0 +1,3235 @@
+menu:
+- slug: performance-goals
+  title: Mục tiêu hiệu năng
+  childs:
+  - slug: performance-goals-001
+    title: Chuyển yêu cầu của chương trình mẫu thành ngân sách độ trễ và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-goals-002
+    title: Chọn thông lượng có ích theo số yêu cầu xử lý thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-goals-003
+    title: Diễn giải p50, p95 và p99 trên phân bố thời gian đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-goals-004
+    title: Phân biệt thời gian thực với thời gian CPU trong một phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-goals-005
+    title: Quy đổi CPU sử dụng thành số lõi tiêu thụ trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-goals-006
+    title: Tách lượng cấp phát, heap còn sống và RSS khi đặt mục tiêu bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-goals-007
+    title: Giữ tỷ lệ lỗi trong tiêu chí chấp nhận cải thiện hiệu năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: workloads-and-baselines
+  title: Tải và đường cơ sở
+  childs:
+  - slug: workloads-and-baselines-001
+    title: Thiết kế bộ dữ liệu giả lập có kích thước và phân bố khóa đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workloads-and-baselines-002
+    title: Mô phỏng tỷ lệ đọc ghi và tỷ lệ trúng bộ nhớ đệm của chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workloads-and-baselines-003
+    title: Chọn mô hình phát tải theo tốc độ đến hoặc số khách đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workloads-and-baselines-004
+    title: Nhận ra sai lệch độ trễ khi bộ phát tải chờ từng phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workloads-and-baselines-005
+    title: Tách giai đoạn khởi động khỏi khoảng đo ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workloads-and-baselines-006
+    title: Tăng tải theo bậc để tìm điểm bão hòa và hàng đợi bắt đầu tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workloads-and-baselines-007
+    title: Kiểm tra bộ phát tải có trở thành nút thắt của thí nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workloads-and-baselines-008
+    title: Lưu phiên bản Go, cờ xây dựng và cấu hình máy cùng kết quả đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: workloads-and-baselines-009
+    title: Lập đường cơ sở có nhiều lần chạy trong cùng hạn mức tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: go-benchmarks
+  title: Benchmark Go
+  childs:
+  - slug: go-benchmarks-001
+    title: Kiểm chứng benchmark hiện có bằng đầu vào đối chứng có kết quả và chi phí dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-002
+    title: Đối chiếu phạm vi đo của B.Loop theo phiên bản Go với công việc cần kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-003
+    title: Kiểm tra ns/op trong go test -bench khi một lượt xử lý nhiều phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-004
+    title: Đối chiếu B/op và allocs/op với thay đổi cấp phát trong mã mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-005
+    title: Kiểm tra SetBytes theo lượng dữ liệu thực xử lý ở từng kích thước đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-006
+    title: Định lượng sai lệch khi khởi tạo dữ liệu lọt vào khoảng tính thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-007
+    title: Phát hiện phép tính bị trình biên dịch loại khỏi công việc cần đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-008
+    title: Tái hiện sai lệch khi trạng thái dùng lại làm các lượt benchmark rẻ dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-009
+    title: Kiểm tra kết quả RunParallel khi số CPU tăng nhưng tài nguyên dùng chung không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-010
+    title: Đối chiếu kết quả benchmark theo số CPU và GOMAXPROCS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-011
+    title: Chọn thời lượng đo từ độ ổn định của kết quả trên thao tác rất nhanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: go-benchmarks-012
+    title: Xác định giới hạn của microbenchmark khi dự đoán độ trễ dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: comparing-measurements
+  title: So sánh kết quả đo
+  childs:
+  - slug: comparing-measurements-001
+    title: Thu nhiều mẫu trước và sau với cùng lệnh benchmark
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-002
+    title: Chạy xen kẽ bản cơ sở và bản thay đổi để kiểm soát sai lệch theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-003
+    title: Đọc mức thay đổi và độ bất định trong báo cáo benchstat
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-004
+    title: Phân biệt cải thiện ổn định với chênh lệch nằm trong nhiễu đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-005
+    title: Phát hiện ảnh hưởng của tiến trình nền và thay đổi tần số CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-006
+    title: Kiểm tra kết luận cải thiện trên nhiều số CPU trong cùng hạn mức tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-007
+    title: Tách tác động của bản Go mới khỏi tác động của sửa mã
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-008
+    title: Đo chi phí của profiler trước khi dùng số liệu để kết luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-009
+    title: Đặt ngưỡng cải thiện có ý nghĩa trước khi chấp nhận thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-010
+    title: Bác bỏ cải thiện ns/op khi p99, tỷ lệ lỗi hoặc bộ nhớ vượt ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparing-measurements-011
+    title: Đặt điều kiện dừng khi thí nghiệm chưa tạo được kết quả đáng tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: runtime-boundaries
+  title: Ranh giới của runtime
+  childs:
+  - slug: runtime-boundaries-001
+    title: Tách bảo đảm của ngôn ngữ Go khỏi chi tiết triển khai runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-boundaries-002
+    title: Đọc phiên bản công cụ và thông tin xây dựng của tệp thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-boundaries-003
+    title: Đối chiếu cơ chế runtime theo phiên bản và kiến trúc đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-boundaries-004
+    title: Kiểm tra phạm vi hỗ trợ của tùy chọn GODEBUG trước khi dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-boundaries-005
+    title: Thiết kế thí nghiệm để kiểm chứng giả thuyết về runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: g-m-p-model
+  title: G, M và P
+  childs:
+  - slug: g-m-p-model-001
+    title: Theo dõi một goroutine từ tạo mới đến kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: g-m-p-model-002
+    title: Liên hệ M với luồng hệ điều hành trong chương trình Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: g-m-p-model-003
+    title: Giải thích vai trò P khi thực thi mã Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: g-m-p-model-004
+    title: Phân biệt số goroutine, số luồng và mức song song thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: g-m-p-model-005
+    title: Nhận diện các trạng thái chạy, runnable và waiting của goroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: g-m-p-model-006
+    title: Dự đoán cách chương trình tiến triển khi chỉ có một P
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: g-m-p-model-007
+    title: Giải thích vì sao tăng goroutine chưa chắc tăng thông lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduling-and-wakeups
+  title: Lập lịch và đánh thức
+  childs:
+  - slug: scheduling-and-wakeups-001
+    title: Theo dấu công việc trong hàng đợi cục bộ của P
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-wakeups-002
+    title: Giải thích vai trò hàng đợi chung trong triển khai bộ lập lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-wakeups-003
+    title: Dự đoán phân phối công việc khi xảy ra work stealing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-wakeups-004
+    title: Phân biệt goroutine chặn syscall với goroutine chờ mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-wakeups-005
+    title: Theo dõi việc trả P khi luồng đi vào syscall có thể chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-wakeups-006
+    title: Liên hệ netpoller với đánh thức goroutine chờ I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-wakeups-007
+    title: Đánh giá khả năng nhường CPU của vòng lặp tính toán dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-wakeups-008
+    title: Nhận diện ảnh hưởng của mã assembly và lời gọi native tới preemption
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-wakeups-009
+    title: Đọc các trường hàng đợi và luồng trong schedtrace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-wakeups-010
+    title: Diễn giải scheddetail trên chương trình mẫu có goroutine bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: container-cpu
+  title: CPU trong container
+  childs:
+  - slug: container-cpu-001
+    title: Xác định CPU khả dụng từ affinity và hạn mức container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-cpu-002
+    title: Phân biệt GOMAXPROCS với giới hạn CPU do hệ điều hành áp đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-cpu-003
+    title: Đối chiếu cách chọn GOMAXPROCS mặc định giữa các phiên bản Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-cpu-004
+    title: Kiểm tra cập nhật GOMAXPROCS khi hạn mức CPU thay đổi theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-cpu-005
+    title: Nhận ra cấu hình tường minh làm thay đổi hành vi tự điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-cpu-006
+    title: Giải thích độ trễ tăng theo chu kỳ khi container bị CPU throttling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-cpu-007
+    title: Đo điểm tối ưu của GOMAXPROCS dưới hạn mức CPU phân số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-cpu-008
+    title: Chọn mức đồng thời cho tải CPU và tải chờ I/O bằng số liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: container-cpu-009
+    title: Xác minh cấu hình CPU sau khi khởi động lại chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: goroutine-stacks
+  title: Stack của goroutine
+  childs:
+  - slug: goroutine-stacks-001
+    title: Quan sát stack ban đầu và sự tăng trưởng khi chuỗi gọi sâu hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-stacks-002
+    title: Giải thích việc di chuyển stack và cập nhật tham chiếu trong runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-stacks-003
+    title: Phân tích chi phí của biến cục bộ lớn bằng mã máy và phép đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-stacks-004
+    title: Theo dõi bộ nhớ stack khi tạo nhiều goroutine đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-stacks-005
+    title: Nhận ra dữ liệu còn được giữ bởi stack của goroutine chưa kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-stacks-006
+    title: Thử đệ quy với độ sâu tăng dần trong giới hạn chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutine-stacks-007
+    title: Phân biệt tăng stack với rò rỉ goroutine trong số liệu bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: allocation-analysis
+  title: Phân tích cấp phát
+  childs:
+  - slug: allocation-analysis-001
+    title: Phân biệt quyết định đặt biến trên stack với thời gian sống theo ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-analysis-002
+    title: Đọc chẩn đoán escape bằng cờ -gcflags=-m
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-analysis-003
+    title: Theo vết giá trị thoát qua tham số và giá trị trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-analysis-004
+    title: Kiểm chứng việc trả con trỏ có thực sự tạo cấp phát trên heap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-analysis-005
+    title: Phân tích biến được closure giữ lại bằng chẩn đoán trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-analysis-006
+    title: Nhận diện trường hợp chuyển sang interface phát sinh cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-analysis-007
+    title: Đọc lý do một hàm được hoặc không được inline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-analysis-008
+    title: So sánh quyết định escape khi lời gọi được inline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-analysis-009
+    title: Đối chiếu thay đổi escape giữa hai phiên bản trình biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: allocation-analysis-010
+    title: Xác minh giả thuyết giảm cấp phát bằng benchmark thay vì chỉ đọc cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-layout
+  title: Bố trí dữ liệu
+  childs:
+  - slug: data-layout-001
+    title: Tính kích thước và căn chỉnh trường của struct
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-002
+    title: Sắp xếp lại trường để giảm khoảng đệm có thể đo được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-003
+    title: Đối chiếu bố trí struct trên các kiến trúc đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-004
+    title: Kiểm tra yêu cầu căn chỉnh khi dùng phép toán atomic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-005
+    title: Liên hệ kích thước đối tượng với lớp cấp phát của runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-006
+    title: Phân biệt số byte dữ liệu với số con trỏ GC phải quét
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-007
+    title: Đo chi phí truy cập dữ liệu liên tục so với dữ liệu qua nhiều con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-layout-008
+    title: Nhận diện false sharing trong bộ đếm được cập nhật đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: slice-memory-retention
+  title: Slice và dữ liệu giữ lại
+  childs:
+  - slug: slice-memory-retention-001
+    title: Dự đoán lượng bộ nhớ mảng nền còn bị giữ khi chỉ giữ lại một phần slice
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slice-memory-retention-002
+    title: Đo tác động của append tới cấp phát và lượng bộ nhớ còn bị giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slice-memory-retention-003
+    title: Kiểm tra quy tắc tăng sức chứa theo phiên bản thay vì dựa vào hệ số cố định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slice-memory-retention-004
+    title: Tái hiện việc slice nhỏ giữ lại mảng nền lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slice-memory-retention-005
+    title: Chọn sao chép phần dữ liệu cần giữ để giải phóng mảng lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slice-memory-retention-006
+    title: Xóa tham chiếu trong vùng không còn dùng của slice chứa con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slice-memory-retention-007
+    title: Đánh giá giới hạn sức chứa khi truyền slice cho hàm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slice-memory-retention-008
+    title: Nhận ra chuỗi con còn giữ bộ nhớ của chuỗi ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: slice-memory-retention-009
+    title: Đo lượng bộ nhớ giữ lại sau khi bỏ phần tử khỏi bộ nhớ đệm mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reducing-allocations
+  title: Giảm cấp phát
+  childs:
+  - slug: reducing-allocations-001
+    title: Ước lượng sức chứa ban đầu từ phân bố kích thước đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reducing-allocations-002
+    title: So sánh preallocation vừa đủ với cấp phát quá lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reducing-allocations-003
+    title: Tái sử dụng buffer trong một goroutine với quyền sở hữu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reducing-allocations-004
+    title: Kiểm tra dữ liệu còn sót khi tái sử dụng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reducing-allocations-005
+    title: Chọn sync.Pool cho đối tượng tạm có vòng đời phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reducing-allocations-006
+    title: Giải thích vì sao không được dựa vào sync.Pool để giữ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reducing-allocations-007
+    title: Giới hạn kích thước buffer được đưa trở lại pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reducing-allocations-008
+    title: Phát hiện giữ buffer sau khi đã trả về pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reducing-allocations-009
+    title: Đo đánh đổi giữa giảm allocs/op và tăng bộ nhớ còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reducing-allocations-010
+    title: Kiểm tra data race sau khi chia sẻ hoặc tái sử dụng đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-graphs
+  title: Đồ thị bộ nhớ
+  childs:
+  - slug: memory-graphs-001
+    title: Xác định đối tượng còn reachable từ một tập tham chiếu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-graphs-002
+    title: Nhận diện GC roots từ biến toàn cục và stack goroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-graphs-003
+    title: Giải thích vì sao vòng tham chiếu không tự tạo rò rỉ trong Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-graphs-004
+    title: Theo dấu tham chiếu giữ đối tượng qua map và bộ nhớ đệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-graphs-005
+    title: Phân biệt đối tượng không còn được dùng với đối tượng không còn reachable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-graphs-006
+    title: Tách giải phóng tài nguyên hệ điều hành khỏi việc GC thu hồi bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: garbage-collection-cycles
+  title: Chu kỳ thu gom rác
+  childs:
+  - slug: garbage-collection-cycles-001
+    title: Theo dõi các pha của một chu kỳ GC trong triển khai Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-cycles-002
+    title: Giải thích đánh dấu đồng thời trong lúc chương trình vẫn cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-cycles-003
+    title: Nhận ra công việc write barrier khi cập nhật tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-cycles-004
+    title: Phân tích mutator assist khi goroutine phải hỗ trợ GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-cycles-005
+    title: Liên hệ quét thu hồi với vùng nhớ có thể được dùng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-cycles-006
+    title: Xác định các khoảng stop-the-world trên dòng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-cycles-007
+    title: Phân biệt tổng CPU cho GC với thời gian ứng dụng bị dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-cycles-008
+    title: Đọc chuỗi trường của gctrace theo phiên bản runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-cycles-009
+    title: Đối chiếu live heap, heap goal và lượng cấp phát qua nhiều chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: garbage-collection-cycles-010
+    title: Kiểm tra ảnh hưởng của runtime.GC trong phép đo bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gogc-tuning
+  title: Điều chỉnh GOGC
+  childs:
+  - slug: gogc-tuning-001
+    title: Dự đoán tần suất GC từ tốc độ cấp phát và lượng heap còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gogc-tuning-002
+    title: Giải thích heap goal khi thay đổi GOGC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gogc-tuning-003
+    title: Đo phần CPU dành cho GC khi giảm mục tiêu tăng trưởng heap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gogc-tuning-004
+    title: Đánh giá bộ nhớ đỉnh khi tăng GOGC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gogc-tuning-005
+    title: Khảo sát trường hợp bộ nhớ còn sống tăng dù tốc độ cấp phát ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gogc-tuning-006
+    title: Đo độ trễ của chương trình mẫu trong giai đoạn cấp phát đột biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gogc-tuning-007
+    title: Giải thích hệ quả của GOGC=off trong môi trường thí nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gogc-tuning-008
+    title: Chọn GOGC bằng ngân sách CPU và bộ nhớ đã đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gogc-tuning-009
+    title: Khôi phục GOGC ban đầu và kiểm tra kết quả có tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-limits
+  title: Giới hạn bộ nhớ
+  childs:
+  - slug: memory-limits-001
+    title: Diễn giải phạm vi bộ nhớ runtime tính vào GOMEMLIMIT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-002
+    title: Phân biệt giới hạn mềm của Go với giới hạn bộ nhớ của container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-003
+    title: Dự trù bộ nhớ stack khi số goroutine tăng trong giới hạn mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-004
+    title: Chừa ngân sách container cho ánh xạ tệp và cấp phát ngoài runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-005
+    title: Đối chiếu GOMEMLIMIT với RSS khi heap đã giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-006
+    title: Giải thích vai trò trả trang nhớ về hệ điều hành của scavenger
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-007
+    title: Nhận diện GC chạy dồn khi giới hạn thấp hơn nhu cầu bộ nhớ còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-008
+    title: Khảo sát tương tác giữa GOGC và GOMEMLIMIT
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-009
+    title: Thay đổi giới hạn bằng debug.SetMemoryLimit trong chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-010
+    title: Đo thời gian phục hồi sau một đợt tải có bộ nhớ đỉnh cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-limits-011
+    title: Xác minh giới hạn mới không làm tăng lỗi hoặc vi phạm p99
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: runtime-metrics
+  title: Chỉ số runtime
+  childs:
+  - slug: runtime-metrics-001
+    title: Tra cứu tên, đơn vị và loại giá trị được runtime/metrics hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-002
+    title: Thu tập chỉ số có kiểm tra khả năng hỗ trợ theo phiên bản Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-003
+    title: Đọc giá trị tích lũy bằng hiệu số giữa hai lần lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-004
+    title: Tính tốc độ cấp phát từ lượng byte cấp phát tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-005
+    title: Diễn giải histogram của runtime với các biên bucket
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-006
+    title: Ước lượng phân vị khi chỉ có dữ liệu histogram
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-007
+    title: Đối chiếu số goroutine với trạng thái quan sát từ trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-008
+    title: Tách heap đang dùng, bộ nhớ dành sẵn và bộ nhớ đã trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-009
+    title: Liên hệ chỉ số GC với CPU tiến trình và RSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-010
+    title: Chọn chu kỳ thu thập đủ thấy biến động mà không gây tải đáng kể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: runtime-metrics-011
+    title: Xử lý chỉ số thiếu hoặc thay đổi khi nâng cấp phiên bản Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpu-profile-collection
+  title: Thu CPU profile
+  childs:
+  - slug: cpu-profile-collection-001
+    title: Đặt câu hỏi chẩn đoán trước khi chọn khoảng thu CPU profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profile-collection-002
+    title: Thu CPU profile cho chương trình dòng lệnh mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profile-collection-003
+    title: Bật net/http/pprof trên cổng chẩn đoán riêng của dịch vụ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profile-collection-004
+    title: Chọn khoảng lấy mẫu bao phủ đúng giai đoạn tải cần phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profile-collection-005
+    title: Giải thích vì sao CPU profile không đo trực tiếp thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profile-collection-006
+    title: Đánh giá giới hạn suy luận với profile ngắn hoặc ít mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profile-collection-007
+    title: Gắn nhãn pprof để phân tích chi phí theo nhóm công việc mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-profile-collection-008
+    title: Lưu tệp thực thi khớp với profile để đối chiếu mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reading-pprof
+  title: Đọc pprof
+  childs:
+  - slug: reading-pprof-001
+    title: Phân biệt chi phí flat và cumulative trong bảng top
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-pprof-002
+    title: Đi theo chuỗi gọi để tìm nguyên nhân tạo công việc tốn CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-pprof-003
+    title: Đọc call graph khi nhiều nhánh cùng gọi một hàm nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-pprof-004
+    title: Diễn giải chiều rộng khung trong flame graph
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-pprof-005
+    title: Dùng list để đối chiếu chi phí với dòng mã nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-pprof-006
+    title: Đọc disasm khi phép đo ở cấp dòng mã chưa đủ giải thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-pprof-007
+    title: Nhận ra ảnh hưởng của inlining và đệ quy trong cây gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-pprof-008
+    title: Lọc profile theo nhãn và phạm vi hàm cần điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-pprof-009
+    title: So sánh profile giữa hai bản xây dựng có cùng tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reading-pprof-010
+    title: Tránh kết luận từ tỷ lệ phần trăm khi tổng lượng công việc đã đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-profiles
+  title: Hồ sơ bộ nhớ
+  childs:
+  - slug: memory-profiles-001
+    title: Thu heap profile tại thời điểm bộ nhớ tăng trong chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-002
+    title: Chọn inuse_space để tìm nơi giữ nhiều byte còn sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-003
+    title: Chọn inuse_objects để tìm nhiều đối tượng nhỏ còn được giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-004
+    title: Chọn alloc_space để tìm tổng lượng byte từng được cấp phát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-005
+    title: Chọn alloc_objects để tìm đường gọi tạo nhiều đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-006
+    title: Phân biệt vị trí cấp phát với nơi đang giữ tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-007
+    title: Đọc chênh lệch heap profile trước và sau một chu kỳ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-008
+    title: Đánh giá sai số do lấy mẫu cấp phát trong heap profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-009
+    title: Hiểu độ trễ phản ánh thu hồi trong profile theo chu kỳ GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-010
+    title: Quyết định có ép GC trước khi chụp profile cho mục tiêu thí nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-profiles-011
+    title: Liên hệ allocs profile với B/op và allocs/op của benchmark
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: goroutines-and-contention
+  title: Goroutine và tranh chấp
+  childs:
+  - slug: goroutines-and-contention-001
+    title: Đọc goroutine dump để nhận diện nhóm stack lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-002
+    title: Đọc profile goroutineleak của runtime/pprof từ Go 1.27 trên chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-003
+    title: Đối chiếu goroutineleak với goroutine dump trên các tình huống chờ giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-004
+    title: Nhận diện rò rỉ nằm ngoài phạm vi phát hiện của goroutineleak
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-005
+    title: Phân biệt goroutine chờ hợp lệ với goroutine không thể kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-006
+    title: Theo dõi số lượng goroutine sau nhiều vòng tạo và hủy công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-007
+    title: Thu block profile với tỷ lệ lấy mẫu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-008
+    title: Diễn giải thời gian chờ tại thao tác đồng bộ trong block profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-009
+    title: Thu mutex profile và đọc vị trí liên quan tới tranh chấp khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-010
+    title: Phân biệt vị trí giữ khóa với vị trí goroutine đang chờ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-011
+    title: Đối chiếu contention với thời gian giữ vùng tới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-012
+    title: Đánh giá chi phí bật block và mutex profiling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: goroutines-and-contention-013
+    title: Chọn profile phù hợp khi CPU thấp nhưng độ trễ cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-timelines
+  title: Dòng thời gian thực thi
+  childs:
+  - slug: execution-timelines-001
+    title: Thu execution trace có thời lượng và kích thước được kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-002
+    title: Mở trace bằng bộ công cụ tương thích với phiên bản đã ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-003
+    title: Đọc trục thời gian goroutine và các P trong go tool trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-004
+    title: Phân biệt chạy, runnable và waiting trên một công việc mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-005
+    title: Đo khoảng từ đánh thức goroutine đến lúc được chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-006
+    title: Theo dõi sự kiện syscall và thời điểm quay lại thực thi mã Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-007
+    title: Nhận diện chờ mạng từ sự kiện và stack liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-008
+    title: Phân tích thời gian chờ channel trong đường đi một yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-009
+    title: Đối chiếu các pha GC với khoảng ứng dụng bị dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-010
+    title: Nhận ra thiếu CPU khi nhiều goroutine ở trạng thái runnable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-timelines-011
+    title: Kết hợp profile và trace để kiểm tra cùng một giả thuyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-trace-context
+  title: Ngữ cảnh trên trace
+  childs:
+  - slug: execution-trace-context-001
+    title: Gắn runtime/trace task với một công việc xuyên nhiều goroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-trace-context-002
+    title: Đánh dấu region cho một giai đoạn xử lý cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-trace-context-003
+    title: Thêm trace log với dữ liệu mẫu đủ để nhận diện sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-trace-context-004
+    title: Giữ liên kết task khi truyền context sang goroutine khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-trace-context-005
+    title: Đối chiếu thời điểm tăng p99 với task có độ trễ bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-trace-context-006
+    title: Phân biệt execution trace với trace phân tán của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-trace-context-007
+    title: Kiểm tra hỗ trợ flight recorder theo phiên bản Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-trace-context-008
+    title: Chọn dung lượng lưu sự kiện gần nhất cho flight recorder
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-trace-context-009
+    title: Kích hoạt lưu trace từ bộ đệm khi vượt ngưỡng độ trễ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-trace-context-010
+    title: Đo chi phí ghi trace và kiểm tra dữ liệu có đủ trước thời điểm kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: optimization-strategies
+  title: Chọn cách tối ưu
+  childs:
+  - slug: optimization-strategies-001
+    title: Ưu tiên thay đổi thuật toán từ bằng chứng về lượng công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-strategies-002
+    title: Giảm tính toán lặp lại bằng bộ nhớ đệm có giới hạn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-strategies-003
+    title: Quyết định có giảm cấp phát dựa trên CPU GC và alloc profile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-strategies-004
+    title: Chọn số worker từ điểm bão hòa thay vì số goroutine đang có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-strategies-005
+    title: Chia shard khi một khóa chung là nút thắt đã được đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-strategies-006
+    title: Gộp thao tác theo lô để giảm chi phí đồng bộ mỗi phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-strategies-007
+    title: Đánh giá đánh đổi giữa kích thước lô và độ trễ chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-strategies-008
+    title: Giữ một thay đổi trong mỗi thí nghiệm để xác định nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: optimization-strategies-009
+    title: Đặt ngưỡng quay lại cấu hình ban đầu trước khi thử tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: profile-guided-optimization
+  title: Tối ưu bằng PGO
+  childs:
+  - slug: profile-guided-optimization-001
+    title: Chọn CPU profile có tải đại diện để dùng cho PGO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profile-guided-optimization-002
+    title: Xây dựng chương trình với default.pgo và xác minh chế độ đã dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profile-guided-optimization-003
+    title: Đối chiếu hành vi PGO và định dạng profile theo phiên bản Go
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profile-guided-optimization-004
+    title: So sánh bản có PGO và bản cơ sở với cùng công cụ xây dựng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profile-guided-optimization-005
+    title: Nhận ra profile mất tính đại diện sau khi đường xử lý thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profile-guided-optimization-006
+    title: Đo PGO trên cả luồng phổ biến và đầu vào hiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profile-guided-optimization-007
+    title: Kiểm tra kích thước tệp thực thi và ngân sách tài nguyên sau PGO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: profile-guided-optimization-008
+    title: Quyết định làm mới hoặc loại profile khi kết quả không còn cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structured-logging
+  title: Log có cấu trúc
+  childs:
+  - slug: structured-logging-001
+    title: Tạo bản ghi bằng log/slog với trường có kiểu dữ liệu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-002
+    title: Nhóm thuộc tính để giữ cấu trúc log nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-003
+    title: Đặt mức log theo giá trị chẩn đoán của sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-004
+    title: Truyền context vào lời gọi log và hiểu dữ liệu không được tự thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-005
+    title: Gắn mã yêu cầu và mã trace vào log của chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-006
+    title: Dùng LogValuer để che dữ liệu nhạy cảm giả lập trước khi ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-007
+    title: Kiểm tra JSONHandler tạo đầu ra có thể được hệ thống thu nhận đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-008
+    title: Tránh tính thuộc tính tốn CPU khi mức log bị tắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-009
+    title: Loại bản ghi trùng ở các lớp cùng xử lý một lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-010
+    title: Giới hạn log tần suất cao và đo ảnh hưởng tới p99
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-logging-011
+    title: Phát hiện áp lực đầu ra log khi đích ghi chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-metrics
+  title: Số liệu dịch vụ
+  childs:
+  - slug: service-metrics-001
+    title: Chọn counter, gauge hoặc histogram trong Prometheus theo ý nghĩa đại lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-002
+    title: Tính tốc độ yêu cầu và tỷ lệ lỗi từ counter có thể reset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-003
+    title: Thiết kế bucket histogram quanh ngưỡng độ trễ cần đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-004
+    title: Tổng hợp histogram giữa các bản sao dịch vụ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-005
+    title: Tránh dùng trung bình để kết luận về độ trễ đuôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-006
+    title: Ước lượng số chuỗi thời gian từ tổ hợp giá trị nhãn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-007
+    title: Thay mã yêu cầu trong nhãn bằng chiều dữ liệu có số giá trị hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-008
+    title: Đo thời gian đợi và mức sử dụng của pool kết nối mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-009
+    title: Theo dõi độ dài hàng đợi và tuổi công việc chờ trong worker pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-010
+    title: Đối chiếu số liệu ứng dụng với runtime và tiến trình trên cùng mốc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-metrics-011
+    title: Đánh giá chi phí thu thập và xuất metrics khi tải tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: health-and-slos
+  title: Sức khỏe và SLO
+  childs:
+  - slug: health-and-slos-001
+    title: Tách liveness khỏi khả năng phục vụ yêu cầu thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-slos-002
+    title: Thiết kế readiness dựa trên điều kiện nhận thêm công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-slos-003
+    title: Đặt startup check cho chương trình cần thời gian khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-slos-004
+    title: Tránh để health check tạo thêm áp lực lên phụ thuộc đang chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-slos-005
+    title: Xác định SLI từ tập yêu cầu hợp lệ của dịch vụ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-slos-006
+    title: Đặt SLO và ngân sách lỗi theo cửa sổ thời gian cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-slos-007
+    title: Thiết kế cảnh báo dựa trên tốc độ tiêu hao ngân sách lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: health-and-slos-008
+    title: Kiểm tra readiness và thoát tiến trình khi dừng dịch vụ có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distributed-tracing
+  title: Trace phân tán
+  childs:
+  - slug: distributed-tracing-001
+    title: Khởi tạo OpenTelemetry tracer provider cho chương trình mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-002
+    title: Tạo span và kết thúc đúng vòng đời công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-003
+    title: Giữ quan hệ cha con khi truyền context qua các hàm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-004
+    title: Truyền trace context qua HTTP giữa hai dịch vụ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-005
+    title: Cấu hình lan truyền context cho lời gọi gRPC mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-006
+    title: Gắn span cho truy vấn cơ sở dữ liệu giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-007
+    title: Nối công việc qua hàng đợi bằng context và span link phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-008
+    title: Ghi lỗi và đặt span status theo kết quả thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-009
+    title: Chọn thuộc tính span có giá trị chẩn đoán và kích thước hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-010
+    title: Phân biệt quyết định sampling ở đầu trace và sau khi thu trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-011
+    title: Đánh giá khả năng bỏ sót yêu cầu chậm khi sampling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-012
+    title: Cấu hình exporter và kiểm tra span tới đích thu nhận mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-013
+    title: Giới hạn hàng đợi của batch processor khi exporter chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-014
+    title: Theo dõi span bị loại khi hàng đợi xuất dữ liệu đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-tracing-015
+    title: Flush telemetry khi tắt chương trình trong thời hạn cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostic-data-collection
+  title: Thu thập chẩn đoán
+  childs:
+  - slug: diagnostic-data-collection-001
+    title: Giới hạn truy cập endpoint chẩn đoán trong môi trường mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-data-collection-002
+    title: Chọn dữ liệu tối thiểu cần thu theo triệu chứng đang điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-data-collection-003
+    title: Đồng bộ mốc thời gian giữa log, metrics, profile và trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-data-collection-004
+    title: Thu profile trong đúng cửa sổ xảy ra bất thường mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-data-collection-005
+    title: Đặt giới hạn thời lượng và số lần thu để kiểm soát chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-data-collection-006
+    title: Ghi nhận cấu hình và phiên bản cùng bộ hồ sơ chẩn đoán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-data-collection-007
+    title: Đối chiếu độ trễ phụ thuộc với thời gian chờ pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-data-collection-008
+    title: Đặt điều kiện rollback khi lỗi hoặc p99 vượt ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-data-collection-009
+    title: Xác minh phục hồi sau rollback bằng tải và số liệu tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostic-data-collection-010
+    title: Viết báo cáo sự cố giả lập từ bằng chứng và giả thuyết đã loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: p99-investigation
+  title: Điều tra p99
+  childs:
+  - slug: p99-investigation-001
+    title: Tái hiện hồi quy p99 từ 80 ms lên 300 ms với cùng bộ dữ liệu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: p99-investigation-002
+    title: Kiểm tra số mẫu và tỷ lệ lỗi trước khi tin vào phân vị đuôi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: p99-investigation-003
+    title: Phân tách thời gian xử lý và thời gian nằm trong hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: p99-investigation-004
+    title: Dùng execution trace xác định runnable delay trong yêu cầu chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: p99-investigation-005
+    title: Đối chiếu CPU throttling với các đợt tăng độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: p99-investigation-006
+    title: Kiểm tra sự trùng khớp giữa khoảng GC và yêu cầu vượt ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: p99-investigation-007
+    title: Theo trace phân tán để định vị phụ thuộc chậm được mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: p99-investigation-008
+    title: Chọn một biện pháp và kiểm tra p99 dưới cùng tốc độ đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cpu-usage-investigation
+  title: Điều tra tải CPU
+  childs:
+  - slug: cpu-usage-investigation-001
+    title: Tái hiện CPU tăng từ một lõi lên hai lõi ở cùng thông lượng mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-usage-investigation-002
+    title: Chuẩn hóa CPU theo số yêu cầu thành công trước khi so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-usage-investigation-003
+    title: Tìm đường gọi tăng chi phí bằng CPU profile đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-usage-investigation-004
+    title: Phân biệt CPU ứng dụng với CPU dành cho GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-usage-investigation-005
+    title: Kiểm tra vòng lặp thử lại có tạo công việc thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-usage-investigation-006
+    title: Đo ảnh hưởng của thay đổi thuật toán trên nhiều kích thước đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cpu-usage-investigation-007
+    title: Xác minh giảm CPU không đổi kết quả và không làm p99 xấu đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: memory-retention-investigation
+  title: Điều tra giữ bộ nhớ
+  childs:
+  - slug: memory-retention-investigation-001
+    title: Tái hiện RSS tăng sau từng vòng tải rồi trở về trạng thái nhàn rỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-retention-investigation-002
+    title: So sánh heap còn sống với RSS để chọn hướng điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-retention-investigation-003
+    title: Tìm đường cấp phát có inuse_space tăng qua nhiều lần chụp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-retention-investigation-004
+    title: Tái hiện buffer lớn bị giữ bởi slice nhỏ trong bộ nhớ đệm mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-retention-investigation-005
+    title: Phát hiện goroutine không kết thúc đang giữ tham chiếu tới dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-retention-investigation-006
+    title: Đối chiếu số đối tượng còn sống với chính sách loại bỏ của map mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-retention-investigation-007
+    title: Kiểm tra phần RSS ngoài heap khi heap profile đã ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: memory-retention-investigation-008
+    title: Xác minh bộ nhớ đạt trạng thái ổn định sau nhiều chu kỳ tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: gc-pressure-investigation
+  title: Điều tra áp lực GC
+  childs:
+  - slug: gc-pressure-investigation-001
+    title: Tạo đợt cấp phát mẫu có cùng kết quả nhưng lượng đối tượng tăng mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-pressure-investigation-002
+    title: Đọc gctrace để phân biệt tăng tần suất với tăng thời gian mỗi chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-pressure-investigation-003
+    title: Đối chiếu mutator assist với độ trễ yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-pressure-investigation-004
+    title: Nhận diện heap còn sống sát GOMEMLIMIT trong số liệu runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-pressure-investigation-005
+    title: So sánh giảm cấp phát với thay đổi GOGC trong hai thí nghiệm riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-pressure-investigation-006
+    title: Đo CPU, bộ nhớ đỉnh và p99 khi điều chỉnh giới hạn mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: gc-pressure-investigation-007
+    title: Kiểm tra cấu hình đã chọn trên cả tải đều và tải đột biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contention-investigation
+  title: Điều tra tranh chấp
+  childs:
+  - slug: contention-investigation-001
+    title: Tạo workload mẫu có một khóa chung và phân bố khóa kiểm soát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-investigation-002
+    title: Đọc mutex profile để chọn vùng tới hạn cần khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-investigation-003
+    title: Dùng trace kiểm tra thời gian chờ thực tế của goroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-investigation-004
+    title: Đo ảnh hưởng khi đưa công việc tốn thời gian ra ngoài vùng khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-investigation-005
+    title: Kiểm tra sharding với cả khóa phân bố đều và khóa nóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-investigation-006
+    title: Đánh giá batching theo thông lượng và thời gian chờ phần tử cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-investigation-007
+    title: Chạy race detector và xác minh bất biến sau thay đổi đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contention-investigation-008
+    title: Giữ phương án ban đầu khi chi phí bộ nhớ vượt lợi ích giảm chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: diagnostics-capstone
+  title: Đồ án chẩn đoán
+  childs:
+  - slug: diagnostics-capstone-001
+    title: Xây chương trình mẫu có yêu cầu, cấp phát và kết quả đầu ra xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-002
+    title: Lập bộ tải giả lập cùng tiêu chí CPU, p99 và bộ nhớ trước khi sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-003
+    title: Đóng gói cấu hình để người khác chạy lại được đường cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-004
+    title: Thu bộ CPU, heap và block profile trên cùng kịch bản tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-005
+    title: Định vị buffer bị giữ và vùng tranh chấp từ bằng chứng thu được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-006
+    title: Chọn một thay đổi với dự đoán định lượng về kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-007
+    title: So sánh nhiều lượt benchmark bằng benchstat sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-008
+    title: Kiểm tra kết quả đầu ra tương đương trên đầu vào thường và ca biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-009
+    title: Xác minh không có data race trong các đường xử lý đồng thời đã sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-010
+    title: Đo thông lượng, p99 và bộ nhớ ở mức tải chưa bão hòa lẫn gần bão hòa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-011
+    title: Thử tải kéo dài để tìm hồi quy chỉ xuất hiện sau nhiều chu kỳ GC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-012
+    title: Ghi lại rủi ro đánh đổi và ngưỡng khôi phục cấu hình ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: diagnostics-capstone-013
+    title: Báo cáo mức cải thiện kèm số mẫu, độ bất định và giới hạn suy luận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

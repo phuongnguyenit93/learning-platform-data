@@ -1,0 +1,2604 @@
+menu:
+- slug: production-line-decisions
+  title: Quyết định trên chuyền
+  childs:
+  - slug: production-line-decisions-001
+    title: Chuyển mục tiêu giao hàng, sản lượng và chất lượng thành câu hỏi phân tích trên dây chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-line-decisions-002
+    title: Phân biệt hiệu suất thiết bị, công suất hệ thống và sản lượng đạt có thể bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-line-decisions-003
+    title: Chọn đơn vị phân tích theo máy, công đoạn, lô, sản phẩm duy nhất và ca sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-line-decisions-004
+    title: Liên kết tổn thất thời gian với thiếu sản lượng đạt thay vì chỉ với số phút dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-line-decisions-005
+    title: Đặt chỉ số bảo vệ khi tăng tốc có thể làm tăng lỗi, làm lại và hao hụt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-line-decisions-006
+    title: Xác định quyết định ngắn hạn trong ca và quyết định cải tiến cần theo dõi nhiều chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-line-decisions-007
+    title: Lập giả định về tốc độ chuẩn, thời gian được lên kế hoạch và phạm vi sản phẩm đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-line-decisions-008
+    title: Tách phân tích hiệu quả thực tế khỏi quy trình phát hành lệnh và truy xuất lô nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: machines-and-runtime
+  title: Máy và thời gian chạy
+  childs:
+  - slug: machines-and-runtime-001
+    title: Ghép máy, lệnh, lô và công đoạn theo khoảng thời gian thực sự chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machines-and-runtime-002
+    title: Phân biệt lịch dự kiến với thời điểm thiết lập, bắt đầu chạy và kết thúc thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machines-and-runtime-003
+    title: Giữ lịch sử thay đổi máy hoặc công đoạn của cùng một lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machines-and-runtime-004
+    title: Xử lý một máy chạy nhiều lệnh đồng thời hoặc nhiều lòng khuôn trong một chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machines-and-runtime-005
+    title: Biểu diễn một lô đi qua nhiều máy và nhiều nhánh công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machines-and-runtime-006
+    title: Nối số đếm tại máy với đơn vị sản phẩm và hệ số quy đổi có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machines-and-runtime-007
+    title: Phân biệt thời điểm phát sinh trên thiết bị với thời điểm dữ liệu được nhập vào hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machines-and-runtime-008
+    title: Đối chiếu phân công thực tế khi máy hoặc lô được chuyển giữa ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: machines-and-runtime-009
+    title: Lập bộ dòng thời gian có thể kiểm tra cho lệnh chồng lấn và sản xuất qua ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shop-floor-data-quality
+  title: Chất lượng dữ liệu xưởng
+  childs:
+  - slug: shop-floor-data-quality-001
+    title: Đối chiếu dữ liệu điều khiển máy, nhật ký vận hành và kết quả ghi nhận sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-data-quality-002
+    title: Căn chỉnh đồng hồ thiết bị trước khi ghép dừng máy với lô đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-data-quality-003
+    title: Phát hiện tín hiệu mất, trạng thái giữ cũ và khoảng thời gian không biết máy có chạy hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-data-quality-004
+    title: Xử lý bộ đếm bị đặt lại, tràn số hoặc ghi lặp sau khi kết nối lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-data-quality-005
+    title: Phân biệt chu kỳ thật với xung cảm biến lặp và sản phẩm chạy thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-data-quality-006
+    title: Kiểm tra mã nguyên nhân thiếu hoặc đổi định nghĩa giữa các ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-data-quality-007
+    title: Theo dõi độ trễ của kết quả kiểm tra chất lượng so với thời điểm sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-data-quality-008
+    title: Đối chiếu số lượng ghi tay với số máy và sổ nhập bán thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-data-quality-009
+    title: Bảo lưu số liệu đã chốt khi nhật ký hoặc kết quả chất lượng được sửa hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shop-floor-data-quality-010
+    title: Đặt điều kiện dữ liệu đủ tin cậy trước khi xếp hạng tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shift-calendars-and-boundaries
+  title: Lịch và ranh giới ca
+  childs:
+  - slug: shift-calendars-and-boundaries-001
+    title: Dựng cửa sổ ca theo lịch vận hành thực tế thay vì chỉ theo ngày lịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-calendars-and-boundaries-002
+    title: Tách thời gian ngoài kế hoạch sản xuất khỏi thời gian dừng trong ca được lên kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-calendars-and-boundaries-003
+    title: Xử lý ca qua nửa đêm, làm thêm và thay đổi lịch giữa kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-calendars-and-boundaries-004
+    title: Phân bổ sự kiện dừng kéo qua ranh giới ca mà không nhân đôi thời lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-calendars-and-boundaries-005
+    title: Giữ liên kết sản lượng với thời điểm hoàn thành thay vì mặc định thuộc ca mở lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-calendars-and-boundaries-006
+    title: Phân biệt nghỉ theo lịch, bảo trì đã lên kế hoạch và thiếu lệnh để chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-calendars-and-boundaries-007
+    title: Đối chiếu các mẫu số thời gian khi nhà máy thay đổi chính sách tính thời gian kế hoạch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-calendars-and-boundaries-008
+    title: So sánh ca với độ dài, cơ cấu sản phẩm và nguồn lực hỗ trợ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shift-calendars-and-boundaries-009
+    title: Lập cầu nối từ thời gian lịch đến thời gian được kỳ vọng tạo sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: time-loss-tree
+  title: Cây tổn thất thời gian
+  childs:
+  - slug: time-loss-tree-001
+    title: Thiết kế cây thời gian loại trừ lẫn nhau từ kế hoạch đến chạy máy có hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-loss-tree-002
+    title: Phân biệt dừng máy, đổi chuyền, chạy chậm và tổn thất vì sản phẩm không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-loss-tree-003
+    title: Quy định thứ tự ưu tiên khi nhiều nguyên nhân cùng xuất hiện trong một khoảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-loss-tree-004
+    title: Tách trạng thái máy không chạy do hỏng, thiếu vật tư, chờ người và bị công đoạn khác chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-loss-tree-005
+    title: Đối chiếu thời lượng theo nguyên nhân với toàn bộ cửa sổ ca để phát hiện thiếu hoặc trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-loss-tree-006
+    title: Phân biệt nguyên nhân trực tiếp được ghi nhận với nguyên nhân gốc cần kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-loss-tree-007
+    title: Chuyển từng lớp tổn thất thời gian thành mức thiếu sản lượng theo tốc độ chuẩn tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-loss-tree-008
+    title: Kiểm tra ảnh hưởng của phần thời gian chưa phân loại đến thứ tự ưu tiên cải tiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-loss-tree-009
+    title: So sánh cây tổn thất hai ca sau khi chuẩn hóa cơ cấu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: time-loss-tree-010
+    title: Duy trì lịch sử phân loại khi bộ mã dừng máy được sửa đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: downtime-and-minor-stops
+  title: Dừng máy và dừng ngắn
+  childs:
+  - slug: downtime-and-minor-stops-001
+    title: Gộp tín hiệu trạng thái liên tiếp thành lần dừng với quy tắc bắt đầu và kết thúc rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: downtime-and-minor-stops-002
+    title: Phân biệt một sự cố kéo dài với nhiều lần dừng ngắn lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: downtime-and-minor-stops-003
+    title: Kiểm tra độ nhạy của tổn thất với ngưỡng thời lượng phân biệt dừng và giảm tốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: downtime-and-minor-stops-004
+    title: Đo tần suất, thời lượng và phần sản lượng mất theo loại dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: downtime-and-minor-stops-005
+    title: Xử lý nhiều máy dừng đồng thời để không cộng quá mức tổn thất của cả chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: downtime-and-minor-stops-006
+    title: Phân tích dừng theo máy, sản phẩm, công đoạn và thời điểm trong ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: downtime-and-minor-stops-007
+    title: Tách thời gian xử lý kỹ thuật khỏi chờ hỗ trợ, chờ phụ tùng và chờ xác nhận chạy lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: downtime-and-minor-stops-008
+    title: Theo dõi trạng thái phục hồi sau dừng trước khi máy trở lại tốc độ và chất lượng ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: downtime-and-minor-stops-009
+    title: Ưu tiên giảm dừng theo ảnh hưởng ở nút thắt thay vì chỉ theo tổng phút của từng máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: downtime-and-minor-stops-010
+    title: Đối chiếu nhóm nguyên nhân đứng đầu với các đoạn nhật ký có thể kiểm tra lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: changeovers-and-startup
+  title: Đổi chuyền và khởi động
+  childs:
+  - slug: changeovers-and-startup-001
+    title: Chọn mốc kết thúc sản phẩm đạt cuối của mã cũ và sản phẩm đạt ổn định đầu của mã mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: changeovers-and-startup-002
+    title: Tách chuẩn bị ngoài máy, thao tác dừng máy và giai đoạn ổn định sau đổi chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: changeovers-and-startup-003
+    title: Phân tích thời gian đổi chuyền theo cặp sản phẩm trước sau thay vì chỉ theo máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: changeovers-and-startup-004
+    title: Xử lý đổi khuôn, vệ sinh và hiệu chỉnh diễn ra đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: changeovers-and-startup-005
+    title: Đối chiếu thời gian đổi chuyền được báo cáo với tốc độ và lỗi trong giai đoạn khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: changeovers-and-startup-006
+    title: Đo sản phẩm thử, vật tư hao hụt và làm lại phát sinh trước khi đạt điều kiện chạy ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: changeovers-and-startup-007
+    title: Tách ảnh hưởng của cỡ lô khỏi cải thiện thực tế trong thao tác đổi chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: changeovers-and-startup-008
+    title: Đánh giá chuẩn bị trước có giảm tổng thời gian hay chỉ chuyển việc sang nhóm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: changeovers-and-startup-009
+    title: Kiểm tra tính bền vững của cải tiến đổi chuyền trên nhiều cặp sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: speed-and-cycle-times
+  title: Tốc độ và chu kỳ
+  childs:
+  - slug: speed-and-cycle-times-001
+    title: Chọn tốc độ chuẩn có hiệu lực theo tổ hợp máy, sản phẩm, khuôn và điều kiện vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speed-and-cycle-times-002
+    title: Phân biệt chu kỳ lý tưởng, chu kỳ định mức được duyệt và chu kỳ thực tế quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speed-and-cycle-times-003
+    title: Căn chỉnh tốc độ chuẩn khi cùng máy đổi sản phẩm trong một ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speed-and-cycle-times-004
+    title: Xử lý một chu kỳ tạo nhiều sản phẩm với số lòng khuôn đang hoạt động thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speed-and-cycle-times-005
+    title: Đo giảm tốc từ thời gian chạy và sản lượng mà không tính lặp các khoảng dừng đã ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speed-and-cycle-times-006
+    title: Phân tích phân bố chu kỳ để nhận diện chạy chậm kéo dài và ngắt quãng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speed-and-cycle-times-007
+    title: Kiểm tra hiệu suất tốc độ vượt mức hợp lý do sai chuẩn hoặc sai đơn vị sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speed-and-cycle-times-008
+    title: Đối chiếu tăng tốc với lỗi chất lượng, tiêu hao và mức ổn định sau đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speed-and-cycle-times-009
+    title: Tách thay đổi hiệu suất do cơ cấu sản phẩm khỏi cải thiện trong cùng tổ hợp máy sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: speed-and-cycle-times-010
+    title: Quy đổi tổn thất tốc độ về thời lượng hoặc sản lượng tương đương với giả định được ghi rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: equipment-effectiveness
+  title: Hiệu suất thiết bị
+  childs:
+  - slug: equipment-effectiveness-001
+    title: Nối mức sẵn sàng, hiệu suất tốc độ và tỷ lệ chất lượng bằng cùng phạm vi thời gian và sản lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: equipment-effectiveness-002
+    title: Đối chiếu hiệu suất thiết bị tổng thể với cây tổn thất để tránh đếm trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: equipment-effectiveness-003
+    title: Tính thành phần chất lượng OEE bằng số sản phẩm đạt ngay trên tổng sản phẩm duy nhất xử lý lần đầu tại cùng máy
+      và kỳ đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: equipment-effectiveness-004
+    title: Xử lý máy không có kế hoạch chạy để không biến thời gian ngoài kế hoạch thành hiệu suất thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: equipment-effectiveness-005
+    title: Tổng hợp hiệu suất nhiều sản phẩm bằng thời gian chuẩn tương đương thay vì trung bình tỷ lệ đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: equipment-effectiveness-006
+    title: Phân biệt hiệu suất của từng máy với hiệu quả của toàn bộ dây chuyền nối tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: equipment-effectiveness-007
+    title: Kiểm tra máy có chỉ số tốt nhưng tạo tồn bán thành phẩm thay vì tăng đầu ra cuối chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: equipment-effectiveness-008
+    title: Đánh giá tính so sánh khi lịch chạy hoặc định nghĩa sản phẩm đạt thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: equipment-effectiveness-009
+    title: Đối chiếu mẫu số riêng của mức sẵn sàng, hiệu suất tốc độ và chất lượng trước khi tổng hợp OEE
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-and-batch-flow
+  title: Dòng sản phẩm và lô
+  childs:
+  - slug: product-and-batch-flow-001
+    title: Sử dụng quan hệ truy xuất lô đã được cung cấp để nối sản phẩm qua từng công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-and-batch-flow-002
+    title: Theo dõi lô tách, lô gộp và phần vật tư được chuyển sang nhánh xử lý khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-and-batch-flow-003
+    title: Phân biệt sản phẩm duy nhất với số lượt qua máy và số bản ghi kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-and-batch-flow-004
+    title: Xử lý chuyển đổi đơn vị giữa khối lượng, chiều dài, bán thành phẩm và thành phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-and-batch-flow-005
+    title: Giữ phiên bản định mức quy đổi khi công thức hoặc quy cách sản phẩm thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-and-batch-flow-006
+    title: Nối vòng quay lại công đoạn cũ với lần xử lý ban đầu của cùng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-and-batch-flow-007
+    title: Phân biệt sản phẩm chạy thử, lấy mẫu phá hủy và sản phẩm thương mại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-and-batch-flow-008
+    title: Đối chiếu số vào, số ra, số loại và tồn đang xử lý trên từng công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-and-batch-flow-009
+    title: Kiểm tra phần sản lượng chưa thể gán về lô hoặc không đủ độ chi tiết để đếm duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-and-batch-flow-010
+    title: Ghi rõ phạm vi truy xuất khi chỉ theo dõi được ở mức lô thay vì từng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: first-pass-yield
+  title: Sản lượng đạt lần đầu
+  childs:
+  - slug: first-pass-yield-001
+    title: Định nghĩa đạt ngay lần đầu trên tập sản phẩm duy nhất đã hoàn thành lần xử lý đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-002
+    title: Tách sản phẩm chờ kết quả kiểm tra khỏi sản phẩm đã được xác nhận không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-003
+    title: Phân biệt số sản phẩm lỗi với số lỗi khi một sản phẩm có nhiều khuyết tật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-004
+    title: Đo tỷ lệ đạt theo công đoạn và tỷ lệ đi hết tuyến mà không cần xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-005
+    title: Kiểm tra điều kiện trước khi nhân các tỷ lệ công đoạn để diễn giải tỷ lệ đạt toàn tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-006
+    title: Đối chiếu sản lượng đạt lần đầu với tổng số đạt cuối cùng sau làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-007
+    title: Tách lô đầu vào chưa đi hết tuyến khỏi mẫu đánh giá đầu ra hoàn chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-008
+    title: So sánh chất lượng trong cùng mã sản phẩm, công đoạn và kế hoạch kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-009
+    title: Bài đối chiếu một trăm sản phẩm đầu vào có đạt ngay, làm lại và loại bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-010
+    title: Lập cầu nối số sản phẩm duy nhất với tổng lượt xử lý để giải thích chênh lệch tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: first-pass-yield-011
+    title: Đánh giá thay đổi tỷ lệ đạt khi tiêu chí kiểm tra hoặc mức lấy mẫu được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rework-and-scrap
+  title: Vòng làm lại và loại bỏ
+  childs:
+  - slug: rework-and-scrap-001
+    title: Nối từng vòng làm lại với sản phẩm hoặc lô gốc và nguyên nhân phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-scrap-002
+    title: Phân biệt sửa chữa để đạt chuẩn, hạ cấp chất lượng và xử lý lại để bán mục đích khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-scrap-003
+    title: Đo số vòng xử lý và thời lượng bổ sung trên sản phẩm không đạt lần đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-scrap-004
+    title: Theo dõi sản phẩm qua nhiều vòng làm lại trước khi đạt hoặc bị loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-scrap-005
+    title: Tách loại ngay ở công đoạn phát sinh với loại sau khi đã tích lũy thêm chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-scrap-006
+    title: Đối chiếu sản lượng đạt cuối chuyền với tổng lượt qua máy có chứa phần làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-scrap-007
+    title: Đánh giá làm lại chiếm công suất của sản phẩm mới tại công đoạn giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-scrap-008
+    title: Kiểm tra vật tư bổ sung, tháo lắp và tổn thất phát sinh riêng trong vòng làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-scrap-009
+    title: Đo hiệu quả xử lý lại bằng tỷ lệ thu hồi đạt cùng chi phí và thời gian đã sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-and-scrap-010
+    title: Giữ sản phẩm đang chờ quyết định xử lý trong bảng đối chiếu thay vì coi là đã loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-quantity-reconciliation
+  title: Cân bằng sản lượng
+  childs:
+  - slug: production-quantity-reconciliation-001
+    title: Lập cầu nối tồn đầu, đầu vào, đầu ra đạt, đầu ra loại và tồn cuối theo công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-quantity-reconciliation-002
+    title: Phân biệt lượng chuyển công đoạn với lượng được hoàn thành thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-quantity-reconciliation-003
+    title: Đối chiếu sản lượng cuối chuyền với giao dịch nhập kho và trạng thái kiểm tra chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-quantity-reconciliation-004
+    title: Xử lý sản phẩm được giữ để chờ giải phóng lô sau khi đã hoàn thành chế tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-quantity-reconciliation-005
+    title: Tách tổn thất vật lý khỏi chênh lệch do quy đổi đơn vị hoặc thời điểm ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-quantity-reconciliation-006
+    title: Đối chiếu cân bằng lượng khi có lô tách gộp, lấy mẫu và chuyển hướng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-quantity-reconciliation-007
+    title: Kiểm tra chênh lệch số đếm máy với sản phẩm duy nhất trong kỳ có làm lại nhiều vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-quantity-reconciliation-008
+    title: Phân tích số liệu theo lứa đầu vào để tránh gán sản phẩm của kỳ trước vào chất lượng kỳ này
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-quantity-reconciliation-009
+    title: Lập danh sách chênh lệch cần điều tra trước khi công bố tỷ lệ thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: measurement-system-quality
+  title: Chất lượng phép đo
+  childs:
+  - slug: measurement-system-quality-001
+    title: Nối kết quả đo với thiết bị, phương pháp, thời điểm và điều kiện kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-system-quality-002
+    title: Phân biệt biến động thật của sản phẩm với sai số của hệ thống đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-system-quality-003
+    title: Đánh giá độ lặp lại và khác biệt giữa người đo trong một bài toán dung sai cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-system-quality-004
+    title: Kiểm tra độ chệch, độ phân giải và thay đổi hiệu chuẩn của thiết bị đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-system-quality-005
+    title: Phân tích độ nhất quán khi phân loại đạt không đạt bằng kiểm tra trực quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-system-quality-006
+    title: Đối chiếu kết quả gần giới hạn dung sai khi thiết bị và cách làm tròn khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-system-quality-007
+    title: Theo dõi thay đổi phương pháp đo làm dịch chuyển phân bố mà không phải quá trình đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-system-quality-008
+    title: Kiểm tra tính đại diện của mẫu đo theo vị trí sản phẩm, máy và thời điểm trong lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: measurement-system-quality-009
+    title: Đặt điều kiện hệ thống đo đủ tin cậy trước khi đánh giá ổn định hoặc năng lực quá trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-variation
+  title: Biến động quá trình
+  childs:
+  - slug: process-variation-001
+    title: Tách biến động trong nhóm ngắn hạn với biến động giữa ca, lô và thời gian dài hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-variation-002
+    title: Chọn nhóm đo hợp lý để giữ thông tin về biến động phát sinh trong cùng điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-variation-003
+    title: Phân tích quan hệ giữa đặc tính chất lượng và nhiệt độ, tốc độ hoặc điều kiện máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-variation-004
+    title: Xử lý dữ liệu có phụ thuộc theo thời gian và mẫu lấy theo chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-variation-005
+    title: Phân biệt biến động thường gặp với thay đổi có nguyên nhân cần điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-variation-006
+    title: Tách dịch chuyển trung tâm khỏi tăng độ phân tán của cùng một đặc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-variation-007
+    title: Kiểm tra tác động của trộn sản phẩm, khuôn và nguồn vật tư lên hình dạng phân bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-variation-008
+    title: Đánh giá thay đổi quá trình với độ lớn có ý nghĩa đối với dung sai và tỷ lệ không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-variation-009
+    title: Ghi rõ quan hệ quan sát giữa điều kiện chạy và lỗi chưa tự chứng minh nguyên nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-stability
+  title: Ổn định quá trình
+  childs:
+  - slug: process-stability-001
+    title: Chọn biểu đồ theo dõi phù hợp với đại lượng liên tục, tỷ lệ lỗi và số khuyết tật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stability-002
+    title: Xác định giai đoạn nền đủ nhất quán trước khi lập giới hạn kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stability-003
+    title: Phân biệt giới hạn kiểm soát từ quá trình với giới hạn dung sai của sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stability-004
+    title: Xử lý cỡ mẫu thay đổi giữa các lô trong theo dõi tỷ lệ không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stability-005
+    title: Nhận diện tín hiệu dịch chuyển, xu hướng và biến động bất thường theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stability-006
+    title: Kiểm tra cảnh báo giả do tự tương quan, lấy mẫu quá dày hoặc gộp nhiều chế độ chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stability-007
+    title: Liên kết tín hiệu với đổi vật tư, đổi thiết lập và sự kiện máy có thời gian phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stability-008
+    title: Giữ phần dữ liệu có nguyên nhân đặc biệt trong hồ sơ điều tra thay vì xóa để làm đẹp giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stability-009
+    title: Cập nhật đường nền sau thay đổi đã được xác nhận mà vẫn giữ khả năng so sánh lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-stability-010
+    title: Xác định quá trình chưa ổn định cần được xử lý trước khi diễn giải chỉ số năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-capability
+  title: Năng lực đáp ứng dung sai
+  childs:
+  - slug: process-capability-001
+    title: Kiểm tra hệ thống đo, tính ổn định và phạm vi sản phẩm trước khi tính năng lực quá trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-002
+    title: Đối chiếu khoảng dung sai với độ phân tán ngắn hạn và toàn bộ giai đoạn quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-003
+    title: Phân biệt chỉ số phản ánh độ rộng phân bố với chỉ số có xét lệch tâm quá trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-004
+    title: Đánh giá dung sai một phía và đặc tính có giới hạn vật lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-005
+    title: Kiểm tra giả định phân bố trước khi chuyển chỉ số năng lực thành tỷ lệ ngoài chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-006
+    title: Xử lý dữ liệu lệch, nhiều đỉnh và hỗn hợp nhiều khuôn mà không ép vào một phân bố chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-007
+    title: Đưa độ bất định của ước lượng vào kết luận khi số mẫu còn ít
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-008
+    title: Đối chiếu tỷ lệ ngoài dung sai dự kiến với kết quả kiểm tra thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-009
+    title: Giải thích vì sao một giá trị chỉ số cao không chứng minh quá trình bất ổn sẽ tiếp tục đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-010
+    title: Tách năng lực đáp ứng dung sai khỏi công suất sản xuất và hiệu suất sử dụng máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-capability-011
+    title: Đặt điều kiện cần theo dõi lại sau thay đổi vật tư, công cụ hoặc thiết lập vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: line-bottlenecks
+  title: Nút thắt dây chuyền
+  childs:
+  - slug: line-bottlenecks-001
+    title: Xác định công đoạn giới hạn bằng dòng đầu ra, mức sử dụng và trạng thái chờ liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: line-bottlenecks-002
+    title: Phân biệt máy chạy nhiều nhất với nút thắt thực sự của tuyến sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: line-bottlenecks-003
+    title: Tách dừng vì thiếu đầu vào với dừng vì không đẩy được sản phẩm sang công đoạn sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: line-bottlenecks-004
+    title: Đối chiếu thời gian chu kỳ và năng lực theo cơ cấu sản phẩm ở từng công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: line-bottlenecks-005
+    title: Theo dõi nút thắt dịch chuyển khi đổi mã sản phẩm hoặc phát sinh làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: line-bottlenecks-006
+    title: Đánh giá sản lượng đạt tăng thêm khi giải phóng thời gian tại công đoạn giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: line-bottlenecks-007
+    title: Kiểm tra cải thiện máy không giới hạn có chỉ làm tăng tồn đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: line-bottlenecks-008
+    title: Phân tích đường đi thay thế và khả năng chuyển tải qua máy song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: line-bottlenecks-009
+    title: Đặt ưu tiên cải tiến theo ảnh hưởng tới đầu ra toàn chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: work-in-progress
+  title: Tồn đang xử lý
+  childs:
+  - slug: work-in-progress-001
+    title: Đo thời gian từ vào tuyến đến đầu ra đạt với các lần chờ và làm lại được giữ đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-002
+    title: Phân biệt thời gian gia công, chờ máy, chờ kiểm tra và giữ lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-003
+    title: Theo dõi tuổi bán thành phẩm còn nằm trong tuyến ở cuối cửa sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-004
+    title: Đối chiếu tồn bình quân, lưu lượng và thời gian đi qua dưới điều kiện vận hành phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-005
+    title: Phân tích hàng chờ trước nút thắt và phần tồn không thể dùng vì chưa đạt điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-006
+    title: Xử lý lô tách gộp khi đo thời gian hoàn thành và tuổi tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-007
+    title: Tách biến động do cỡ lô chuyển công đoạn khỏi tốc độ gia công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-008
+    title: Đánh giá giảm tồn cùng nguy cơ thiếu đầu vào ở công đoạn giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: work-in-progress-009
+    title: Kiểm tra kết quả chỉ tính trên lô đã hoàn thành có bỏ sót phần đang chờ lâu hay không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: available-production-capacity
+  title: Công suất khả dụng
+  childs:
+  - slug: available-production-capacity-001
+    title: Chuyển lịch máy và tốc độ theo sản phẩm thành công suất lý thuyết trong từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-production-capacity-002
+    title: Khấu trừ đổi chuyền, dừng dự kiến và hạn chế nguồn lực để ước lượng công suất khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-production-capacity-003
+    title: Quy đổi công suất sang sản lượng đạt với giả định về đạt lần đầu và làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-production-capacity-004
+    title: Tách công suất máy khỏi năng lực đồng thời của nhân lực, công cụ và thiết bị kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-production-capacity-005
+    title: Đối chiếu máy song song với công đoạn dùng chung để tránh cộng công suất quá mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-production-capacity-006
+    title: Phân tích công suất theo cơ cấu sản phẩm thay vì chỉ một số đơn vị mỗi giờ chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-production-capacity-007
+    title: Đưa phần công suất bị vòng làm lại chiếm dụng vào cân đối sản phẩm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-production-capacity-008
+    title: Kiểm tra ảnh hưởng của lịch bảo trì và giới hạn giờ vận hành theo điều kiện được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-production-capacity-009
+    title: Đánh giá khoảng công suất có thể cam kết khi dừng máy và tỷ lệ đạt còn bất định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: available-production-capacity-010
+    title: Phân biệt thiếu công suất bền vững với thiếu tạm thời do mất cân bằng dòng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: lot-sizing-and-sequencing
+  title: Cỡ lô và trình tự chạy
+  childs:
+  - slug: lot-sizing-and-sequencing-001
+    title: Đối chiếu tiết kiệm đổi chuyền của lô lớn với thời gian chờ và tồn đang xử lý tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-sequencing-002
+    title: Phân tích trình tự sản phẩm theo thời gian đổi chuyền phụ thuộc cặp trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-sequencing-003
+    title: Đánh giá cỡ lô chuyển công đoạn khác với cỡ lô sản xuất trên cùng tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-sequencing-004
+    title: Đưa tổn thất khởi động và yêu cầu kiểm tra đầu lô vào so sánh phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-sequencing-005
+    title: Kiểm tra ảnh hưởng của chia lô lên hạn hoàn thành và độ phủ truy xuất được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-sequencing-006
+    title: So sánh gom mã để giảm đổi chuyền với rủi ro thiếu hàng cần giao sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-sequencing-007
+    title: Đánh giá khả năng máy hoặc công đoạn giới hạn trở nên quá tải do cơ cấu lịch chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-sequencing-008
+    title: Nêu rõ các giả định không thể thay đổi trước khi đề xuất trình tự hoặc cỡ lô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: lot-sizing-and-sequencing-009
+    title: Theo dõi kết quả phương án bằng sản lượng đạt, thời gian đi qua và tổng tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: materials-and-operating-conditions
+  title: Vật tư và điều kiện chạy
+  childs:
+  - slug: materials-and-operating-conditions-001
+    title: Nối lô vật tư và điều kiện thiết lập với khoảng sản xuất thực sự sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-and-operating-conditions-002
+    title: Phân biệt vật tư thay đổi giữa lô với vật tư trộn trong cùng lô sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-and-operating-conditions-003
+    title: So sánh tỷ lệ đạt theo nhóm đầu vào sau khi điều chỉnh cơ cấu máy và sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-and-operating-conditions-004
+    title: Kiểm tra ảnh hưởng của tồn kho, lưu trữ và thời gian từ chuẩn bị đến sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-and-operating-conditions-005
+    title: Đánh giá tương tác giữa vật tư, dụng cụ và điều kiện vận hành đối với lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-and-operating-conditions-006
+    title: Tách hao hụt vật tư do định mức chuyển đổi khỏi loại bỏ và làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-and-operating-conditions-007
+    title: Theo dõi tuổi công cụ và các lần thay thế trước khi kết luận điều kiện gây lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-and-operating-conditions-008
+    title: Đối chiếu phát hiện theo lô với bằng chứng đo và sự kiện trên máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: materials-and-operating-conditions-009
+    title: Ghi rõ giới hạn khi các điều kiện đầu vào luôn thay đổi cùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cost-of-quality
+  title: Chi phí chất lượng
+  childs:
+  - slug: cost-of-quality-001
+    title: Phân biệt chi phí phòng ngừa, kiểm tra và tổn thất chất lượng trong phạm vi phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-of-quality-002
+    title: Tính chi phí loại bỏ theo mức vật tư và gia công đã tích lũy tại công đoạn phát hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-of-quality-003
+    title: Đưa vật tư, nhân công, máy và kiểm tra bổ sung vào chi phí làm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-of-quality-004
+    title: Tách chi phí thực chi khỏi chi phí cơ hội do chiếm công suất ở nút thắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-of-quality-005
+    title: Phân bổ chi phí kiểm tra và xử lý theo lô mà không tính lặp ở nhiều công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-of-quality-006
+    title: Đối chiếu sản lượng đạt cuối cùng cao với tổng chi phí tạo ra sản lượng đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-of-quality-007
+    title: Nối lỗi lọt ra ngoài với chi phí trả lại, khắc phục và bồi hoàn được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-of-quality-008
+    title: Xếp ưu tiên nguyên nhân theo chi phí và ảnh hưởng thay vì chỉ theo số lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-of-quality-009
+    title: Phân tích độ nhạy khi thời lượng làm lại hoặc định mức chi phí chưa đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cost-of-quality-010
+    title: Đối chiếu tổng chi phí chất lượng với sổ chi phí và sản lượng theo cùng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: improvement-evaluation
+  title: Đánh giá cải tiến
+  childs:
+  - slug: improvement-evaluation-001
+    title: Chuyển đề xuất giảm dừng, tăng tốc hoặc giảm lỗi thành giả thuyết có chỉ số kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-evaluation-002
+    title: Chọn nhóm máy, sản phẩm và cửa sổ có điều kiện so sánh phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-evaluation-003
+    title: Kiểm tra cơ cấu sản phẩm, vật tư và lịch bảo trì thay đổi cùng lúc với cải tiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-evaluation-004
+    title: Đọc điều kiện nhận diện trước khi diễn giải kết quả trước sau như tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-evaluation-005
+    title: Đánh giá cải tiến ở công đoạn bằng sản lượng đạt và dòng chảy của toàn tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-evaluation-006
+    title: Theo dõi dịch chuyển tổn thất từ dừng máy sang làm lại, kiểm tra hoặc công đoạn khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-evaluation-007
+    title: Đối chiếu thời lượng được giải phóng với công suất thực sự được sử dụng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-evaluation-008
+    title: Đo hiệu quả kinh tế sau chi phí triển khai, duy trì và hỗ trợ bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-evaluation-009
+    title: Kiểm tra độ bền kết quả qua nhiều ca và sau giai đoạn theo dõi đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: improvement-evaluation-010
+    title: Đặt tiêu chí duy trì, sửa đổi hoặc dừng cải tiến cùng chỉ số bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: good-output-scenarios
+  title: Kịch bản sản lượng đạt
+  childs:
+  - slug: good-output-scenarios-001
+    title: Dự báo đầu ra đạt từ lịch chạy, cơ cấu sản phẩm và trạng thái công đoạn giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: good-output-scenarios-002
+    title: Đưa phân bố dừng máy, thời gian đổi chuyền và tỷ lệ đạt vào khoảng sản lượng dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: good-output-scenarios-003
+    title: Mô phỏng vòng làm lại quay về công đoạn đang giới hạn công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: good-output-scenarios-004
+    title: So sánh giảm dừng, cải thiện chất lượng và mở thêm giờ chạy trên cùng mục tiêu đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: good-output-scenarios-005
+    title: Đánh giá phương án bổ sung máy khi nguồn lực kiểm tra hoặc công đoạn sau chưa thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: good-output-scenarios-006
+    title: Kiểm tra kịch bản nhu cầu đổi cơ cấu sang sản phẩm có chu kỳ dài hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: good-output-scenarios-007
+    title: Phân tích giả định làm thay đổi thứ hạng các phương án cải tiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: good-output-scenarios-008
+    title: Đưa rủi ro không ổn định của quá trình vào mức có thể cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: good-output-scenarios-009
+    title: Đối chiếu dự báo với các kỳ chưa dùng để xây dựng và cập nhật sai lệch có hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: production-monitoring
+  title: Điều hành sản xuất
+  childs:
+  - slug: production-monitoring-001
+    title: Thiết kế bảng điều hành nối thời gian, tốc độ, số lượt xử lý và sản phẩm đạt duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-monitoring-002
+    title: Hiển thị đồng thời đạt lần đầu, đạt cuối cùng và phần sản phẩm còn chờ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-monitoring-003
+    title: Đối chiếu hiệu suất thiết bị với đầu ra toàn chuyền và công suất công đoạn giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-monitoring-004
+    title: Cảnh báo bất ổn chất lượng tách biệt với cảnh báo thiếu công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-monitoring-005
+    title: Tách biến động thật khỏi dữ liệu máy mất kết nối và kết quả kiểm tra chưa hoàn thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-monitoring-006
+    title: Phân công điều tra theo nguyên nhân có bằng chứng và tránh xếp hạng ca chỉ bằng tỷ lệ thô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-monitoring-007
+    title: Giữ phiên bản tốc độ chuẩn, bộ mã nguyên nhân và tiêu chí đạt cho từng báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-monitoring-008
+    title: Cho phép kiểm tra lại chỉ số từ tổng hợp đến đoạn chạy máy và lô gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: production-monitoring-009
+    title: Theo dõi hành động cải tiến đến kết quả về sản lượng đạt, chi phí và mức ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: two-shift-loss-project
+  title: Dự án tổn thất hai ca
+  childs:
+  - slug: two-shift-loss-project-001
+    title: Đề bài lập cây tổn thất cho hai ca có cơ cấu sản phẩm và tốc độ chuẩn khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-shift-loss-project-002
+    title: Ghép lịch ca, nhật ký máy, lệnh và lô theo thời gian chạy thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-shift-loss-project-003
+    title: Tách thời gian ngoài kế hoạch, dừng, đổi chuyền và phần chưa phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-shift-loss-project-004
+    title: Căn chỉnh tốc độ chuẩn khi máy đổi sản phẩm và số sản phẩm mỗi chu kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-shift-loss-project-005
+    title: Đối chiếu toàn bộ thời lượng và tổn thất sản lượng tương đương với nhật ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-shift-loss-project-006
+    title: So sánh hiệu suất hai ca trên cùng cơ cấu sản phẩm và quy tắc thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-shift-loss-project-007
+    title: Kiểm tra ngưỡng dừng ngắn và các khoảng dừng kéo qua ranh giới ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-shift-loss-project-008
+    title: Nộp thứ tự ưu tiên cải tiến có cầu nối từ tổn thất đến đầu ra đạt toàn chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rework-loop-project
+  title: Dự án vòng làm lại
+  childs:
+  - slug: rework-loop-project-001
+    title: Đề bài giải thích chênh lệch giữa tỷ lệ đạt lần đầu, đạt cuối cùng và chi phí chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-loop-project-002
+    title: Thiết kế dữ liệu lô tách gộp, sản phẩm duy nhất và nhiều vòng qua công đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-loop-project-003
+    title: Kiểm tra riêng tỷ lệ đạt lần đầu và đạt cuối trên 100 sản phẩm, đối chiếu 110 lượt xử lý mà không suy thành OEE
+      tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-loop-project-004
+    title: Lập cầu nối sản phẩm duy nhất, tổng lượt xử lý và số đạt cuối chuyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-loop-project-005
+    title: Tính chi phí làm lại và loại theo thời điểm phát sinh cùng mức gia công đã tích lũy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-loop-project-006
+    title: Đánh giá công suất sản phẩm mới bị vòng làm lại chiếm tại nút thắt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-loop-project-007
+    title: Kiểm tra tồn đang chờ quyết định và kết quả chất lượng đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rework-loop-project-008
+    title: Nộp khuyến nghị chất lượng kèm bảng cân bằng lượng và đối chiếu chi phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stability-and-capability-project
+  title: Dự án ổn định và dung sai
+  childs:
+  - slug: stability-and-capability-project-001
+    title: Đề bài đánh giá khả năng đáp ứng dung sai khi phân bố đo thay đổi giữa các ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stability-and-capability-project-002
+    title: Kiểm tra thiết bị đo, cách lấy mẫu và khác biệt cơ cấu máy hoặc khuôn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stability-and-capability-project-003
+    title: Dựng nhóm đo và đường thời gian để tách biến động trong nhóm với giữa nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stability-and-capability-project-004
+    title: Kiểm tra tính ổn định trước khi chọn phạm vi tính năng lực quá trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stability-and-capability-project-005
+    title: Đối chiếu giới hạn kiểm soát với dung sai và xử lý giai đoạn có nguyên nhân đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stability-and-capability-project-006
+    title: Đánh giá lệch tâm, độ phân tán và độ bất định dưới giả định phân bố phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stability-and-capability-project-007
+    title: So sánh tỷ lệ ngoài chuẩn dự kiến với sản phẩm thực sự không đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stability-and-capability-project-008
+    title: Nộp kết luận có điều kiện và kế hoạch theo dõi lại sau thay đổi thiết lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bottleneck-and-capacity-project
+  title: Dự án nút thắt và công suất
+  childs:
+  - slug: bottleneck-and-capacity-project-001
+    title: Đề bài chọn phương án tăng sản lượng đạt khi thời gian máy và làm lại cùng gây giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bottleneck-and-capacity-project-002
+    title: Dựng dòng công đoạn với tốc độ theo sản phẩm, máy song song và nguồn lực dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bottleneck-and-capacity-project-003
+    title: Xác định nút thắt từ trạng thái chờ, tồn và đầu ra trên cùng kỳ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bottleneck-and-capacity-project-004
+    title: Đối chiếu công suất lý thuyết, công suất khả dụng và sản lượng đạt thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bottleneck-and-capacity-project-005
+    title: Mô phỏng giảm dừng, giảm lỗi hoặc tăng giờ chạy với vòng làm lại được giữ đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bottleneck-and-capacity-project-006
+    title: Kiểm tra thay đổi nút thắt và tồn đang xử lý sau từng phương án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bottleneck-and-capacity-project-007
+    title: So sánh lợi ích kinh tế theo khoảng giả định về tốc độ, tỷ lệ đạt và dừng máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bottleneck-and-capacity-project-008
+    title: Nộp quyết định cải tiến có tiêu chí kiểm chứng đầu ra toàn tuyến và chỉ số bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,3090 @@
+menu:
+- slug: decision-framework
+  title: Khung quyết định
+  childs:
+  - slug: decision-framework-001
+    title: Chuyển mục tiêu bán lẻ thành câu hỏi về sức bán, giỏ hàng và biên đóng góp sau trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-002
+    title: Chọn đơn vị dòng hàng, giỏ, khách và điểm bán theo quyết định cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-003
+    title: Tách tăng trưởng toàn chuỗi khỏi cải thiện tại cửa hàng và kênh đã tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-004
+    title: Phân biệt doanh số nhận đơn, doanh thu thuần và lợi nhuận sau thực hiện cùng hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-005
+    title: Nối nơi ghi nhận bán, nơi thực hiện và nơi nhận trả trong cùng một bức tranh đa kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-006
+    title: Đánh giá khuyến mãi theo lợi nhuận tăng thêm thay vì chỉ mức tăng doanh số sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-007
+    title: Đặt kỳ quan sát đủ dài để thấy mua sớm, dịch chuyển kênh và hàng trả đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: decision-framework-008
+    title: Chốt bằng chứng cần có trước khi đổi danh mục, khuyến mãi hoặc cách phục vụ đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: omnichannel-sales-records
+  title: Dòng bán đa kênh
+  childs:
+  - slug: omnichannel-sales-records-001
+    title: Nối dòng đơn trực tuyến và dòng hóa đơn tại quầy về cấu trúc bán hàng có thể đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: omnichannel-sales-records-002
+    title: Giữ mã đơn, dòng gốc và các lần thực hiện khi một đơn được chia nhiều phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: omnichannel-sales-records-003
+    title: Phân biệt hủy trước giao, giao thiếu và trả sau bán trong dữ liệu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: omnichannel-sales-records-004
+    title: Chọn sự kiện bán đã xác nhận từ hệ nghiệp vụ thay vì mặc định mọi đơn tạo ra đều là doanh thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: omnichannel-sales-records-005
+    title: Xử lý một dòng hàng có nhiều lần nhận, nhiều mức giá và nhiều lần trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: omnichannel-sales-records-006
+    title: Tách đơn khách mua khỏi xuất điều chuyển nội bộ và giao dịch thử hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: omnichannel-sales-records-007
+    title: Nhận diện giao dịch được đồng bộ lại để không nhân đôi doanh số giữa hệ quầy và trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: omnichannel-sales-records-008
+    title: Giữ lịch sử thay đổi dòng đơn để tái lập kết quả tại ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: omnichannel-sales-records-009
+    title: Dùng SQL kiểm tra phép ghép đơn, thực hiện và trả hàng không làm tăng số lượng gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-codes-and-units
+  title: Mã hàng và quy cách
+  childs:
+  - slug: product-codes-and-units-001
+    title: Nối cùng sản phẩm qua mã quầy, mã website và mã bán trên kênh đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-codes-and-units-002
+    title: Giữ biến thể màu, cỡ và quy cách khi tổng hợp sức bán lên mẫu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-codes-and-units-003
+    title: Quy đổi đơn vị chiếc, gói và khối lượng để so sánh lượng bán thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-codes-and-units-004
+    title: Xử lý thay đổi dung lượng đóng gói khi giá niêm yết không đổi nhưng giá mỗi đơn vị tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-codes-and-units-005
+    title: Tách bộ sản phẩm bán nguyên gói với các thành phần khi phân tích giỏ và giá vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-codes-and-units-006
+    title: Giữ lịch sử đổi ngành hàng để tăng trưởng không phát sinh chỉ do chuyển nhóm danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-codes-and-units-007
+    title: Phân biệt hàng tặng, mẫu thử và hàng bán có thu tiền trong số lượng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-codes-and-units-008
+    title: Xử lý thẻ quà tặng và lần sử dụng theo quy tắc ghi nhận được cung cấp để không cộng doanh số hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: store-roles
+  title: Vai trò điểm bán
+  childs:
+  - slug: store-roles-001
+    title: Dựng lịch mở, đóng, sửa chữa và thời gian hoạt động từng điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-roles-002
+    title: Tách điểm khách đặt mua, điểm xuất hàng, điểm nhận và điểm nhận hàng trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-roles-003
+    title: Gán doanh số cho đơn đặt trực tuyến nhận tại cửa hàng theo quy tắc cộng được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-roles-004
+    title: Giữ vai trò cửa hàng vừa bán trực tiếp vừa thực hiện đơn từ xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-roles-005
+    title: Xử lý đổi mã và chuyển địa điểm để không coi một cửa hàng cũ là điểm mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-roles-006
+    title: Theo dõi lịch sử diện tích bán và mô hình cửa hàng khi so hiệu quả theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-roles-007
+    title: Tách đơn vị chịu trách nhiệm thương mại khỏi nơi phát sinh chi phí xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-roles-008
+    title: Giữ các góc nhìn điểm bán riêng nhưng đối chiếu về cùng tổng doanh số toàn chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-roles-009
+    title: Nhận diện điểm bán không gửi dữ liệu khác với điểm thực sự không có giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sales-reconciliation
+  title: Đối soát doanh số
+  childs:
+  - slug: sales-reconciliation-001
+    title: Lập cầu nối từ giá trị hàng trước giảm giá tới doanh thu thuần sau hủy và trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-reconciliation-002
+    title: Phân bổ giảm giá cấp giỏ về dòng hàng với tổng phân bổ khớp chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-reconciliation-003
+    title: Đối chiếu số lượng nhận đơn, đã bán và đã trả theo mã hàng cùng điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-reconciliation-004
+    title: Tách thuế, phí giao hàng và các khoản thu hộ khỏi giá trị hàng theo phạm vi báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-reconciliation-005
+    title: Đối chiếu tổng theo kênh bán, nơi thực hiện và nơi nhận trả về toàn doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-reconciliation-006
+    title: Xử lý chênh lệch làm tròn và tiền tệ khi đơn chứa nhiều dòng được giảm giá khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-reconciliation-007
+    title: Lần theo doanh số tăng bất thường tới đồng bộ lặp, đổi trạng thái hoặc giao dịch điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-reconciliation-008
+    title: Giữ phần chưa nối được về đơn gốc trong cầu nối thay vì loại khỏi tổng trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-reconciliation-009
+    title: Đối chiếu doanh thu phân tích với báo cáo tài chính qua phạm vi và thời điểm ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: comparable-stores
+  title: Cửa hàng so sánh
+  childs:
+  - slug: comparable-stores-001
+    title: Chốt tập cửa hàng so sánh được từ ngày mở, đóng và thời gian sửa chữa của cả hai kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-stores-002
+    title: Chọn số ngày hoạt động tối thiểu trước khi xem tăng trưởng để tránh chọn tập theo kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-stores-003
+    title: So sánh cùng ngày trong tuần và lịch lễ khi số ngày bán giữa hai kỳ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-stores-004
+    title: Xử lý cửa hàng mở lại sau sửa chữa với diện tích và danh mục đã thay đổi đáng kể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-stores-005
+    title: Tách tăng trưởng tại điểm cũ, đóng điểm và mở mới thành các phần có thể cộng lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-stores-006
+    title: Tính tăng trưởng tập cửa hàng bằng tổng doanh số thay vì trung bình đơn giản các tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-stores-007
+    title: Giữ cửa hàng đóng trong cầu nối toàn chuỗi để không che mất phần kinh doanh suy giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-stores-008
+    title: Đối chiếu tập cố định đầu kỳ với tập còn tồn tại cuối kỳ để đo sai lệch sống sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-stores-009
+    title: Đánh giá đơn trực tuyến giao từ cửa hàng có làm tăng trưởng điểm cũ thay đổi theo quy tắc gán kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-stores-010
+    title: Tự kiểm tra tăng trưởng toàn chuỗi và tập cửa hàng cũ khi có một điểm mới khai trương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: growth-decomposition
+  title: Phân rã tăng trưởng
+  childs:
+  - slug: growth-decomposition-001
+    title: Tách doanh số thành số giỏ, lượng hàng mỗi giỏ và giá thuần theo đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: growth-decomposition-002
+    title: Phân rã tăng trưởng thành thay đổi lượng, giá và cơ cấu sản phẩm trên cùng danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: growth-decomposition-003
+    title: Tách tác động tăng giá niêm yết với giảm giá sâu hơn làm giá thực thu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: growth-decomposition-004
+    title: Đo đóng góp của mã mới, mã ngừng bán và mã bán liên tục vào tăng trưởng ngành hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: growth-decomposition-005
+    title: Đối chiếu phân rã trước trả hàng và sau trả hàng khi tỷ lệ hoàn thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: growth-decomposition-006
+    title: Giữ quy tắc phân rã nhất quán khi giá và lượng cùng thay đổi lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: growth-decomposition-007
+    title: So sánh kết quả theo số lượng, doanh thu và biên đóng góp để phát hiện tăng trưởng kém chất lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: growth-decomposition-008
+    title: Giải thích thay đổi toàn chuỗi bằng đóng góp của kênh, vùng và tập cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sales-velocity-and-availability
+  title: Sức bán và độ sẵn hàng
+  childs:
+  - slug: sales-velocity-and-availability-001
+    title: Đo lượng bán trên ngày mở cửa và trên giờ còn hàng theo mã cùng điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-velocity-and-availability-002
+    title: Phân biệt hàng có trong hệ thống, hàng trên kệ và hàng được hiển thị để khách có thể mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-velocity-and-availability-003
+    title: Giữ lịch danh mục được bán để không coi mã chưa được phân phối là có nhu cầu bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-velocity-and-availability-004
+    title: Đánh giá sức bán khi cửa hàng chỉ còn vài cỡ hoặc biến thể không đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-velocity-and-availability-005
+    title: Nhận diện tuần khuyến mãi bán thấp do thiếu hàng thay vì chương trình không hấp dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-velocity-and-availability-006
+    title: Kiểm tra sai lệch khi chỉ tính tốc độ bán trên những ngày còn hàng vốn có nhu cầu khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-velocity-and-availability-007
+    title: Đặt khoảng nhu cầu chưa quan sát thay vì thay lượng mất bán bằng một giá trị quá chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-velocity-and-availability-008
+    title: So sánh sức bán giữa điểm bán sau điều chỉnh độ phủ mã và thời gian thực có thể mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-velocity-and-availability-009
+    title: Giới hạn kết luận về hiệu quả thương mại khi dữ liệu độ sẵn hàng không đủ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stockouts-and-substitution
+  title: Hết hàng và thay thế
+  childs:
+  - slug: stockouts-and-substitution-001
+    title: Đo lượng khách chuyển sang mã thay thế trong tuần khuyến mãi khi mã được quảng bá hết hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stockouts-and-substitution-002
+    title: Tách thay thế cùng ngành hàng với việc khách bỏ cả giỏ hoặc chuyển sang kênh khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stockouts-and-substitution-003
+    title: Dùng lịch hết hàng và giỏ mua để phân biệt thay thế với hai mã cùng tăng nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stockouts-and-substitution-004
+    title: Đánh giá hàng thay thế có giá và biên đóng góp khác mã khách định mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stockouts-and-substitution-005
+    title: Tránh cộng lượng bán tăng của mã thay thế với toàn bộ nhu cầu mất của mã gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stockouts-and-substitution-006
+    title: Kiểm tra thiếu đồng thời nhiều biến thể làm ước lượng thay thế thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stockouts-and-substitution-007
+    title: Phân biệt nhân viên thay mã trong đơn giao với khách tự chọn sản phẩm khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stockouts-and-substitution-008
+    title: Đối chiếu tổng sức bán cả nhóm sản phẩm để thấy phần nhu cầu giữ được thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stockouts-and-substitution-009
+    title: Kiểm chứng giả định thay thế trên các đợt đủ hàng và những khoảng thiếu có đối chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: traffic-and-conversion
+  title: Lưu lượng và chuyển đổi
+  childs:
+  - slug: traffic-and-conversion-001
+    title: Chọn lượt vào cửa hàng, phiên mua trực tuyến và số người mua với mẫu số phù hợp từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-and-conversion-002
+    title: Tách khách đi qua, khách quay lại nhiều lần và lượt nhân viên trong bộ đếm tại điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-and-conversion-003
+    title: Đối chiếu lượt xem sản phẩm với độ sẵn hàng để tránh quy mọi bỏ mua cho trải nghiệm website
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-and-conversion-004
+    title: Đếm một hành trình mua khi khách đổi thiết bị hoặc đặt trực tuyến sau khi xem tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-and-conversion-005
+    title: Phân biệt chuyển đổi thành đơn với chuyển đổi thành đơn được thực hiện đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-and-conversion-006
+    title: Đánh giá thay đổi tỷ lệ chuyển đổi khi cơ cấu nguồn khách và giá trị giỏ cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-and-conversion-007
+    title: Nối bước bỏ mua với chi phí giao hàng, điều kiện nhận và khả năng mua sản phẩm thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: traffic-and-conversion-008
+    title: Đối chiếu tăng chuyển đổi với biên đóng góp sau khuyến mãi và trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-baskets
+  title: Giỏ hàng
+  childs:
+  - slug: market-baskets-001
+    title: Dựng giỏ từ dòng bán và xử lý hóa đơn tách hoặc đơn gộp theo quy tắc nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-baskets-002
+    title: Phân biệt giá trị giỏ trước ưu đãi, thực thu và giá trị còn lại sau trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-baskets-003
+    title: Tách số dòng, số đơn vị và số ngành hàng để giải thích giỏ lớn lên bằng cách nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-baskets-004
+    title: Đo tỷ trọng giỏ chỉ chứa hàng khuyến mãi so với giỏ có thêm hàng biên cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-baskets-005
+    title: Phân tích giỏ theo mục đích mua bằng cấu trúc ngành hàng quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-baskets-006
+    title: Đánh giá ngưỡng miễn phí giao hàng làm thay đổi kích thước giỏ cùng chi phí phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-baskets-007
+    title: Xử lý giỏ có hàng tặng hoặc bộ sản phẩm để không thổi phồng số mặt hàng mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-baskets-008
+    title: Theo dõi giỏ mua và phần giỏ khách giữ lại sau khi trả một số dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-baskets-009
+    title: Đối chiếu giá trị giỏ trung bình với phân phối và nhóm đơn lớn để tránh kết luận từ vài ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-relationships
+  title: Quan hệ sản phẩm
+  childs:
+  - slug: product-relationships-001
+    title: Đo mua kèm giữa sản phẩm bằng tỷ lệ xuất hiện cùng giỏ và mức phổ biến riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-relationships-002
+    title: Nhận diện cặp mua kèm cao chỉ vì một sản phẩm có mặt trong hầu hết giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-relationships-003
+    title: Tách liên hệ tự nhiên với liên hệ do quà tặng, gói bán và ưu đãi bắt buộc tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-relationships-004
+    title: Giữ cơ cấu giỏ và ngành hàng tương đồng khi so mua kèm giữa cửa hàng với trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-relationships-005
+    title: Đánh giá độ ổn định của quan hệ sản phẩm khi số giỏ nhỏ hoặc danh mục thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-relationships-006
+    title: Phân biệt sản phẩm bổ trợ và sản phẩm cạnh tranh qua thời điểm thiếu hàng cùng phản ứng giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-relationships-007
+    title: Ưu tiên gợi ý mua kèm theo biên đóng góp của giỏ sau chi phí ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-relationships-008
+    title: Kiểm tra khuyến mãi một sản phẩm có tạo sức bán cho sản phẩm khác hay chỉ dịch chuyển trong giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-relationships-009
+    title: Thiết kế kiểm chứng gói bán từ quan hệ giỏ mà không mặc định đồng xuất hiện là tác động nhân quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: prices-and-sales-mix
+  title: Giá và cơ cấu bán
+  childs:
+  - slug: prices-and-sales-mix-001
+    title: Dựng giá thực thu mỗi đơn vị sau mọi giảm giá được phân bổ về dòng hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-sales-mix-002
+    title: So sánh giá giữa kênh trên cùng mã, quy cách và thời điểm còn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-sales-mix-003
+    title: Tách tăng giá bình quân do khách chuyển sang hàng cao cấp khỏi tăng giá cùng một sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-sales-mix-004
+    title: Đánh giá phản ứng lượng bán khi giá thay đổi đồng thời với trưng bày và khuyến mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-sales-mix-005
+    title: Đo dịch chuyển giữa các mức giá và thương hiệu trong cùng nhóm sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-sales-mix-006
+    title: Kiểm tra mức giá thấp hơn có bù được biên đơn vị giảm sau hoàn và chi phí phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-sales-mix-007
+    title: Đặt phạm vi suy rộng khi phương án giá mới nằm ngoài lịch sử từng quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: prices-and-sales-mix-008
+    title: So sánh phương án giá bằng lợi nhuận ngành hàng thay vì chỉ doanh số mã được đổi giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: product-promotions
+  title: Khuyến mãi sản phẩm
+  childs:
+  - slug: product-promotions-001
+    title: Xác định mức bán phản thực khi không giảm giá trong cùng điều kiện cửa hàng và độ sẵn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-promotions-002
+    title: Tách phần bán thêm khỏi giảm giá cho khách vốn đã định mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-promotions-003
+    title: Đo mất bán của mã cạnh tranh khi một mã được khuyến mãi trong cùng ngành hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-promotions-004
+    title: Theo dõi sức bán hàng bổ trợ để đánh giá lợi ích vượt ra ngoài mã được giảm giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-promotions-005
+    title: Tách đóng góp nhà cung cấp theo thỏa thuận khỏi giảm giá do nhà bán lẻ tự chịu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-promotions-006
+    title: Đánh giá chương trình có hết hàng sớm bằng lượng thực bán và khoảng tiềm năng chưa phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-promotions-007
+    title: So sánh độ sâu giảm giá sau điều chỉnh cơ cấu cửa hàng và thời điểm chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-promotions-008
+    title: Đưa hàng trả và chi phí thực hiện tăng thêm vào biên đóng góp khuyến mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: product-promotions-009
+    title: Chọn mở rộng chương trình theo lợi nhuận tăng thêm với mức bất định được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: basket-promotions
+  title: Khuyến mãi theo giỏ
+  childs:
+  - slug: basket-promotions-001
+    title: Đánh giá mã giảm toàn giỏ khi khách tăng chi để vượt ngưỡng được hưởng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basket-promotions-002
+    title: Tách khách được thúc đẩy mua thêm khỏi khách vốn đã có giỏ vượt ngưỡng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basket-promotions-003
+    title: Phân tích mua nhiều giảm giá và tặng kèm khi lượng mua tăng nhưng nhu cầu sử dụng không đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basket-promotions-004
+    title: Đo khuyến mãi chéo giữa ngành hàng bằng giá trị giỏ và lợi nhuận cả nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basket-promotions-005
+    title: Phân bổ ưu đãi chồng nhiều lớp về dòng hàng để đối chiếu thực thu đúng tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basket-promotions-006
+    title: Xử lý trả một phần giỏ làm thay đổi quyền hưởng ưu đãi theo dữ liệu đã được hệ nghiệp vụ xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basket-promotions-007
+    title: Đánh giá miễn phí giao hàng theo phần biên tăng thêm sau chi phí đơn nhỏ và đơn chia giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basket-promotions-008
+    title: So sánh ưu đãi theo nhóm khách khi quyền nhận mã và khả năng mua có khác biệt từ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: basket-promotions-009
+    title: Kiểm chứng khuyến mãi giỏ bằng tác động lên đơn hoàn tất cùng biên đóng góp đã đủ tuổi trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: post-promotion-effects
+  title: Hiệu ứng sau khuyến mãi
+  childs:
+  - slug: post-promotion-effects-001
+    title: Đo mua dồn và phần doanh số giảm sau chương trình để tách nhu cầu mới với mua sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-promotion-effects-002
+    title: Chọn cửa sổ trước, trong và sau khuyến mãi theo nhịp mua lại của ngành hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-promotion-effects-003
+    title: Nhận diện khách chuyển mua từ cửa hàng hoặc kênh khác để nhận cùng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-promotion-effects-004
+    title: Đánh giá khách thu hút bằng khuyến mãi có quay lại mua với mức giá thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-promotion-effects-005
+    title: Tách tác động kéo dài của chương trình khỏi mùa vụ và hoạt động đối thủ diễn ra cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-promotion-effects-006
+    title: Theo dõi trả hàng sau khi chương trình kết thúc để tránh chốt lợi nhuận quá sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-promotion-effects-007
+    title: Đánh giá chạy khuyến mãi liên tục làm thay đổi giá khách sẵn sàng chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: post-promotion-effects-008
+    title: Đối chiếu lợi ích toàn cửa sổ với kết quả riêng tuần khuyến mãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: assortment-and-merchandising
+  title: Danh mục và trưng bày
+  childs:
+  - slug: assortment-and-merchandising-001
+    title: So sánh sức bán ngành hàng khi thêm hoặc bỏ mã trên cùng tập cửa hàng đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assortment-and-merchandising-002
+    title: Đo phần tăng của mã mới sau khi trừ doanh số thay thế các mã đã có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assortment-and-merchandising-003
+    title: Đánh giá độ rộng cỡ và biến thể thay vì chỉ đếm số mã đang được bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assortment-and-merchandising-004
+    title: Tách ảnh hưởng vị trí trưng bày khỏi mức giảm giá và lượng hàng có thể mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assortment-and-merchandising-005
+    title: Đo hiệu quả vị trí nổi bật theo phần tăng biên đóng góp của cả giỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assortment-and-merchandising-006
+    title: Giữ dữ liệu tuân thủ trưng bày thực tế để không coi kế hoạch chưa triển khai là đã can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assortment-and-merchandising-007
+    title: Đánh giá danh mục khác nhau theo vùng dựa trên giỏ và khả năng thay thế quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: assortment-and-merchandising-008
+    title: Chọn thử nghiệm danh mục theo cụm cửa hàng khi khách có thể chuyển giữa các điểm gần nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retail-space-productivity
+  title: Hiệu quả diện tích
+  childs:
+  - slug: retail-space-productivity-001
+    title: Tính doanh thu và biên đóng góp trên diện tích bán hữu ích theo thời gian hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-space-productivity-002
+    title: Tách khu bán, khu phục vụ đơn trực tuyến và khu phụ trợ khi chọn mẫu số diện tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-space-productivity-003
+    title: Đánh giá chuyển diện tích giữa ngành hàng bằng lợi ích mất đi và tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-space-productivity-004
+    title: Đo sức bán theo số mặt trưng bày khi cùng diện tích chứa lượng hàng khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-space-productivity-005
+    title: So sánh cửa hàng khác quy mô sau điều chỉnh định dạng, tuổi điểm bán và cơ cấu ngành hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-space-productivity-006
+    title: Nhận diện doanh thu trên diện tích cao nhưng lợi nhuận thấp do khuyến mãi cùng chi phí phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-space-productivity-007
+    title: Đánh giá mở rộng diện tích có tạo thêm nhu cầu hay chỉ giãn hàng đang bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-space-productivity-008
+    title: Phân biệt chi phí thuê phân bổ với chi phí có thể tránh khi thay đổi quy mô bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-channel-shifts
+  title: Dịch chuyển đa kênh
+  childs:
+  - slug: cross-channel-shifts-001
+    title: Đo khách chuyển giữa mua tại cửa hàng, giao tận nơi và nhận hàng tại điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-shifts-002
+    title: Phân biệt doanh số kênh mới lấy từ kênh cũ với tăng trưởng tổng quan hệ khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-shifts-003
+    title: Đánh giá cửa hàng mới làm tăng bán toàn vùng hay lấy doanh số từ điểm lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-shifts-004
+    title: Tách hiệu ứng cửa hàng hỗ trợ bán trực tuyến khỏi đơn chỉ được phân công xuất hàng tại đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-shifts-005
+    title: Giữ cơ cấu khách nhận diện được và không nhận diện được khi phân tích hành trình đa kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-shifts-006
+    title: Đo tác động đóng cửa hàng lên tổng doanh số vùng khi một phần khách chuyển sang trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-shifts-007
+    title: Đánh giá khuyến mãi lệch giữa kênh bằng biên đóng góp toàn khách thay vì thành tích kênh riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-shifts-008
+    title: Giữ phạm vi địa lý và tập khách tham chiếu để thay đổi quy tắc gán kênh không tạo dịch chuyển giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-shifts-009
+    title: Kiểm chứng tác động đa kênh bằng nhóm địa bàn hoặc thời điểm triển khai có đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ship-from-store
+  title: Giao từ cửa hàng
+  childs:
+  - slug: ship-from-store-001
+    title: Tách doanh thu nơi nhận đơn với khối lượng xử lý đơn trực tuyến tại cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-002
+    title: Đo lợi ích giao từ cửa hàng theo biên đóng góp và tốc độ phục vụ đã thực đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-003
+    title: Đánh giá đơn chia từ nhiều cửa hàng làm tăng chi phí so với giao cùng một điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-004
+    title: Theo dõi đơn hủy do tồn hệ thống không phản ánh khả năng tìm hàng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-005
+    title: Đo ảnh hưởng lấy hàng cho đơn trực tuyến lên độ sẵn hàng và sức bán tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-006
+    title: Đánh giá nhận tại cửa hàng có tạo giỏ mua thêm hay chỉ chọn sẵn nhóm khách chi tiêu cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-007
+    title: Tách chi phí nhân sự dùng chung với chi phí tăng thêm khi cửa hàng nhận thêm đơn từ xa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ship-from-store-008
+    title: Đối chiếu hiệu quả thương mại và trách nhiệm chi phí để không thưởng hoặc phạt sai điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-fulfillment-costs
+  title: Chi phí thực hiện đơn
+  childs:
+  - slug: order-fulfillment-costs-001
+    title: Nối chi phí lấy hàng, đóng gói và giao nhận với dòng đơn cùng địa điểm thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-fulfillment-costs-002
+    title: Phân bổ chi phí cấp chuyến hoặc cấp đơn về dòng hàng mà vẫn khớp tổng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-fulfillment-costs-003
+    title: Tách phí giao hàng khách trả và phần doanh nghiệp trợ giá khi tính đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-fulfillment-costs-004
+    title: Đánh giá chi phí đơn chia giao và giao lại thay vì dùng một mức bình quân cho mọi đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-fulfillment-costs-005
+    title: Xử lý chi phí đến muộn bằng khoản tạm tính có dấu vết và đối chiếu khi nhận số thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-fulfillment-costs-006
+    title: Phân biệt chi phí biến đổi, chi phí bậc thang và chi phí chung phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-fulfillment-costs-007
+    title: Tính phí thanh toán, hoa hồng kênh bán và các khoản điều chỉnh theo đúng dòng đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-fulfillment-costs-008
+    title: Đối chiếu chi phí thực hiện theo nơi phát sinh với nơi ghi nhận doanh số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-fulfillment-costs-009
+    title: Kiểm tra độ nhạy biên đóng góp khi thay quy tắc chia chi phí dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shopper-behavior
+  title: Hành vi khách mua
+  childs:
+  - slug: shopper-behavior-001
+    title: Nối khách qua kênh với mức tin cậy được lưu thay vì mặc định mỗi tài khoản là một người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-behavior-002
+    title: Tách khách mua lần đầu với khách cũ vừa bắt đầu được nhận diện trong chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-behavior-003
+    title: Đo nhịp mua lại theo ngành hàng khi nhiều giỏ nhỏ và ít giỏ lớn tạo cùng doanh số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-behavior-004
+    title: So sánh giá trị khách bằng biên đóng góp sau trả thay vì tổng tiền mua trước ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-behavior-005
+    title: Giữ khách không có định danh trong tổng bán để phân tích thành viên không đại diện cho toàn chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-behavior-006
+    title: Đánh giá chuyển đổi mục đích mua qua cấu trúc giỏ và nhịp ghé điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-behavior-007
+    title: Theo dõi khách đa kênh trên cùng thời gian quan sát để tránh gán giá trị cao do được theo dõi lâu hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shopper-behavior-008
+    title: Tách thay đổi nhóm khách khỏi thay đổi hành vi của cùng khách trong tăng trưởng sức bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: loyalty-programs
+  title: Khách hàng thành viên
+  childs:
+  - slug: loyalty-programs-001
+    title: So sánh thành viên và khách thường sau điều chỉnh khác biệt vốn có về nhịp mua cùng mức chi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-programs-002
+    title: Đo thay đổi giỏ và tần suất sau khi gia nhập bằng nhóm khách có lịch sử tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-programs-003
+    title: Gắn chi phí điểm thưởng và quyền lợi vào biên đóng góp theo dữ liệu nghiệp vụ đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-programs-004
+    title: Tách điểm được phát, điểm được dùng và điều chỉnh điểm khi khách trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-programs-005
+    title: Đánh giá ưu đãi cá nhân có tạo phần mua thêm hay chỉ giảm giá cho giỏ vốn sẽ phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-programs-006
+    title: Theo dõi chương trình kéo khách đổi kênh thay vì tăng tổng giá trị mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-programs-007
+    title: Đo giá trị đoàn hệ thành viên tại cùng tuổi quan hệ và độ trưởng thành trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: loyalty-programs-008
+    title: Chọn quyền lợi theo đóng góp tăng thêm sau chi phí thay vì tỷ lệ sử dụng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: returns-and-exchanges
+  title: Trả và đổi hàng
+  childs:
+  - slug: returns-and-exchanges-001
+    title: Ghép dòng hàng bán trực tuyến với lượt trả tại cửa hàng hoặc điểm nhận khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-and-exchanges-002
+    title: Nối nhiều lần trả một phần về dòng gốc và kiểm tra số lượng không vượt lượng đã bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-and-exchanges-003
+    title: Phân biệt yêu cầu trả, hàng đã nhận và khoản hoàn đã xác nhận khi đo kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-and-exchanges-004
+    title: Tách trả thương mại, hủy trước giao và xử lý bảo hành trong chỉ tiêu hoàn trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-and-exchanges-005
+    title: Xử lý đổi hàng bằng liên kết hàng trả và hàng nhận mới để không tạo tăng trưởng giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-and-exchanges-006
+    title: Phân bổ giảm giá, quà tặng và chi phí xử lý về đúng phần hàng khách trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-and-exchanges-007
+    title: Đo tình trạng hàng nhận lại và giá trị có thể thu hồi thay vì coi mọi hàng trả đều bán lại được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-and-exchanges-008
+    title: Giữ nơi nhận trả riêng với nơi bán để chi phí và trách nhiệm được nhìn đúng vai trò
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-and-exchanges-009
+    title: Đặt mức tin cậy khi hàng trả không có chứng từ hoặc không nối duy nhất về đơn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: returns-and-exchanges-010
+    title: Đối chiếu lượng trả, tiền hoàn và chi phí xử lý qua các hệ thống nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: late-returns
+  title: Hoàn trả muộn
+  childs:
+  - slug: late-returns-001
+    title: Đo phân phối thời gian từ bán tới yêu cầu trả và từ nhận trả tới hoàn tất xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-returns-002
+    title: Dựng tam giác cập nhật trả hàng theo lứa đơn bán để thấy phần còn chưa xuất hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-returns-003
+    title: So sánh tỷ lệ trả tại cùng tuổi đơn thay vì trộn lứa mới với lứa đã đủ thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-returns-004
+    title: Xử lý kiểm duyệt phải khi kỳ bán gần nhất chưa đi hết cửa sổ trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-returns-005
+    title: Đánh giá thay đổi chính sách trả làm mức độ và thời điểm hoàn khác lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-returns-006
+    title: Tách khác biệt thời gian trả theo ngành hàng, kênh bán và nơi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-returns-007
+    title: Ước lượng khoảng biên đóng góp cuối cùng khi chi phí trả và tiền hoàn vẫn còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-returns-008
+    title: Kiểm tra độ nhạy thứ hạng chương trình khuyến mãi khi kéo dài thời gian theo dõi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: late-returns-009
+    title: Lưu kết quả tại ngày chốt và kết quả trưởng thành để đo sai lệch báo cáo lợi nhuận sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contribution-margin
+  title: Biên đóng góp
+  childs:
+  - slug: contribution-margin-001
+    title: Chốt tầng biên đóng góp từ doanh thu thuần tới giá vốn, thực hiện và xử lý trả theo nhu cầu quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contribution-margin-002
+    title: Gắn giá vốn đúng mã, lô và thời điểm bán thay vì dùng giá vốn hiện tại cho toàn lịch sử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contribution-margin-003
+    title: Tính phần giá vốn được phục hồi cùng giảm giá trị hàng trả mà không ghi lợi ích hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contribution-margin-004
+    title: Đưa giảm giá, phí thanh toán và hoa hồng kênh về dòng đơn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contribution-margin-005
+    title: Nối chi phí giao nhận và xử lý trả phát sinh ở nhiều địa điểm với cùng lứa bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contribution-margin-006
+    title: Tách hỗ trợ nhà cung cấp đã xác nhận và phần còn phụ thuộc điều kiện trong biên đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contribution-margin-007
+    title: Phân biệt biên biến đổi với lợi nhuận sau phân bổ chi phí cố định cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contribution-margin-008
+    title: Đánh giá đơn doanh thu cao nhưng đóng góp âm do giao nhiều lần hoặc hoàn phần biên tốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contribution-margin-009
+    title: Giữ khoảng chi phí chưa về khi tính biên cho lứa đơn còn trẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contribution-margin-010
+    title: Đối chiếu tổng biên theo đơn, kênh và địa điểm về báo cáo toàn doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sales-and-return-periods
+  title: Kỳ bán và kỳ trả
+  childs:
+  - slug: sales-and-return-periods-001
+    title: Lập báo cáo theo ngày bán để đánh giá kinh tế của lứa đơn sau toàn bộ hàng trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-return-periods-002
+    title: Lập báo cáo theo ngày nhận trả để phản ánh khối lượng và chi phí vận hành trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-return-periods-003
+    title: Xây cầu nối từ biên kỳ hiện tại tới biên các lứa bán bị hàng trả trong kỳ tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-return-periods-004
+    title: Tách trả của doanh số cũ và trả của doanh số mới khi giải thích lợi nhuận tháng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-return-periods-005
+    title: Đối chiếu cùng tổng chi phí và doanh thu qua hai trục thời gian mà không cộng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-return-periods-006
+    title: Xử lý chi phí trả và giá trị thu hồi được xác nhận ở những kỳ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-return-periods-007
+    title: Giữ điều chỉnh về đơn gốc dù cửa hàng bán đã đóng hoặc kênh quản lý đã thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-return-periods-008
+    title: So sánh kênh mua và kênh nhận trả mà không phạt cửa hàng chỉ làm dịch vụ nhận hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sales-and-return-periods-009
+    title: Giải thích vì sao biên theo kỳ nhận trả và theo lứa bán có thể đi ngược chiều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-segment-performance
+  title: Hiệu quả nhóm đơn
+  childs:
+  - slug: order-segment-performance-001
+    title: So sánh biên đơn nhỏ, đơn lớn và đơn nhiều dòng sau cùng tuổi trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-segment-performance-002
+    title: Tách đơn giao tận nơi, nhận tại cửa hàng và giao từ điểm bán trên cùng cơ cấu sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-segment-performance-003
+    title: Đánh giá nhóm đơn chỉ có hàng khuyến mãi và nhóm mua kèm hàng giá thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-segment-performance-004
+    title: Đo tác động chia giao, thay hàng và giao thiếu lên giá trị khách thực giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-segment-performance-005
+    title: Giữ nhóm đơn hoàn toàn bộ trong mẫu để không làm biên bình quân đẹp giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-segment-performance-006
+    title: Phân rã chênh lệch biên theo giá thực thu, giá vốn, thực hiện và chi phí trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-segment-performance-007
+    title: Đánh giá tỷ trọng đơn đóng góp âm cùng giá trị mất thay vì chỉ mức biên bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-segment-performance-008
+    title: Ưu tiên thay đổi điều kiện phục vụ theo lợi ích tăng thêm và nhóm khách bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: store-performance
+  title: Hiệu quả điểm bán
+  childs:
+  - slug: store-performance-001
+    title: Lập thẻ điểm cửa hàng gồm sức bán, diện tích, biên đóng góp và vai trò phục vụ đa kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-performance-002
+    title: So sánh điểm bán trên cùng định dạng, tuổi hoạt động và cơ cấu ngành hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-performance-003
+    title: Tách tăng trưởng do lưu lượng, chuyển đổi và giỏ khỏi thay đổi diện tích cùng giờ mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-performance-004
+    title: Phân biệt biên thương mại nơi bán với chi phí thực hiện và nhận trả tại điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-performance-005
+    title: Đánh giá cửa hàng doanh số thấp nhưng hỗ trợ nhu cầu trực tuyến trong vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-performance-006
+    title: Kiểm tra kết quả khi thay phân bổ chi phí chung và quy tắc ghi công doanh số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-performance-007
+    title: Đo ảnh hưởng đóng hoặc cải tạo điểm bán trên tổng đóng góp địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: store-performance-008
+    title: Chọn can thiệp theo nguyên nhân sức bán và giá trị tăng thêm thay vì một bảng xếp hạng tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: seasonality-and-geography
+  title: Mùa vụ và địa bàn
+  childs:
+  - slug: seasonality-and-geography-001
+    title: Căn chỉnh Tết, lịch nghỉ và tuần bán lẻ khi so sức bán qua các năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-geography-002
+    title: Tách khác biệt cơ cấu ngành hàng khỏi khác biệt sức mua giữa các vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-geography-003
+    title: Đánh giá thời tiết và sự kiện địa phương làm biến động giỏ cùng lưu lượng cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-geography-004
+    title: Giữ cùng số ngày hoạt động khi lịch đóng cửa tạm thời khác nhau giữa địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-geography-005
+    title: Phân tích mùa quà tặng có thời gian trả kéo dài sang kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-geography-006
+    title: Tách ảnh hưởng khai trương, chiến dịch toàn chuỗi và cú sốc thị trường diễn ra cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-geography-007
+    title: Đánh giá mức ổn định của kết luận khi bỏ các tuần cao điểm đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: seasonality-and-geography-008
+    title: Giới hạn chuyển kết quả khuyến mãi từ vùng trưởng thành sang thị trường mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: retail-experiments
+  title: Thử nghiệm bán lẻ
+  childs:
+  - slug: retail-experiments-001
+    title: Chọn tác động cần đo là lợi nhuận tăng thêm của ngành hàng, giỏ hay toàn vùng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-experiments-002
+    title: Ngẫu nhiên hóa khuyến mãi theo khách hoặc cụm cửa hàng tùy khả năng chia sẻ ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-experiments-003
+    title: Ghép cặp điểm bán theo sức bán, độ sẵn hàng và xu hướng trước khi phân nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-experiments-004
+    title: Kiểm soát nhiễm chéo khi khách chuyển cửa hàng hoặc mua ở kênh khác để nhận ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-experiments-005
+    title: Chọn cỡ thử nghiệm khi vài cửa hàng lớn chi phối doanh số và biên đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-experiments-006
+    title: Chốt chỉ tiêu bảo vệ về thiếu hàng, hàng trả và chi phí thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-experiments-007
+    title: Đặt cửa sổ đo bao gồm ảnh hưởng mua sớm và độ trễ trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-experiments-008
+    title: Theo dõi mức triển khai thực tế để phân biệt tác động chính sách với chương trình chưa được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: retail-experiments-009
+    title: Đối chiếu biên tăng thêm đã trưởng thành với chi phí triển khai trước khi mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: controlled-comparisons
+  title: So sánh có đối chứng
+  childs:
+  - slug: controlled-comparisons-001
+    title: Chọn cửa hàng đối chứng bằng dữ liệu trước can thiệp thay vì mức tăng sau chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-002
+    title: Kiểm tra xu hướng sức bán và cơ cấu giỏ trước khi dùng chênh lệch trong chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-003
+    title: Xử lý triển khai lần lượt khi khuyến mãi hoặc cải tạo cửa hàng đi qua nhiều mùa bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-004
+    title: Nhận diện hồi quy về trung bình khi chọn hỗ trợ đúng điểm vừa có tuần bán thấp bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-005
+    title: Tách thay đổi độ sẵn hàng khỏi tác động của giá hoặc trưng bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-006
+    title: Giữ phụ thuộc trong cùng cửa hàng và cùng nhóm sản phẩm khi tính khoảng chênh lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-007
+    title: Kiểm tra kết luận bằng cửa hàng giả và thời điểm can thiệp giả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controlled-comparisons-008
+    title: Xác định trường hợp chỉ đủ bằng chứng mô tả và cần thí điểm trước quyết định quy mô lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: commercial-decisions
+  title: Lựa chọn thương mại
+  childs:
+  - slug: commercial-decisions-001
+    title: So sánh giữ nguyên, đổi giá và khuyến mãi theo đóng góp tăng thêm của toàn ngành hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commercial-decisions-002
+    title: Phân bổ ngân sách ưu đãi theo lợi ích biên sau thay thế sản phẩm và dịch chuyển kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commercial-decisions-003
+    title: Đánh giá thay danh mục theo phần biên mất đi và giỏ có thể giữ bằng sản phẩm thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commercial-decisions-004
+    title: Chọn điều kiện miễn phí giao hàng khi đơn tăng thêm đi kèm chi phí cùng tỷ lệ trả khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commercial-decisions-005
+    title: So sánh phương án phục vụ đơn theo biên đóng góp và giới hạn năng lực điểm bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commercial-decisions-006
+    title: Giữ ràng buộc trải nghiệm khách và cam kết thương mại trong phương án tối ưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commercial-decisions-007
+    title: Đánh giá độ nhạy quyết định khi phần nhu cầu bị che và chi phí chưa chốt còn nhiều khả năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: commercial-decisions-008
+    title: Trình bày phương án khả thi với khoảng lợi ích thay vì một mức tăng doanh số chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: limited-data
+  title: Dữ liệu hạn chế
+  childs:
+  - slug: limited-data-001
+    title: Đặt khoảng sức bán khi thiếu lịch mở cửa hoặc ảnh chụp độ sẵn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-002
+    title: Giữ phần trả chưa nối về đơn gốc và đánh giá ảnh hưởng tới thứ hạng biên đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-003
+    title: Xử lý giai đoạn đổi hệ quầy làm mất tính tương đương của mã hóa đơn và khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-004
+    title: Phân tích độ nhạy khi phần lớn khách tại cửa hàng không có định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-005
+    title: Chia sẻ thông tin giữa nhóm tương tự khi mã hoặc cửa hàng mới có ít giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-006
+    title: Không điền chi phí thiếu bằng không khi đơn mới chưa nhận đủ hóa đơn dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-007
+    title: Báo giới hạn suy rộng khi danh mục hoặc kênh mới nằm ngoài cơ cấu đã quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: limited-data-008
+    title: Ưu tiên thu thêm dữ liệu theo khả năng làm thay đổi quyết định khuyến mãi hoặc phục vụ đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reporting-and-monitoring
+  title: Báo cáo và giám sát
+  childs:
+  - slug: reporting-and-monitoring-001
+    title: Lập bảng từ tăng trưởng toàn chuỗi tới sức bán điểm cũ và biên đóng góp sau trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-monitoring-002
+    title: Hiển thị tập cửa hàng so sánh cùng ngày hoạt động ngay cạnh chỉ tiêu tăng trưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-monitoring-003
+    title: Thiết kế trang BI truy từ ngành hàng xuống giỏ, dòng bán và chuỗi trả khác kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-monitoring-004
+    title: Đặt báo cáo theo kỳ nhận trả cạnh báo cáo lứa bán với cầu nối chênh lệch rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-monitoring-005
+    title: Công bố độ trưởng thành trả hàng và phần chi phí còn tạm tính của mỗi kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-monitoring-006
+    title: Theo dõi lệch giữa khuyến mãi dự kiến, triển khai thực và tác động sau đủ cửa sổ quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-monitoring-007
+    title: Cảnh báo doanh số tăng nhưng biên suy giảm do cơ cấu, chi phí thực hiện hoặc trả hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-monitoring-008
+    title: Lưu phiên bản danh mục, quy tắc gán kênh và phân bổ chi phí để tái lập quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reporting-and-monitoring-009
+    title: Đặt ngưỡng điều chỉnh hoặc dừng chương trình theo lợi ích ròng cùng điều kiện bảo vệ khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: comparable-store-growth-project
+  title: Dự án tăng trưởng điểm cũ
+  childs:
+  - slug: comparable-store-growth-project-001
+    title: Chuẩn bị dòng bán, lịch mở đóng và sửa chữa, giờ hoạt động, độ sẵn hàng cùng địa điểm đặt nhận đơn của từng cửa
+      hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-store-growth-project-002
+    title: Xuất bảng dòng bán nối điểm nhận đơn, nơi thực hiện và nơi nhận trả rồi kiểm tra không nhân bản số lượng cùng tổng
+      doanh thu toàn chuỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-store-growth-project-003
+    title: Chốt tập cửa hàng cũ đủ điều kiện ở cả hai kỳ theo quy tắc hoạt động trước khi xem kết quả tăng trưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-store-growth-project-004
+    title: Phân rã tăng trưởng toàn chuỗi thành điểm cũ, điểm mở mới và điểm đóng rồi đối chiếu tổng phần đóng góp với chênh
+      lệch doanh thu thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-store-growth-project-005
+    title: Kiểm chứng phép tính bằng bộ cửa hàng cũ có doanh thu 100 và 200 chuyển thành 110 và 220 cùng cửa hàng mới bán
+      60
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-store-growth-project-006
+    title: So sức bán cùng mã trên ngày hoạt động và giờ đủ hàng với cách tính chưa điều chỉnh để báo độ nhạy cùng phần nhu
+      cầu chưa biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-store-growth-project-007
+    title: Đối chiếu tăng kênh nhận tại cửa hàng với doanh số toàn địa bàn và nhóm chưa triển khai để phân biệt dịch chuyển
+      kênh với tăng trưởng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparable-store-growth-project-008
+    title: Bàn giao báo cáo tăng trưởng điểm cũ có danh sách đủ điều kiện, cầu nối toàn chuỗi và giới hạn so sánh do độ sẵn
+      hàng cùng cách gán kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promotions-and-baskets-project
+  title: Dự án khuyến mãi và giỏ
+  childs:
+  - slug: promotions-and-baskets-project-001
+    title: Chuẩn bị dòng giỏ, giá và ưu đãi, lịch chương trình, độ sẵn hàng, chi phí cùng hàng trả có liên kết về đơn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-baskets-project-002
+    title: Xuất bảng giỏ và dòng hàng có giảm giá được phân bổ rồi đối soát thực thu, quà tặng và tổng giá trị sau trả với
+      chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-baskets-project-003
+    title: Chọn điểm cũ đủ điều kiện từ dữ liệu trước can thiệp rồi lập nhóm khuyến mãi và đối chứng với mức sẵn hàng ban
+      đầu tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-baskets-project-004
+    title: Đối chiếu phần tăng của mã khuyến mãi với biên đóng góp cả giỏ và ngành hàng để đo phần mua thêm cùng thay thế
+      mã khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-baskets-project-005
+    title: Đo lượng mua chuyển sang mã thay thế trong khoảng hết hàng rồi kiểm tra tổng sức bán nhóm không cộng trùng nhu
+      cầu mã gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-baskets-project-006
+    title: Kiểm chứng đề xuất mua kèm bằng thử nghiệm gói bán với nhóm không nhận gói và đo biên giỏ tăng thêm sau chi phí
+      ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-baskets-project-007
+    title: So giai đoạn trước, trong và sau chương trình để tách mua sớm cùng dịch chuyển giữa kênh khỏi tăng nhu cầu thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-baskets-project-008
+    title: Đối chiếu lợi ích sơ bộ với lợi ích khi lứa đơn đủ thời gian trả hàng và báo khoảng tác động có giữ phụ thuộc theo
+      cửa hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-baskets-project-009
+    title: Bàn giao hồ sơ chọn khuyến mãi hoặc gói bán gồm phương án thay thế, khoảng biên tăng thêm và điều kiện kiểm chứng
+      sau mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-channel-return-margin-project
+  title: Dự án biên đơn trả khác kênh
+  childs:
+  - slug: cross-channel-return-margin-project-001
+    title: Chuẩn bị dòng bán, nơi thực hiện, nơi nhận trả, tiền hoàn, giá vốn, chi phí giao nhận và xử lý trả cùng giá trị
+      hàng thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-return-margin-project-002
+    title: Nối trả một phần và nhiều lần trả về dòng gốc kể cả mua trực tuyến trả tại cửa hàng rồi kiểm tra lượng trả không
+      vượt lượng đã bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-return-margin-project-003
+    title: Xuất bảng chi phí được phân bổ về dòng đơn gốc có đối soát tổng theo chứng từ, đợt giao và điểm xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-return-margin-project-004
+    title: Tính biên đóng góp sau hoàn trên từng dòng với phần giá vốn phục hồi cùng giảm giá trị hàng trả được giữ riêng
+      để không ghi lợi ích hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-return-margin-project-005
+    title: Kiểm chứng biên của nhóm đơn mua và trả khác kênh bằng bộ chứng từ xác minh thủ công có đủ tiền bán, giảm giá,
+      phí và giá trị thu hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-return-margin-project-006
+    title: Lập cầu nối biên theo kỳ bán với kỳ nhận trả rồi đối chiếu cùng tổng doanh thu và chi phí khi hoàn muộn tác động
+      lứa bán cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-return-margin-project-007
+    title: So lứa đơn tại cùng tuổi quan sát và báo khoảng biên chưa chốt để đơn mới ít hàng trả không được xếp tốt hơn giả
+      tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-return-margin-project-008
+    title: Đánh giá đơn giao từ cửa hàng sau chi phí chia giao và ảnh hưởng sức bán tại quầy với góc nhìn nơi bán cùng nơi
+      phục vụ được tách rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-return-margin-project-009
+    title: Đối chiếu tổng biên theo đơn, kênh và điểm xử lý về toàn doanh nghiệp rồi thử quy tắc phân bổ chi phí để đo độ
+      bền thứ hạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-channel-return-margin-project-010
+    title: Bàn giao bảng biên dòng đơn, cầu nối kỳ bán và kỳ trả cùng đề xuất phục vụ có xét hoàn muộn, chi phí chưa chốt
+      và điều kiện theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

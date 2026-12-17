@@ -1,0 +1,118 @@
+menu:
+  - title: "Nền tảng đồng thời"
+    slug: concurrency-fundamentals
+    index: 0
+  - title: "Python và GIL"
+    slug: python-gil
+    index: 1
+  - title: "Chọn mô hình thực thi"
+    slug: execution-model-selection
+    index: 2
+  - title: "Vòng đời luồng"
+    slug: thread-lifecycle
+    index: 3
+  - title: "Trạng thái và tranh chấp"
+    slug: shared-state-and-races
+    index: 4
+  - title: "Khóa và deadlock"
+    slug: locks-and-deadlocks
+    index: 5
+  - title: "Tín hiệu đồng bộ luồng"
+    slug: thread-synchronization
+    index: 6
+  - title: "Hàng đợi luồng"
+    slug: thread-queues
+    index: 7
+  - title: "Thread pool"
+    slug: thread-pools
+    index: 8
+  - title: "Future và kết quả"
+    slug: futures-and-results
+    index: 9
+  - title: "Vòng đời tiến trình"
+    slug: process-lifecycle
+    index: 10
+  - title: "Giao tiếp tiến trình"
+    slug: interprocess-communication
+    index: 11
+  - title: "Dữ liệu giữa tiến trình"
+    slug: interprocess-shared-data
+    index: 12
+  - title: "Process pool"
+    slug: process-pools
+    index: 13
+  - title: "An toàn đa tiến trình"
+    slug: multiprocessing-safety
+    index: 14
+  - title: "Coroutine và await"
+    slug: coroutines-and-await
+    index: 15
+  - title: "Vòng lặp asyncio"
+    slug: asyncio-event-loop
+    index: 16
+  - title: "Task và Future asyncio"
+    slug: asyncio-tasks-and-futures
+    index: 17
+  - title: "Phối hợp coroutine"
+    slug: coroutine-coordination
+    index: 18
+  - title: "Nhóm tác vụ"
+    slug: structured-task-groups
+    index: 19
+  - title: "Hủy hợp tác"
+    slug: cooperative-cancellation
+    index: 20
+  - title: "Timeout và deadline"
+    slug: timeouts-and-deadlines
+    index: 21
+  - title: "Đồng bộ asyncio"
+    slug: asyncio-synchronization
+    index: 22
+  - title: "Hàng đợi asyncio"
+    slug: asyncio-queues
+    index: 23
+  - title: "Giới hạn tải"
+    slug: concurrency-and-rate-limits
+    index: 24
+  - title: "I/O bất đồng bộ"
+    slug: asynchronous-io
+    index: 25
+  - title: "Điều phối nguồn async"
+    slug: async-source-orchestration
+    index: 26
+  - title: "Kết nối các mô hình"
+    slug: concurrency-interoperability
+    index: 27
+  - title: "AnyIO và Trio"
+    slug: anyio-and-trio
+    index: 28
+  - title: "Lỗi và thử lại"
+    slug: errors-and-retries
+    index: 29
+  - title: "Thứ tự kết quả"
+    slug: result-ordering
+    index: 30
+  - title: "Dừng và dọn dẹp"
+    slug: shutdown-and-cleanup
+    index: 31
+  - title: "Ngữ cảnh và quan sát"
+    slug: context-and-observability
+    index: 32
+  - title: "Kiểm thử đồng thời"
+    slug: concurrency-testing
+    index: 33
+  - title: "Đo hiệu quả"
+    slug: performance-measurement
+    index: 34
+  - title: "Mẫu thiết kế và lỗi"
+    slug: patterns-and-pitfalls
+    index: 35
+  - title: "Bài tập tổng hợp"
+    slug: integration-exercises
+    index: 36
+  - title: "Dự án tổng hợp dịch vụ"
+    slug: service-aggregation-project
+    index: 37
+  - title: "Dự án xử lý tệp"
+    slug: parallel-file-processing-project
+    index: 38

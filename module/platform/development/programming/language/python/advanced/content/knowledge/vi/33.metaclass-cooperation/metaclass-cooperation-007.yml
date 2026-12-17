@@ -1,0 +1,3 @@
+menuLevel1: Phối hợp metaclass
+menuLevel2: Thay metaclass bằng composition, descriptor hoặc __init_subclass__ khi đơn giản hơn
+status: ""

@@ -1,0 +1,59 @@
+roadmap:
+  - id: chon-va-chay-mau
+    title: "Chọn và chạy mẫu"
+    purpose: "Tìm mẫu theo kết quả muốn nhìn thấy và tái hiện bản gốc trước khi chỉnh sửa."
+    objectives:
+      - "Đối chiếu bản xem trước với nhu cầu và nội dung thực tế."
+      - "Chạy HTML cùng CSS của mẫu trong một trang độc lập."
+      - "Xác định phần có thể tùy chỉnh và giới hạn hành vi của mẫu."
+  - id: bo-cuc-va-trang
+    title: "Bố cục và trang"
+    purpose: "Ghép các mẫu bố cục thành khung trang thích ứng với nội dung và màn hình."
+    objectives:
+      - "Áp dụng mẫu chia cột, lưới thẻ và vùng cuộn theo nhu cầu."
+      - "Tái hiện hero, trang nội dung hoặc dashboard từ các khối mẫu."
+      - "Bố trí bộ lọc, nhãn đã chọn và gợi ý tìm lại khi danh sách kết quả trống."
+      - "Điều chỉnh kích thước, khoảng cách và cách xếp lại trên màn hình hẹp."
+  - id: phong-cach-va-hinh-khoi
+    title: "Phong cách và hình khối"
+    purpose: "Tùy biến diện mạo bằng kiểu chữ, màu, nền, viền và lớp hình học."
+    objectives:
+      - "Tái hiện thẻ kính mờ, vé khuyết cạnh và các phong cách giao diện."
+      - "Điều chỉnh chữ gradient, họa tiết, bóng và mặt nạ theo nội dung."
+      - "Giữ chữ dễ đọc và có cách hiển thị dự phòng khi thiếu hiệu ứng."
+  - id: thanh-phan-va-du-lieu
+    title: "Thành phần và dữ liệu"
+    purpose: "Tái sử dụng các mẫu thành phần có trạng thái và thông tin rõ ràng."
+    objectives:
+      - "Chỉnh vùng bấm và chỉ báo focus trên nút, thẻ nhiều liên kết và nhóm trường lặp."
+      - "Trình bày bảng, thông báo và vòng tiến độ từ dữ liệu mẫu."
+      - "Giữ thanh thao tác hàng loạt trong tầm nhìn khi bảng cuộn ngang."
+      - "Phân biệt giao diện trạng thái với logic cần JavaScript hoặc máy chủ."
+  - id: media-va-noi-dung
+    title: "Media và nội dung"
+    purpose: "Đặt hình ảnh, media và dữ liệu dài vào giao diện có thể đọc và điều hướng."
+    objectives:
+      - "Áp dụng mẫu ảnh, thư viện, video và minh họa SVG."
+      - "Điều chỉnh tỷ lệ, chú thích và vùng chứa theo nội dung."
+      - "Thử tên dài, chuỗi dịch và nội dung RTL trên các mẫu."
+  - id: chuyen-dong-va-tuong-tac
+    title: "Chuyển động và tương tác"
+    purpose: "Thêm chuyển động có chủ đích mà vẫn giữ nội dung và thao tác dễ tiếp cận."
+    objectives:
+      - "Tùy chỉnh hover, focus, hiệu ứng lật và trạng thái tải."
+      - "Thử mẫu theo cuộn và chuyển trang với phương án dự phòng."
+      - "Chuẩn bị phiên bản tĩnh hoặc giảm chuyển động theo lựa chọn người dùng."
+  - id: email-va-ban-tin
+    title: "Email và bản tin"
+    purpose: "Điều chỉnh mẫu email cho ứng dụng thư có mức hỗ trợ CSS khác nhau."
+    objectives:
+      - "Đặt bảng đơn hàng và nút hành động vừa màn hình hẹp."
+      - "Thử bản tin khi ứng dụng bỏ qua media query, chặn ảnh hoặc tự đổi màu."
+  - id: kiem-tra-va-tai-su-dung
+    title: "Kiểm tra và tái sử dụng"
+    purpose: "Đưa mẫu đã điều chỉnh vào trang thực tế sau khi kiểm tra các tình huống sử dụng."
+    objectives:
+      - "Kiểm tra màn hình hẹp, phóng to chữ, bàn phím và vị trí focus."
+      - "Kiểm tra tương phản, giảm chuyển động và tính năng chưa được hỗ trợ."
+      - "Điều chỉnh bản in để giữ nội dung, bảng và liên kết cần thiết."
+      - "Ghi lại biến thể và kiểm tra xung đột khi ghép mẫu với CSS của trang."

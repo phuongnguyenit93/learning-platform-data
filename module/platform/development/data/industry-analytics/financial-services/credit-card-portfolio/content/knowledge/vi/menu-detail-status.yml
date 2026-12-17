@@ -1,0 +1,2789 @@
+menu:
+- slug: portfolio-decisions
+  title: Quyết định danh mục
+  childs:
+  - slug: portfolio-decisions-001
+    title: Chuyển mục tiêu tăng trưởng thẻ thành câu hỏi về sử dụng hạn mức, hành vi trả nợ và đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-decisions-002
+    title: Phân biệt tăng số thẻ, tăng tài khoản hoạt động và tăng quan hệ khách hàng có giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-decisions-003
+    title: Chọn tài khoản tín dụng làm đơn vị quyết định khi nhiều thẻ chia sẻ một hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-decisions-004
+    title: Liên kết chi tiêu, dư nợ quay vòng và thanh toán với hiệu quả qua từng kỳ sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-decisions-005
+    title: Đặt chỉ số bảo vệ khi tăng doanh số có thể làm tăng chi phí ưu đãi và tổn thất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-decisions-006
+    title: Xác định thời gian quan sát đủ để đánh giá phát hành mới và chương trình kích thích chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-decisions-007
+    title: Phân biệt kết quả theo tháng lịch với kết quả theo tuổi tài khoản và chu kỳ sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-decisions-008
+    title: Lập giả định và tiêu chí kiểm chứng trước khi đề xuất thay đổi chính sách danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: accounts-and-cards
+  title: Tài khoản và thẻ
+  childs:
+  - slug: accounts-and-cards-001
+    title: Nối khách hàng, tài khoản tín dụng, thẻ chính và thẻ phụ theo lịch sử hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-cards-002
+    title: Gộp thẻ chính và thẻ phụ dùng chung hạn mức mà không nhân đôi dư địa tín dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-cards-003
+    title: Phân biệt thẻ vật lý, thẻ số và mã thanh toán đại diện cùng một tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-cards-004
+    title: Giữ liên kết khi đổi số thẻ, cấp lại do mất hoặc thay thẻ hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-cards-005
+    title: Xử lý chuyển hạng thẻ khi tài khoản tín dụng tiếp tục được duy trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-cards-006
+    title: Theo dõi một khách có nhiều tài khoản với các hạn mức riêng hoặc hạn mức chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-cards-007
+    title: Tách trạng thái hoạt động của từng thẻ khỏi trạng thái tài khoản tín dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-cards-008
+    title: Phân biệt khóa giao dịch tạm thời, đóng thẻ và chấm dứt tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-cards-009
+    title: Nối giao dịch thẻ phụ về tài khoản chịu nghĩa vụ nhưng vẫn giữ vai trò người sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: accounts-and-cards-010
+    title: Kiểm tra lịch sử quan hệ để không coi thẻ thay thế là một khách phát hành mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: statement-cycle-panel
+  title: Bảng theo kỳ sao kê
+  childs:
+  - slug: statement-cycle-panel-001
+    title: Dựng bảng tài khoản theo kỳ từ đầu ra sao kê và ngày đến hạn đã được xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statement-cycle-panel-002
+    title: Gắn số dư, hạn mức và trạng thái tài khoản đúng tại thời điểm chốt sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statement-cycle-panel-003
+    title: Nối kỳ liền trước và liền sau khi ngày chốt giữa các tài khoản không trùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statement-cycle-panel-004
+    title: Phân biệt tháng phát sinh giao dịch, tháng ghi sổ và kỳ giao dịch xuất hiện trên sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statement-cycle-panel-005
+    title: Xử lý kỳ đầu ngắn, đổi ngày chốt và kỳ có độ dài bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statement-cycle-panel-006
+    title: Tách kỳ không phát hành sao kê khỏi kỳ có sao kê nhưng không có nghĩa vụ đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statement-cycle-panel-007
+    title: Đối chiếu báo cáo theo tháng lịch với báo cáo theo các kỳ đã đủ thời gian thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statement-cycle-panel-008
+    title: Giữ thông tin ngày đến hạn thực tế khi lịch vận hành làm thay đổi mốc đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statement-cycle-panel-009
+    title: Đóng băng dữ liệu tại ngày quyết định để tránh dùng kết quả thanh toán chưa xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: statement-cycle-panel-010
+    title: Lập bộ tình huống kiểm tra khi giao dịch và thanh toán nằm sát ngày chốt hoặc ngày đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-reconciliation
+  title: Đối chiếu dữ liệu
+  childs:
+  - slug: data-reconciliation-001
+    title: Đối chiếu hệ thống thẻ, sổ tài khoản, sao kê và sổ thanh toán trên cùng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-002
+    title: Nối cấp phép giao dịch, ghi sổ và quyết toán mà không đếm một lần mua nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-003
+    title: Phân biệt giao dịch bị từ chối, bị đảo và đã ghi nhận thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-004
+    title: Xử lý hoàn tiền, tranh chấp và giao dịch được điều chỉnh sau khi kỳ đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-005
+    title: Kiểm tra dữ liệu hạn mức đến muộn hoặc thay đổi có hiệu lực hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-006
+    title: Đối chiếu giao dịch ngoại tệ với số tiền đã quy đổi trên tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-007
+    title: Phát hiện tài khoản thiếu kỳ, kỳ lặp và mã thẻ không nối được về tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-008
+    title: Theo dõi chênh lệch giữa số liệu vận hành chưa chốt và số liệu đã quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-reconciliation-009
+    title: Thiết lập quy tắc sửa số và bảo lưu phiên bản báo cáo đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: balance-bridge
+  title: Cầu nối dư nợ
+  childs:
+  - slug: balance-bridge-001
+    title: Lập cầu nối dư nợ đầu kỳ với mua sắm, ứng tiền, phí, lãi, thanh toán và điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balance-bridge-002
+    title: Phân biệt dư nợ đã ghi sổ với khoản cấp phép còn treo và phần hạn mức đang bị giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balance-bridge-003
+    title: Tách số dư mua sắm, trả góp, ứng tiền và các cấu phần khác theo dữ liệu được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balance-bridge-004
+    title: Đối chiếu dư nợ tại ngày sao kê, cuối tháng và bình quân ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balance-bridge-005
+    title: Xử lý tài khoản có số dư có do nộp thừa hoặc hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balance-bridge-006
+    title: Phân biệt giảm dư nợ do khách trả với giảm do hoàn giao dịch hoặc điều chỉnh sổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balance-bridge-007
+    title: Theo dõi giao dịch sau ngày chốt làm tăng số dư hiện tại nhưng chưa thuộc nghĩa vụ của kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balance-bridge-008
+    title: Nối dư nợ sau đóng thẻ với tài khoản tín dụng vẫn còn nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balance-bridge-009
+    title: Kiểm tra chênh lệch dư nợ theo tài khoản với tổng dư nợ trên các thẻ thành viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: balance-bridge-010
+    title: Giải thích biến động dư nợ danh mục bằng các luồng phát sinh và tất toán có thể đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credit-limit-history
+  title: Lịch sử hạn mức
+  childs:
+  - slug: credit-limit-history-001
+    title: Dựng khoảng hiệu lực của hạn mức tài khoản và hạn mức chung giữa nhiều tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-history-002
+    title: Chọn hạn mức có hiệu lực tại ngày sao kê thay vì hạn mức mới nhất trong hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-history-003
+    title: Phân biệt hạn mức được cấp, hạn mức khả dụng và giới hạn giao dịch của từng thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-history-004
+    title: Xử lý tăng hạn mức tạm thời rồi tự quay về mức trước đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-history-005
+    title: Gắn yêu cầu, phê duyệt và thời điểm khách thực sự được sử dụng hạn mức mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-history-006
+    title: Theo dõi hạn mức phụ theo loại giao dịch mà không cộng thành tổng tín dụng được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-history-007
+    title: Xử lý giảm hạn mức xuống dưới dư nợ đang tồn tại theo trạng thái dữ liệu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-history-008
+    title: Phân biệt hạn mức bằng không với dữ liệu thiếu hoặc tài khoản chưa được mở quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-history-009
+    title: Đối chiếu tổng hạn mức khi phát hành thêm thẻ phụ, chuyển hạng hoặc thay thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-history-010
+    title: Lập cầu nối thay đổi hạn mức do tài khoản mới, điều chỉnh và tài khoản rời danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credit-utilization
+  title: Mức sử dụng hạn mức
+  childs:
+  - slug: credit-utilization-001
+    title: Định nghĩa tỷ lệ sử dụng theo số dư đã ghi sổ và hạn mức có hiệu lực cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-002
+    title: So sánh tỷ số giữa tổng dư nợ và tổng hạn mức với trung bình tỷ lệ từng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-003
+    title: Tách thay đổi tỷ lệ sử dụng do biến động dư nợ khỏi thay đổi hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-004
+    title: Đối chiếu tỷ lệ tại ngày chốt với bình quân ngày và mức sử dụng cao nhất trong kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-005
+    title: Xử lý số dư có, hạn mức bằng không và trường hợp vượt hạn mức trong phân bố tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-006
+    title: Phân biệt tài khoản không chi tiêu với tài khoản còn chi tiêu nhưng dư nợ được trả nhanh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-007
+    title: Đo tỷ lệ sử dụng trên tập tài khoản ổn định để tránh nhầm ảnh hưởng của cơ cấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-008
+    title: Phân tích mức tập trung dư nợ ở các nhóm sử dụng hạn mức thấp, vừa và cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-009
+    title: Kiểm tra dư địa tín dụng chưa dùng khi một phần hạn mức không thực sự khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-010
+    title: Bài đối chiếu hai thẻ chung hạn mức khi cả dư nợ và hạn mức đều tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-utilization-011
+    title: Giải thích tỷ lệ sử dụng giảm trong khi dư nợ và nhu cầu chi tiêu vẫn tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: issuance-cohorts
+  title: Lứa phát hành
+  childs:
+  - slug: issuance-cohorts-001
+    title: Chọn mốc lứa theo mở tài khoản, phát hành thẻ hoặc kích hoạt phù hợp mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohorts-002
+    title: Giữ tài khoản chưa kích hoạt trong mẫu khi đánh giá hiệu quả phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohorts-003
+    title: Đối chiếu tuổi theo tháng từ mở tài khoản với số kỳ sao kê đã trải qua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohorts-004
+    title: So sánh các lứa ở cùng tuổi quan sát và cùng cơ hội hoàn thành chu kỳ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohorts-005
+    title: Tách phát hành mới khỏi thay thẻ, phát hành phụ và chuyển hạng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohorts-006
+    title: Phân tích cơ cấu lứa theo kênh thu hút, hạng thẻ và điều kiện ưu đãi ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohorts-007
+    title: Theo dõi tài khoản bị đóng hoặc không còn hoạt động để tránh chỉ giữ nhóm sống sót
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohorts-008
+    title: Chuẩn hóa khác biệt mùa vụ và tháng gia nhập khi đọc đường phát triển từng lứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohorts-009
+    title: Đặt mốc đánh giá tích lũy cho chi tiêu, dư nợ, thanh toán và đóng góp của lứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: activation-and-first-purchase
+  title: Kích hoạt và mua đầu
+  childs:
+  - slug: activation-and-first-purchase-001
+    title: Tách giao thẻ, kích hoạt, có giao dịch đầu tiên và giao dịch mua sắm đầu tiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-first-purchase-002
+    title: Đo thời gian đến mua đầu theo ngày có thể sử dụng thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-first-purchase-003
+    title: Phân biệt chi tiêu thử giá trị nhỏ với bắt đầu sử dụng thẻ cho nhu cầu thường xuyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-first-purchase-004
+    title: Đánh giá kích hoạt tài khoản khi chỉ một trong nhiều thẻ được dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-first-purchase-005
+    title: Nối điều kiện nhận quà chào mừng với cơ hội và hành vi chi tiêu đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-first-purchase-006
+    title: Phân tích tài khoản được kích hoạt nhưng không phát sinh sao kê có nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-first-purchase-007
+    title: Theo dõi mua lặp lại sau khi nhận thưởng mở thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-first-purchase-008
+    title: So sánh chi phí có một tài khoản mua thực sự giữa các lứa phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activation-and-first-purchase-009
+    title: Đặt tiêu chí thành công của chương trình kích hoạt bằng đóng góp sau ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: spending-mix
+  title: Cơ cấu chi tiêu
+  childs:
+  - slug: spending-mix-001
+    title: Đo doanh số mua sắm ròng sau hủy và hoàn theo tài khoản tín dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spending-mix-002
+    title: Phân rã tăng chi tiêu thành tài khoản hoạt động, số lần mua và giá trị giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spending-mix-003
+    title: Phân tích cơ cấu ngành hàng và kênh thanh toán với độ bao phủ mã phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spending-mix-004
+    title: Tách giao dịch trong nước, xuyên biên giới và phần biến động do tỷ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spending-mix-005
+    title: Đối chiếu chi tiêu trực tuyến, tại điểm bán và thanh toán định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spending-mix-006
+    title: Theo dõi đóng góp chi tiêu của thẻ chính và thẻ phụ trong cùng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spending-mix-007
+    title: Phân biệt dịch chuyển chi tiêu giữa các thẻ của cùng khách với tăng chi tiêu toàn quan hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spending-mix-008
+    title: Xử lý giao dịch bất thường đã được gắn cờ từ hệ thống chuyên trách khi đo chi tiêu thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: spending-mix-009
+    title: Đánh giá chất lượng tăng trưởng khi doanh số tập trung ở nhóm giao dịch chi phí phục vụ cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: activity-retention
+  title: Duy trì hoạt động
+  childs:
+  - slug: activity-retention-001
+    title: Định nghĩa tài khoản hoạt động theo mua sắm có ý nghĩa trong cửa sổ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activity-retention-002
+    title: Phân biệt ngừng chi tiêu với ngừng trả nợ và chấm dứt tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activity-retention-003
+    title: Theo dõi tài khoản có dư nợ nhưng không phát sinh mua mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activity-retention-004
+    title: Đo duy trì hoạt động theo lứa mà không loại tài khoản đã bị đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activity-retention-005
+    title: Nhận diện nghỉ sử dụng tạm thời do thẻ bị khóa, hết hạn hoặc chưa được thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activity-retention-006
+    title: Phân tích tái sử dụng sau nhiều kỳ không chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activity-retention-007
+    title: Tách quay lại tự nhiên khỏi phần tăng thêm sau chương trình kích thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activity-retention-008
+    title: Đánh giá khách tiếp tục dùng sau khi ưu đãi hoặc miễn phí thường niên kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: activity-retention-009
+    title: Đối chiếu duy trì chi tiêu với lợi nhuận tích lũy và nghĩa vụ còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payment-cycle-linkage
+  title: Nối thanh toán với kỳ
+  childs:
+  - slug: payment-cycle-linkage-001
+    title: Nối khoản thanh toán với tài khoản và nghĩa vụ sao kê cần đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-cycle-linkage-002
+    title: Phân biệt ngày khách chuyển tiền, ngày ghi nhận và ngày hiệu lực của thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-cycle-linkage-003
+    title: Tổng hợp nhiều lần trả trong cửa sổ thanh toán của cùng một kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-cycle-linkage-004
+    title: Xử lý một lần trả được phân bổ cho nhiều cấu phần nghĩa vụ theo dữ liệu nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-cycle-linkage-005
+    title: Đối chiếu thanh toán trước ngày chốt với khoản phải trả đã xuất hiện trên sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-cycle-linkage-006
+    title: Tách thanh toán đúng hạn khỏi khoản trả sau hạn khi phân loại hành vi của kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-cycle-linkage-007
+    title: Xử lý khoản trả bị hoàn, bị đảo hoặc được điều chỉnh sau ngày đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-cycle-linkage-008
+    title: Phân biệt tiền khách trả với hoàn giao dịch và tín dụng điều chỉnh làm giảm nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-cycle-linkage-009
+    title: Theo dõi số tiền nộp thừa chuyển sang kỳ sau mà không tính hai lần hành vi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payment-cycle-linkage-010
+    title: Kiểm tra kết quả theo phiên bản quy tắc phân bổ thanh toán được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repayment-behavior-groups
+  title: Nhóm hành vi trả nợ
+  childs:
+  - slug: repayment-behavior-groups-001
+    title: Chọn nghĩa vụ sao kê làm cơ sở phân nhóm thay vì toàn bộ số dư tại ngày xem báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-002
+    title: Tách kỳ không có nghĩa vụ đến hạn khỏi kỳ có nghĩa vụ nhưng khách không trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-003
+    title: Nhận diện trả đủ nghĩa vụ trong thời gian đánh giá được xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-004
+    title: Phân biệt trả trên mức tối thiểu nhưng chưa đủ với trả đúng mức tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-005
+    title: Tách trả dưới mức tối thiểu khỏi hoàn toàn không thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-006
+    title: Xử lý sai số làm tròn và chênh lệch nhỏ quanh ngưỡng đủ hoặc tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-007
+    title: Phân loại kỳ có nộp thừa, hoàn tiền hoặc nghĩa vụ được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-008
+    title: Đối chiếu tài khoản còn dư nợ hiện tại nhưng đã trả đủ nghĩa vụ của kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-009
+    title: Tách kỳ chưa đến hạn khỏi kỳ đã đủ thời gian để kết luận hành vi thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-010
+    title: Kiểm tra tính loại trừ lẫn nhau và đầy đủ của các nhóm trên toàn bộ kỳ hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-011
+    title: So sánh cơ cấu hành vi theo số tài khoản, số kỳ và số dư nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-behavior-groups-012
+    title: Lập bảng tình huống biên cho trả đủ, trả một phần, trả tối thiểu và không có nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repayment-transitions
+  title: Dịch chuyển thanh toán
+  childs:
+  - slug: repayment-transitions-001
+    title: Dựng ma trận chuyển nhóm thanh toán giữa hai kỳ liên tiếp của cùng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-002
+    title: Tách kỳ không có nghĩa vụ thành trạng thái riêng thay vì gộp với không trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-003
+    title: Đối chiếu ma trận theo số tài khoản với ma trận theo số dư có trọng số đã xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-004
+    title: Chọn số dư đầu kỳ, cuối kỳ hoặc nghĩa vụ làm trọng số phù hợp câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-005
+    title: Xử lý tài khoản mới, tài khoản rời danh mục và kỳ bị thiếu trong bảng dịch chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-006
+    title: So sánh chuyển từ trả đủ sang quay vòng với chuyển ngược lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-007
+    title: Theo dõi chuỗi nhiều kỳ trả tối thiểu và khả năng quay lại trả đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-008
+    title: Tách dịch chuyển hành vi trong cùng tài khoản khỏi thay đổi cơ cấu danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-009
+    title: Kiểm tra tổng hàng, tổng cột và cầu nối với báo cáo cơ cấu thanh toán từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-010
+    title: Đánh giá độ ổn định của kết quả khi đổi cửa sổ thanh toán hoặc ngưỡng làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: revolving-balances
+  title: Dư nợ quay vòng
+  childs:
+  - slug: revolving-balances-001
+    title: Xác định phần dư nợ tiếp tục qua kỳ theo cấu phần và kết quả thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revolving-balances-002
+    title: Phân biệt người thường trả đủ, người quay vòng không thường xuyên và người quay vòng kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revolving-balances-003
+    title: Đo số kỳ liên tiếp còn nghĩa vụ chưa trả đủ mà không nhầm với giao dịch mới sau ngày chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revolving-balances-004
+    title: Phân tích mức quay vòng theo dư nợ và theo tỷ trọng tài khoản có nghĩa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revolving-balances-005
+    title: Đối chiếu tăng dư nợ quay vòng do mua mới với phần nghĩa vụ cũ còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revolving-balances-006
+    title: Theo dõi quan hệ giữa trả tối thiểu kéo dài, hạn mức khả dụng và tiếp tục mua sắm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revolving-balances-007
+    title: Tách dư nợ trả góp theo kế hoạch khỏi phần mua sắm đang quay vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revolving-balances-008
+    title: Đánh giá khả năng quay lại trả đủ theo lứa, tuổi tài khoản và bối cảnh sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revolving-balances-009
+    title: Kiểm tra cơ cấu quay vòng khi thay đổi mức tối thiểu hoặc điều kiện sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: revolving-balances-010
+    title: Đối chiếu lợi ích từ dư nợ quay vòng với chi phí vốn, ưu đãi và tổn thất được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: installments-and-balance-transfers
+  title: Trả góp và chuyển dư nợ
+  childs:
+  - slug: installments-and-balance-transfers-001
+    title: Nối giao dịch gốc với kế hoạch trả góp và phần đến hạn trong từng kỳ sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installments-and-balance-transfers-002
+    title: Phân biệt chuyển giao dịch sang trả góp với tăng mới tổng dư nợ tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installments-and-balance-transfers-003
+    title: Đo tỷ lệ chuyển đổi trên tập giao dịch thực sự đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installments-and-balance-transfers-004
+    title: Theo dõi ảnh hưởng của trả góp đến hạn mức khả dụng theo trạng thái nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installments-and-balance-transfers-005
+    title: Tách nghĩa vụ trả góp đến hạn khỏi số dư tương lai chưa đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installments-and-balance-transfers-006
+    title: Đối chiếu trả góp có ưu đãi với chi phí tài trợ và phí khách thực trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installments-and-balance-transfers-007
+    title: Phân tích chuyển dư nợ từ bên ngoài với dịch chuyển giữa sản phẩm của cùng tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installments-and-balance-transfers-008
+    title: Xử lý tất toán sớm, hủy kế hoạch và hoàn giao dịch gốc trong đánh giá hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: installments-and-balance-transfers-009
+    title: Đánh giá đóng góp sau khi ưu đãi chuyển dư nợ hoặc trả góp kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cash-advances
+  title: Ứng tiền và tiền mặt
+  childs:
+  - slug: cash-advances-001
+    title: Tách ứng tiền mặt khỏi mua sắm khi đo hoạt động và hành vi sử dụng hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-advances-002
+    title: Nối giao dịch ứng tiền với hạn mức phụ và hạn mức chung của tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-advances-003
+    title: Theo dõi tỷ trọng dư nợ ứng tiền qua các kỳ sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-advances-004
+    title: So sánh nhóm có ứng tiền với nhóm mua sắm trong cùng bối cảnh tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-advances-005
+    title: Đối chiếu khoản thu từ ứng tiền với chi phí xử lý và chi phí vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-advances-006
+    title: Kiểm tra giao dịch bị phân loại lại hoặc có đặc điểm tương đương tiền theo danh mục được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-advances-007
+    title: Phân tích sự thay đổi cơ cấu ứng tiền trước khi gán nghĩa cho biến động tổng chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cash-advances-008
+    title: Theo dõi kết quả trả nợ của nhóm ứng tiền bằng trạng thái quá hạn đã được chuẩn hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credit-risk-integration
+  title: Nối kết quả rủi ro
+  childs:
+  - slug: credit-risk-integration-001
+    title: Nối trạng thái quá hạn đã chuẩn hóa từ phân tích cho vay với bảng tài khoản theo kỳ sao kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-risk-integration-002
+    title: Phân biệt không trả đủ nghĩa vụ với không đáp ứng mức tối thiểu theo đầu ra nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-risk-integration-003
+    title: Đối chiếu nhóm trả nợ với kết quả quá hạn mà không dựng lại toàn bộ phương pháp phân tích cho vay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-risk-integration-004
+    title: Theo dõi rủi ro theo lứa phát hành ở cùng tuổi quan sát và cùng mức độ hoàn thiện dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-risk-integration-005
+    title: Tách suy giảm chất lượng trong nhóm khỏi thay đổi tỷ trọng nhóm có dư nợ cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-risk-integration-006
+    title: Đưa tổn thất, thu hồi và điều chỉnh đã được cung cấp vào đánh giá đóng góp tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-risk-integration-007
+    title: Ngăn dùng kết quả quá hạn tương lai khi phân khúc danh mục tại ngày quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-risk-integration-008
+    title: Kiểm tra đánh đổi giữa tăng sử dụng thẻ, thu nhập và chỉ số rủi ro bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interest-and-repayment
+  title: Lãi và hành vi trả
+  childs:
+  - slug: interest-and-repayment-001
+    title: Nối khoản lãi được ghi nhận với cấu phần dư nợ và kỳ sao kê liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-and-repayment-002
+    title: Phân biệt lãi phát sinh, lãi được ghi sổ và tiền lãi thực sự đã thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-and-repayment-003
+    title: Đối chiếu hành vi trả đủ với trạng thái áp dụng điều kiện miễn lãi do hệ thống nghiệp vụ cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-and-repayment-004
+    title: Theo dõi thu nhập lãi khi tài khoản chuyển từ trả đủ sang quay vòng và ngược lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-and-repayment-005
+    title: Tách ảnh hưởng của lãi suất, số dư bình quân và số ngày phát sinh vào chênh lệch thu nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-and-repayment-006
+    title: Xử lý điều chỉnh lãi, miễn giảm và giao dịch được ghi nhận hồi tố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-and-repayment-007
+    title: Phân tích kết quả sau khi lãi suất ưu đãi kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-and-repayment-008
+    title: Đối chiếu thu nhập lãi với chi phí vốn và kết quả rủi ro trên cùng phạm vi dư nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interest-and-repayment-009
+    title: Đánh giá giới hạn suy luận khi lãi cao đi cùng lựa chọn khác biệt của nhóm khách quay vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fees-and-revenue
+  title: Phí và nguồn thu
+  childs:
+  - slug: fees-and-revenue-001
+    title: Phân loại nguồn thu từ mua sắm, phí tài khoản và dịch vụ bổ sung theo dữ liệu quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-revenue-002
+    title: Nối thu nhập từ giao dịch với cơ cấu ngành hàng, kênh và loại thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-revenue-003
+    title: Phân biệt phí thường niên được ghi nhận, thực thu, miễn và hoàn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-revenue-004
+    title: Theo dõi điều kiện miễn phí theo chi tiêu và nghĩa vụ ưu đãi phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-revenue-005
+    title: Đối chiếu phí ngoại tệ với phần biến động giá trị giao dịch do tỷ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-revenue-006
+    title: Xử lý phí được thu sau kỳ phát sinh và khoản thu bị điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-revenue-007
+    title: Tách tăng thu nhập do tăng hoạt động khỏi tăng tỷ suất thu trên cùng loại giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-revenue-008
+    title: Phân bổ nguồn thu cấp tài khoản khi nhiều thẻ cùng đóng góp doanh số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fees-and-revenue-009
+    title: Đối chiếu nguồn thu danh mục với sổ kế toán và báo cáo vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rewards-program-costs
+  title: Chi phí chương trình thưởng
+  childs:
+  - slug: rewards-program-costs-001
+    title: Nối giao dịch đủ điều kiện với điểm thưởng, hoàn tiền và giới hạn của chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-002
+    title: Phân biệt thưởng được tích lũy, đã đổi và nghĩa vụ còn phải thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-003
+    title: Đối chiếu chi phí khi trao quyền lợi với thời điểm khách thực sự sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-004
+    title: Xử lý hoàn giao dịch làm thu hồi điểm hoặc phát sinh khoản thưởng cần điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-005
+    title: Tách phần ngân hàng tài trợ khỏi phần do đơn vị chấp nhận thẻ hoặc đối tác chịu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-006
+    title: Đo chi phí thưởng theo ngành hàng và mức chi tiêu gần các ngưỡng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-007
+    title: Phân tích khách chia giao dịch hoặc dồn mua để đạt điều kiện nhận thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-008
+    title: Đưa quà chào mừng và ưu đãi miễn phí vào tổng chi phí thu hút tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-009
+    title: Đánh giá độ nhạy với giả định sử dụng quyền lợi và điểm hết hạn theo dữ liệu được duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-010
+    title: Đối chiếu chi phí ưu đãi với nguồn thu và đóng góp của cùng tập giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-costs-011
+    title: Kiểm tra lợi ích toàn quan hệ khi thưởng chỉ chuyển chi tiêu giữa các thẻ hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incentive-evaluation
+  title: Đánh giá ưu đãi
+  childs:
+  - slug: incentive-evaluation-001
+    title: Chọn tập tài khoản đủ điều kiện, được chào và thực sự nhận ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incentive-evaluation-002
+    title: Phân biệt người tham gia chương trình với toàn bộ nhóm có cơ hội tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incentive-evaluation-003
+    title: Tách tăng chi tiêu thực sự khỏi chi tiêu vốn sẽ phát sinh và phần dồn mua trước thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incentive-evaluation-004
+    title: So sánh kết quả trên cùng tuổi tài khoản, cơ cấu ngành hàng và trạng thái thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incentive-evaluation-005
+    title: Đọc điều kiện nhận diện trước khi diễn giải tác động của chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incentive-evaluation-006
+    title: Theo dõi chi tiêu và hành vi trả nợ sau khi thời gian ưu đãi kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incentive-evaluation-007
+    title: Đánh giá chi phí ưu đãi cho giao dịch không tạo đủ đóng góp bù đắp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incentive-evaluation-008
+    title: Kiểm tra ảnh hưởng của giới hạn thưởng, ngưỡng chi tiêu và lựa chọn nhóm tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incentive-evaluation-009
+    title: Đối chiếu kết quả trên từng thẻ với thay đổi ở cấp khách hàng có nhiều thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incentive-evaluation-010
+    title: Đặt tiêu chí tiếp tục chương trình theo đóng góp tăng thêm và chỉ số rủi ro bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: account-contribution
+  title: Đóng góp tài khoản
+  childs:
+  - slug: account-contribution-001
+    title: Dựng cầu nối từ thu nhập giao dịch, lãi và phí đến đóng góp của tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-contribution-002
+    title: Phân bổ chi phí vốn theo số dư và thời gian tương ứng thay vì chỉ dùng số cuối kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-contribution-003
+    title: Đưa chi phí thưởng, phát hành, phục vụ và xử lý giao dịch vào cùng phạm vi đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-contribution-004
+    title: Tích hợp tổn thất và thu hồi đã được chuẩn hóa để đối chiếu kết quả sau rủi ro
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-contribution-005
+    title: Phân biệt đóng góp vận hành trước phân bổ chung với lợi nhuận sau các khoản phân bổ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-contribution-006
+    title: Đánh giá nhóm trả đủ có đóng góp từ mua sắm nhưng ít phát sinh thu nhập lãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-contribution-007
+    title: So sánh nhóm quay vòng có nguồn thu cao với chi phí vốn và rủi ro tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-contribution-008
+    title: Theo dõi tài khoản ít giao dịch nhưng vẫn phát sinh chi phí duy trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-contribution-009
+    title: Kiểm tra tránh cộng trùng nguồn thu và chi phí khi tổng hợp nhiều thẻ chung tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: account-contribution-010
+    title: Đối chiếu đóng góp theo kỳ với kết quả tích lũy trong suốt thời gian quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cohort-economics
+  title: Hiệu quả từng lứa
+  childs:
+  - slug: cohort-economics-001
+    title: Lập bảng chi tiêu, số dư, thanh toán và đóng góp theo tuổi lứa phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-economics-002
+    title: Phân rã hiệu quả lứa thành tỷ lệ hoạt động, mức chi tiêu và cơ cấu hành vi trả nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-economics-003
+    title: Tách ảnh hưởng tỷ lệ quay vòng khỏi thay đổi số dư trong từng nhóm thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-economics-004
+    title: Phân bổ chi phí thu hút và ưu đãi ban đầu để đánh giá thời gian hoàn vốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-economics-005
+    title: Đối chiếu kết quả tính trên toàn lứa với kết quả chỉ trên tài khoản đã kích hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-economics-006
+    title: So sánh lứa phát hành có quy mô, hạn mức và điều kiện sản phẩm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-economics-007
+    title: Kiểm tra lứa gần đây chưa đủ kỳ phát sinh phí hoặc hết ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-economics-008
+    title: Đánh giá tích lũy sau hoàn thưởng, miễn phí và điều chỉnh rủi ro được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-economics-009
+    title: Tách biến động do cơ cấu kênh phát hành khỏi thay đổi trong cùng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cohort-economics-010
+    title: Xác định bằng chứng đủ để mở rộng hoặc điều chỉnh chương trình phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: credit-limit-changes
+  title: Thay đổi hạn mức
+  childs:
+  - slug: credit-limit-changes-001
+    title: Xác định tập tài khoản được xem xét và thời điểm hạn mức mới thực sự có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-changes-002
+    title: Tách tăng dư nợ sau điều chỉnh khỏi thay đổi tỷ lệ sử dụng chỉ do mẫu số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-changes-003
+    title: Đo phần hạn mức tăng thêm được chuyển thành mua sắm và dư nợ qua các kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-changes-004
+    title: Phân biệt tăng hạn mức chủ động, theo yêu cầu khách và tăng tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-changes-005
+    title: So sánh kết quả khi nhóm được tăng hạn mức vốn có hành vi khác nhóm còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-changes-006
+    title: Theo dõi chuyển nhóm thanh toán và kết quả rủi ro sau thời điểm điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-changes-007
+    title: Đánh giá giảm hạn mức khi khách còn dư nợ hoặc bị hạn chế khả năng mua mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-changes-008
+    title: Đối chiếu nguồn thu tăng với chi phí vốn, ưu đãi và tổn thất bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-changes-009
+    title: Kiểm tra khách chuyển sử dụng giữa các tài khoản sau thay đổi hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: credit-limit-changes-010
+    title: Trình bày giới hạn diễn giải tác động khi không có nhóm so sánh đủ phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: portfolio-segmentation
+  title: Phân khúc danh mục
+  childs:
+  - slug: portfolio-segmentation-001
+    title: Kết hợp mức hoạt động, sử dụng hạn mức và hành vi thanh toán thành nhóm có thể hành động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-segmentation-002
+    title: Tách đặc điểm có trước quyết định khỏi kết quả phát sinh ở các kỳ sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-segmentation-003
+    title: Phân biệt tài khoản chưa dùng, dùng mua sắm trả đủ và duy trì dư nợ quay vòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-segmentation-004
+    title: Nhận diện nhóm hưởng ưu đãi cao nhưng đóng góp sau chi phí thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-segmentation-005
+    title: Xác định nhóm cần khắc phục cản trở sử dụng thay vì chỉ tăng ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-segmentation-006
+    title: Đối chiếu phân khúc theo tài khoản với bức tranh tổng hợp của khách có nhiều tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-segmentation-007
+    title: Kiểm tra độ ổn định của nhóm qua các kỳ và mức nhạy với mùa vụ chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-segmentation-008
+    title: Liên kết từng nhóm với hành động có thời hạn và chỉ số bảo vệ cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-segmentation-009
+    title: Đánh giá giá trị của phân khúc bằng kết quả quyết định thay vì độ tách biệt thống kê đơn thuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: portfolio-scenarios
+  title: Kịch bản danh mục
+  childs:
+  - slug: portfolio-scenarios-001
+    title: Dự báo chi tiêu và dư nợ theo lứa phát hành cùng cơ cấu nhóm thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-scenarios-002
+    title: Mô phỏng thay đổi hoạt động khi ưu đãi kết thúc hoặc phí thường niên được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-scenarios-003
+    title: Đưa lịch thay đổi hạn mức vào dự báo thay vì giữ nguyên mẫu số sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-scenarios-004
+    title: Đánh giá nhu cầu vốn khi tỷ trọng tài khoản quay vòng tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-scenarios-005
+    title: So sánh phương án tăng phát hành, tăng hoạt động và duy trì khách hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-scenarios-006
+    title: Kiểm tra kết quả khi chi phí thưởng, chi phí vốn hoặc nguồn thu giao dịch khác dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-scenarios-007
+    title: Đưa các kịch bản rủi ro đã được cung cấp vào khoảng đóng góp dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-scenarios-008
+    title: Xác định giả định làm đảo thứ hạng các phương án chương trình thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-scenarios-009
+    title: Đặt tín hiệu cập nhật kế hoạch khi kết quả qua kỳ sao kê lệch khỏi kịch bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: portfolio-monitoring
+  title: Giám sát danh mục
+  childs:
+  - slug: portfolio-monitoring-001
+    title: Thiết kế bảng điều hành nối phát hành, kích hoạt, chi tiêu, sử dụng hạn mức và trả nợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-monitoring-002
+    title: Hiển thị rõ kỳ đã chốt, kỳ đã đến hạn và kỳ còn đang hoàn thiện dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-monitoring-003
+    title: Đối chiếu chỉ số theo tài khoản, theo thẻ và theo khách để ngăn sai đơn vị tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-monitoring-004
+    title: Cảnh báo thay đổi nhóm thanh toán sau khi loại ảnh hưởng lịch sao kê lệch ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-monitoring-005
+    title: Theo dõi chênh lệch dự kiến và thực tế của chi phí ưu đãi theo lứa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-monitoring-006
+    title: Phân biệt bất thường do lỗi ghi nhận với thay đổi sử dụng và thanh toán thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-monitoring-007
+    title: Bảo vệ dữ liệu định danh và giới hạn quyền xem chi tiết giao dịch khi chia sẻ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-monitoring-008
+    title: Duy trì phiên bản định nghĩa, nguồn dữ liệu và quy tắc đối chiếu chỉ số danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: portfolio-monitoring-009
+    title: Theo dõi kết quả hành động qua đủ kỳ sao kê cùng các ngưỡng cần điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-limit-project
+  title: Dự án hạn mức dùng chung
+  childs:
+  - slug: shared-limit-project-001
+    title: Đề bài giải thích tỷ lệ sử dụng giảm trong khi dư nợ tăng ở tài khoản có nhiều thẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-limit-project-002
+    title: Thiết kế dữ liệu tài khoản, thẻ chính, thẻ phụ và lịch hiệu lực hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-limit-project-003
+    title: Dựng bảng số dư và hạn mức tại ngày sao kê với tình huống thay thẻ và tăng tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-limit-project-004
+    title: Xuất bảng đối soát theo ngày hiệu lực cho hai thẻ chung hạn mức được điều chỉnh giữa kỳ, giải thích phần lệch do
+      cộng lặp hạn mức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-limit-project-005
+    title: So sánh tỷ lệ tổng danh mục với trung bình tỷ lệ của từng tài khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-limit-project-006
+    title: Phân rã biến động do dư nợ, hạn mức và tài khoản gia nhập hoặc rời danh mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-limit-project-007
+    title: Đối chiếu tỷ lệ tại ngày chốt với bình quân theo ngày sau khi áp đúng hạn mức có hiệu lực từng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-limit-project-008
+    title: Nộp cầu nối tái lập được cùng kết luận về sử dụng thực và ảnh hưởng của mẫu số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repayment-transitions-project
+  title: Dự án chuyển nhóm thanh toán
+  childs:
+  - slug: repayment-transitions-project-001
+    title: Đề bài dựng ma trận chuyển hành vi trả nợ giữa các kỳ có nghĩa vụ đến hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-project-002
+    title: Thiết kế dữ liệu sao kê, tối thiểu phải trả, khoản thanh toán và điều chỉnh liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-project-003
+    title: Lập quy tắc phân nhóm với trả đủ, trên tối thiểu, đúng tối thiểu, dưới tối thiểu và không trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-project-004
+    title: Tách kỳ không có nghĩa vụ và kỳ chưa đủ thời gian đánh giá khỏi kết luận không thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-project-005
+    title: Đối chiếu các tình huống hoàn tiền, trả nhiều lần, khoản trả bị đảo và sai số làm tròn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-project-006
+    title: Dựng ma trận theo tài khoản và số dư với trọng số được giải thích rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-project-007
+    title: Cân bằng tổng hàng, tổng cột và luồng tài khoản mới hoặc rời tập quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repayment-transitions-project-008
+    title: Nộp kết quả kiểm chứng cùng phân tích độ nhạy theo cửa sổ và ngưỡng phân loại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: issuance-cohort-economics-project
+  title: Dự án hiệu quả lứa phát hành
+  childs:
+  - slug: issuance-cohort-economics-project-001
+    title: Đề bài giải thích khác biệt hiệu quả hai lứa sau chi phí ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohort-economics-project-002
+    title: Dựng bảng tài khoản theo tuổi lứa với chi tiêu, dư nợ và hành vi thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohort-economics-project-003
+    title: Giữ tài khoản chưa kích hoạt và tài khoản đã đóng trong phạm vi đánh giá ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohort-economics-project-004
+    title: Phân rã kết quả theo mức hoạt động, tỷ lệ quay vòng và đóng góp trong từng nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohort-economics-project-005
+    title: Đối chiếu nguồn thu với chi phí thu hút, thưởng, vốn và rủi ro được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohort-economics-project-006
+    title: Chuẩn hóa cơ cấu kênh phát hành và kiểm tra các kỳ chưa hết ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohort-economics-project-007
+    title: So sánh đóng góp tích lũy cùng thời gian hoàn vốn ở tuổi quan sát tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: issuance-cohort-economics-project-008
+    title: Nộp khuyến nghị phát hành kèm cầu nối kết quả và giả định cần kiểm chứng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rewards-program-project
+  title: Dự án chương trình thưởng
+  childs:
+  - slug: rewards-program-project-001
+    title: Đề bài đánh giá ưu đãi chi tiêu khi doanh số tăng nhưng đóng góp chưa cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-project-002
+    title: Nối danh sách đủ điều kiện, giao dịch, mức thưởng và nguồn tài trợ chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-project-003
+    title: Kiểm tra điều kiện so sánh trước khi diễn giải phần chi tiêu tăng thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-project-004
+    title: Đối chiếu dồn mua đạt ngưỡng, hoàn giao dịch và chuyển chi tiêu từ thẻ khác của cùng khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-project-005
+    title: Tính đóng góp sau thưởng và chi phí phục vụ trên cùng tập giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-project-006
+    title: Theo dõi hành vi trả nợ và sử dụng tiếp sau khi chương trình kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-project-007
+    title: So sánh phương án sửa ngưỡng, giới hạn thưởng và nhóm được chào ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rewards-program-project-008
+    title: Nộp quyết định tiếp tục hoặc điều chỉnh cùng kế hoạch kiểm chứng qua các kỳ sao kê sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

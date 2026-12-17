@@ -1,0 +1,94 @@
+menu:
+  - title: "Nền tảng hệ thống"
+    slug: systems-foundations
+    index: 0
+  - title: "Công cụ và cấu hình"
+    slug: tooling-and-configuration
+    index: 1
+  - title: "Thiết kế CLI"
+    slug: cli-design
+    index: 2
+  - title: "Tệp và đường dẫn"
+    slug: files-and-paths
+    index: 3
+  - title: "I/O đồng bộ"
+    slug: synchronous-io
+    index: 4
+  - title: "Dữ liệu nhị phân"
+    slug: binary-data
+    index: 5
+  - title: "I/O bất đồng bộ"
+    slug: asynchronous-io
+    index: 6
+  - title: "Lập trình mạng"
+    slug: network-programming
+    index: 7
+  - title: "Quản lý tiến trình"
+    slug: process-management
+    index: 8
+  - title: "Luồng và đồng bộ"
+    slug: threads-and-synchronization
+    index: 9
+  - title: "Vòng đời ứng dụng"
+    slug: application-lifecycle
+    index: 10
+  - title: "Serde nền tảng"
+    slug: serde-fundamentals
+    index: 11
+  - title: "Định dạng và schema"
+    slug: data-formats-and-schemas
+    index: 12
+  - title: "Sở hữu và bộ nhớ"
+    slug: ownership-and-memory
+    index: 13
+  - title: "Cấp phát và bố trí"
+    slug: allocation-and-layout
+    index: 14
+  - title: "Hợp đồng unsafe"
+    slug: unsafe-contracts
+    index: 15
+  - title: "Con trỏ và khởi tạo"
+    slug: pointers-and-initialization
+    index: 16
+  - title: "FFI với C"
+    slug: c-ffi
+    index: 17
+  - title: "ABI và thư viện native"
+    slug: abi-and-native-libraries
+    index: 18
+  - title: "API hệ điều hành"
+    slug: operating-system-apis
+    index: 19
+  - title: "Thiết kế API hệ thống"
+    slug: systems-api-design
+    index: 20
+  - title: "Đo hiệu năng"
+    slug: performance-measurement
+    index: 21
+  - title: "Tối ưu CPU"
+    slug: cpu-optimization
+    index: 22
+  - title: "Tối ưu tài nguyên"
+    slug: resource-optimization
+    index: 23
+  - title: "Lập trình no_std"
+    slug: no-std-programming
+    index: 24
+  - title: "Hệ thống nhúng"
+    slug: embedded-systems
+    index: 25
+  - title: "WebAssembly"
+    slug: webassembly
+    index: 26
+  - title: "Biên dịch đa đích"
+    slug: cross-compilation
+    index: 27
+  - title: "Kiểm thử và chẩn đoán"
+    slug: testing-and-diagnostics
+    index: 28
+  - title: "Đóng gói và phân phối"
+    slug: packaging-and-distribution
+    index: 29
+  - title: "Dự án thực hành"
+    slug: hands-on-projects
+    index: 30

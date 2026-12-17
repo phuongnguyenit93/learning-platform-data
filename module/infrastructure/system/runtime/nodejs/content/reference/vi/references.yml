@@ -1,0 +1,31 @@
+references:
+- title: 'Node.js — Modules: Packages'
+  url: https://nodejs.org/api/packages.html
+  description: Tài liệu chính thức về ES modules, CommonJS, trường type và điểm vào exports của gói.
+- title: npm — package.json
+  url: https://docs.npmjs.com/cli/v11/configuring-npm/package-json/
+  description: Mô tả cấu hình gói, scripts, phụ thuộc và trường bin để phân phối công cụ dòng lệnh.
+- title: npm — npm ci
+  url: https://docs.npmjs.com/cli/v11/commands/npm-ci/
+  description: Hướng dẫn cài phụ thuộc từ lockfile cho môi trường kiểm thử và triển khai tự động.
+- title: Node.js — The Node.js Event Loop
+  url: https://nodejs.org/learn/asynchronous-work/event-loop-timers-and-nexttick
+  description: Giải thích các pha của vòng lặp sự kiện, timer, setImmediate và process.nextTick.
+- title: Node.js — Stream
+  url: https://nodejs.org/api/stream.html
+  description: Tài liệu về các loại stream, bộ đệm, backpressure, pipeline và xử lý lỗi luồng dữ liệu.
+- title: Node.js — Process
+  url: https://nodejs.org/api/process.html
+  description: Tra cứu tham số, biến môi trường, luồng vào ra tiêu chuẩn, mã thoát và tín hiệu tiến trình.
+- title: Node.js — Comparing Node.js concurrency models
+  url: https://nodejs.org/learn/concurrency/comparing-nodejs-concurrency-models
+  description: So sánh tiến trình con, worker thread và cluster để lựa chọn theo loại tác vụ và cách chia sẻ tài nguyên.
+- title: Node.js — HTTP
+  url: https://nodejs.org/api/http.html
+  description: Tài liệu xây dựng máy chủ, xử lý yêu cầu và phản hồi, kết nối, thời gian chờ và đóng máy chủ.
+- title: Node.js — Test runner
+  url: https://nodejs.org/api/test.html
+  description: Hướng dẫn dùng node:test, chạy kiểm thử, kiểm thử bất đồng bộ, mock và thu thập độ bao phủ.
+- title: 'Node.js — Diagnostics: User Journey'
+  url: https://nodejs.org/learn/diagnostics/user-journey
+  description: Hướng dẫn lựa chọn cách chẩn đoán theo triệu chứng, từ gỡ lỗi đến vấn đề bộ nhớ, CPU và độ trễ.

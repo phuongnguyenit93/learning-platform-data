@@ -1,0 +1,115 @@
+menu:
+  - title: "Bối cảnh kế toán"
+    slug: accounting-scope
+    index: 0
+  - title: "Đối tượng kế toán"
+    slug: accounts-and-accounting-dimensions
+    index: 1
+  - title: "Chứng từ và bằng chứng"
+    slug: source-documents-and-evidence
+    index: 2
+  - title: "Định khoản và nhật ký"
+    slug: journal-entries
+    index: 3
+  - title: "Sổ chi tiết và sổ cái"
+    slug: subledgers-and-general-ledger
+    index: 4
+  - title: "Ghi nhận đúng kỳ"
+    slug: accounting-cutoff
+    index: 5
+  - title: "Mua hàng và phải trả"
+    slug: purchases-and-payables
+    index: 6
+  - title: "Hóa đơn và trùng lặp"
+    slug: duplicate-invoice-controls
+    index: 7
+  - title: "Chi trả nhà cung cấp"
+    slug: supplier-payments
+    index: 8
+  - title: "Doanh thu hợp đồng"
+    slug: contract-revenue-recognition
+    index: 9
+  - title: "Phải thu khách hàng"
+    slug: trade-receivables
+    index: 10
+  - title: "Thu tiền và bù trừ"
+    slug: cash-receipts-and-clearing
+    index: 11
+  - title: "Tiền mặt và tạm ứng"
+    slug: cash-and-advances
+    index: 12
+  - title: "Tiền gửi doanh nghiệp"
+    slug: corporate-bank-reconciliation
+    index: 13
+  - title: "Ngoại tệ và tỷ giá"
+    slug: foreign-currency-accounting
+    index: 14
+  - title: "Hàng tồn kho và giá vốn"
+    slug: inventory-and-cost-of-sales
+    index: 15
+  - title: "Chi phí sản xuất"
+    slug: manufacturing-costs
+    index: 16
+  - title: "Chi phí và phân bổ"
+    slug: expense-allocation
+    index: 17
+  - title: "Trả trước và trích trước"
+    slug: prepayments-and-accruals
+    index: 18
+  - title: "Ghi nhận tài sản cố định"
+    slug: fixed-asset-recognition
+    index: 19
+  - title: "Khấu hao và biến động tài sản"
+    slug: depreciation-and-asset-changes
+    index: 20
+  - title: "Đầu tư và tài sản vô hình"
+    slug: investments-and-intangible-assets
+    index: 21
+  - title: "Thuê tài sản"
+    slug: lease-accounting
+    index: 22
+  - title: "Lương và nghĩa vụ nhân sự"
+    slug: payroll-and-employee-liabilities
+    index: 23
+  - title: "Thuế trong số liệu kế toán"
+    slug: tax-accounting
+    index: 24
+  - title: "Vay nợ và vốn chủ sở hữu"
+    slug: debt-and-equity
+    index: 25
+  - title: "Dự phòng và ước tính"
+    slug: provisions-and-estimates
+    index: 26
+  - title: "Giao dịch nội bộ và hợp nhất"
+    slug: intercompany-and-consolidation
+    index: 27
+  - title: "Lập và quản lý ngân sách"
+    slug: budget-planning-and-management
+    index: 28
+  - title: "Cam kết chi và kiểm soát chi"
+    slug: commitments-and-spending-controls
+    index: 29
+  - title: "Dự báo dòng tiền"
+    slug: cash-flow-forecasting
+    index: 30
+  - title: "Đối chiếu và xử lý sai lệch"
+    slug: ledger-reconciliation
+    index: 31
+  - title: "Bút toán cuối kỳ"
+    slug: period-end-entries
+    index: 32
+  - title: "Khóa sổ và điều chỉnh"
+    slug: book-closing-and-adjustments
+    index: 33
+  - title: "Báo cáo tài chính"
+    slug: financial-statements
+    index: 34
+  - title: "Phân tích tài chính quản trị"
+    slug: financial-analysis-for-management
+    index: 35
+  - title: "Kiểm soát và nghiệm thu"
+    slug: accounting-controls-and-acceptance
+    index: 36
+  - title: "Thực hành xuyên suốt"
+    slug: accounting-cycle-case-study
+    index: 37

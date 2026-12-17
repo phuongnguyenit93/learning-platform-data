@@ -1,0 +1,3 @@
+menuLevel1: Zustand
+menuLevel2: Dùng selector và useShallow để tránh render lại khi các trường được chọn không đổi
+status: ""

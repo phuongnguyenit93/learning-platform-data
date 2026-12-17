@@ -1,0 +1,3 @@
+menuLevel1: GPIO và UART
+menuLevel2: Chọn VMIN, VTIME và nhận diện read trả 0 do timeout khi VMIN=0, VTIME>0
+status: ""

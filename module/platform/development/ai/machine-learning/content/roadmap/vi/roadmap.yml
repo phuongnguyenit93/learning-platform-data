@@ -1,0 +1,59 @@
+roadmap:
+  - id: mo-hinh-hoa-bai-toan
+    title: "Mô hình hóa bài toán"
+    purpose: "Chuyển nhu cầu thực tế thành mục tiêu và cách giải có thể kiểm chứng."
+    objectives:
+      - "Xác định đầu vào, đầu ra, ràng buộc và chi phí sai quyết định."
+      - "Phân biệt bài toán tìm kiếm, suy luận và học từ dữ liệu."
+      - "Chọn tiêu chí thành công và một phương án cơ sở để so sánh."
+  - id: tim-kiem-va-suy-luan
+    title: "Tìm kiếm và suy luận"
+    purpose: "Giải bài toán bằng không gian trạng thái hoặc tri thức đã biểu diễn."
+    objectives:
+      - "Mô tả trạng thái, hành động, mục tiêu và chi phí tìm kiếm."
+      - "So sánh tìm kiếm không có thông tin với tìm kiếm dùng heuristic."
+      - "Suy luận từ quy tắc logic hoặc bằng chứng trong mô hình xác suất."
+      - "Đánh giá điều kiện bảo đảm lời giải và giới hạn tính toán."
+  - id: chuan-bi-du-lieu
+    title: "Chuẩn bị dữ liệu"
+    purpose: "Tạo dữ liệu đáng tin cậy và cách đánh giá sát điều kiện sử dụng."
+    objectives:
+      - "Kiểm tra nguồn dữ liệu, chất lượng nhãn, giá trị thiếu và dữ liệu trùng."
+      - "Khám phá phân bố, ngoại lệ và mức độ mất cân bằng lớp."
+      - "Chia tập huấn luyện, xác thực và kiểm thử phù hợp nhóm đối tượng hoặc thời gian."
+  - id: xay-dung-dac-trung
+    title: "Xây dựng đặc trưng"
+    purpose: "Biểu diễn thông tin hữu ích cho mô hình mà không làm rò rỉ dữ liệu."
+    objectives:
+      - "Xử lý giá trị thiếu, mã hóa biến phân loại và chuẩn hóa biến số."
+      - "Tạo, trích xuất và chọn đặc trưng phù hợp với bài toán."
+      - "Ghép tiền xử lý với mô hình thành pipeline chỉ học từ tập huấn luyện."
+  - id: hoc-co-giam-sat
+    title: "Học có giám sát"
+    purpose: "Xây dựng và so sánh mô hình cổ điển cho phân loại và hồi quy."
+    objectives:
+      - "Huấn luyện mô hình tuyến tính, láng giềng gần, Naive Bayes và SVM."
+      - "Khảo sát cây quyết định, rừng ngẫu nhiên và boosting."
+      - "Liên hệ giả định, độ phức tạp và điều chuẩn với hành vi mô hình."
+  - id: hoc-khong-giam-sat
+    title: "Học không giám sát"
+    purpose: "Khám phá cấu trúc dữ liệu mà không sử dụng nhãn mục tiêu."
+    objectives:
+      - "So sánh phân cụm theo tâm, phân cấp và mật độ."
+      - "Dùng PCA để giảm chiều và khảo sát cấu trúc đặc trưng."
+      - "Phát hiện bất thường và đánh giá kết quả theo ngữ cảnh sử dụng."
+  - id: danh-gia-va-chon-mo-hinh
+    title: "Đánh giá và chọn mô hình"
+    purpose: "Chọn phương án dựa trên thực nghiệm nhất quán và thước đo phù hợp."
+    objectives:
+      - "Chọn thước đo phân loại, hồi quy hoặc phân cụm theo mục tiêu."
+      - "Dùng kiểm định chéo và tìm kiếm siêu tham số mà giữ riêng tập kiểm thử."
+      - "Điều chỉnh ngưỡng quyết định và so sánh chất lượng cùng chi phí tính toán."
+  - id: sai-so-va-khai-quat-hoa
+    title: "Sai số và khái quát hóa"
+    purpose: "Hiểu mô hình sai ở đâu và giới hạn khi áp dụng cho dữ liệu mới."
+    objectives:
+      - "Phân tích phần dư, ma trận nhầm lẫn và sai số theo nhóm dữ liệu."
+      - "Dùng đường cong học để nhận diện thiếu khớp và quá khớp."
+      - "Kiểm tra độ ổn định, rò rỉ dữ liệu và thay đổi phân bố."
+      - "Báo cáo kết quả kiểm thử, giới hạn và cấu hình đủ để tái lập."

@@ -1,0 +1,58 @@
+roadmap:
+- id: tu-duy-san-pham
+  title: Tư duy sản phẩm
+  purpose: Hiểu vai trò quản lý sản phẩm trong việc tạo giá trị cho người dùng và tổ chức.
+  objectives:
+  - Xác định trách nhiệm và cách phối hợp của người quản lý sản phẩm.
+  - Liên kết mục tiêu kinh doanh với thay đổi hành vi người dùng mong muốn.
+  - Đánh giá thành công bằng kết quả đạt được và những đánh đổi cần chấp nhận.
+- id: van-de-va-nguoi-dung
+  title: Vấn đề và người dùng
+  purpose: Tìm vấn đề đáng giải quyết từ nhu cầu và bối cảnh thực tế.
+  objectives:
+  - Xác định nhóm người dùng, công việc cần hoàn thành và cách họ đang giải quyết vấn đề.
+  - Phỏng vấn, quan sát và tổng hợp bằng chứng về khó khăn của người dùng.
+  - Mô tả vấn đề, mức độ ảnh hưởng và những giả định còn cần kiểm chứng.
+- id: chien-luoc-va-dinh-vi
+  title: Chiến lược và định vị
+  purpose: Chọn hướng phát triển và làm rõ giá trị khác biệt của sản phẩm.
+  objectives:
+  - Xác định nhóm khách hàng trọng tâm và mục tiêu sản phẩm.
+  - Phân tích lựa chọn thay thế, năng lực khác biệt và giá trị khách hàng nhận được.
+  - Diễn đạt định vị và các lựa chọn chiến lược phù hợp với nguồn lực.
+- id: gia-thuyet-va-kiem-chung
+  title: Giả thuyết và kiểm chứng
+  purpose: Giảm bất định trước khi đầu tư vào giải pháp.
+  objectives:
+  - Xác định giả thuyết về nhu cầu, giá trị, khả năng sử dụng và tính khả thi.
+  - Chọn thử nghiệm, nguyên mẫu hoặc quan sát hành vi phù hợp với giả thuyết.
+  - Đặt tiêu chí đánh giá trước thử nghiệm và cập nhật quyết định theo bằng chứng.
+- id: uu-tien-va-lo-trinh
+  title: Ưu tiên và lộ trình
+  purpose: Phân bổ nguồn lực cho các cơ hội có giá trị và truyền đạt hướng đi.
+  objectives:
+  - So sánh sáng kiến theo tác động, phạm vi ảnh hưởng, độ tin cậy và công sức.
+  - Xem xét phụ thuộc, rủi ro và năng lực thực hiện khi lựa chọn ưu tiên.
+  - Lập lộ trình theo mục tiêu và cập nhật khi có bằng chứng hoặc bối cảnh mới.
+- id: phoi-hop-phat-trien
+  title: Phối hợp phát triển
+  purpose: Chuyển lựa chọn sản phẩm thành phạm vi thực hiện rõ ràng cho nhóm.
+  objectives:
+  - Làm rõ nhu cầu, phạm vi và tiêu chí chấp nhận cùng các bên liên quan.
+  - Phối hợp thiết kế, kỹ thuật và kinh doanh để giải quyết đánh đổi.
+  - Chọn phạm vi phiên bản đầu đủ để cung cấp giá trị và thu thập phản hồi.
+- id: ra-mat-san-pham
+  title: Ra mắt sản phẩm
+  purpose: Đưa sản phẩm đến đúng người dùng và chuẩn bị cho quá trình tiếp nhận.
+  objectives:
+  - Xác định đối tượng, thông điệp, kênh tiếp cận và tiêu chí sẵn sàng ra mắt.
+  - Phối hợp kế hoạch phát hành, tài liệu và hỗ trợ với các nhóm liên quan.
+  - Tổ chức ra mắt theo giai đoạn và thu thập phản hồi từ người dùng đầu tiên.
+- id: do-luong-va-dieu-chinh
+  title: Đo lường và điều chỉnh
+  purpose: Dùng kết quả thực tế để quyết định bước phát triển tiếp theo.
+  objectives:
+  - Chọn chỉ số thành công và chỉ số bảo vệ gắn với mục tiêu sản phẩm.
+  - Phân tích hành vi theo nhóm người dùng và thời gian, kết hợp phản hồi định tính.
+  - Kiểm tra chất lượng dữ liệu và giới hạn khi suy luận nguyên nhân.
+  - Quyết định tiếp tục, điều chỉnh hoặc dừng sáng kiến dựa trên bằng chứng.

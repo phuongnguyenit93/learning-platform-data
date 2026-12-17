@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Xác định mốc bắt đầu, thời gian tham gia tập còn nguy cơ và lý do kết thúc theo dõi. So sánh đường sống còn, nguy cơ theo thời gian và xác suất tích lũy của từng loại biến cố. Kiểm tra giả định tỷ lệ nguy cơ và biến giải thích thay đổi theo thời gian. Dùng cả dữ liệu nghỉ việc và hỏng thiết bị để phân biệt phương pháp này với phân tích giữ chân thông thường."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "SURVIVAL_ANALYSIS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích thời gian đến biến cố khi đối tượng bắt đầu được quan sát muộn, chưa gặp biến cố vào cuối kỳ hoặc có nhiều biến cố cạnh tranh."
+  }
+}

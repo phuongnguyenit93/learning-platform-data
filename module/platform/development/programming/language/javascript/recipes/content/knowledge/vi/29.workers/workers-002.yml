@@ -1,0 +1,3 @@
+menuLevel1: Worker
+menuLevel2: Gửi ArrayBuffer bằng transferable và xử lý việc buffer bên gửi không còn dùng được
+status: ""

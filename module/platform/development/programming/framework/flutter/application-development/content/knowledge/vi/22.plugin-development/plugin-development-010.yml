@@ -1,0 +1,4 @@
+menuLevel1: Phát triển plugin
+menuLevel2: Quản lý ownership và vòng đời bộ nhớ qua FFI bằng cặp cấp phát, giải phóng đúng allocator để tránh rò rỉ hoặc
+  truy cập sau giải phóng
+status: ""

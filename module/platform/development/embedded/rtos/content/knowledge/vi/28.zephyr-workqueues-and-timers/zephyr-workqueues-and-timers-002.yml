@@ -1,0 +1,3 @@
+menuLevel1: Workqueue và timer
+menuLevel2: Bàn giao ngắt sang thread bằng k_sem hoặc k_msgq với K_NO_WAIT
+status: ""

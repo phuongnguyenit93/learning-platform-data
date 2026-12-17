@@ -1,0 +1,3 @@
+menuLevel1: Thứ tự xử lý Promise
+menuLevel2: Tách thứ tự chạy executor khỏi thứ tự chạy callback then
+status: ""

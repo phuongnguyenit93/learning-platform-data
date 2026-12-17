@@ -1,0 +1,64 @@
+roadmap:
+- id: kien-truc-da-nen-tang
+  title: Kiến trúc đa nền tảng
+  purpose: Tổ chức mã và phụ thuộc để ứng dụng phát triển nhất quán trên các nền tảng đích.
+  objectives:
+  - Phân chia giao diện, logic ứng dụng và truy cập dữ liệu theo trách nhiệm.
+  - Xác định phần dùng chung và phần phụ thuộc nền tảng.
+  - Tổ chức cấu hình môi trường, tài nguyên và gói phụ thuộc.
+  - Điều chỉnh bố cục và tương tác cho màn hình, chuột, bàn phím và cảm ứng.
+- id: dieu-huong-va-lien-ket
+  title: Điều hướng và liên kết
+  purpose: Thiết kế đường đi giữa các màn hình và khả năng mở nội dung từ bên ngoài.
+  objectives:
+  - Quản lý ngăn xếp màn hình, tham số và kết quả điều hướng.
+  - Lựa chọn Navigator hoặc giải pháp routing khai báo theo độ phức tạp.
+  - Xử lý deep link, lịch sử trình duyệt và điều hướng theo trạng thái đăng nhập.
+- id: trang-thai-dung-chung
+  title: Trạng thái dùng chung
+  purpose: Giữ dữ liệu và giao diện đồng bộ khi nhiều màn hình cùng tương tác.
+  objectives:
+  - Phân biệt trạng thái cục bộ, trạng thái ứng dụng và dữ liệu cần lưu bền vững.
+  - Xác định nơi sở hữu trạng thái và lựa chọn cách cung cấp phụ thuộc.
+  - Biểu diễn trạng thái tải, dữ liệu rỗng, thành công và lỗi.
+  - Quản lý vòng đời đối tượng, subscription và tác vụ bất đồng bộ.
+- id: ket-noi-api
+  title: Kết nối API
+  purpose: Tổ chức giao tiếp mạng thành lớp dữ liệu có thể kiểm thử và thay đổi.
+  objectives:
+  - Xây dựng client, mô hình dữ liệu và ánh xạ kết quả API.
+  - Quản lý phiên xác thực, thời gian chờ và phân loại lỗi.
+  - Thiết kế phân trang, làm mới và thử lại theo đặc tính thao tác.
+  - Ngăn kết quả lỗi thời ghi đè trạng thái khi yêu cầu diễn ra liên tiếp.
+- id: luu-tru-va-ngoai-tuyen
+  title: Lưu trữ và ngoại tuyến
+  purpose: Duy trì trải nghiệm và dữ liệu nhất quán khi kết nối không ổn định.
+  objectives:
+  - Chọn lưu trữ khóa giá trị, tệp hoặc cơ sở dữ liệu theo loại dữ liệu.
+  - Tổ chức repository kết hợp nguồn cục bộ với dữ liệu từ xa.
+  - Thiết kế quy tắc đồng bộ, xử lý xung đột và thông báo dữ liệu chưa cập nhật.
+  - Quản lý thay đổi lược đồ và bảo vệ dữ liệu nhạy cảm khi lưu trên thiết bị.
+- id: tich-hop-thiet-bi
+  title: Tích hợp thiết bị
+  purpose: Sử dụng khả năng nền tảng qua plugin hoặc lớp tích hợp được tách biệt.
+  objectives:
+  - Kiểm tra nền tảng hỗ trợ, cấu hình và quyền cần thiết trước khi dùng plugin.
+  - Kết nối Dart với mã nền tảng qua platform channel khi cần tích hợp riêng.
+  - Xử lý lỗi, quyền bị từ chối và trường hợp chức năng không được hỗ trợ.
+  - Phân biệt tích hợp native với cơ chế riêng của web và cung cấp hành vi phù hợp.
+- id: kiem-thu-va-hieu-nang
+  title: Kiểm thử và hiệu năng
+  purpose: Kiểm chứng luồng sử dụng và tối ưu theo số liệu trên môi trường đại diện.
+  objectives:
+  - Viết unit test, widget test và integration test theo phạm vi cần kiểm chứng.
+  - Kiểm tra điều hướng, ngoại tuyến và tương tác plugin với phụ thuộc được kiểm soát.
+  - Dùng DevTools để đo thời gian khung hình, bộ nhớ và chi phí xử lý.
+  - Giảm công việc dư thừa rồi đo lại trên thiết bị hoặc trình duyệt đích.
+- id: phat-hanh-va-cap-nhat
+  title: Phát hành và cập nhật
+  purpose: Tạo bản phân phối phù hợp với di động, web và máy tính.
+  objectives:
+  - Tách cấu hình phát triển và phát hành, quản lý phiên bản cùng tài nguyên.
+  - Tạo bản dựng, ký gói và chuẩn bị nội dung phân phối theo nền tảng.
+  - Kiểm tra quyền, liên kết, lưu trữ và hành vi cập nhật trên bản phát hành.
+  - Tự động hóa kiểm tra, build và theo dõi lỗi để hỗ trợ các lần cập nhật.

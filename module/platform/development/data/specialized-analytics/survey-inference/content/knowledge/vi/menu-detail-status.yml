@@ -1,0 +1,2692 @@
+menu:
+- slug: inference-targets
+  title: Đích suy rộng
+  childs:
+  - slug: inference-targets-001
+    title: Xác định tổng thể đích, thời kỳ tham chiếu và đơn vị suy rộng trước khi dùng trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-targets-002
+    title: Phân biệt tổng thể mục tiêu, khung mẫu, mẫu được chọn và tập phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-targets-003
+    title: Chọn tổng, tỷ lệ, bình quân hoặc chênh lệch miền phù hợp với câu hỏi khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-targets-004
+    title: Phân biệt suy luận theo thiết kế chọn mẫu với suy luận dựa trên mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-targets-005
+    title: Xác định biến nào là đặc điểm cá nhân và biến nào thuộc hộ hoặc cụm để tránh suy rộng sai đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-targets-006
+    title: Đặt phạm vi kết luận khi một phần tổng thể không có xác suất được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-targets-007
+    title: Thiết kế chuỗi đối soát từ hồ sơ chọn mẫu đến ước lượng cùng sai số chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-targets-008
+    title: Phân biệt trọng số mẫu xác suất với cách hiệu chỉnh phản hồi tự chọn ngoài phạm vi khảo sát này
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sampling-frames-and-coverage
+  title: Khung mẫu và độ phủ
+  childs:
+  - slug: sampling-frames-and-coverage-001
+    title: Đánh giá thiếu phủ, trùng phủ và đơn vị không còn thuộc tổng thể trong khung mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-frames-and-coverage-002
+    title: Theo dõi phiên bản khung cùng ngày cập nhật quy mô của từng tầng và cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-frames-and-coverage-003
+    title: Xử lý đơn vị xuất hiện nhiều lần để tính đúng xác suất được chọn ít nhất một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-frames-and-coverage-004
+    title: Phân biệt sai số khung với không phản hồi sau khi đơn vị đã được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-frames-and-coverage-005
+    title: Đánh giá nhóm mới phát sinh hoặc khó tiếp cận chưa có trong khung hiện tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-frames-and-coverage-006
+    title: Thiết kế liên kết nhiều khung khi các nguồn phủ một phần tổng thể chồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-frames-and-coverage-007
+    title: Theo dõi số đường có thể được chọn khi dùng ước lượng theo đa khung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-frames-and-coverage-008
+    title: Kiểm tra giới hạn của hiệu chỉnh trọng số khi nhóm bị thiếu phủ không có đại diện trong mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sampling-frames-and-coverage-009
+    title: Đối chiếu quy mô tổng thể theo khung với tổng chuẩn độc lập có cùng định nghĩa và thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sample-design-records
+  title: Hồ sơ thiết kế mẫu
+  childs:
+  - slug: sample-design-records-001
+    title: Lưu tầng, cụm chọn ban đầu, đơn vị các bậc sau và xác suất chọn của từng bậc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-design-records-002
+    title: Phân biệt mã cụm duy nhất toàn bộ khảo sát với mã được đánh lại trong từng tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-design-records-003
+    title: Theo dõi cụm được chọn chắc chắn và cụm được chọn theo xác suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-design-records-004
+    title: Giữ mẫu được chọn ban đầu riêng với mẫu thay thế hoặc bổ sung được thực hiện về sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-design-records-005
+    title: Phân biệt danh sách đơn vị chọn với danh sách người trả lời được hệ thống thu thập xuất ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-design-records-006
+    title: Liên kết trạng thái đủ điều kiện và kết quả tiếp cận với toàn bộ mẫu ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-design-records-007
+    title: Lưu xác suất chọn có điều kiện thay vì suy ngược mọi bậc từ một trọng số cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sample-design-records-008
+    title: Đánh giá phần thiết kế không thể khôi phục khi nguồn chỉ cung cấp trọng số mà thiếu tầng và cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multistage-selection-probabilities
+  title: Xác suất qua nhiều bậc
+  childs:
+  - slug: multistage-selection-probabilities-001
+    title: Tính xác suất chọn cuối cùng bằng tích xác suất có điều kiện qua các bậc đúng đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistage-selection-probabilities-002
+    title: Xử lý chọn một người trong hộ sau khi hộ đã được chọn ở bậc trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistage-selection-probabilities-003
+    title: Phân biệt xác suất được chọn ít nhất một lần với xác suất của một lượt rút có hoàn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistage-selection-probabilities-004
+    title: Theo dõi đơn vị có nhiều đường chọn mà không cộng đơn giản các xác suất chồng lấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistage-selection-probabilities-005
+    title: Tính lại xác suất khi số hộ hoặc số người thực tế trong cụm khác quy mô dùng lúc chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistage-selection-probabilities-006
+    title: Xử lý lấy thêm mẫu ở nhóm hiếm theo quy tắc chọn đã được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistage-selection-probabilities-007
+    title: Kiểm tra xác suất nằm trong miền hợp lệ và đơn vị cuối cùng có đường chọn xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistage-selection-probabilities-008
+    title: Đối chiếu xác suất tính được với tài liệu chọn mẫu và các lần rút thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multistage-selection-probabilities-009
+    title: Giải thích vì sao thay đơn vị không phản hồi bằng đơn vị thuận tiện làm mất cơ sở suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stratification-and-allocation
+  title: Phân tầng và phân bổ
+  childs:
+  - slug: stratification-and-allocation-001
+    title: Đánh giá phân bổ tỷ lệ và phân bổ ưu tiên miền nhỏ trong cùng giới hạn ngân sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratification-and-allocation-002
+    title: Dùng độ biến thiên cùng chi phí để so sánh phương án phân bổ số mẫu theo tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratification-and-allocation-003
+    title: Phân biệt tăng số cụm với tăng số đơn vị trong cụm khi dự kiến tương quan nội cụm cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratification-and-allocation-004
+    title: Đưa tỷ lệ phản hồi dự kiến vào số mẫu cần chọn ban đầu của từng tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratification-and-allocation-005
+    title: Kiểm tra số cụm tối thiểu để phương án cho phép ước lượng phương sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratification-and-allocation-006
+    title: Thiết kế lấy mẫu không đồng đều cho nhóm hiếm mà vẫn giữ xác suất chọn biết được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratification-and-allocation-007
+    title: Đánh giá độ chính xác của nhiều chỉ tiêu cùng lúc thay vì tối ưu riêng một tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stratification-and-allocation-008
+    title: So sánh phân bổ bằng mô phỏng trên tổng thể giả lập có cấu trúc tầng và cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: size-proportional-cluster-sampling
+  title: Chọn cụm theo quy mô
+  childs:
+  - slug: size-proportional-cluster-sampling-001
+    title: Xác định thước đo quy mô của cụm và độ mới so với lúc chọn mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: size-proportional-cluster-sampling-002
+    title: Phân biệt chọn theo quy mô có hoàn lại với chọn không hoàn lại trong tính trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: size-proportional-cluster-sampling-003
+    title: Theo dõi cụm rất lớn trở thành đơn vị chọn chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: size-proportional-cluster-sampling-004
+    title: Đánh giá xác suất cuối khi số đơn vị chọn trong cụm cố định hoặc thay đổi theo quy mô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: size-proportional-cluster-sampling-005
+    title: Xử lý cụm bị rút nhiều lần trong thiết kế có hoàn lại mà không đánh mất số lượt chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: size-proportional-cluster-sampling-006
+    title: Kiểm tra ảnh hưởng sai số quy mô lên hiệu quả và tính không đồng đều của trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: size-proportional-cluster-sampling-007
+    title: Phân biệt xác suất bao hàm bậc một với xác suất đồng thời cần cho một số công thức phương sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: size-proportional-cluster-sampling-008
+    title: Đánh giá giới hạn ước lượng phương sai khi chỉ biết xác suất chọn riêng từng cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: base-weights
+  title: Trọng số cơ sở
+  childs:
+  - slug: base-weights-001
+    title: Lập trọng số cơ sở bằng nghịch đảo xác suất bao hàm cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-weights-002
+    title: Đối chiếu tổng trọng số theo tầng với quy mô khung mà không mặc định phải khớp tuyệt đối trong mọi thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-weights-003
+    title: Phân biệt trọng số suy rộng tổng thể với trọng số được chuẩn hóa về cỡ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-weights-004
+    title: Tách trọng số cấp hộ và cấp cá nhân khi đơn vị được chọn trong hộ theo tỷ lệ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-weights-005
+    title: Lưu cấu phần trọng số qua các bậc để truy nguyên giá trị cực trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-weights-006
+    title: Phát hiện nhân lặp xác suất hoặc dùng sai mẫu số quy mô ở một bậc chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-weights-007
+    title: Theo dõi trọng số của mẫu bổ sung và phần mẫu gốc có vùng phủ chồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: base-weights-008
+    title: Đối chiếu ước lượng tổng đơn vị bằng Horvitz Thompson với đặc điểm của thiết kế đã thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: unit-nonresponse
+  title: Không phản hồi đơn vị
+  childs:
+  - slug: unit-nonresponse-001
+    title: Phân biệt không đủ điều kiện, không liên hệ được, từ chối và chưa xác định điều kiện tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-nonresponse-002
+    title: Tính tỷ lệ phản hồi theo tầng và nhóm mẫu trên đúng tập đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-nonresponse-003
+    title: Xử lý đơn vị chưa xác định điều kiện bằng giả định minh bạch thay vì bỏ khỏi báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-nonresponse-004
+    title: Xây nhóm điều chỉnh phản hồi từ biến có sẵn cho cả người trả lời và người không trả lời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-nonresponse-005
+    title: Chuyển trọng số của nhóm không phản hồi sang nhóm phản hồi có đặc điểm tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-nonresponse-006
+    title: Giữ riêng sai lệch do không phản hồi và độ biến thiên tăng sau điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-nonresponse-007
+    title: Kiểm tra nhóm điều chỉnh không có người phản hồi hoặc có quá ít người đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-nonresponse-008
+    title: Theo dõi thay đổi phản hồi sau các đợt nhắc lại để đánh giá sai lệch còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: unit-nonresponse-009
+    title: Đối chiếu tổng trọng số trước sau điều chỉnh trong từng lớp phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: response-propensity-models
+  title: Mô hình khả năng phản hồi
+  childs:
+  - slug: response-propensity-models-001
+    title: Ước lượng khả năng phản hồi từ thông tin quan sát được trước hoặc ngoài cuộc phỏng vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-propensity-models-002
+    title: Phân biệt biến dự báo trả lời với biến giúp giảm sai lệch của chỉ tiêu cần suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-propensity-models-003
+    title: Kiểm tra độ chồng lấp giữa người phản hồi và toàn bộ mẫu được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-propensity-models-004
+    title: Đánh giá trọng số nghịch đảo khả năng phản hồi quá lớn và độ nhạy với cách phân nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-propensity-models-005
+    title: So sánh điều chỉnh theo lớp với điều chỉnh theo xác suất phản hồi trên cùng dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-propensity-models-006
+    title: Không sử dụng câu trả lời chỉ có ở người phản hồi như biến đầy đủ của toàn bộ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-propensity-models-007
+    title: Kiểm tra giả định không phản hồi có thể giải thích bằng biến quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: response-propensity-models-008
+    title: Đánh giá độ nhạy khi người không trả lời vẫn khác kết quả sau khi đã điều chỉnh các biến có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: calibration-to-benchmark-totals
+  title: Hiệu chỉnh theo tổng chuẩn
+  childs:
+  - slug: calibration-to-benchmark-totals-001
+    title: Chọn tổng chuẩn có cùng tổng thể, định nghĩa biến và thời điểm tham chiếu với khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-to-benchmark-totals-002
+    title: Phân biệt hậu phân tầng, hiệu chỉnh biên và hiệu chỉnh hồi quy tổng quát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-to-benchmark-totals-003
+    title: Hiệu chỉnh trọng số để tái lập tổng dân số hoặc các biên chuẩn đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-to-benchmark-totals-004
+    title: Kiểm tra ô chuẩn có quy mô dương nhưng mẫu không có người đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-to-benchmark-totals-005
+    title: Xử lý nhiều biên chuẩn mâu thuẫn hoặc có sai số thay vì ép thuật toán khớp mọi tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-to-benchmark-totals-006
+    title: Đánh giá giới hạn trọng số, trọng số âm và hội tụ của phương án hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-to-benchmark-totals-007
+    title: Đối chiếu thay đổi ước lượng cùng độ biến thiên trước sau hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-to-benchmark-totals-008
+    title: Giữ quan hệ giữa biến chuẩn và chỉ tiêu đích trong diễn giải lợi ích hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: calibration-to-benchmark-totals-009
+    title: Lưu hệ số điều chỉnh cùng phiên bản tổng chuẩn để tái lập trọng số cuối cùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: extreme-weights
+  title: Trọng số cực trị
+  childs:
+  - slug: extreme-weights-001
+    title: Truy nguyên trọng số lớn về xác suất chọn, không phản hồi và bước hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extreme-weights-002
+    title: Phân biệt trọng số lớn hợp lệ với lỗi nhân hoặc liên kết sai dữ liệu thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extreme-weights-003
+    title: Đánh giá mức chi phối ước lượng của một số ít đơn vị có trọng số lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extreme-weights-004
+    title: So sánh cắt trọng số với giới hạn trong hiệu chỉnh dưới tiêu chí sai số toàn phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extreme-weights-005
+    title: Phân bổ lại phần trọng số bị cắt theo nhóm phù hợp và kiểm tra tổng chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extreme-weights-006
+    title: Đo đánh đổi giữa giảm phương sai và tăng độ chệch khi làm nhẹ trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extreme-weights-007
+    title: Kiểm tra độ nhạy kết quả miền nhỏ trước các ngưỡng xử lý trọng số khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extreme-weights-008
+    title: Thực hiện lại các bước cần thiết trong trọng số lặp thay vì chỉ sửa trọng số chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extreme-weights-009
+    title: Công bố phương pháp xử lý cực trị cùng phần thay đổi ước lượng do lựa chọn đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: item-nonresponse
+  title: Thiếu câu trả lời
+  childs:
+  - slug: item-nonresponse-001
+    title: Tách không phản hồi cả đơn vị với thiếu một câu trong bảng hỏi đã hoàn thành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-nonresponse-002
+    title: Phân biệt không áp dụng theo nhánh hỏi với câu bị bỏ trống hoặc không biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-nonresponse-003
+    title: Giữ mẫu số đủ điều kiện của từng câu khi tính tỷ lệ khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-nonresponse-004
+    title: Đánh giá sai lệch khi chỉ giữ người trả lời đủ toàn bộ nhóm biến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-nonresponse-005
+    title: Chọn nhóm bù thiếu có xét tầng, biến phụ trợ và cấu trúc liên quan giữa câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-nonresponse-006
+    title: Dùng bù thiếu nhiều lần để giữ bất định thay vì thay mọi giá trị thiếu bằng một bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-nonresponse-007
+    title: Kết hợp phương sai trong từng bộ dữ liệu với phương sai giữa các lần bù có xét thiết kế mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-nonresponse-008
+    title: Kiểm tra tương thích giữa bù thiếu, hiệu chỉnh trọng số và trọng số lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: item-nonresponse-009
+    title: Đánh giá độ nhạy khi khả năng bỏ câu liên quan đến chính câu trả lời chưa quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-based-estimation
+  title: Ước lượng có thiết kế
+  childs:
+  - slug: design-based-estimation-001
+    title: Ước lượng tổng bằng trọng số suy rộng với đơn vị và tổng thể đích được ghi rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-estimation-002
+    title: Phân biệt tổng Horvitz Thompson với bình quân hoặc tỷ lệ dạng Hájek
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-estimation-003
+    title: Tính tỷ lệ từ tổng có trọng số của tử số và mẫu số trên đúng tập đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-estimation-004
+    title: Đối chiếu bình quân của cá nhân với bình quân cấp hộ khi quy mô hộ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-estimation-005
+    title: Ước lượng phân vị từ phân phối tích lũy có trọng số thay vì lấy phân vị của các trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-estimation-006
+    title: Xử lý tỷ số có mẫu số nhỏ hoặc biến đổi mạnh trong các miền hiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-estimation-007
+    title: Đánh giá ảnh hưởng của chuẩn hóa trọng số lên tổng và lên các ước lượng dạng tỷ lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-estimation-008
+    title: Kiểm tra ước lượng bằng dữ liệu giả lập có biết tổng và phân bố của tổng thể hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-based-variance
+  title: Phương sai theo thiết kế
+  childs:
+  - slug: design-based-variance-001
+    title: Tách nguồn biến thiên giữa cụm với biến thiên của đơn vị bên trong cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-variance-002
+    title: Khai báo tầng và cụm đúng cấp để không coi mọi người trả lời là quan sát độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-variance-003
+    title: Đưa hiệu chỉnh tổng thể hữu hạn vào đúng bậc chọn khi tỷ lệ lấy mẫu đáng kể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-variance-004
+    title: Phân biệt hiệu chỉnh theo tỷ lệ chọn cụm với tỷ lệ chọn người trong cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-variance-005
+    title: Xử lý cụm chọn chắc chắn nhưng bên trong vẫn có lấy mẫu ở bậc sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-variance-006
+    title: Đánh giá điều kiện dùng xấp xỉ cụm cuối cùng và phần phương sai không được khôi phục đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-variance-007
+    title: Tính bậc tự do thiết kế phù hợp với số cụm và số tầng thực sự đóng góp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-variance-008
+    title: Phân biệt sai số chuẩn lấy mẫu với sai lệch do khung, không phản hồi và đo lường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-based-variance-009
+    title: Đối chiếu sai số chuẩn có thiết kế với kết quả giả định mẫu ngẫu nhiên đơn để nhận diện sai khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: taylor-linearization
+  title: Tuyến tính hóa
+  childs:
+  - slug: taylor-linearization-001
+    title: Tuyến tính hóa tỷ lệ và bình quân để giữ quan hệ giữa tử số với mẫu số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taylor-linearization-002
+    title: Tính đóng góp của đơn vị rồi tổng hợp ở cấp cụm trong từng tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taylor-linearization-003
+    title: Đánh giá phần dư phù hợp khi trọng số đã được hiệu chỉnh theo tổng chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taylor-linearization-004
+    title: Tuyến tính hóa chênh lệch và tỷ số giữa các miền có chung mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taylor-linearization-005
+    title: Phân biệt phương sai khi coi trọng số là cố định với phương sai phản ánh quá trình hiệu chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taylor-linearization-006
+    title: Kiểm tra giới hạn của tuyến tính hóa khi ước lượng ở gần biên hoặc mẫu số không ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taylor-linearization-007
+    title: Thực hành tuyến tính hóa Taylor cho NHANES với trọng số đúng mẫu phân tích cùng biến tầng và cụm được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taylor-linearization-008
+    title: Phân biệt bài Taylor dùng thiết kế công bố của NHANES với bộ mô phỏng riêng để kiểm chứng BRR và Fay
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: taylor-linearization-009
+    title: So sánh sai số chuẩn tuyến tính hóa với phương pháp lặp trên cùng đích ước lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: replicate-weights
+  title: Trọng số lặp
+  childs:
+  - slug: replicate-weights-001
+    title: Chọn sơ đồ lặp phù hợp với cách chọn tầng, cụm và các đơn vị chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-002
+    title: Dùng jackknife xóa cụm theo quy tắc có xét số cụm trong tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-003
+    title: Dựng BRR trên dữ liệu mô phỏng hai tầng, mỗi tầng hai cụm và bốn phương án lặp cân bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-004
+    title: Đề bài tổng đóng góp có trọng số của hai cụm tầng A là 10 và 20, tầng B là 30 và 50
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-005
+    title: Tính từng tổng lặp BRR bằng hệ số nhân trọng số cụm bằng 0 hoặc 2 theo ma trận dấu cân bằng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-006
+    title: Dựng trọng số Fay với rho bằng 0,5 và hệ số nhân trọng số cụm bằng 0,5 hoặc 1,5
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-007
+    title: Lưu trọng số toàn mẫu, từng cột trọng số lặp và hệ số phương sai cùng bộ đáp án kiểm chứng riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-008
+    title: Đối chiếu hệ số phương sai 1/R của BRR với 1/[R(1-rho)^2] của Fay theo số lần lặp R
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-009
+    title: Đối chiếu ước lượng điểm từ trọng số toàn mẫu cùng sai số chuẩn BRR và Fay với đáp án tổng mô phỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-010
+    title: Tái lấy mẫu cụm hoặc dùng bootstrap khảo sát phù hợp thay vì bootstrap từng người độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-011
+    title: Thực hiện lại điều chỉnh không phản hồi và hiệu chỉnh tổng chuẩn trong từng lần lặp khi phương pháp yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-012
+    title: Giữ hệ số chuẩn hóa phương sai và cách chọn tâm trong cấu hình trọng số lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-013
+    title: Kiểm tra từng bộ lặp có ước lượng hợp lệ và xử lý rõ lần lặp không hội tụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-014
+    title: Đánh giá sai số mô phỏng khi số lần lặp chưa đủ cho phân vị hoặc chỉ tiêu miền nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: replicate-weights-015
+    title: Đối chiếu kết quả trọng số lặp được cung cấp với tài liệu thiết kế và ước lượng chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: single-cluster-strata
+  title: Tầng chỉ một cụm
+  childs:
+  - slug: single-cluster-strata-001
+    title: Phân biệt tầng được thiết kế có một cụm chắc chắn với tầng mất cụm do không phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-cluster-strata-002
+    title: Nhận diện tầng chỉ còn một cụm sau lọc dữ liệu không đúng hoặc phân tích miền sai cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-cluster-strata-003
+    title: Kiểm tra dữ liệu có thông tin bậc sau để tính biến thiên trong cụm chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-cluster-strata-004
+    title: Đánh giá lựa chọn gộp tầng theo đặc điểm thiết kế thay vì gộp tùy ý để hết lỗi phần mềm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-cluster-strata-005
+    title: So sánh các quy ước xử lý cụm đơn và nêu rõ giả định của từng quy ước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-cluster-strata-006
+    title: Không tự gán phương sai bằng không cho mọi tầng chỉ có một cụm quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-cluster-strata-007
+    title: Theo dõi tác động của xử lý cụm đơn lên bậc tự do và khoảng tin cậy của miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: single-cluster-strata-008
+    title: Báo cáo phần phương sai chưa nhận diện được khi dữ liệu thiết kế không đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: domain-estimation
+  title: Ước lượng theo miền
+  childs:
+  - slug: domain-estimation-001
+    title: Xác định miền từ đặc điểm tổng thể và giữ toàn bộ thông tin tầng cụm khi tính phương sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-estimation-002
+    title: Dùng biến chỉ báo miền thay vì xóa các đơn vị ngoài miền trước khi khai báo thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-estimation-003
+    title: Giữ cụm không có người thuộc miền trong phép ước lượng đóng góp phương sai theo cách phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-estimation-004
+    title: Phân biệt cỡ mẫu miền với số cụm và số tầng thực sự cung cấp thông tin cho miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-estimation-005
+    title: Tính tỷ lệ trong miền với mẫu số đủ điều kiện riêng của câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-estimation-006
+    title: Đánh giá miền hình thành sau lấy mẫu mà không được bảo đảm số quan sát khi thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-estimation-007
+    title: Kiểm tra miền không có mẫu hoặc chỉ có rất ít cụm trước khi công bố tổng suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-estimation-008
+    title: Đối chiếu tổng các miền loại trừ nhau với tổng thể khi định nghĩa miền phủ đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-estimation-009
+    title: Theo dõi phương sai và trọng số lặp của miền sau gộp lớp hoặc đổi tiêu chí phân nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: comparisons-and-associations
+  title: So sánh và liên hệ
+  childs:
+  - slug: comparisons-and-associations-001
+    title: Ước lượng chênh lệch hai tỷ lệ với hiệp phương sai từ cùng thiết kế mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-associations-002
+    title: Phân biệt hai mẫu độc lập với hai miền có các cụm chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-associations-003
+    title: Kiểm định bảng chéo bằng phương pháp có xét thiết kế thay vì dùng trực tiếp kiểm định mẫu độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-associations-004
+    title: Ước lượng hồi quy có trọng số khảo sát và sai số chuẩn theo tầng cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-associations-005
+    title: Tách trọng số xác suất chọn khỏi trọng số tần số hoặc trọng số độ chính xác trong mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-associations-006
+    title: Diễn giải xác suất hoặc bình quân biên theo phân bố tổng thể được suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-associations-007
+    title: Kiểm soát nhiều so sánh khi công bố khác biệt giữa nhiều nhóm khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-associations-008
+    title: Không suy ra quan hệ nhân quả chỉ từ hệ số có ý nghĩa thống kê trong mẫu khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: comparisons-and-associations-009
+    title: Kiểm tra kết luận thay đổi thế nào khi khai báo đúng cấu trúc cụm và tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: design-effects
+  title: Hiệu ứng thiết kế
+  childs:
+  - slug: design-effects-001
+    title: Định nghĩa hiệu ứng thiết kế theo phương sai so với thiết kế tham chiếu đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-effects-002
+    title: Đánh giá hiệu ứng thiết kế riêng cho từng tổng, tỷ lệ và miền thay vì dùng một hệ số chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-effects-003
+    title: Tách ảnh hưởng của phân tầng, tương quan nội cụm và trọng số không đồng đều trong diễn giải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-effects-004
+    title: Phân biệt cỡ mẫu hiệu dụng từ biến thiên trọng số với cỡ mẫu hiệu dụng phản ánh toàn bộ thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-effects-005
+    title: Đánh giá giới hạn của công thức Kish khi cụm hoặc quan hệ giữa trọng số với kết quả đóng vai trò lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-effects-006
+    title: So sánh tăng số người trong cụm với tăng số cụm bằng mức chính xác đạt thêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-effects-007
+    title: Kiểm tra chỉ tiêu có hiệu ứng thiết kế nhỏ hơn một do phân tầng hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: design-effects-008
+    title: Dùng kết quả hiệu ứng thiết kế để cập nhật giả định cỡ mẫu cho kỳ khảo sát sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: confidence-intervals-and-rare-cells
+  title: Khoảng tin cậy và ô hiếm
+  childs:
+  - slug: confidence-intervals-and-rare-cells-001
+    title: Dùng bậc tự do thiết kế khi lập khoảng tin cậy thay vì mặc định xấp xỉ chuẩn trong mọi miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confidence-intervals-and-rare-cells-002
+    title: Đánh giá khoảng tin cậy của tỷ lệ gần không hoặc gần một dưới thiết kế phức tạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confidence-intervals-and-rare-cells-003
+    title: Phân biệt không quan sát được câu trả lời có với bằng chứng tỷ lệ tổng thể bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confidence-intervals-and-rare-cells-004
+    title: Kiểm tra giới hạn của công thức nhị thức độc lập khi dữ liệu có trọng số và cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confidence-intervals-and-rare-cells-005
+    title: So sánh cách biến đổi tỷ lệ hoặc dùng trọng số lặp với khoảng đối xứng đơn giản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confidence-intervals-and-rare-cells-006
+    title: Đánh giá khoảng tin cậy cho phân vị và tỷ số khi phân bố ước lượng lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confidence-intervals-and-rare-cells-007
+    title: Xử lý hệ số biến thiên không ổn định khi ước lượng gần không hoặc có thể đổi dấu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confidence-intervals-and-rare-cells-008
+    title: Giữ số quan sát có kết quả dương và số cụm đóng góp bên cạnh tỷ lệ suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: confidence-intervals-and-rare-cells-009
+    title: Kiểm tra độ phủ khoảng tin cậy qua mô phỏng thay vì chỉ đối chiếu một bộ số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pooling-survey-waves
+  title: Gộp nhiều đợt khảo sát
+  childs:
+  - slug: pooling-survey-waves-001
+    title: Xác định đích gộp là bình quân theo thời kỳ, tổng lượt hay tổng số người duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-survey-waves-002
+    title: Phân biệt gộp các mẫu độc lập cùng tổng thể với gộp các thời kỳ có dân số khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-survey-waves-003
+    title: Điều chỉnh trọng số theo đích thời gian thay vì tự động chia mọi trọng số cho số đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-survey-waves-004
+    title: Kiểm tra bảng hỏi, định nghĩa biến và phạm vi tổng thể có tương thích giữa các đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-survey-waves-005
+    title: Giữ mã tầng và cụm tách theo đợt khi thiết kế thực sự độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-survey-waves-006
+    title: Bảo toàn liên hệ giữa cụm hoặc người được chọn lặp khi các đợt không độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-survey-waves-007
+    title: Xây tổng chuẩn gộp phù hợp thay vì dùng tổng dân số một năm cho toàn bộ nhiều năm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-survey-waves-008
+    title: Đánh giá độ tin cậy từng ô sau gộp và giới hạn mất khả năng phản ánh biến động ngắn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pooling-survey-waves-009
+    title: Thiết kế trọng số lặp gộp có hệ số phương sai phù hợp với cấu trúc các đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: repeated-samples-and-change
+  title: Mẫu lặp và thay đổi
+  childs:
+  - slug: repeated-samples-and-change-001
+    title: Phân biệt khảo sát cắt ngang lặp với theo dõi cùng người qua nhiều kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeated-samples-and-change-002
+    title: Chọn trọng số cắt ngang hoặc trọng số dọc phù hợp với tổng thể đích của câu hỏi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeated-samples-and-change-003
+    title: Theo dõi người rời mẫu, quay lại và đơn vị mới gia nhập mẫu luân phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeated-samples-and-change-004
+    title: Điều chỉnh hao hụt phản hồi theo thông tin đã có trước khi mất theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeated-samples-and-change-005
+    title: Tính phương sai chênh lệch giữa hai kỳ có xét phần mẫu chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeated-samples-and-change-006
+    title: Giữ quan hệ cụm và hộ khi người hoặc hộ được theo dõi qua nhiều đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeated-samples-and-change-007
+    title: Đánh giá thay đổi cơ cấu tổng thể trước khi diễn giải thay đổi bình quân cắt ngang
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeated-samples-and-change-008
+    title: Phân tích độ nhạy khi người mất theo dõi có xu hướng kết quả khác người còn ở lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: repeated-samples-and-change-009
+    title: Đối chiếu kết quả nhóm đủ cặp với ước lượng toàn tổng thể ở từng kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: small-area-estimation
+  title: Miền nhỏ và mô hình hỗ trợ
+  childs:
+  - slug: small-area-estimation-001
+    title: Phân biệt ước lượng trực tiếp đủ căn cứ thiết kế với ước lượng mượn thông tin từ miền khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-estimation-002
+    title: Xác định miền không thể công bố trực tiếp do quá ít cụm hoặc phương sai quá lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-estimation-003
+    title: Kết hợp biến phụ trợ tổng thể trong mô hình miền nhỏ khi nguồn và giả định phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-estimation-004
+    title: Giữ phương sai ước lượng trực tiếp làm đầu vào thay vì coi mọi tỷ lệ miền chính xác như nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-estimation-005
+    title: Kiểm tra độ phù hợp mô hình ở miền ít mẫu và miền không có quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-estimation-006
+    title: Đối chiếu tổng các ước lượng miền với tổng cấp lớn bằng cách hiệu chỉnh được công bố rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-estimation-007
+    title: Ước lượng sai số toàn phần của kết quả dựa trên mô hình thay vì chỉ sai số hồi quy có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: small-area-estimation-008
+    title: Gắn nhãn phương pháp để người dùng không nhầm số mô hình với số suy rộng trực tiếp từ mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: residual-bias
+  title: Sai lệch còn lại
+  childs:
+  - slug: residual-bias-001
+    title: Kiểm tra cân bằng biến phụ trợ giữa mẫu sau điều chỉnh với tổng thể tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: residual-bias-002
+    title: Phân biệt khớp tổng chuẩn với bảo đảm không còn sai lệch ở chỉ tiêu khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: residual-bias-003
+    title: Đánh giá mẫu thiếu phủ có thể làm kết luận sai dù sai số chuẩn lấy mẫu rất nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: residual-bias-004
+    title: So sánh người trả lời sớm và sau nhắc lại như bằng chứng hỗ trợ có giới hạn về không phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: residual-bias-005
+    title: Xây kịch bản cho kết quả của nhóm không trả lời sau khi đã điều chỉnh đặc điểm quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: residual-bias-006
+    title: Đánh giá độ nhạy với lựa chọn nhóm phản hồi, biến chuẩn và ngưỡng trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: residual-bias-007
+    title: Phân biệt sai số chọn mẫu với sai số do thay đổi cách hỏi hoặc phương thức thu thập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: residual-bias-008
+    title: Xác định mức giả định làm đảo chiều kết luận so sánh giữa các miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: residual-bias-009
+    title: Công bố phần bất định ngoài sai số chuẩn khi nguồn dữ liệu chưa thể nhận diện đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: publication-criteria
+  title: Tiêu chí công bố
+  childs:
+  - slug: publication-criteria-001
+    title: Đặt quy tắc công bố theo số quan sát không trọng số, số cụm và mức chính xác của từng ô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-criteria-002
+    title: Kết hợp hệ số biến thiên, độ rộng khoảng tin cậy và bậc tự do thiết kế trong đánh giá độ tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-criteria-003
+    title: Phân biệt ô bị ẩn vì bảo mật với ô không đủ độ tin cậy thống kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-criteria-004
+    title: Kiểm tra số câu trả lời hiếm và mức chi phối trọng số trước khi công bố tỷ lệ miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-criteria-005
+    title: Gộp miền hoặc kỳ theo phương án định trước và đánh giá lại sai số chuẩn sau gộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-criteria-006
+    title: Ngăn suy ra ô bị ẩn từ tổng hàng, tổng cột và các bảng công bố liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-criteria-007
+    title: Giữ ký hiệu cảnh báo đi cùng giá trị khi xuất bảng hoặc dùng trong công cụ BI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-criteria-008
+    title: Không dùng tổng suy rộng lớn để che việc một ô chỉ có vài người hoặc vài cụm trong mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: publication-criteria-009
+    title: Lưu phiên bản tiêu chí để giải thích khác biệt trạng thái công bố giữa các đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: computation-and-reconciliation
+  title: Tính toán và đối soát
+  childs:
+  - slug: computation-and-reconciliation-001
+    title: Dựng bảng phân tích giữ mã tầng, cụm, xác suất và mọi cấu phần trọng số sau khi nối dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computation-and-reconciliation-002
+    title: Kiểm tra nối một nhiều không nhân số người cùng trọng số trong tổng suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computation-and-reconciliation-003
+    title: Đối chiếu tổng chuẩn sau hiệu chỉnh và giữ phần sai lệch vượt dung sai trong bảng ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computation-and-reconciliation-004
+    title: Xác nhận cùng tập đủ điều kiện được dùng trong ước lượng chính và mọi trọng số lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computation-and-reconciliation-005
+    title: Kiểm tra ước lượng miền bằng biến chỉ báo so với cách lọc sai làm mất thông tin thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computation-and-reconciliation-006
+    title: Tái lập kết quả từ phiên bản mẫu, phản hồi, tổng chuẩn và cấu hình phương sai đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computation-and-reconciliation-007
+    title: Đối chiếu hai cách triển khai độc lập trên một tập thiết kế nhỏ có thể tính trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: computation-and-reconciliation-008
+    title: Ngăn công cụ báo cáo tự tính sai số chuẩn theo số dòng sau khi đã xuất số có trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inference-simulation
+  title: Mô phỏng suy rộng
+  childs:
+  - slug: inference-simulation-001
+    title: Tạo tổng thể hữu hạn có tầng, cụm và chỉ tiêu thật đã biết để đánh giá phương pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-simulation-002
+    title: Lặp lấy mẫu theo đúng xác suất nhiều bậc và ghi nhận mọi trường hợp chọn chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-simulation-003
+    title: Mô phỏng phản hồi không đều theo biến phụ trợ cùng kết quả khảo sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-simulation-004
+    title: So sánh độ chệch, phương sai và sai số bình phương trung bình của các bộ trọng số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-simulation-005
+    title: Kiểm tra tuyến tính hóa và trọng số lặp có ước lượng đúng độ biến thiên thực nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-simulation-006
+    title: Đánh giá độ phủ khoảng tin cậy ở miền nhỏ, tỷ lệ hiếm và tầng ít cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-simulation-007
+    title: Theo dõi số lần thuật toán hiệu chỉnh hoặc phương sai không cho kết quả hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-simulation-008
+    title: Đối chiếu hiệu quả cắt trọng số trong nhiều cơ chế không phản hồi khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inference-simulation-009
+    title: Giữ hạt giống và cấu hình mô phỏng để tái lập bằng chứng về tiêu chí công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: survey-inference-reporting
+  title: Báo cáo suy rộng
+  childs:
+  - slug: survey-inference-reporting-001
+    title: Trình bày ước lượng cùng sai số chuẩn, khoảng tin cậy và số mẫu thực của từng miền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-inference-reporting-002
+    title: Ghi rõ tổng thể, kỳ tham chiếu và loại trọng số đang được dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-inference-reporting-003
+    title: Công bố sơ đồ tầng cụm cùng phương pháp phương sai ở mức không làm lộ đơn vị mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-inference-reporting-004
+    title: Tách tỷ lệ gộp thô với tỷ lệ suy rộng để giải thích ảnh hưởng thiết kế không đồng đều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-inference-reporting-005
+    title: Cho phép truy nguyên số tổng hợp về phiên bản trọng số và quy tắc công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-inference-reporting-006
+    title: Hiển thị hạn chế khung mẫu, không phản hồi và giả định gộp đợt bên cạnh kết luận chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-inference-reporting-007
+    title: Phân quyền dữ liệu thiết kế chi tiết khi mã cụm có thể làm lộ địa bàn hoặc đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: survey-inference-reporting-008
+    title: Ghi nhận sửa tổng chuẩn hoặc dữ liệu mẫu và tác động lên các bảng đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: validation-cases
+  title: Tình huống kiểm chứng
+  childs:
+  - slug: validation-cases-001
+    title: Đề bài tầng 900 người chọn 90 và tầng 100 người chọn 50 có tỷ lệ trả lời có khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-002
+    title: Đề bài trọng số cuối đúng tổng dân số nhưng bỏ sót xác suất chọn một người trong hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-003
+    title: Đề bài lọc riêng một nhóm trước khi khai báo thiết kế làm nhiều tầng chỉ còn một cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-004
+    title: Đề bài bootstrap từng người cho sai số chuẩn quá nhỏ khi các phản hồi trong cụm tương đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-005
+    title: Đề bài hiệu chỉnh khớp mọi biên dân số nhưng chỉ tiêu đích vẫn chệch do không phản hồi không quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-006
+    title: Đề bài ô suy rộng hàng nghìn người chỉ dựa vào hai người trả lời có trọng số rất lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-007
+    title: Đề bài gộp ba đợt bằng cách cộng trọng số tạo quy mô dân số gấp ba khi đích là bình quân thời kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-008
+    title: Đề bài miền không có câu trả lời có bị công bố tỷ lệ bằng không với sai số chuẩn bằng không
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: validation-cases-009
+    title: Đề bài mẫu luân phiên bị coi độc lập làm sai phương sai thay đổi giữa hai kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: domain-tables-project
+  title: Dự án bảng theo miền
+  childs:
+  - slug: domain-tables-project-001
+    title: Đặt đề bài tái lập tỷ lệ theo nhóm với tầng, cụm, trọng số và tiêu chí độ tin cậy từng ô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-tables-project-002
+    title: Chuẩn bị mẫu chọn cùng phản hồi và cấu phần trọng số cơ sở đến trọng số cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-tables-project-003
+    title: Đối chiếu xác suất nhiều bậc và tổng chuẩn trước khi tính chỉ tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-tables-project-004
+    title: Ước lượng miền có giữ toàn bộ thiết kế và xác định các tầng chỉ có một cụm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-tables-project-005
+    title: So sánh sai số chuẩn tuyến tính hóa với trọng số lặp phù hợp thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-tables-project-006
+    title: Đánh giá bậc tự do, số cụm, số mẫu và độ rộng khoảng tin cậy của từng ô
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-tables-project-007
+    title: Áp dụng quy tắc gộp, cảnh báo hoặc ẩn ô có kiểm tra suy ngược từ tổng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: domain-tables-project-008
+    title: Bàn giao bảng công bố tái lập được cùng phương pháp suy rộng và danh sách giới hạn thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: nonresponse-project
+  title: Dự án không phản hồi
+  childs:
+  - slug: nonresponse-project-001
+    title: Đặt đề bài mô phỏng mất phản hồi không đều và đánh giá hiệu chỉnh qua nhiều lần lấy mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonresponse-project-002
+    title: Xây tổng thể giả lập có chỉ tiêu thật, biến phụ trợ và cấu trúc chọn mẫu nhiều bậc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonresponse-project-003
+    title: Thiết kế cơ chế phản hồi có thể và không thể giải thích hoàn toàn bằng biến quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonresponse-project-004
+    title: So sánh trọng số cơ sở, điều chỉnh phản hồi và hiệu chỉnh theo tổng chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonresponse-project-005
+    title: Đánh giá phương án giới hạn trọng số bằng độ chệch và sai số bình phương trung bình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonresponse-project-006
+    title: Tính sai số chuẩn có tái hiện các bước điều chỉnh trong phương pháp lặp khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonresponse-project-007
+    title: Kiểm chứng độ phủ khoảng tin cậy chung và theo các miền phản hồi thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nonresponse-project-008
+    title: Bàn giao khuyến nghị trọng số cùng bằng chứng mô phỏng và điều kiện còn sai lệch không phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: wave-pooling-project
+  title: Dự án gộp đợt
+  childs:
+  - slug: wave-pooling-project-001
+    title: Đặt đề bài tăng độ chính xác miền nhỏ bằng gộp nhiều đợt mà vẫn giữ đúng đích suy rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wave-pooling-project-002
+    title: Chuẩn bị thiết kế từng đợt, phần mẫu chung, tổng chuẩn và định nghĩa biến qua thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wave-pooling-project-003
+    title: Xác định đích bình quân thời kỳ và loại trọng số thích hợp trước khi ghép dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wave-pooling-project-004
+    title: Xử lý mã tầng cụm theo quan hệ độc lập hoặc lặp thực tế giữa các đợt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wave-pooling-project-005
+    title: Xây phương sai gộp bằng tuyến tính hóa hoặc trọng số lặp nhất quán với thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wave-pooling-project-006
+    title: So sánh độ chính xác miền sau gộp với mức biến động theo kỳ bị che khuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wave-pooling-project-007
+    title: Kiểm tra ô hiếm, số cụm đóng góp và tiêu chí công bố khi số dòng tăng nhưng thông tin độc lập tăng ít
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: wave-pooling-project-008
+    title: Bàn giao bảng gộp cùng trọng số, sai số chuẩn và giới hạn diễn giải biến động thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

@@ -1,0 +1,3 @@
+menuLevel1: Chạy test có kiểm soát
+menuLevel2: 'Chạy test bị #[ignore] mà vẫn ghi rõ lý do chúng nằm ngoài lượt mặc định'
+status: ""

@@ -1,0 +1,3 @@
+menuLevel1: Descriptor dùng lại
+menuLevel2: Descriptor tương thích __slots__ hoặc đối tượng không có __dict__
+status: ""

@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ thương mại điện tử. Dùng giỏ hàng và từng dòng đơn hàng để xác định giá phải trả, quyền dùng ưu đãi, số lượng giữ chỗ và số tiền được hoàn. Xây dựng tiêu chí nghiệm thu khi nhiều người cùng mua sản phẩm cuối, khách gửi lại yêu cầu đặt hàng hoặc chỉ trả một phần đơn. Phân tích thanh toán và vận chuyển ở các điểm làm thay đổi trạng thái đơn hàng hoặc quyền lợi khách hàng."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_E_COMMERCE"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích nghiệp vụ thương mại điện tử từ danh mục sản phẩm, giá, khuyến mãi và giỏ hàng đến đặt hàng, giữ tồn kho, hủy đơn, đổi trả và hoàn tiền."
+  }
+}

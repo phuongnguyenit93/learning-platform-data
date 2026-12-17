@@ -1,0 +1,121 @@
+menu:
+  - title: "Bản đồ bảo hiểm"
+    slug: insurance-value-chain
+    index: 0
+  - title: "Chủ thể hợp đồng"
+    slug: policy-parties
+    index: 1
+  - title: "Danh mục sản phẩm"
+    slug: insurance-product-catalog
+    index: 2
+  - title: "Cấu trúc quyền lợi"
+    slug: benefit-structure
+    index: 3
+  - title: "Điều khoản và phiên bản"
+    slug: policy-terms-and-versions
+    index: 4
+  - title: "Tư vấn nhu cầu"
+    slug: insurance-needs-analysis
+    index: 5
+  - title: "Báo giá và minh họa"
+    slug: quotes-and-benefit-illustrations
+    index: 6
+  - title: "Hồ sơ tham gia"
+    slug: insurance-applications
+    index: 7
+  - title: "Thẩm định rủi ro"
+    slug: underwriting-risk-assessment
+    index: 8
+  - title: "Quyết định nhận bảo hiểm"
+    slug: underwriting-decisions
+    index: 9
+  - title: "Phát hành hợp đồng"
+    slug: policy-issuance
+    index: 10
+  - title: "Trạng thái và hiệu lực"
+    slug: policy-status-and-effective-dates
+    index: 11
+  - title: "Thu phí bảo hiểm"
+    slug: premium-collection
+    index: 12
+  - title: "Đối soát và phân bổ phí"
+    slug: premium-reconciliation-and-allocation
+    index: 13
+  - title: "Thay đổi hợp đồng"
+    slug: policy-endorsements
+    index: 14
+  - title: "Giá trị hợp đồng"
+    slug: policy-values
+    index: 15
+  - title: "Mất hiệu lực và khôi phục"
+    slug: policy-lapse-and-reinstatement
+    index: 16
+  - title: "Tái tục"
+    slug: policy-renewal
+    index: 17
+  - title: "Nhân thọ và tai nạn"
+    slug: life-and-accident-insurance
+    index: 18
+  - title: "Sức khỏe và y tế"
+    slug: health-and-medical-insurance
+    index: 19
+  - title: "Xe cơ giới"
+    slug: motor-insurance
+    index: 20
+  - title: "Tài sản và kỹ thuật"
+    slug: property-and-engineering-insurance
+    index: 21
+  - title: "Bảo hiểm trách nhiệm"
+    slug: liability-insurance
+    index: 22
+  - title: "Hàng hóa và du lịch"
+    slug: cargo-and-travel-insurance
+    index: 23
+  - title: "Bảo hiểm nhóm"
+    slug: group-insurance
+    index: 24
+  - title: "Tiếp nhận yêu cầu"
+    slug: claim-intake
+    index: 25
+  - title: "Hồ sơ và chứng từ"
+    slug: claim-documentation
+    index: 26
+  - title: "Bổ sung và xác minh"
+    slug: claim-evidence-and-verification
+    index: 27
+  - title: "Xét phạm vi sự kiện"
+    slug: event-coverage-assessment
+    index: 28
+  - title: "Tính toán quyền lợi"
+    slug: benefit-calculation
+    index: 29
+  - title: "Hạn mức dùng chung"
+    slug: shared-coverage-limits
+    index: 30
+  - title: "Yêu cầu trùng"
+    slug: duplicate-claims
+    index: 31
+  - title: "Giám định và dự phòng"
+    slug: loss-adjustment-and-reserves
+    index: 32
+  - title: "Quyết định giải quyết"
+    slug: claim-decisions
+    index: 33
+  - title: "Thanh toán quyền lợi"
+    slug: benefit-payments
+    index: 34
+  - title: "Thu hồi và tái bảo hiểm"
+    slug: recoveries-and-reinsurance
+    index: 35
+  - title: "Khiếu nại và gian lận"
+    slug: complaints-and-insurance-fraud
+    index: 36
+  - title: "Dữ liệu và kết nối"
+    slug: insurance-data-integration
+    index: 37
+  - title: "Kiểm soát vận hành"
+    slug: insurance-operations-controls
+    index: 38
+  - title: "Thực hành và nghiệm thu"
+    slug: policy-and-claims-acceptance
+    index: 39

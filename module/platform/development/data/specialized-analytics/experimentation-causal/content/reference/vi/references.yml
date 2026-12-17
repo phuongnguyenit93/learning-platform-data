@@ -1,0 +1,13 @@
+references:
+  - title: "Microsoft Research – Patterns of Trustworthy Experimentation"
+    url: "https://www.microsoft.com/en-us/research/articles/patterns-of-trustworthy-experimentation-during-experiment-stage/"
+    description: "Kiểm tra tính toàn vẹn của phép thử và diễn giải các dấu hiệu bất thường trong lúc chạy."
+  - title: "Callaway và Sant’Anna – Introduction to DiD with Multiple Time Periods"
+    url: "https://bcallaway11.github.io/did/articles/multi-period-did.html"
+    description: "Xác định nhóm đối chứng và mức tác động theo lứa triển khai, thời kỳ."
+  - title: "Scott Cunningham – Synthetic Control"
+    url: "https://mixtape.scunning.com/11-synthetic_control"
+    description: "Tạo đối chứng tổng hợp và đánh giá kết quả bằng các phép thử giả dược."
+  - title: "Stata – How to calculate power using simulation"
+    url: "https://www.stata.com/support/faqs/statistics/power-by-simulation/"
+    description: "Chạy mô phỏng khi tác động bằng không để kiểm tra mức ý nghĩa, rồi ước lượng lực kiểm định ở mức tác động đã chọn."

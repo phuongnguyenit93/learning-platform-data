@@ -1,0 +1,3 @@
+menuLevel1: Tự viết render pipeline
+menuLevel2: Gửi lệnh qua ScriptableRenderContext và kiểm tra kết quả từng camera trong Frame Debugger
+status: WRITTEN

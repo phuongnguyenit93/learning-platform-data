@@ -1,0 +1,3 @@
+menuLevel1: Module kernel
+menuLevel2: Viết Kbuild tối thiểu và dựng module bằng ARCH, CROSS_COMPILE và đường dẫn kernel
+status: ""

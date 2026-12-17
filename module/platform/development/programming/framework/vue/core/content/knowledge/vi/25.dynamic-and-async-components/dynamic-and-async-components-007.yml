@@ -1,0 +1,3 @@
+menuLevel1: Component động
+menuLevel2: Nạp component bằng defineAsyncComponent và hiển thị loadingComponent hoặc errorComponent
+status: ""

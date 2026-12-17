@@ -1,0 +1,64 @@
+roadmap:
+  - id: nen-tang-du-an
+    title: "Nền tảng dự án"
+    purpose: "Làm quen Unreal Editor và tổ chức dự án theo nền tảng đích."
+    objectives:
+      - "Tạo dự án và xác định phiên bản engine cùng công cụ cần dùng."
+      - "Quản lý màn chơi, asset và cấu trúc thư mục."
+      - "Chạy thử trong Editor và theo dõi thay đổi bằng quản lý phiên bản."
+  - id: blueprint-va-tuong-tac
+    title: "Blueprint và tương tác"
+    purpose: "Tạo hành vi có thể chơi thử bằng Actor, Component và Blueprint."
+    objectives:
+      - "Kết hợp Actor và Component để tạo đối tượng tương tác."
+      - "Xử lý sự kiện, biến, hàm và giao tiếp giữa các Blueprint."
+      - "Xây cơ chế cửa, công tắc và thu thập vật phẩm cho màn giải đố."
+  - id: cpp-va-gameplay-framework
+    title: "C++ và Gameplay Framework"
+    purpose: "Phân chia trách nhiệm gameplay và kết hợp C++ với Blueprint."
+    objectives:
+      - "Tạo lớp C++ và đưa thuộc tính, hàm cần thiết ra Blueprint."
+      - "Phân biệt vai trò GameMode, GameState, PlayerController và Pawn."
+      - "Tổ chức trạng thái, sự kiện và vòng đời đối tượng theo trách nhiệm."
+  - id: man-choi-va-moi-truong
+    title: "Màn chơi và môi trường"
+    purpose: "Dựng không gian chơi dễ hiểu và quản lý nội dung theo ngân sách dự án."
+    objectives:
+      - "Thiết kế luồng di chuyển và bố trí mục tiêu trong màn chơi."
+      - "Kết hợp mesh, vật liệu, ánh sáng và va chạm."
+      - "Lựa chọn cách tải và tổ chức màn chơi theo quy mô môi trường."
+  - id: nhan-vat-va-hieu-ung
+    title: "Nhân vật và hiệu ứng"
+    purpose: "Kết nối điều khiển nhân vật với hoạt ảnh và phản hồi nghe nhìn."
+    objectives:
+      - "Thiết lập đầu vào, camera và di chuyển nhân vật."
+      - "Điều khiển hoạt ảnh bằng Animation Blueprint và chuyển trạng thái."
+      - "Tạo hiệu ứng Niagara và âm thanh phản hồi theo sự kiện gameplay."
+  - id: he-thong-tro-choi
+    title: "Hệ thống trò chơi"
+    purpose: "Ghép các cơ chế thành một vòng chơi hoàn chỉnh."
+    objectives:
+      - "Xây giao diện UMG cho mục tiêu, menu và trạng thái trò chơi."
+      - "Lưu, phục hồi tiến trình và quản lý chuyển màn."
+      - "Hoàn thiện vòng chơi giải đố với nhân vật và môi trường tương tác."
+  - id: kiem-thu-va-hieu-nang
+    title: "Kiểm thử và hiệu năng"
+    purpose: "Xác minh hành vi và cải thiện điểm nghẽn dựa trên số liệu."
+    objectives:
+      - "Kiểm thử luồng chơi, tình huống lỗi và dữ liệu lưu."
+      - "Dùng Unreal Insights để phân tích thời gian xử lý và tải tài nguyên."
+      - "Đo chi phí CPU, GPU và bộ nhớ trên thiết bị đại diện."
+  - id: dong-goi-va-phat-hanh
+    title: "Đóng gói và phát hành"
+    purpose: "Chuẩn bị bản chơi độc lập và kiểm chứng trên nền tảng đích."
+    objectives:
+      - "Cấu hình build, cook và package theo nền tảng đã chọn."
+      - "Kiểm tra màn khởi động, tài nguyên và thiết lập trong bản đóng gói."
+      - "Bàn giao bản phát hành cùng báo cáo kiểm thử và số liệu hiệu năng."
+  - id: chuyen-de-unreal-tu-chon
+    title: "Chuyên đề Unreal tự chọn"
+    purpose: "Chọn một sản phẩm nhỏ để thử công nghệ phù hợp với phần cứng sẵn có."
+    objectives:
+      - "Dựng màn Paper 2D hoặc triển khai tương tác OpenXR rồi ghi nhận lỗi khi chơi thử."
+      - "Nếu chọn RDG, so sánh hình ảnh và thời gian GPU khi bật và tắt hiệu ứng."
+      - "Nếu chọn phim trường ảo, bàn giao đoạn duyệt và kết quả đối chiếu đồng bộ khung hình."

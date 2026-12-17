@@ -1,0 +1,2656 @@
+menu:
+- slug: nestjs-fundamentals
+  title: Nền tảng NestJS
+  childs:
+  - slug: nestjs-fundamentals-001
+    title: Vai trò của NestJS trong xây dựng dịch vụ Node.js có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nestjs-fundamentals-002
+    title: Quan hệ giữa module, controller và provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nestjs-fundamentals-003
+    title: Ứng dụng TypeScript, decorator và metadata trong framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nestjs-fundamentals-004
+    title: Phân biệt trách nhiệm của NestJS với HTTP adapter và Node.js
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nestjs-fundamentals-005
+    title: Hiểu kiến trúc ứng dụng theo miền nghiệp vụ và đồ thị phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nestjs-fundamentals-006
+    title: Lựa chọn HTTP, GraphQL, WebSocket hoặc giao tiếp thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nestjs-fundamentals-007
+    title: Xây dựng ứng dụng tối thiểu và phân tích quá trình bootstrap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: nestjs-fundamentals-008
+    title: Xác định yêu cầu chức năng, khả năng kiểm thử và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-setup
+  title: Môi trường dự án
+  childs:
+  - slug: project-setup-001
+    title: Khởi tạo dự án và sử dụng Nest CLI theo cấu trúc ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-002
+    title: Quản lý phiên bản Node.js, TypeScript và phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-003
+    title: Thiết lập cấu hình biên dịch và metadata cho decorator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-004
+    title: Cấu hình SWC cho NestJS và kiểm tra metadata của provider và DTO sau biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-005
+    title: Tổ chức thư mục nguồn, kiểm thử và tài nguyên cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-006
+    title: Quản lý script phát triển, build và khởi chạy production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-007
+    title: Định dạng mã, lint controller và provider rồi kiểm tra kiểu độc lập với bước build NestJS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-008
+    title: Phân biệt chế độ theo dõi mã nguồn với thực thi artifact đã build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-009
+    title: Quản lý lockfile và tái lập môi trường phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: module-boundaries
+  title: Module và ranh giới
+  childs:
+  - slug: module-boundaries-001
+    title: Khai báo imports, controllers, providers và exports
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-boundaries-002
+    title: Thiết kế feature module theo năng lực nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-boundaries-003
+    title: Quy định thành phần công khai và nội bộ của module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-boundaries-004
+    title: Tổ chức shared module mà không tạo phụ thuộc khó kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-boundaries-005
+    title: Sử dụng global module có giới hạn và trách nhiệm rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-boundaries-006
+    title: Xây dựng dynamic module để cung cấp cấu hình tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-boundaries-007
+    title: Thiết kế API đăng ký đồng bộ và bất đồng bộ cho module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-boundaries-008
+    title: Phát hiện vòng phụ thuộc và đánh giá việc sử dụng forwardRef
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-boundaries-009
+    title: Kiểm tra đồ thị module và hướng phụ thuộc trong dự án lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: controllers-and-http
+  title: Controller và HTTP
+  childs:
+  - slug: controllers-and-http-001
+    title: Thiết kế controller mỏng và chuyển nghiệp vụ sang provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-and-http-002
+    title: Khai báo route, phương thức HTTP và tham số đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-and-http-003
+    title: Đọc query, body, header và cookie theo hợp đồng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-and-http-004
+    title: Thiết lập status code, header và redirect
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-and-http-005
+    title: Xử lý Promise, Observable và giá trị trả về trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-and-http-006
+    title: Phân biệt phản hồi do Nest quản lý với sử dụng đối tượng response của adapter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-and-http-007
+    title: Thiết kế phân trang, lọc và cập nhật một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-and-http-008
+    title: Quản lý prefix toàn cục và chiến lược phiên bản API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: controllers-and-http-009
+    title: Phân tích ảnh hưởng của Express hoặc Fastify đến mã tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: advanced-http-handling
+  title: HTTP nâng cao
+  childs:
+  - slug: advanced-http-handling-001
+    title: Nhận một hoặc nhiều tệp multipart bằng FileInterceptor và FilesInterceptor cùng các trường của DTO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-002
+    title: Kiểm tra kích thước và loại tệp bằng ParseFilePipe trước khi gọi provider xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-003
+    title: Chọn nơi lưu tệp tải lên và dọn tài nguyên khi pipe hoặc handler thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-004
+    title: Chọn Multer trên Express hoặc @fastify/multipart trên Fastify theo phiên bản adapter NestJS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-005
+    title: Trả tệp bằng StreamableFile với header tải xuống và giữ luồng interceptor của Nest
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-006
+    title: 'Đặt header động bằng @Res({ passthrough: true }) và để Nest gửi phản hồi'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-007
+    title: Kiểm thử StreamableFile khi nguồn đọc lỗi hoặc client ngắt kết nối giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-008
+    title: Phát Server-Sent Events bằng @Sse với Observable và hợp đồng MessageEvent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-009
+    title: Dọn subscription và tài nguyên của luồng SSE khi client đóng kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-010
+    title: Bật rawBody khi bootstrap và xác minh chữ ký webhook trên dữ liệu chưa parse
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-011
+    title: Xử lý webhook trùng lặp và tách xác minh chữ ký khỏi việc thực hiện nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: advanced-http-handling-012
+    title: Kiểm thử multipart, download, SSE và webhook theo hợp đồng của adapter được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: providers-and-dependency-injection
+  title: Provider và DI
+  childs:
+  - slug: providers-and-dependency-injection-001
+    title: Khai báo injectable provider và tiêm phụ thuộc qua constructor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-dependency-injection-002
+    title: Phân giải provider theo phạm vi module và token
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-dependency-injection-003
+    title: Sử dụng useClass, useValue, useFactory và useExisting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-dependency-injection-004
+    title: Thiết kế token bằng chuỗi hoặc symbol cho hợp đồng không có runtime type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-dependency-injection-005
+    title: Tạo provider bất đồng bộ và kiểm soát thứ tự khởi tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-dependency-injection-006
+    title: Phân biệt singleton, request scope và transient scope
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-dependency-injection-007
+    title: Đánh giá ảnh hưởng lan truyền scope đến hiệu năng và vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-dependency-injection-008
+    title: Sử dụng ModuleRef và tạo instance động khi có nhu cầu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-dependency-injection-009
+    title: Xử lý phụ thuộc tùy chọn và lỗi không thể phân giải dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: providers-and-dependency-injection-010
+    title: Thay thế provider để kiểm thử hoặc tích hợp nhiều cách triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: request-lifecycle
+  title: Luồng xử lý yêu cầu
+  childs:
+  - slug: request-lifecycle-001
+    title: Phân tích thứ tự middleware, guard, interceptor, pipe và handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-002
+    title: Theo dõi chiều đi vào và đi ra của interceptor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-003
+    title: Hiểu vai trò exception filter khi một bước phát sinh lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-004
+    title: Phân biệt phạm vi toàn cục, controller và từng handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-005
+    title: Đăng ký APP_GUARD và APP_PIPE qua provider để sử dụng dependency của module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-006
+    title: Đăng ký APP_INTERCEPTOR và APP_FILTER qua DI và kiểm chứng thứ tự thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-007
+    title: Đối chiếu APP_* với useGlobal* để chọn cách khởi tạo và thay thế khi kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-008
+    title: Sử dụng ExecutionContext để nhận diện ngữ cảnh giao tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-009
+    title: Đọc metadata bằng Reflector và kết hợp chính sách nhiều cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-010
+    title: Thiết kế custom decorator cho thông tin và quy tắc dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-011
+    title: Chọn điểm mở rộng phù hợp thay vì đưa mọi xử lý vào middleware
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-lifecycle-012
+    title: Kiểm chứng thứ tự thực thi bằng log và kiểm thử tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pipes-and-input-validation
+  title: Pipe và dữ liệu vào
+  childs:
+  - slug: pipes-and-input-validation-001
+    title: Thiết kế DTO với kiểu TypeScript và ràng buộc xác thực runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-002
+    title: Cấu hình ValidationPipe cho kiểm tra và chuyển đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-003
+    title: Phân biệt interface, class DTO và metadata có thể sử dụng lúc chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-004
+    title: Chẩn đoán lỗi mất metadata khi lớp DTO được nhập bằng import type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-005
+    title: Kiểm tra mảng DTO bằng ParseArrayPipe hoặc lớp bọc có thông tin kiểu phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-006
+    title: Xử lý trường thừa, dữ liệu thiếu và dữ liệu lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-007
+    title: Sử dụng pipe dựng sẵn để chuyển đổi kiểu tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-008
+    title: Xây dựng custom pipe cho chuẩn hóa và kiểm tra chuyên biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-009
+    title: Thiết kế DTO tạo mới, cập nhật và giới hạn trường được phép thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-010
+    title: Tạo DTO dẫn xuất bằng PartialType, PickType, OmitType và IntersectionType
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-011
+    title: Chọn mapped type từ @nestjs/mapped-types, @nestjs/swagger hoặc @nestjs/graphql để giữ đúng metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-012
+    title: Kiểm thử DTO cập nhật khi bỏ trường, truyền null hoặc dùng giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pipes-and-input-validation-013
+    title: Chuẩn hóa lỗi xác thực và kiểm thử các trường hợp dữ liệu biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: guards-and-policies
+  title: Guard và chính sách
+  childs:
+  - slug: guards-and-policies-001
+    title: Thiết kế guard để quyết định cho phép thực thi handler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guards-and-policies-002
+    title: Kết hợp guard xác thực với guard phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guards-and-policies-003
+    title: Khai báo metadata quyền, vai trò và endpoint công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guards-and-policies-004
+    title: Phân biệt kiểm tra truy cập endpoint với kiểm tra quyền sở hữu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guards-and-policies-005
+    title: Quản lý thứ tự và phạm vi áp dụng nhiều guard
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guards-and-policies-006
+    title: Truy cập người dùng hoặc ngữ cảnh từ các loại ExecutionContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guards-and-policies-007
+    title: Xử lý lỗi truy cập với mã phản hồi và thông báo nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guards-and-policies-008
+    title: Kiểm thử ma trận quyền và các đường truy cập thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interceptors
+  title: Interceptor
+  childs:
+  - slug: interceptors-001
+    title: Sử dụng CallHandler và Observable để bao quanh quá trình xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interceptors-002
+    title: Biến đổi phản hồi mà không làm thay đổi hợp đồng ngoài ý muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interceptors-003
+    title: Đo thời gian xử lý và ghi thông tin hoàn tất yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interceptors-004
+    title: Áp dụng tuần tự hóa và loại bỏ trường dữ liệu nhạy cảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interceptors-005
+    title: Thiết kế cache và điều kiện bỏ qua cache
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interceptors-006
+    title: Xử lý timeout và ánh xạ lỗi với toán tử RxJS phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interceptors-007
+    title: Quản lý thứ tự interceptor và tương tác với exception filter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interceptors-008
+    title: Kiểm thử interceptor với luồng thành công, lỗi và hủy xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: exceptions-and-middleware
+  title: Ngoại lệ và middleware
+  childs:
+  - slug: exceptions-and-middleware-001
+    title: Sử dụng HTTP exception dựng sẵn và ngoại lệ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exceptions-and-middleware-002
+    title: Thiết kế exception filter cho phạm vi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exceptions-and-middleware-003
+    title: Ánh xạ lỗi nội bộ sang cấu trúc lỗi API có thể sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exceptions-and-middleware-004
+    title: Tránh lộ stack trace, thông tin truy vấn và dữ liệu bí mật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exceptions-and-middleware-005
+    title: Thiết kế middleware cho mã yêu cầu, log và dữ liệu ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exceptions-and-middleware-006
+    title: Áp dụng hoặc loại trừ middleware theo route
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exceptions-and-middleware-007
+    title: Xử lý khác biệt adapter khi dùng request và response trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: exceptions-and-middleware-008
+    title: Phân biệt lỗi có thể phục hồi với lỗi cần dừng và điều tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: configuration-and-lifecycle
+  title: Cấu hình và vòng đời
+  childs:
+  - slug: configuration-and-lifecycle-001
+    title: Quản lý cấu hình bằng ConfigModule và nguồn cấu hình theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-lifecycle-002
+    title: Xác thực biến môi trường trước khi ứng dụng nhận lưu lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-lifecycle-003
+    title: Cung cấp cấu hình có kiểu cho từng module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-lifecycle-004
+    title: Quản lý bí mật và giới hạn dữ liệu cấu hình được ghi log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-lifecycle-005
+    title: Sử dụng lifecycle hook để khởi tạo tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-lifecycle-006
+    title: Quản lý pool kết nối và client dùng chung theo vòng đời ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-lifecycle-007
+    title: Bật xử lý tín hiệu dừng và thiết kế graceful shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-lifecycle-008
+    title: Dọn tài nguyên khi khởi động lỗi hoặc ứng dụng bị dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: configuration-and-lifecycle-009
+    title: Phân biệt hành vi vòng đời của provider có scope khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: database-integration
+  title: Cơ sở dữ liệu
+  childs:
+  - slug: database-integration-001
+    title: Tích hợp ORM hoặc lớp truy cập dữ liệu qua provider và module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-002
+    title: Đăng ký TypeOrmModule và tiêm DataSource cùng repository vào provider của module nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-003
+    title: Tách entity, DTO và mô hình nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-004
+    title: Thiết kế repository và ranh giới transaction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-005
+    title: Thực hiện transaction TypeORM và truyền cùng EntityManager qua các repository tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-006
+    title: Quản lý connection pool và cấu hình theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-007
+    title: Tách việc cập nhật schema khỏi luồng xử lý yêu cầu và kiểm tra phiên bản cơ sở dữ liệu khi khởi động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-008
+    title: Chạy migration TypeORM cho bản phát hành mới khi đã tắt synchronize trong production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-009
+    title: Xử lý quan hệ và tối ưu truy vấn để tránh N+1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-010
+    title: Thiết kế phân trang và chỉ mục theo mẫu truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-011
+    title: Xử lý xung đột cập nhật, ràng buộc dữ liệu và yêu cầu lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-012
+    title: Bảo vệ truy vấn trước dữ liệu đầu vào không tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: database-integration-013
+    title: Kiểm thử repository bằng cơ sở dữ liệu cô lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authentication-and-security
+  title: Xác thực và bảo mật
+  childs:
+  - slug: authentication-and-security-001
+    title: Lựa chọn xác thực phiên, token hoặc tích hợp nhà cung cấp danh tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-security-002
+    title: Tích hợp chiến lược xác thực với guard và provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-security-003
+    title: Xác minh token theo chữ ký, issuer, audience và thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-security-004
+    title: Bảo vệ mật khẩu, khóa ký và thông tin xác thực dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-security-005
+    title: Thiết kế phân quyền theo vai trò, thuộc tính và tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-security-006
+    title: Cấu hình CORS, header bảo mật và bảo vệ CSRF khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-security-007
+    title: Giới hạn tốc độ và tài nguyên theo người dùng hoặc khách hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-security-008
+    title: Kiểm soát đầu vào, tệp tải lên và yêu cầu mạng tới dịch vụ ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authentication-and-security-009
+    title: Ghi nhận sự kiện bảo mật và kiểm thử truy cập trái phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-clients
+  title: Tích hợp HTTP
+  childs:
+  - slug: http-clients-001
+    title: Gọi API bên ngoài qua HTTP client được cung cấp bằng DI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-clients-002
+    title: Phối hợp Observable và Promise ở ranh giới tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-clients-003
+    title: Thiết lập timeout, hủy yêu cầu và giới hạn đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-clients-004
+    title: Retry có điều kiện và bảo đảm thao tác có thể chạy lại an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-clients-005
+    title: Xác thực schema dữ liệu nhận từ dịch vụ ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-clients-006
+    title: Ánh xạ lỗi phụ thuộc thành lỗi nghiệp vụ hoặc phản hồi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-clients-007
+    title: Truyền mã tương quan và ngữ cảnh xác thực có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-clients-008
+    title: Tái sử dụng kết nối và kiểm thử bằng dịch vụ giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: graphql
+  title: GraphQL
+  childs:
+  - slug: graphql-001
+    title: Lựa chọn code-first hoặc schema-first theo cách quản lý hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphql-002
+    title: Thiết kế resolver, query, mutation và kiểu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphql-003
+    title: Phân biệt input type, object type và DTO của API HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphql-004
+    title: Cung cấp service và dependency cho resolver
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphql-005
+    title: Áp dụng pipe, guard, interceptor và filter trong ngữ cảnh GraphQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphql-006
+    title: Xử lý quyền truy cập theo thao tác và dữ liệu trả về
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphql-007
+    title: Dùng batching hoặc DataLoader để giảm truy vấn N+1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphql-008
+    title: Giới hạn độ sâu, độ phức tạp và tài nguyên truy vấn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphql-009
+    title: Quản lý lỗi, phân trang và thay đổi schema tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: graphql-010
+    title: Kiểm thử resolver cùng schema và luồng truy vấn đầu cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: websockets
+  title: WebSocket
+  childs:
+  - slug: websockets-001
+    title: Thiết kế gateway, sự kiện và hợp đồng thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-002
+    title: Quản lý kết nối, ngắt kết nối và trạng thái client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-003
+    title: Xác thực khi kết nối và phân quyền từng sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-004
+    title: Áp dụng pipe và filter phù hợp với ngữ cảnh WebSocket
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-005
+    title: Tổ chức room, channel và broadcast theo phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-006
+    title: Giới hạn kích thước thông điệp và xử lý client chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-007
+    title: Phối hợp nhiều instance bằng adapter hoặc hệ thống truyền thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: websockets-008
+    title: Kiểm thử kết nối đồng thời và hành vi khi mạng gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: job-queues
+  title: Hàng đợi công việc
+  childs:
+  - slug: job-queues-001
+    title: Tách tác vụ nền khỏi chu kỳ phản hồi HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-002
+    title: Đăng ký BullModule từ @nestjs/bullmq, tiêm Queue và triển khai consumer bằng WorkerHost
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-003
+    title: Thiết kế payload, phiên bản công việc và mã định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-004
+    title: Giới hạn thời gian xử lý và số tác vụ chạy đồng thời trên mỗi worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-005
+    title: Cấu hình attempts và backoff của BullMQ để thử lại có giới hạn khi gặp lỗi tạm thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-006
+    title: Tạo delayed job BullMQ và phân biệt thời điểm sẵn sàng với lúc worker thực sự xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-007
+    title: Bảo đảm xử lý lũy đẳng và chống thực thi công việc trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-008
+    title: Quản lý trạng thái, tiến độ và kết quả công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-009
+    title: Xử lý công việc thất bại, tồn đọng và đưa vào vùng cách ly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-010
+    title: Đọc failedReason và chạy lại tác vụ thất bại trong BullMQ mà không lặp thao tác nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-011
+    title: Dừng worker có kiểm soát và phục hồi công việc bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-012
+    title: Kiểm thử producer, consumer và tác động nghiệp vụ của retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: job-queues-013
+    title: Dùng Redis riêng để kiểm thử thời điểm chạy, số lần thử lại và trạng thái thất bại của tác vụ BullMQ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scheduling-and-events
+  title: Lịch chạy và sự kiện
+  childs:
+  - slug: scheduling-and-events-001
+    title: Thiết kế cron, interval và timeout cho tác vụ định kỳ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-events-002
+    title: Quản lý múi giờ, lịch bị bỏ lỡ và thời gian chạy kéo dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-events-003
+    title: Ngăn tác vụ chạy chồng lấn hoặc chạy trùng trên nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-events-004
+    title: Phát và xử lý sự kiện nội bộ để giảm liên kết trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-events-005
+    title: Phân biệt sự kiện trong tiến trình với thông điệp có lưu trữ bền vững
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-events-006
+    title: Xử lý lỗi listener và tránh phụ thuộc vào thứ tự không được bảo đảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-events-007
+    title: Theo dõi lịch sử chạy và cảnh báo tác vụ thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scheduling-and-events-008
+    title: Kiểm thử lịch chạy bằng thời gian được kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: microservices
+  title: Vi dịch vụ NestJS
+  childs:
+  - slug: microservices-001
+    title: Thiết kế dịch vụ giao tiếp thông điệp bằng Nest microservices
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-002
+    title: Phân biệt request-response với phát sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-003
+    title: Khai báo pattern, handler và hợp đồng payload
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-004
+    title: Sử dụng client proxy và quản lý vòng đời kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-005
+    title: Lựa chọn transport theo yêu cầu giao nhận và hệ sinh thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-006
+    title: Tích hợp broker hoặc gRPC với cấu hình phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-007
+    title: Áp dụng pipe, guard, interceptor và filter cho ngữ cảnh RPC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-008
+    title: Xử lý timeout, phản hồi lỗi và tình trạng dịch vụ không khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-009
+    title: Thiết kế ứng dụng kết hợp HTTP với microservice transport
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-010
+    title: Kiểm tra guard, pipe, interceptor và filter của microservice khi bật hoặc tắt inheritAppConfig
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: microservices-011
+    title: Kiểm thử hợp đồng giữa bên gửi và bên nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: distributed-reliability
+  title: Tính tin cậy phân tán
+  childs:
+  - slug: distributed-reliability-001
+    title: Hiểu ngữ nghĩa giao nhận và khả năng nhận thông điệp nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-reliability-002
+    title: Thiết kế acknowledgment và điều kiện gửi lại theo transport
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-reliability-003
+    title: Ngăn tác dụng phụ trùng bằng khóa nghiệp vụ hoặc mã thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-reliability-004
+    title: Phối hợp ghi dữ liệu và phát sự kiện bằng outbox khi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-reliability-005
+    title: Quản lý thứ tự, phân vùng và thông điệp đến muộn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-reliability-006
+    title: Thiết kế retry, vùng cách ly và quy trình xử lý lại thông điệp lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-reliability-007
+    title: Quản lý phiên bản hợp đồng và triển khai các bên không đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: distributed-reliability-008
+    title: Truy vết chuỗi xử lý và đối soát trạng thái thành công một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: provider-testing
+  title: Kiểm thử provider
+  childs:
+  - slug: provider-testing-001
+    title: Tạo testing module để kiểm thử provider độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-testing-002
+    title: Mock dependency bằng token và provider thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-testing-003
+    title: Kiểm thử quy tắc nghiệp vụ qua kết quả quan sát được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-testing-004
+    title: Kiểm thử lỗi phụ thuộc, timeout và dữ liệu không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-testing-005
+    title: Kiểm thử provider factory và cấu hình dynamic module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-testing-006
+    title: Kiểm thử guard, pipe, interceptor và exception filter riêng lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-testing-007
+    title: Kiểm thử Observable và tác vụ bất đồng bộ có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-testing-008
+    title: Quản lý fixture, thời gian giả lập và dọn tài nguyên sau test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-testing-009
+    title: Tránh kiểm thử chỉ xác nhận lại cấu trúc triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: module-testing
+  title: Kiểm thử module
+  childs:
+  - slug: module-testing-001
+    title: Biên dịch module thật để kiểm tra đồ thị DI và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-testing-002
+    title: Thay thế thành phần ngoài module tại ranh giới rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-testing-003
+    title: Kiểm thử exports, imports và phạm vi truy cập provider
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-testing-004
+    title: Kiểm thử transaction và truy vấn bằng cơ sở dữ liệu tách biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-testing-005
+    title: Kiểm thử commit và rollback của service NestJS dùng TypeORM trên PostgreSQL cô lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-testing-006
+    title: Kiểm thử tích hợp HTTP client, cache và broker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-testing-007
+    title: Kiểm thử lifecycle hook và cleanup tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-testing-008
+    title: Đánh giá hành vi request scope và trạng thái giữa nhiều yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-testing-009
+    title: Cô lập dữ liệu và cấu hình để chạy kiểm thử song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: module-testing-010
+    title: Phát hiện thiếu provider và lỗi cấu hình trước khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: end-to-end-testing
+  title: Kiểm thử toàn ứng dụng
+  childs:
+  - slug: end-to-end-testing-001
+    title: Khởi tạo ứng dụng kiểm thử với cấu hình gần môi trường thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-testing-002
+    title: Kiểm thử HTTP từ route đến lưu trữ và phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-testing-003
+    title: Kiểm thử thứ tự pipe, guard, interceptor và filter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-testing-004
+    title: Kiểm thử xác thực, phân quyền và chính sách truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-testing-005
+    title: Kiểm thử GraphQL, WebSocket và microservice transport đầu cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-testing-006
+    title: Kiểm thử luồng hàng đợi từ tiếp nhận đến kết quả nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-testing-007
+    title: Kiểm thử tình huống mất kết nối, retry và thất bại một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-testing-008
+    title: Kiểm chứng schema API cùng phản hồi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: end-to-end-testing-009
+    title: Thiết kế bộ smoke test cho bản phát hành và môi trường triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-contracts-and-documentation
+  title: Hợp đồng và tài liệu
+  childs:
+  - slug: api-contracts-and-documentation-001
+    title: Sinh tài liệu OpenAPI cho controller HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-and-documentation-002
+    title: Khai báo schema DTO, ví dụ, status code và phản hồi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-and-documentation-003
+    title: Mô tả cơ chế bảo mật và yêu cầu quyền trong tài liệu API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-and-documentation-004
+    title: Quản lý đặc tả GraphQL, RPC và thông điệp sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-and-documentation-005
+    title: Kiểm tra thay đổi phá vỡ tương thích trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-and-documentation-006
+    title: Sinh client và kiểm chứng tích hợp với ứng dụng tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-and-documentation-007
+    title: Quản lý endpoint deprecated và hướng dẫn chuyển phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-contracts-and-documentation-008
+    title: Tài liệu hóa cấu hình module và API công khai của thư viện nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: observability-and-diagnostics
+  title: Quan sát và chẩn đoán
+  childs:
+  - slug: observability-and-diagnostics-001
+    title: Tích hợp LoggerService với log có cấu trúc và mã tương quan của yêu cầu NestJS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-002
+    title: Truyền ngữ cảnh từ middleware NestJS qua AsyncLocalStorage tới provider và HTTP client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-003
+    title: Đo độ trễ, lưu lượng, lỗi và yêu cầu đang xử lý bằng interceptor cùng nhãn route NestJS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-004
+    title: Liên kết số liệu event loop, bộ nhớ, connection pool và hàng đợi với controller hoặc worker NestJS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-005
+    title: Truy vết HTTP, GraphQL, truy vấn dữ liệu và thông điệp phân tán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-006
+    title: Triển khai health check bằng Terminus và tách liveness, readiness theo phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-007
+    title: Che dữ liệu nhạy cảm trong log, trace và phản hồi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-008
+    title: Xây dựng dashboard, SLO và cảnh báo có hướng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: observability-and-diagnostics-009
+    title: Điều tra sự cố bằng trace và phiên bản triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-tuning
+  title: Tối ưu hiệu năng
+  childs:
+  - slug: performance-tuning-001
+    title: Benchmark theo mẫu tải và phân vị độ trễ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-tuning-002
+    title: Phân tích handler hoặc provider chặn event loop và chuyển việc CPU nặng sang worker phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-tuning-003
+    title: Đánh giá chi phí DI request scope, xác thực và tuần tự hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-tuning-004
+    title: Tối ưu truy vấn dữ liệu, batching và kích thước phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-tuning-005
+    title: Thiết kế cache với khóa, TTL và chính sách vô hiệu hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-tuning-006
+    title: Giới hạn đồng thời và áp dụng backpressure cho phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-tuning-007
+    title: So sánh HTTP adapter dựa trên khả năng tương thích và kết quả đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-tuning-008
+    title: Phát hiện provider, gateway và listener giữ bộ nhớ hoặc kết nối sau khi module NestJS dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-tuning-009
+    title: Kiểm chứng tối ưu bằng đo lường trước và sau thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: deployment-and-operations
+  title: Triển khai và vận hành
+  childs:
+  - slug: deployment-and-operations-001
+    title: Build artifact NestJS production với entry point, phụ thuộc và tài nguyên cấu hình có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-002
+    title: Đóng gói artifact NestJS vào container và khởi chạy bootstrap bằng tài khoản có quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-003
+    title: Cấp bí mật và cấu hình môi trường cho ConfigModule cùng provider kết nối dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-004
+    title: Cấu hình trust proxy cho Express hoặc Fastify trong bootstrap NestJS sau reverse proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-005
+    title: Mở rộng nhiều instance NestJS với session, cache và trạng thái gateway nằm ngoài tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-006
+    title: Tách bootstrap worker BullMQ khỏi dịch vụ HTTP NestJS để cấp tài nguyên và dừng độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-007
+    title: Phối hợp migration TypeORM, Terminus readiness và enableShutdownHooks khi phát hành NestJS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-008
+    title: Triển khai NestJS theo đợt rồi chạy smoke test HTTP, transport và worker trước khi tiếp tục hoặc rollback
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: deployment-and-operations-009
+    title: Xây dựng runbook theo module NestJS cho quá tải, broker lỗi và cơ sở dữ liệu không khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: architecture-maintenance
+  title: Bảo trì kiến trúc
+  childs:
+  - slug: architecture-maintenance-001
+    title: Tổ chức workspace nhiều ứng dụng và thư viện dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-maintenance-002
+    title: Thiết lập quy tắc hướng phụ thuộc và quyền sở hữu module
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-maintenance-003
+    title: Đóng gói module tái sử dụng với public API ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-maintenance-004
+    title: Quản lý phiên bản NestJS, adapter và gói tích hợp tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-maintenance-005
+    title: Nâng cấp theo mốc nhỏ với kiểm thử hợp đồng và hồi quy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-maintenance-006
+    title: Kiểm soát phụ thuộc, lỗ hổng và thay đổi decorator hoặc metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-maintenance-007
+    title: Tự động hóa lint, test, build và kiểm tra đặc tả trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: architecture-maintenance-008
+    title: Rà soát kiến trúc và loại bỏ vòng phụ thuộc hoặc lớp trung gian không cần thiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-development-labs
+  title: Thực hành tổng hợp
+  childs:
+  - slug: service-development-labs-001
+    title: Xây dựng dịch vụ CRUD theo module với controller và provider tách biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-002
+    title: Thiết kế dynamic module cấu hình client tích hợp có thể kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-003
+    title: Áp dụng ValidationPipe, guard phân quyền và interceptor quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-004
+    title: Xây dịch vụ xử lý tệp từ lúc nhận multipart, xác minh webhook báo hoàn tất đến khi trả StreamableFile
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-005
+    title: Mô phỏng lỗi giữa lúc ghi đơn hàng và trừ tồn kho để kiểm tra rollback của TypeORM trên PostgreSQL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-006
+    title: Bổ sung GraphQL resolver và xử lý vấn đề N+1
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-007
+    title: Xây worker BullMQ gửi thông báo theo lịch và ngăn gửi trùng khi chạy lại tác vụ thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-008
+    title: Tách luồng giao tiếp sự kiện sang vi dịch vụ có hợp đồng rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-009
+    title: Kiểm thử toàn ứng dụng khi broker, HTTP client hoặc cơ sở dữ liệu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-010
+    title: Đo tải và tối ưu điểm nghẽn bằng dữ liệu quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-development-labs-011
+    title: Hoàn thiện tài liệu API, pipeline phát hành và runbook vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

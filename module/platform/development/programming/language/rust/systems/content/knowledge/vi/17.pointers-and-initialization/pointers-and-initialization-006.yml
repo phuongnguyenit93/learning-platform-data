@@ -1,0 +1,3 @@
+menuLevel1: Con trỏ và khởi tạo
+menuLevel2: MaybeUninit, khởi tạo một phần và tránh đọc bộ nhớ chưa khởi tạo
+status: ""

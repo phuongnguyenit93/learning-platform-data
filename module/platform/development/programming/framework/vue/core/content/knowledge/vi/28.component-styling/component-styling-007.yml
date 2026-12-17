@@ -1,0 +1,3 @@
+menuLevel1: Style component
+menuLevel2: Tránh phụ thuộc sâu vào cấu trúc DOM nội bộ của component khác
+status: ""

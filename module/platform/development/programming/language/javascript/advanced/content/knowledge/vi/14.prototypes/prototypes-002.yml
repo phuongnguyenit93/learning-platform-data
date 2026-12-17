@@ -1,0 +1,3 @@
+menuLevel1: Prototype
+menuLevel2: Dựng chuỗi kế thừa nhiều tầng bằng Object.create và kiểm chứng từng mắt xích với Object.getPrototypeOf
+status: ""

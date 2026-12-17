@@ -1,0 +1,59 @@
+roadmap:
+  - id: thiet-ke-cli
+    title: "Thiết kế CLI"
+    purpose: "Xây dựng giao diện dòng lệnh có hành vi rõ ràng và dễ kiểm thử."
+    objectives:
+      - "Phân tích cờ, đối số và lệnh con bằng flag hoặc FlagSet."
+      - "Quy định nguồn cấu hình, trợ giúp, mã thoát và thông báo lỗi."
+      - "Tách xử lý nghiệp vụ khỏi stdin, stdout, stderr và biến môi trường."
+  - id: tep-va-luong-io
+    title: "Tệp và luồng I/O"
+    purpose: "Làm việc với hệ thống tệp và dữ liệu dạng luồng theo vòng đời tài nguyên."
+    objectives:
+      - "Thao tác tệp, thư mục và đường dẫn phù hợp hệ điều hành."
+      - "Ghép xử lý dữ liệu qua io.Reader và io.Writer."
+      - "Xử lý số byte đã đọc hoặc ghi, EOF và lỗi trong quá trình sao chép."
+      - "Quản lý đóng tệp, tài nguyên tạm và giới hạn kích thước đầu vào."
+  - id: ma-hoa-du-lieu
+    title: "Mã hóa dữ liệu"
+    purpose: "Chuyển đổi dữ liệu có cấu trúc theo hợp đồng định dạng rõ ràng."
+    objectives:
+      - "Đọc và ghi JSON hoặc CSV từ tệp và luồng I/O."
+      - "Xác định ánh xạ trường, kiểu dữ liệu và cách xử lý dữ liệu không hợp lệ."
+      - "Chọn xử lý từng bản ghi hoặc toàn bộ dữ liệu theo kích thước đầu vào."
+  - id: tien-trinh-va-tin-hieu
+    title: "Tiến trình và tín hiệu"
+    purpose: "Điều khiển chương trình bên ngoài và phản hồi yêu cầu dừng."
+    objectives:
+      - "Gọi lệnh với danh sách đối số và hiểu os/exec không tự dùng shell."
+      - "Kết nối các luồng I/O, thu mã thoát và chờ tiến trình để thu hồi tài nguyên."
+      - "Phối hợp context, tín hiệu hệ điều hành và chính sách dừng tiến trình."
+      - "Nhận diện khác biệt nền tảng khi quản lý tín hiệu và tiến trình con."
+  - id: sinh-ma-va-nhung-tep
+    title: "Sinh mã và nhúng tệp"
+    purpose: "Chuẩn bị mã nguồn và tài nguyên cần thiết cho công cụ thực thi."
+    objectives:
+      - "Chạy go generate tường minh và phân biệt với go build."
+      - "Tạo, định dạng và kiểm chứng mã sinh từ mẫu hoặc mô tả dữ liệu."
+      - "Dùng go:embed để đưa tài nguyên cần thiết vào chương trình lúc biên dịch."
+  - id: reflection
+    title: "Reflection"
+    purpose: "Kiểm tra kiểu và giá trị lúc chạy trong những tình huống cần xử lý động."
+    objectives:
+      - "Phân biệt reflect.Type, reflect.Value và Kind."
+      - "Kiểm tra tính hợp lệ, khả năng truy cập và khả năng gán trước khi thao tác."
+      - "Chọn reflection, interface, generic hoặc sinh mã theo yêu cầu thực tế."
+  - id: ket-noi-cgo
+    title: "Kết nối bằng cgo"
+    purpose: "Tích hợp mã C với Go qua ranh giới kiểu dữ liệu và bộ nhớ được quản lý."
+    objectives:
+      - "Thiết lập công cụ biên dịch C và gọi hàm qua cgo."
+      - "Chuyển đổi kiểu và quản lý vòng đời bộ nhớ ở hai phía."
+      - "Tuân thủ quy tắc truyền con trỏ và đánh giá chi phí cùng khả năng chuyển nền tảng."
+  - id: webassembly
+    title: "WebAssembly"
+    purpose: "Đưa chương trình Go vào môi trường WebAssembly phù hợp khả năng của hệ chủ."
+    objectives:
+      - "Phân biệt đích js/wasm với wasip1/wasm."
+      - "Biên dịch, chọn môi trường chủ và chạy thử chương trình WebAssembly."
+      - "Đánh giá API hệ thống, I/O và giao tiếp với hệ chủ theo đích cùng phiên bản Go."

@@ -1,0 +1,2756 @@
+menu:
+- slug: http-contracts
+  title: Hợp đồng HTTP
+  childs:
+  - slug: http-contracts-001
+    title: Chuyển yêu cầu nghiệp vụ thành thao tác và phản hồi HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-002
+    title: Phân biệt phương thức an toàn và phương thức có tính idempotent
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-003
+    title: Thiết kế GET và HEAD theo ngữ nghĩa truy xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-004
+    title: Thiết kế POST cho tạo tài nguyên và thực hiện tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-005
+    title: Phân biệt PUT và PATCH khi cập nhật tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-006
+    title: Chọn DELETE và mô tả kết quả xóa lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-007
+    title: Chọn mã trạng thái cho thành công, từ chối và xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-008
+    title: Thiết kế header bắt buộc trong request và response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-009
+    title: Thỏa thuận media type bằng Content-Type và Accept
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contracts-010
+    title: Lập bảng hợp đồng HTTP trước khi viết endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resources-and-representations
+  title: Tài nguyên và biểu diễn
+  childs:
+  - slug: resources-and-representations-001
+    title: Xác định ranh giới tài nguyên và tập hợp tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-representations-002
+    title: Đặt đường dẫn tài nguyên ổn định theo ngôn ngữ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-representations-003
+    title: Mô hình hóa tài nguyên con và liên kết giữa các tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-representations-004
+    title: Thiết kế DTO để chỉ công bố dữ liệu thuộc hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-representations-005
+    title: Tách biểu diễn đọc khỏi đầu vào ghi theo ca sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-representations-006
+    title: Phân biệt trường bị bỏ qua, giá trị null và tập hợp rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-representations-007
+    title: Chuẩn hóa thời gian, tiền tệ và mã định danh trong hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-representations-008
+    title: Biểu diễn trạng thái tài nguyên và các chuyển đổi được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-representations-009
+    title: Mô hình hóa tác vụ bất đồng bộ thành tài nguyên có trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resources-and-representations-010
+    title: Xây dựng ví dụ request và response từ tình huống nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: endpoint-routing
+  title: Định tuyến endpoint
+  childs:
+  - slug: endpoint-routing-001
+    title: Đọc mẫu route và thứ tự ưu tiên khớp endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-002
+    title: Dùng route constraint để phân biệt các dạng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-003
+    title: Thiết kế tham số tùy chọn và giá trị mặc định trong route
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-004
+    title: Xử lý route trùng khớp và lỗi lựa chọn endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-005
+    title: Đặt tên endpoint và sinh liên kết bằng LinkGenerator
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-006
+    title: Tạo URL cho phản hồi Created và Accepted
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-007
+    title: Ánh xạ nhiều phương thức HTTP vào cùng một đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-008
+    title: Thiết kế route bắt toàn bộ đường dẫn và xử lý ký tự được mã hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-routing-009
+    title: Kiểm tra metadata để bảo đảm quy ước định tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: minimal-apis
+  title: Minimal APIs
+  childs:
+  - slug: minimal-apis-001
+    title: Ánh xạ GET và POST bằng MapGet và MapPost
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-002
+    title: Viết route handler bằng lambda, hàm cục bộ và phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-003
+    title: Nhận dịch vụ qua tham số handler và giữ handler gọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-004
+    title: Trả response bằng IResult và TypedResults
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-005
+    title: Mô tả nhiều kết quả bằng Results<T1, T2>
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-006
+    title: Tổ chức tiền tố route và chính sách bằng MapGroup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-007
+    title: Kiểm soát thực thi handler bằng endpoint filter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-008
+    title: Gắn tên, thẻ và metadata cho endpoint Minimal API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: minimal-apis-009
+    title: Tách khai báo endpoint thành các lát cắt theo ca sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-controllers
+  title: Controller API
+  childs:
+  - slug: api-controllers-001
+    title: Đăng ký AddControllers, ánh xạ MapControllers và tạo controller kế thừa ControllerBase
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-controllers-002
+    title: Thiết kế controller với [ApiController] và attribute routing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-controllers-003
+    title: Viết action bất đồng bộ và truyền CancellationToken
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-controllers-004
+    title: Chọn ActionResult<T>, IActionResult và kiểu trả về cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-controllers-005
+    title: Dùng CreatedAtAction và AcceptedAtAction để trả vị trí tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-controllers-006
+    title: Khai báo ProducesResponseType và quy ước response của action
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-controllers-007
+    title: Tách action mỏng khỏi nghiệp vụ trong tầng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-controllers-008
+    title: Áp dụng action filter cho chính sách ở biên controller
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-controllers-009
+    title: Phân biệt authorization filter, resource filter và exception filter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-controllers-010
+    title: Tạo quy ước controller dùng chung mà không lạm dụng lớp cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: request-binding
+  title: Binding dữ liệu đầu vào
+  childs:
+  - slug: request-binding-001
+    title: Đối chiếu quy tắc suy luận nguồn binding của Minimal APIs và MVC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-002
+    title: Đọc route và query bằng FromRoute và FromQuery
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-003
+    title: Đọc header bằng FromHeader và kiểm soát tên trường đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-004
+    title: Nhận JSON bằng FromBody và giới hạn việc đọc request body
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-005
+    title: Nhận form và multipart bằng FromForm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-006
+    title: Xử lý tham số thiếu, nullability và giá trị mặc định khi binding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-007
+    title: Binding mảng, tập hợp và query có khóa lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-008
+    title: Gom tham số Minimal APIs bằng AsParameters
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-009
+    title: Mở rộng binding của Minimal APIs bằng TryParse, IParsable và BindAsync
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-010
+    title: Viết IModelBinder cho đầu vào đặc thù của controller
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-binding-011
+    title: Nhận HttpContext, CancellationToken và dịch vụ theo từng request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: input-validation
+  title: Validation đầu vào
+  childs:
+  - slug: input-validation-001
+    title: Tách kiểm tra hình dạng đầu vào khỏi bất biến nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-002
+    title: Khai báo ràng buộc bằng Data Annotations và nullability
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-003
+    title: Hiểu validation tự động của [ApiController] và lỗi trong ModelState
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-004
+    title: Chủ động kiểm tra ModelState khi tắt phản hồi lỗi tự động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-005
+    title: Tùy biến lỗi MVC bằng InvalidModelStateResponseFactory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-006
+    title: Kích hoạt validation cho Minimal APIs bằng AddValidation từ .NET 10
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-007
+    title: Tắt validation tự động theo endpoint bằng DisableValidation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-008
+    title: Tùy biến phản hồi validation của Minimal APIs
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-009
+    title: Kiểm tra ràng buộc chéo giữa các trường đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-010
+    title: Thực hiện kiểm tra dữ liệu tham chiếu bất đồng bộ trong tầng ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: input-validation-011
+    title: Chuẩn hóa đường dẫn trường, mã lỗi và thông báo validation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: json-and-content-formats
+  title: JSON và định dạng nội dung
+  childs:
+  - slug: json-and-content-formats-001
+    title: Hiểu cấu hình web mặc định của System.Text.Json
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-002
+    title: Cấu hình JSON riêng cho Minimal APIs và controller
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-003
+    title: Điều khiển tên và khả năng hiển thị trường bằng thuộc tính JSON
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-004
+    title: Thiết kế cách tuần tự hóa enum và xử lý giá trị chưa biết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-005
+    title: Tuần tự hóa thời gian, múi giờ và số thập phân chính xác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-006
+    title: Kiểm soát trường JSON bắt buộc và giá trị null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-007
+    title: Mô tả đa hình bằng discriminator và danh sách kiểu được phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-008
+    title: Xử lý đồ thị tham chiếu mà không làm lộ cấu trúc lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-009
+    title: Viết JsonConverter cho định dạng dữ liệu tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-010
+    title: Áp dụng JSON Patch với danh sách đường dẫn được phép sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: json-and-content-formats-011
+    title: Hỗ trợ nhiều định dạng response bằng formatter và content negotiation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-problem-details
+  title: Lỗi và Problem Details
+  childs:
+  - slug: errors-and-problem-details-001
+    title: Phân loại lỗi đầu vào, lỗi nghiệp vụ và lỗi hạ tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-002
+    title: Thiết kế hợp đồng lỗi theo Problem Details
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-003
+    title: Đăng ký AddProblemDetails và dùng IProblemDetailsService
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-004
+    title: Ánh xạ exception thành response bằng IExceptionHandler
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-005
+    title: Thống nhất cấu trúc ValidationProblemDetails giữa các kiểu endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-006
+    title: Phân biệt lỗi 400, 404, 405, 409, 415 và 422 theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-007
+    title: Bổ sung mã lỗi nghiệp vụ và traceId vào phần mở rộng của lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-008
+    title: Che dữ liệu nhạy cảm và chi tiết exception trong phản hồi công khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-009
+    title: Chuẩn hóa phản hồi lỗi không có body bằng StatusCodePages
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-010
+    title: Áp dụng content negotiation khi trả lỗi Problem Details
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-problem-details-011
+    title: Xử lý lỗi khi response đã bắt đầu hoặc kết nối bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: openapi-documentation
+  title: Tài liệu OpenAPI
+  childs:
+  - slug: openapi-documentation-001
+    title: Tạo tài liệu bằng AddOpenApi và MapOpenApi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-documentation-002
+    title: Mô tả operation, tham số và các response từ metadata endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-documentation-003
+    title: Điều chỉnh schema DTO và biểu diễn giá trị null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-documentation-004
+    title: Mô tả lỗi, header và ví dụ payload trong hợp đồng OpenAPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-documentation-005
+    title: Khai báo security scheme và yêu cầu phân quyền của operation
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-documentation-006
+    title: Biến đổi tài liệu bằng document, operation và schema transformer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-documentation-007
+    title: Chia tài liệu OpenAPI theo nhóm người dùng và phạm vi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-documentation-008
+    title: Sinh tài liệu OpenAPI trong quá trình build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-documentation-009
+    title: Tích hợp giao diện đọc và thử API từ tài liệu OpenAPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: openapi-documentation-010
+    title: Kiểm tra tính đầy đủ của tài liệu trước khi công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: request-scoped-data-access
+  title: Dữ liệu theo request
+  childs:
+  - slug: request-scoped-data-access-001
+    title: Đặt ranh giới truy cập dữ liệu trong một ca sử dụng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-scoped-data-access-002
+    title: Quản lý DbContext và các dịch vụ scoped theo vòng đời request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-scoped-data-access-003
+    title: Truyền CancellationToken từ endpoint đến thao tác dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-scoped-data-access-004
+    title: Chiếu dữ liệu trực tiếp thành DTO thay vì trả entity
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-scoped-data-access-005
+    title: Tránh truy vấn ngầm và N+1 trong quá trình tạo response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-scoped-data-access-006
+    title: Bao transaction quanh một thay đổi nghiệp vụ có nhiều bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-scoped-data-access-007
+    title: Đưa kiểm tra tồn tại và ràng buộc duy nhất về đúng nơi xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-scoped-data-access-008
+    title: Ánh xạ xung đột dữ liệu thành kết quả HTTP ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-scoped-data-access-009
+    title: Kết hợp truy cập dữ liệu và gọi dịch vụ ngoài mà không giữ transaction dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-scoped-data-access-010
+    title: Tách dữ liệu của tác vụ nền khỏi dịch vụ scoped của request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: query-apis
+  title: API truy vấn
+  childs:
+  - slug: query-apis-001
+    title: Thiết kế hợp đồng lọc theo trường và toán tử được cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-apis-002
+    title: Ánh xạ query DTO thành truy vấn có giới hạn rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-apis-003
+    title: Xây dựng quy ước sắp xếp ổn định với trường phân xử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-apis-004
+    title: Thiết kế phân trang offset và thông tin tổng số bản ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-apis-005
+    title: Thiết kế phân trang bằng con trỏ cho dữ liệu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-apis-006
+    title: Giới hạn kích thước trang và chi phí truy vấn do client điều khiển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-apis-007
+    title: Hỗ trợ chọn trường và mở rộng dữ liệu liên quan có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-apis-008
+    title: Trả liên kết trang tiếp theo và metadata nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: query-apis-009
+    title: Xử lý bộ lọc không hợp lệ và kết quả truy vấn rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: etags-and-conditional-updates
+  title: ETag và cập nhật có điều kiện
+  childs:
+  - slug: etags-and-conditional-updates-001
+    title: Chọn ETag mạnh hoặc yếu theo ý nghĩa của biểu diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: etags-and-conditional-updates-002
+    title: Sinh ETag từ phiên bản dữ liệu hoặc nội dung response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: etags-and-conditional-updates-003
+    title: Xử lý If-None-Match và phản hồi 304 khi đọc tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: etags-and-conditional-updates-004
+    title: Yêu cầu If-Match để ngăn cập nhật ghi đè
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: etags-and-conditional-updates-005
+    title: Phân biệt xung đột 409 và điều kiện không thỏa mãn 412
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: etags-and-conditional-updates-006
+    title: Dùng 428 khi hợp đồng bắt buộc request có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: etags-and-conditional-updates-007
+    title: Kết hợp Last-Modified với các điều kiện theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: etags-and-conditional-updates-008
+    title: Giữ ETag nhất quán giữa các biểu diễn và biến thể nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: etags-and-conditional-updates-009
+    title: Kiểm soát cạnh tranh giữa bước kiểm tra ETag và ghi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: idempotency-and-retries
+  title: Idempotency và gửi lại
+  childs:
+  - slug: idempotency-and-retries-001
+    title: Xác định thao tác cần bảo vệ khi client gửi lại request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-retries-002
+    title: Thiết kế quy ước Idempotency-Key cho API tạo tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-retries-003
+    title: Chọn phạm vi khóa theo người gọi và loại thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-retries-004
+    title: Lưu dấu vân tay request để phát hiện tái sử dụng khóa sai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-retries-005
+    title: Lưu và phát lại kết quả của một thao tác đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-retries-006
+    title: Điều phối nhiều request đồng thời dùng cùng một khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-retries-007
+    title: Quy định thời hạn lưu khóa và cách xử lý khóa hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-retries-008
+    title: Khôi phục kết quả sau lỗi giữa commit dữ liệu và trả response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-retries-009
+    title: Phân biệt idempotency ở biên HTTP với bảo đảm giao nhận sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-access-control
+  title: Kiểm soát truy cập API
+  childs:
+  - slug: api-access-control-001
+    title: Xác định danh tính người gọi và ranh giới tin cậy của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-access-control-002
+    title: Xác thực bearer token qua authority, audience và thời hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-access-control-003
+    title: Áp dụng chính sách authorization cho Minimal APIs và controller
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-access-control-004
+    title: Thiết kế policy và requirement theo quyền nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-access-control-005
+    title: Kiểm tra quyền trên từng tài nguyên để ngăn truy cập chéo chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-access-control-006
+    title: Lấy tenant từ ngữ cảnh tin cậy và ràng buộc phạm vi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-access-control-007
+    title: Phân biệt phản hồi 401, 403 và che giấu tài nguyên không được phép đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-access-control-008
+    title: Giới hạn trường được phép ghi để ngăn overposting
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-access-control-009
+    title: Chọn biện pháp chống CSRF khi API dùng cookie xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-access-control-010
+    title: Truyền danh tính qua lời gọi downstream với quyền tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-boundary-policies
+  title: Chính sách ở biên API
+  childs:
+  - slug: api-boundary-policies-001
+    title: Thiết kế CORS theo origin, phương thức và header được cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundary-policies-002
+    title: Xử lý preflight và công bố response header cần cho trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundary-policies-003
+    title: Cấu hình CORS có credentials theo ranh giới tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundary-policies-004
+    title: Chọn thuật toán rate limiting theo đặc điểm endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundary-policies-005
+    title: Phân vùng hạn mức theo người dùng, tenant hoặc khóa ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundary-policies-006
+    title: Trả 429 và Retry-After phù hợp với trải nghiệm client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundary-policies-007
+    title: Giới hạn kích thước body, độ dài query và số lượng phần tử đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundary-policies-008
+    title: Đặt request timeout và phân biệt timeout với hủy từ client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-boundary-policies-009
+    title: Sắp xếp middleware và metadata để chính sách áp dụng đúng endpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: files-and-http-streaming
+  title: Tệp và streaming HTTP
+  childs:
+  - slug: files-and-http-streaming-001
+    title: Thiết kế hợp đồng tải tệp bằng multipart và dữ liệu metadata
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-http-streaming-002
+    title: Đọc luồng upload lớn với giới hạn bộ nhớ và dung lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-http-streaming-003
+    title: Xác minh nội dung tệp và tạo tên lưu trữ an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-http-streaming-004
+    title: Thiết kế tải tệp bằng URL có thời hạn khi tệp nằm ngoài API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-http-streaming-005
+    title: Trả FileResult với Content-Type và Content-Disposition phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-http-streaming-006
+    title: Hỗ trợ tải tiếp bằng Range và phản hồi 206
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-http-streaming-007
+    title: Truyền tập dữ liệu lớn bằng IAsyncEnumerable và response streaming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-http-streaming-008
+    title: Truyền sự kiện một chiều bằng Server-Sent Events
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: files-and-http-streaming-009
+    title: Quản lý hủy kết nối và backpressure khi truyền dữ liệu HTTP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: webhooks-and-async-jobs
+  title: Webhook và tác vụ bất đồng bộ
+  childs:
+  - slug: webhooks-and-async-jobs-001
+    title: Chuyển tác vụ dài thành quy trình 202 và truy vấn tiến độ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webhooks-and-async-jobs-002
+    title: Lưu trạng thái tác vụ để client theo dõi qua tài nguyên riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webhooks-and-async-jobs-003
+    title: Tiếp nhận yêu cầu nền qua hàng đợi có giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webhooks-and-async-jobs-004
+    title: Thiết kế hợp đồng sự kiện webhook và danh tính sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webhooks-and-async-jobs-005
+    title: Ký payload webhook và xác minh thời điểm gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webhooks-and-async-jobs-006
+    title: Lưu sự kiện bằng outbox cùng thay đổi dữ liệu nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webhooks-and-async-jobs-007
+    title: Lập lịch gửi lại webhook với backoff và giới hạn số lần thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webhooks-and-async-jobs-008
+    title: Phát hiện sự kiện trùng và xử lý thứ tự tại bên nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: webhooks-and-async-jobs-009
+    title: Theo dõi lần giao thất bại và cho phép gửi lại có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: versioning-and-compatibility
+  title: Phiên bản và tương thích
+  childs:
+  - slug: versioning-and-compatibility-001
+    title: Phân loại thay đổi hợp đồng tương thích và phá vỡ client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-compatibility-002
+    title: Chọn phiên bản qua đường dẫn, query, header hoặc media type
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-compatibility-003
+    title: Triển khai định tuyến và metadata với API versioning
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-compatibility-004
+    title: Ánh xạ DTO theo phiên bản mà không nhân bản nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-compatibility-005
+    title: Duy trì giá trị mặc định khi bổ sung trường và tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-compatibility-006
+    title: Quản lý thay đổi enum, nullability và cấu trúc lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-compatibility-007
+    title: Công bố thời điểm ngừng hỗ trợ bằng Deprecation và Sunset
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-compatibility-008
+    title: Phân tách tài liệu OpenAPI và ví dụ theo phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: versioning-and-compatibility-009
+    title: Lập lộ trình chuyển client và thu hồi phiên bản cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: http-contract-testing
+  title: Kiểm thử hợp đồng HTTP
+  childs:
+  - slug: http-contract-testing-001
+    title: Chuyển bảng hợp đồng endpoint thành ma trận kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contract-testing-002
+    title: Kiểm tra mã trạng thái, header và media type của response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contract-testing-003
+    title: Kiểm tra JSON theo schema và các trường bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contract-testing-004
+    title: Bao phủ lỗi binding và validation bằng dữ liệu đầu vào biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contract-testing-005
+    title: Kiểm tra ngữ nghĩa HTTP với request thiếu hoặc sai phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contract-testing-006
+    title: Kiểm tra bảo mật tài nguyên bằng các danh tính có quyền khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contract-testing-007
+    title: Khóa hợp đồng OpenAPI bằng snapshot có chọn lọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contract-testing-008
+    title: Đối chiếu kỳ vọng của client với hợp đồng từ phía API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: http-contract-testing-009
+    title: Viết kịch bản HTTP có thể chạy lặp trong quy trình CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-testing
+  title: Kiểm thử tích hợp
+  childs:
+  - slug: integration-testing-001
+    title: Khởi tạo ứng dụng kiểm thử bằng WebApplicationFactory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-002
+    title: Thay cấu hình và dịch vụ bằng ConfigureTestServices
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-003
+    title: Quản lý dữ liệu kiểm thử cô lập theo bộ test
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-004
+    title: Thay authentication handler để kiểm tra policy và quyền tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-005
+    title: Kiểm thử đầy đủ pipeline Minimal APIs qua HttpClient
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-006
+    title: Kiểm thử pipeline controller với binding và filter thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-007
+    title: Gửi cùng DTO vi phạm Data Annotations đến Minimal API có AddValidation và controller có [ApiController] để đối
+      chiếu mã HTTP và lỗi từng trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-008
+    title: Kiểm chứng transaction và ràng buộc bằng cơ sở dữ liệu phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-009
+    title: Giả lập dịch vụ downstream và các lỗi đường truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-010
+    title: Kiểm thử request song song, hủy kết nối và hết thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-testing-011
+    title: Phân biệt hành vi TestServer với Kestrel để chọn bài kiểm thử bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-diagnostics
+  title: Chẩn đoán API
+  childs:
+  - slug: api-diagnostics-001
+    title: Gắn correlation ID và liên kết request qua các dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-diagnostics-002
+    title: Thiết kế structured logging theo endpoint và kết quả nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-diagnostics-003
+    title: Che token và dữ liệu cá nhân trong HTTP logging
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-diagnostics-004
+    title: Theo dõi request và lời gọi downstream bằng distributed tracing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-diagnostics-005
+    title: Bổ sung Activity và thuộc tính trace cho ca sử dụng quan trọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-diagnostics-006
+    title: Thu thập số lượng request, tỷ lệ lỗi và phân bố độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-diagnostics-007
+    title: Kiểm soát cardinality của nhãn metric theo route và tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-diagnostics-008
+    title: Phân biệt lỗi client, lỗi server, timeout và request bị hủy trong telemetry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-diagnostics-009
+    title: Kết nối traceId trong Problem Details với log và trace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-diagnostics-010
+    title: Chẩn đoán chậm bằng timeline từ endpoint đến truy cập dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: endpoint-performance
+  title: Hiệu năng endpoint
+  childs:
+  - slug: endpoint-performance-001
+    title: Đặt mục tiêu thông lượng và độ trễ p95 cho từng nhóm API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-performance-002
+    title: Đo tải với dữ liệu và tỷ lệ thao tác gần thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-performance-003
+    title: Nhận diện chặn bất đồng bộ và cạn thread pool trên đường request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-performance-004
+    title: Giảm cấp phát khi tạo DTO và tuần tự hóa response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-performance-005
+    title: Dùng source generation của System.Text.Json cho hợp đồng ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-performance-006
+    title: Thiết kế output caching theo query, quyền truy cập và biến thể response
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-performance-007
+    title: Phân biệt response caching ở client với output caching ở server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-performance-008
+    title: Nén response theo loại nội dung và chi phí CPU
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: endpoint-performance-009
+    title: Giới hạn fan-out và số lời gọi downstream đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-operations
+  title: Vận hành API
+  childs:
+  - slug: api-operations-001
+    title: Xử lý forwarded header khi API chạy sau reverse proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-operations-002
+    title: Định tuyến đúng khi API dùng PathBase và tiền tố tại gateway
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-operations-003
+    title: Cấu hình TLS termination và xử lý chuyển hướng HTTPS nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-operations-004
+    title: Tách liveness và readiness theo khả năng phục vụ request
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-operations-005
+    title: Ngừng nhận request mới và hoàn tất request đang xử lý khi shutdown
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-operations-006
+    title: Thiết lập giới hạn kết nối, body và timeout xuyên suốt các lớp proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-operations-007
+    title: Phát hành thay đổi API tương thích với thứ tự triển khai client và dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-operations-008
+    title: Theo dõi mục tiêu dịch vụ và đặt cảnh báo theo triệu chứng người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-operations-009
+    title: Chuẩn bị rollback và quy trình điều tra sự cố từ tín hiệu telemetry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signalr-contracts-and-hubs
+  title: Hợp đồng và hub SignalR
+  childs:
+  - slug: signalr-contracts-and-hubs-001
+    title: Chọn SignalR khi client cần giao tiếp thời gian thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-contracts-and-hubs-002
+    title: Hiểu negotiation và lựa chọn WebSockets, SSE hoặc Long Polling
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-contracts-and-hubs-003
+    title: Thiết kế phương thức hub và hợp đồng thông điệp có phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-contracts-and-hubs-004
+    title: Dùng hub có kiểu mạnh để kiểm tra lời gọi đến client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-contracts-and-hubs-005
+    title: Quản lý trạng thái kết nối theo vòng đời hub
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-contracts-and-hubs-006
+    title: Quản lý dịch vụ scoped trong hub và hủy tác vụ theo kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-contracts-and-hubs-007
+    title: Ánh xạ người dùng tới nhiều connection để gửi thông điệp riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-contracts-and-hubs-008
+    title: Quản lý group và kiểm tra quyền tham gia nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-contracts-and-hubs-009
+    title: Áp dụng authentication và authorization cho kết nối SignalR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-contracts-and-hubs-010
+    title: Thiết kế client xử lý kết nối ban đầu, reconnect và đóng kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signalr-reliability
+  title: Độ tin cậy của SignalR
+  childs:
+  - slug: signalr-reliability-001
+    title: Phát thông điệp từ endpoint và tác vụ nền qua IHubContext
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-002
+    title: Truyền dữ liệu bằng server streaming và client streaming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-003
+    title: Giới hạn buffer và điều tiết tốc độ tiêu thụ luồng SignalR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-004
+    title: Thiết kế xác nhận nhận tin và đồng bộ lại dữ liệu bị bỏ lỡ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-005
+    title: Duy trì thứ tự xử lý và phát hiện thông điệp trùng tại client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-006
+    title: Áp dụng stateful reconnect trong giới hạn buffer cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-007
+    title: Mở rộng SignalR bằng backplane hoặc dịch vụ quản lý kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-008
+    title: Cấu hình affinity và timeout tại proxy cho nhiều instance
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-009
+    title: Giới hạn kích thước thông điệp và số lời gọi hub đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-010
+    title: Kiểm thử hub và kịch bản mất kết nối bằng client thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signalr-reliability-011
+    title: Theo dõi số kết nối, lỗi transport và chi phí broadcast
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: grpc-contracts
+  title: Hợp đồng gRPC
+  childs:
+  - slug: grpc-contracts-001
+    title: Chọn gRPC theo nhu cầu giao tiếp và giới hạn của HTTP/2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-contracts-002
+    title: Phân biệt unary, server streaming, client streaming và duplex streaming
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-contracts-003
+    title: Định nghĩa service và message trong tệp proto
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-contracts-004
+    title: Chọn kiểu field, số hiệu, presence và tập hợp trong Protocol Buffers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-contracts-005
+    title: Tiến hóa schema bằng field mới, reserved và quy tắc tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-contracts-006
+    title: Sinh mã C# từ proto và phân phối hợp đồng cho client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-contracts-007
+    title: Triển khai unary service và nhận dịch vụ từ dependency injection
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-contracts-008
+    title: Ánh xạ kết quả nghiệp vụ sang status gRPC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-contracts-009
+    title: Truyền metadata, trailer và chi tiết lỗi có cấu trúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-contracts-010
+    title: Xác thực và phân quyền trên service cùng phương thức gRPC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: grpc-calls-and-operations
+  title: Luồng gọi và vận hành gRPC
+  childs:
+  - slug: grpc-calls-and-operations-001
+    title: Quản lý channel và typed client bằng AddGrpcClient
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-002
+    title: Truyền deadline và cancellation xuyên suốt lời gọi gRPC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-003
+    title: Thiết kế retry cho phương thức gRPC có thể thực hiện lại an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-004
+    title: Triển khai server streaming và xử lý client ngừng đọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-005
+    title: Triển khai client streaming với giới hạn kích thước dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-006
+    title: Điều phối duplex streaming và backpressure giữa hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-007
+    title: Dùng interceptor cho telemetry và chính sách xuyên suốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-008
+    title: Cho phép trình duyệt gọi dịch vụ qua gRPC-Web
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-009
+    title: Công bố giao diện HTTP JSON bằng gRPC JSON transcoding
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-010
+    title: Kiểm thử gRPC bằng channel kết nối ứng dụng kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: grpc-calls-and-operations-011
+    title: Vận hành gRPC qua proxy HTTP/2 và kiểm tra gRPC health
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-api-project
+  title: Dự án API đơn hàng
+  childs:
+  - slug: order-api-project-001
+    title: Xác định vòng đời đơn hàng và bất biến của nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-002
+    title: Thiết kế hợp đồng tạo đơn hàng và biểu diễn chi tiết đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-003
+    title: Lập bảng mã trạng thái và Problem Details cho các tình huống đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-004
+    title: Chia endpoint đơn hàng theo ca sử dụng bằng Minimal APIs hoặc controller
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-005
+    title: Triển khai tạo đơn hàng với kiểm tra tham chiếu và transaction
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-006
+    title: Cập nhật dòng hàng bằng điều kiện If-Match
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-007
+    title: Xử lý gửi lại yêu cầu đặt hàng bằng Idempotency-Key
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-008
+    title: Thiết kế tra cứu đơn hàng có bộ lọc và con trỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-009
+    title: Giới hạn quyền xem và sửa đơn hàng theo chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-010
+    title: Phát sự kiện thay đổi đơn hàng sau khi commit dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-api-project-011
+    title: Công bố hợp đồng đơn hàng và ví dụ gọi API bằng OpenAPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: order-system-completion
+  title: Hoàn thiện hệ thống đơn hàng
+  childs:
+  - slug: order-system-completion-001
+    title: Xây dựng WebApplicationFactory cho API đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-system-completion-002
+    title: Kiểm thử luồng đặt hàng từ request đến dữ liệu đã lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-system-completion-003
+    title: Kiểm thử hai client sửa cùng đơn để If-Match với ETag cũ nhận 412 và dữ liệu vẫn giữ bản mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-system-completion-004
+    title: Kiểm chứng gửi lại yêu cầu đặt hàng sau lỗi đường truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-system-completion-005
+    title: Tích hợp thông báo trạng thái đơn hàng qua SignalR
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-system-completion-006
+    title: Cung cấp truy vấn đơn hàng nội bộ qua gRPC
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-system-completion-007
+    title: Kiểm tra client cũ khi hợp đồng đơn hàng được bổ sung trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-system-completion-008
+    title: Theo dấu thao tác đặt hàng đến lần phát sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-system-completion-009
+    title: Đo tải các endpoint đơn hàng theo hành vi sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: order-system-completion-010
+    title: Diễn tập phát hành và rollback phiên bản API đơn hàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

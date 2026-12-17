@@ -1,0 +1,3 @@
+menuLevel1: Phối hợp metaclass
+menuLevel2: __instancecheck__, __subclasscheck__ và tác động tới isinstance hoặc issubclass
+status: ""

@@ -1,0 +1,34 @@
+references:
+- title: The Cargo Book — Package Layout
+  url: https://doc.rust-lang.org/cargo/guide/project-layout.html
+  description: Quy ước sắp xếp mã nguồn, target thư viện, chương trình, ví dụ và integration test trong package.
+- title: The Cargo Book — Workspaces
+  url: https://doc.rust-lang.org/cargo/reference/workspaces.html
+  description: Quản lý thành viên, cấu hình kế thừa, phạm vi lệnh và resolver tại gốc workspace.
+- title: The Cargo Book — Features
+  url: https://doc.rust-lang.org/cargo/reference/features.html
+  description: Khai báo feature, optional dependency, feature mặc định và cơ chế cộng gộp feature.
+- title: The Cargo Book — Dependency Resolution
+  url: https://doc.rust-lang.org/cargo/reference/resolver.html
+  description: Giải thích chọn phiên bản dependency, lockfile, resolver 3 và giới hạn của chính sách ưu tiên tương thích MSRV.
+- title: The Cargo Book — Rust Version
+  url: https://doc.rust-lang.org/cargo/reference/rust-version.html
+  description: Ý nghĩa của rust-version, cam kết MSRV và yêu cầu kiểm chứng khả năng hỗ trợ phiên bản Rust.
+- title: The Cargo Book — cargo test
+  url: https://doc.rust-lang.org/cargo/commands/cargo-test.html
+  description: Cách chạy, lọc và lựa chọn phạm vi unit test, integration test và documentation test.
+- title: rustfmt — Tài liệu dự án chính thức
+  url: https://github.com/rust-lang/rustfmt
+  description: Hướng dẫn định dạng mã Rust và dùng chế độ kiểm tra định dạng trong CI.
+- title: Clippy Documentation
+  url: https://doc.rust-lang.org/clippy/
+  description: Tài liệu chính thức về các nhóm lint giúp phát hiện lỗi thường gặp và cải thiện mã Rust.
+- title: The rustdoc book
+  url: https://doc.rust-lang.org/rustdoc/
+  description: Hướng dẫn viết chú thích tài liệu, tạo tài liệu API và kiểm thử ví dụ bằng rustdoc.
+- title: The Cargo Book — Continuous Integration
+  url: https://doc.rust-lang.org/cargo/guide/continuous-integration.html
+  description: Thiết kế CI cho Rust, kiểm tra dependency mới, rust-version và chính sách cảnh báo.
+- title: The Cargo Book — Publishing on crates.io
+  url: https://doc.rust-lang.org/cargo/reference/publishing.html
+  description: Chuẩn bị metadata, kiểm tra package, chạy thử quy trình publish và phát hành phiên bản.

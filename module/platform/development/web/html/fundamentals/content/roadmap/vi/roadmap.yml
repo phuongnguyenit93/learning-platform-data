@@ -1,0 +1,59 @@
+roadmap:
+  - id: cau-truc-tai-lieu-va-sieu-du-lieu
+    title: "Cấu trúc tài liệu và siêu dữ liệu"
+    purpose: "Thiết lập khung tài liệu HTML chuẩn và khai báo siêu dữ liệu cần thiết cho trình duyệt lẫn công cụ tìm kiếm."
+    objectives:
+      - "Khai báo đúng DOCTYPE, thuộc tính ngôn ngữ lang và cấu trúc html, head, body."
+      - "Sử dụng thẻ meta, title và link để cấu hình mã hóa ký tự, viewport và tài nguyên liên kết."
+      - "Phân biệt vai trò thông tin hiển thị trong body với siêu dữ liệu điều phối trong head."
+  - id: html-ngu-nghia-va-bo-cuc-trang
+    title: "HTML ngữ nghĩa và bố cục trang"
+    purpose: "Tổ chức nội dung trang bằng các thẻ ngữ nghĩa để trình duyệt, máy tìm kiếm và trình đọc màn hình hiểu đúng cấu trúc."
+    objectives:
+      - "Áp dụng các vùng ngữ nghĩa header, nav, main, article, section, aside và footer đúng vai trò."
+      - "Tách vùng tìm kiếm và bộ lọc trong <search> khỏi danh sách kết quả trong main."
+      - "Xây dựng hệ thống phân cấp tiêu đề h1 đến h6 mạch lạc, không bỏ qua cấp bậc."
+      - "Tránh lạm dụng thẻ div hoặc span khi đã có phần tử ngữ nghĩa phù hợp."
+  - id: lien-ket-van-ban-va-danh-sach
+    title: "Liên kết, văn bản và danh sách"
+    purpose: "Biểu diễn chính xác nội dung văn bản, cấu trúc danh sách và liên kết điều hướng an toàn."
+    objectives:
+      - "Phân biệt đường dẫn tương đối, tuyệt đối, liên kết neo và thuộc tính bảo mật rel cho thẻ a."
+      - "Chọn đúng thẻ ul, ol và dl theo bản chất danh sách không thứ tự, có thứ tự hoặc định nghĩa."
+      - "Dùng các thẻ ngữ nghĩa nội tuyến như strong, em, code, time và blockquote đúng ngữ cảnh."
+  - id: da-phuong-tien-va-noi-dung-nhung
+    title: "Đa phương tiện và nội dung nhúng"
+    purpose: "Tích hợp hình ảnh, âm thanh, video và nội dung nhúng có khả năng thích ứng và dự phòng khi lỗi."
+    objectives:
+      - "Cung cấp văn bản thay thế alt hợp lý và cấu hình ảnh đáp ứng với srcset, sizes và picture."
+      - "Nhúng audio, video cùng nhiều định dạng source và phụ đề track hỗ trợ tiếp cận."
+      - "Kiểm soát tải lười loading=\"lazy\", kích thước khung hình để tránh giật bố cục và sandbox cho iframe."
+  - id: bang-du-lieu-co-cau-truc
+    title: "Bảng dữ liệu có cấu trúc"
+    purpose: "Trình bày dữ liệu dạng bảng rõ ràng để người dùng và công nghệ hỗ trợ đọc đúng mối liên hệ hàng cột."
+    objectives:
+      - "Tổ chức bảng chuẩn với caption, thead, tbody, tfoot, tr, th và td."
+      - "Gắn thuộc tính scope hoặc headers cho ô tiêu đề để xác định phạm vi hàng và cột."
+      - "Xử lý gộp ô bằng colspan, rowspan mà vẫn giữ cấu trúc bảng dễ hiểu."
+  - id: bieu-mau-va-xac-thuc-dau-vao
+    title: "Biểu mẫu và xác thực đầu vào"
+    purpose: "Xây dựng biểu mẫu thu thập dữ liệu dễ sử dụng, hỗ trợ bàn phím và kiểm tra hợp lệ ngay từ HTML."
+    objectives:
+      - "Liên kết chặt chẽ label với từng điều khiển nhập liệu và nhóm trường liên quan bằng fieldset, legend."
+      - "Chọn đúng kiểu input, select, textarea cùng thuộc tính required, pattern, min và max."
+      - "Cấu hình thuộc tính action, method, autocomplete và nút submit rõ ràng."
+      - "Đối chiếu dữ liệu gửi đi khi nhấn Enter, lưu nháp hoặc chọn nút xuất bản."
+  - id: kha-nang-tiep-can-va-phan-tich-dom
+    title: "Khả năng tiếp cận, DOM và tải tài nguyên"
+    purpose: "Hiểu cách trình duyệt phân tích HTML thành DOM và tối ưu tải tài nguyên để trang bền vững khi mạng chậm hoặc lỗi."
+    objectives:
+      - "Giải thích quá trình phân tích cú pháp HTML, xây dựng cây DOM và cây tiếp cận (Accessibility Tree)."
+      - "Sử dụng thuộc tính ARIA bổ trợ khi HTML thuần không đủ diễn đạt trạng thái tương tác."
+      - "Điều phối tải kịch bản và tài nguyên bằng async, defer, preload và nội dung dự phòng."
+  - id: thuc-hanh-trang-hoi-thao
+    title: "Trang hội thảo đa ngôn ngữ"
+    purpose: "Ghép nội dung, điều hướng và biểu mẫu thành một trang hội thảo có thể dùng khi tài nguyên tải lỗi."
+    objectives:
+      - "Tổ chức lịch hội thảo, liên kết đổi ngôn ngữ và đường đến biểu mẫu đăng ký."
+      - "Kiểm tra nhãn, nhóm trường và dữ liệu đăng ký bằng bàn phím và công cụ trình duyệt."
+      - "Thử đọc lịch khi thiếu CSS và gửi biểu mẫu khi tắt JavaScript."

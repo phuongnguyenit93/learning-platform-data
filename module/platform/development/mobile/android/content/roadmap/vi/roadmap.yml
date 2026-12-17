@@ -1,0 +1,58 @@
+roadmap:
+  - id: nen-tang-android
+    title: "Nền tảng Android"
+    purpose: "Thiết lập nền tảng Kotlin và hiểu cách ứng dụng sổ tay vận hành trên Android."
+    objectives:
+      - "Khởi tạo ứng dụng Kotlin trong Android Studio và chạy trên máy ảo hoặc thiết bị."
+      - "Mô hình hóa ghi chú bằng kiểu dữ liệu Kotlin và xử lý null an toàn."
+      - "Giải thích vòng đời Activity và dùng coroutine cho công việc bất đồng bộ."
+  - id: giao-dien-compose
+    title: "Giao diện Compose"
+    purpose: "Xây các màn hình sổ tay có trạng thái rõ ràng và phù hợp với cách sử dụng trên Android."
+    objectives:
+      - "Dựng danh sách, màn đọc và trình sửa ghi chú bằng Jetpack Compose."
+      - "Quản lý state, recomposition và điều hướng giữa các màn hình."
+      - "Điều chỉnh bố cục, cỡ chữ và semantics để hỗ trợ nhiều kích thước màn hình và TalkBack."
+  - id: kien-truc-va-trang-thai
+    title: "Kiến trúc và trạng thái"
+    purpose: "Tách trách nhiệm và tổ chức luồng dữ liệu để giao diện phản ánh đúng trạng thái ứng dụng."
+    objectives:
+      - "Tách UI, ViewModel và repository theo luồng dữ liệu một chiều."
+      - "Cung cấp trạng thái giao diện qua StateFlow và thu thập theo vòng đời."
+      - "Chọn cách khôi phục trạng thái giao diện sau đổi cấu hình hoặc khi tiến trình bị hệ thống dừng."
+  - id: luu-tru-room
+    title: "Lưu trữ Room"
+    purpose: "Giữ ghi chú bền vững trên thiết bị để sổ tay hoạt động khi không có mạng."
+    objectives:
+      - "Thiết kế entity, DAO và truy vấn cho dữ liệu ghi chú."
+      - "Thêm, sửa, xóa và tìm ghi chú qua DAO rồi quan sát thay đổi bằng Flow."
+      - "Nâng cấp schema bằng migration và kiểm tra dữ liệu cũ được giữ nguyên."
+  - id: ngoai-tuyen-va-dong-bo
+    title: "Ngoại tuyến và đồng bộ"
+    purpose: "Đồng bộ thay đổi một cách có kiểm soát khi kết nối trở lại và ứng dụng chịu giới hạn chạy nền."
+    objectives:
+      - "Dùng dữ liệu cục bộ làm nguồn đọc chính và lưu hàng đợi thay đổi."
+      - "Đồng bộ qua API với chính sách thử lại, chống gửi trùng và xử lý xung đột."
+      - "Lập lịch bằng WorkManager với điều kiện mạng, backoff và công việc duy nhất."
+      - "Hiển thị thay đổi chưa đồng bộ và lỗi để người dùng biết tình trạng ghi chú."
+  - id: kiem-thu-thiet-bi
+    title: "Kiểm thử trên thiết bị"
+    purpose: "Chứng minh các luồng sổ tay hoạt động đúng trong điều kiện sử dụng thực tế."
+    objectives:
+      - "Kiểm thử ViewModel, repository và logic đồng bộ bằng nguồn dữ liệu giả."
+      - "Kiểm thử tích hợp Room và dùng Compose testing cho thao tác người dùng."
+      - "Xác minh trên thiết bị các tình huống mất mạng, xoay màn hình, mở lại ứng dụng và khôi phục dữ liệu."
+  - id: do-va-toi-uu
+    title: "Đo và tối ưu"
+    purpose: "Cải thiện tốc độ và mức sử dụng tài nguyên dựa trên số đo thay vì cảm tính."
+    objectives:
+      - "Đo khởi động và cuộn danh sách ghi chú bằng Macrobenchmark trên bản gần phát hành."
+      - "Dùng profiler và trace để tìm nút thắt giao diện, truy vấn và bộ nhớ."
+      - "Đối chiếu số đo trước và sau khi tối ưu, kể cả mức tiêu hao pin khi chạy nền."
+  - id: phat-hanh-google-play
+    title: "Phát hành trên Google Play"
+    purpose: "Chuẩn bị bản phát hành sổ tay có thể kiểm thử, phân phối và cập nhật qua Google Play."
+    objectives:
+      - "Tạo Android App Bundle đã ký và quản lý khóa với Play App Signing."
+      - "Chuẩn bị thông tin ứng dụng và khai báo dữ liệu theo yêu cầu Google Play hiện hành."
+      - "Phân phối qua kênh thử nghiệm rồi kiểm tra bản cập nhật giữ nguyên ghi chú."

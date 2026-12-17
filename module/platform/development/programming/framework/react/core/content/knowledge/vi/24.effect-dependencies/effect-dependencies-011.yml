@@ -1,0 +1,3 @@
+menuLevel1: Phụ thuộc effect
+menuLevel2: Giới hạn gọi Effect Event trong logic effect và không truyền nó xuống component hoặc custom hook khác
+status: ""

@@ -1,0 +1,42 @@
+roadmap:
+  - id: thuc-thi-tren-clr-va-jit
+    title: "Thực thi trên CLR và JIT"
+    purpose: "Hiểu đường đi của mã C# từ biên dịch sang IL/metadata đến mã máy qua JIT."
+    objectives:
+      - "Giải thích vai trò của assembly, IL, metadata và trình tải kiểu trong CLR."
+      - "Phân tích cơ chế biên dịch JIT (gồm tiered compilation) và chi phí gọi phương thức."
+
+  - id: bo-tri-du-lieu-stack-va-heap
+    title: "Bố trí dữ liệu trên stack và heap"
+    purpose: "Nắm cách kiểu giá trị và kiểu tham chiếu được đặt, căn chỉnh và cấp phát trong bộ nhớ."
+    objectives:
+      - "Phân biệt vị trí lưu trữ của struct, class, trường tĩnh và biến bắt giữ (closure)."
+      - "Hiểu bố cục đối tượng (object header, method table pointer), padding và căn chỉnh trường."
+
+  - id: thu-gom-rac-va-ap-luc-cap-phat
+    title: "Thu gom rác và áp lực cấp phát"
+    purpose: "Hiểu cơ chế phân thế hệ của Garbage Collector và tác động của cấp phát lên độ trễ."
+    objectives:
+      - "Giải thích các thế hệ Gen 0, Gen 1, Gen 2, LOH/POH và chu kỳ đánh dấu – thu hồi – nén."
+      - "Đánh giá chi phí pause time, fragmentation và khi nào cấp phát nhiều làm chậm ứng dụng."
+
+  - id: chi-phi-dong-hop-va-sao-chep
+    title: "Chi phí đóng hộp và sao chép"
+    purpose: "Nhận diện và đo lường những điểm phát sinh boxing, unboxing và sao chép struct ngoài ý muốn."
+    objectives:
+      - "Phát hiện boxing khi ép kiểu giá trị sang `object`, giao diện hoặc dùng API phi generic."
+      - "Đo lường chi phí sao chép struct lớn khi truyền tham trị và cách dùng `in`/`readonly` hợp lý."
+
+  - id: truy-cap-bo-nho-voi-ref
+    title: "Truy cập bộ nhớ an toàn với ref"
+    purpose: "Tránh sao chép dữ liệu và cấp phát dư thừa nhờ tham chiếu được quản lý và `ref struct`."
+    objectives:
+      - "Sử dụng `ref`, `in`, `out`, `ref return` và `ref` cục bộ để thao tác trực tiếp trên vùng nhớ gốc."
+      - "Hiểu quy tắc an toàn vòng đời của `ref struct` để giữ biến chỉ nằm trên stack."
+
+  - id: toi-uu-voi-span-va-memory
+    title: "Tối ưu với Span<T> và Memory<T>"
+    purpose: "Xử lý lát cắt bộ nhớ liên tiếp không cấp phát thêm cho cả luồng đồng bộ và bất đồng bộ."
+    objectives:
+      - "Dùng `Span<T>` và `ReadOnlySpan<T>` để cắt lát chuỗi, mảng và `stackalloc` mà không tạo bản sao."
+      - "Chọn `Memory<T>` và `ReadOnlyMemory<T>` qua ranh giới `async`/`await` và tuân thủ quy tắc sở hữu bộ đệm."

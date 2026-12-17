@@ -1,0 +1,58 @@
+roadmap:
+  - id: kien-truc-hang-doi
+    title: "Kiến trúc hàng đợi"
+    purpose: "Hiểu cách Celery phân phối tác vụ và chọn đúng công cụ cho bài toán."
+    objectives:
+      - "Phân biệt producer, broker, worker và result backend."
+      - "So sánh Celery với RQ, Dramatiq và xử lý nền trong tiến trình web."
+      - "So sánh RabbitMQ và Redis trên cùng tải và chọn broker theo độ trễ, độ bền và chi phí."
+  - id: ung-dung-dau-tien
+    title: "Ứng dụng đầu tiên"
+    purpose: "Tạo ứng dụng Python gửi và xử lý tác vụ qua broker thật."
+    objectives:
+      - "Khởi tạo Celery app, đăng ký task và chạy worker bằng CLI."
+      - "Gửi task bằng delay, apply_async và producer độc lập."
+      - "Theo dõi trạng thái và quản lý vòng đời kết quả."
+  - id: thiet-ke-task
+    title: "Thiết kế tác vụ"
+    purpose: "Xây dựng tác vụ nhỏ, có hợp đồng dữ liệu rõ ràng và giới hạn tài nguyên."
+    objectives:
+      - "Thiết kế payload có phiên bản và truyền định danh thay cho đối tượng sống."
+      - "Đặt timeout, giới hạn tốc độ và tách hàng đợi theo tải."
+      - "Chọn worker pool và mức song song phù hợp."
+  - id: xu-ly-tin-cay
+    title: "Xử lý tin cậy"
+    purpose: "Kiểm soát mất việc, phát lại và tác dụng phụ khi hệ thống gặp lỗi."
+    objectives:
+      - "Giải thích acknowledgement, prefetch và giới hạn bảo đảm phân phối."
+      - "Thiết kế retry có backoff, jitter và ngân sách thử lại."
+      - "Chống tác dụng phụ trùng bằng idempotency và ràng buộc dữ liệu."
+      - "Cách ly thông điệp lỗi và tổ chức phát lại có kiểm soát."
+  - id: dieu-phoi-va-lich
+    title: "Điều phối và lịch chạy"
+    purpose: "Kết hợp các tác vụ và lập lịch mà vẫn kiểm soát trạng thái nghiệp vụ."
+    objectives:
+      - "Ghép signature, chain, group và chord bằng Canvas."
+      - "Xử lý lỗi từng nhánh và giới hạn phạm vi phục hồi của workflow."
+      - "Thiết lập Beat với múi giờ, chống lịch trùng và chạy chồng."
+  - id: giao-dich-va-tich-hop
+    title: "Giao dịch và tích hợp"
+    purpose: "Kết nối tác vụ nền với ứng dụng web và giao dịch cơ sở dữ liệu."
+    objectives:
+      - "Phân biệt gửi sau commit với bảo đảm từ transactional outbox."
+      - "Chọn một nhánh tích hợp Django, Flask hoặc FastAPI và kiểm tra vòng đời tài nguyên."
+      - "Lưu trạng thái nghiệp vụ bền vững và đối soát công việc bị bỏ sót."
+  - id: kiem-thu-va-quan-sat
+    title: "Kiểm thử và quan sát"
+    purpose: "Chứng minh hành vi của tác vụ và phát hiện sớm lỗi phân tán."
+    objectives:
+      - "Phân biệt kiểm thử đơn vị, eager mode và kiểm thử worker thật."
+      - "Thử lỗi broker, worker và các cửa sổ phát sinh xử lý trùng."
+      - "Theo dõi log, metric, Celery events và Flower."
+  - id: van-hanh-va-phuc-hoi
+    title: "Vận hành và phục hồi"
+    purpose: "Triển khai, mở rộng và phục hồi hệ thống xử lý đơn hàng có thể kiểm chứng."
+    objectives:
+      - "Triển khai worker có graceful drain và nâng cấp hợp đồng tương thích."
+      - "Điều chỉnh công suất theo độ trễ hàng đợi và tài nguyên thực tế."
+      - "Thực hành khôi phục, phát lại và đối soát kết quả đơn hàng."

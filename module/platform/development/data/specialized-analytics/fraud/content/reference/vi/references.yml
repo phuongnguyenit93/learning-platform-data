@@ -1,0 +1,7 @@
+references:
+  - title: "Fraud Detection Handbook – Validation Strategies"
+    url: "https://fraud-detection-handbook.github.io/fraud-detection-handbook/Chapter_5_ModelValidationAndSelection/ValidationStrategies.html"
+    description: "Thiết kế cửa sổ đánh giá theo thời gian có xét độ trễ nhận kết quả."
+  - title: "Fraud Detection Handbook – Precision Top-k Metrics"
+    url: "https://fraud-detection-handbook.github.io/fraud-detection-handbook/Chapter_4_PerformanceMetrics/TopKBased.html"
+    description: "Đo tỷ lệ xác nhận trong số hồ sơ có thể rà soát với công suất giới hạn."

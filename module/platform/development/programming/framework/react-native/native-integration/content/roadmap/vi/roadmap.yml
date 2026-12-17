@@ -1,0 +1,50 @@
+roadmap:
+  - id: kien-truc-giao-tiep-native
+    title: "Kiến trúc giao tiếp Native"
+    purpose: "Hiểu cách JavaScript giao tiếp với mã gốc Android và iOS trong kiến trúc mới của React Native."
+    objectives:
+      - "Phân biệt vai trò của JSI, Hermes, TurboModules và hệ thống dựng giao diện Fabric."
+      - "So sánh cơ chế gọi bất đồng bộ qua Bridge cũ với tương tác trực tiếp qua JSI."
+      - "Xác định khi nào cần tự viết mã gốc thay cho thư viện JavaScript thuần."
+  - id: native-module-va-turbomodule
+    title: "Native Module và TurboModule"
+    purpose: "Tạo và gọi API nền tảng từ JavaScript một cách an toàn kiểu dữ liệu bằng TurboModule và Codegen."
+    objectives:
+      - "Khai báo đặc tả TurboModule bằng TypeScript hoặc Flow để Codegen sinh giao diện gốc."
+      - "Triển khai mô-đun gốc bằng Kotlin/Java trên Android và Objective-C++/Swift trên iOS."
+      - "Xử lý callback, Promise, sự kiện và quản lý luồng thực thi ngoài luồng UI."
+  - id: giao-dien-fabric-native
+    title: "Thành phần UI với Fabric"
+    purpose: "Tích hợp và đồng bộ thành phần giao diện gốc của Android và iOS vào cây hiển thị React Native."
+    objectives:
+      - "Định nghĩa đặc tả thành phần Fabric cho props, sự kiện và lệnh điều khiển từ JavaScript."
+      - "Kết nối View Android và UIView iOS với trình dựng đa nền tảng của Fabric."
+      - "Tránh xung đột bố cục và đồng bộ trạng thái giữa cây giao diện gốc và React."
+  - id: quyen-vong-doi-va-tac-vu-nen
+    title: "Quyền, vòng đời và tác vụ nền"
+    purpose: "Đảm bảo ứng dụng tuân thủ chính sách cấp quyền, chuyển trạng thái và thực thi nền của từng hệ điều hành."
+    objectives:
+      - "Kiểm tra và yêu cầu quyền runtime đúng ngữ cảnh trên Android và iOS."
+      - "Theo dõi vòng đời ứng dụng qua AppState và các sự kiện gốc để lưu trạng thái kịp thời."
+      - "Thiết kế tác vụ nền với Headless JS, WorkManager hoặc cơ chế nền iOS phù hợp giới hạn pin."
+  - id: chan-doan-hieu-nang-thiet-bi
+    title: "Chẩn đoán hiệu năng thiết bị"
+    purpose: "Phát hiện và xử lý nút thắt hiệu năng trên thiết bị thật ở cả lớp JavaScript lẫn lớp gốc."
+    objectives:
+      - "Đo thời gian khởi động, tốc độ khung hình, mức tiêu thụ bộ nhớ trên bản dựng Release."
+      - "Sử dụng React Native DevTools, Hermes Profiler, Android Studio Profiler và Xcode Instruments."
+      - "Khoanh vùng nghẽn luồng JavaScript, nghẽn luồng giao diện gốc hoặc rò rỉ bộ nhớ."
+  - id: cau-hinh-ban-dung-android-ios
+    title: "Cấu hình bản dựng Android và iOS"
+    purpose: "Thiết lập quy trình biên dịch, ký số và đóng gói ổn định cho từng môi trường phát hành."
+    objectives:
+      - "Cấu hình Gradle, ProGuard/R8, biến thể bản dựng và khóa ký số cho Android."
+      - "Quản lý Xcode schemes, CocoaPods, chứng chỉ và Provisioning Profile trên iOS."
+      - "Tách biệt cấu hình môi trường, phiên bản ứng dụng và tối ưu dung lượng gói cài đặt."
+  - id: phat-hanh-va-van-hanh-store
+    title: "Phát hành lên Store"
+    purpose: "Kiểm thử bản phát hành cuối cùng và đưa ứng dụng lên Google Play và Apple App Store đúng quy chuẩn."
+    objectives:
+      - "Đóng gói Android App Bundle (AAB) và bản lưu trữ iOS (Archive) để kiểm thử nội bộ."
+      - "Triển khai thử nghiệm qua các kênh Closed Testing hoặc TestFlight trước khi phát hành rộng rãi."
+      - "Kiểm tra tuân thủ quyền riêng tư, thông tin khai báo Store và thu thập nhật ký lỗi hậu phát hành."

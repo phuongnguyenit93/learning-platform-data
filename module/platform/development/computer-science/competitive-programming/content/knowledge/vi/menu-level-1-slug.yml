@@ -1,0 +1,145 @@
+menu:
+  - title: "Tổng quan thi đấu"
+    slug: contest-overview
+    index: 0
+  - title: "Phân tích đề bài"
+    slug: problem-analysis
+    index: 1
+  - title: "Độ phức tạp"
+    slug: complexity-analysis
+    index: 2
+  - title: "Chứng minh lời giải"
+    slug: correctness-proofs
+    index: 3
+  - title: "Kỹ thuật cài đặt"
+    slug: implementation-techniques
+    index: 4
+  - title: "Đọc ghi dữ liệu"
+    slug: input-and-output
+    index: 5
+  - title: "C++ và Python khi thi đấu"
+    slug: cpp-and-python
+    index: 6
+  - title: "Hệ thống chấm"
+    slug: online-judges
+    index: 7
+  - title: "Kiểm thử và gỡ lỗi"
+    slug: testing-and-debugging
+    index: 8
+  - title: "Vét cạn và quay lui"
+    slug: brute-force-and-backtracking
+    index: 9
+  - title: "Sắp xếp và tìm kiếm"
+    slug: sorting-and-searching
+    index: 10
+  - title: "Mảng và đoạn"
+    slug: arrays-and-ranges
+    index: 11
+  - title: "Hai con trỏ"
+    slug: two-pointers
+    index: 12
+  - title: "Tham lam và quét"
+    slug: greedy-and-sweep-line
+    index: 13
+  - title: "Chia để trị"
+    slug: divide-and-conquer
+    index: 14
+  - title: "Bit và tập con"
+    slug: bitmasks-and-subsets
+    index: 15
+  - title: "Quy hoạch động"
+    slug: dynamic-programming
+    index: 16
+  - title: "DP chuyên biệt"
+    slug: specialized-dp
+    index: 17
+  - title: "Tối ưu DP"
+    slug: dp-optimization
+    index: 18
+  - title: "Cấu trúc cơ bản"
+    slug: basic-data-structures
+    index: 19
+  - title: "Tập hợp rời nhau"
+    slug: disjoint-sets
+    index: 20
+  - title: "Fenwick và segment tree"
+    slug: fenwick-and-segment-trees
+    index: 21
+  - title: "Truy vấn nâng cao"
+    slug: advanced-range-queries
+    index: 22
+  - title: "Duyệt đồ thị"
+    slug: graph-traversal
+    index: 23
+  - title: "Đường đi ngắn nhất"
+    slug: shortest-paths
+    index: 24
+  - title: "Cấu trúc đồ thị"
+    slug: graph-structure
+    index: 25
+  - title: "Cây khung và kết nối"
+    slug: spanning-trees-and-connectivity
+    index: 26
+  - title: "Thuật toán trên cây"
+    slug: tree-algorithms
+    index: 27
+  - title: "DP trên cây"
+    slug: tree-dp
+    index: 28
+  - title: "Luồng và ghép cặp"
+    slug: network-flow-and-matching
+    index: 29
+  - title: "Chuỗi cơ bản"
+    slug: string-algorithms
+    index: 30
+  - title: "Trie và automaton"
+    slug: tries-and-automata
+    index: 31
+  - title: "Cấu trúc hậu tố"
+    slug: suffix-structures
+    index: 32
+  - title: "Số học và modulo"
+    slug: modular-arithmetic
+    index: 33
+  - title: "Lý thuyết số"
+    slug: number-theory
+    index: 34
+  - title: "Tổ hợp và xác suất"
+    slug: combinatorics-and-probability
+    index: 35
+  - title: "Đại số và ma trận"
+    slug: algebra-and-matrices
+    index: 36
+  - title: "Biến đổi và tích chập"
+    slug: transforms-and-convolution
+    index: 37
+  - title: "Hình học tính toán"
+    slug: computational-geometry
+    index: 38
+  - title: "Lý thuyết trò chơi"
+    slug: combinatorial-game-theory
+    index: 39
+  - title: "Ngẫu nhiên và heuristic"
+    slug: randomization-and-heuristics
+    index: 40
+  - title: "Bài tương tác"
+    slug: interactive-problems
+    index: 41
+  - title: "Tối ưu tài nguyên"
+    slug: resource-optimization
+    index: 42
+  - title: "Chiến thuật thi đấu"
+    slug: contest-strategy
+    index: 43
+  - title: "Lộ trình luyện tập"
+    slug: practice-plan
+    index: 44
+  - title: "Luyện đề theo mã bài"
+    slug: problem-set-practice
+    index: 45
+  - title: "Thi thử và phỏng vấn"
+    slug: mock-contests-and-interviews
+    index: 46
+  - title: "Thực hành tổng hợp"
+    slug: mixed-practice
+    index: 47

@@ -1,0 +1,3 @@
+menuLevel1: Thời gian ảo
+menuLevel2: Dùng synctest.Wait để quan sát trạng thái sau khi goroutine đã bị chặn
+status: ""

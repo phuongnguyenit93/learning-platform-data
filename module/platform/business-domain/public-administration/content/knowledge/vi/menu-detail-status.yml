@@ -1,0 +1,3562 @@
+menu:
+- slug: public-service-delivery
+  title: Bối cảnh hành chính công
+  childs:
+  - slug: public-service-delivery-001
+    title: Dịch vụ hành chính công và kết quả pháp lý cho người yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-delivery-002
+    title: Thủ tục hành chính và từng hồ sơ thực hiện thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-delivery-003
+    title: Một cửa và trách nhiệm của cơ quan giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-delivery-004
+    title: Điểm tiếp nhận và nơi ra quyết định hành chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-delivery-005
+    title: Dịch vụ trực tuyến toàn trình và phần việc cần hiện diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-delivery-006
+    title: Hồ sơ đơn lẻ và chuỗi thủ tục phục vụ một sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-delivery-007
+    title: Quy trình công bố và thực tế xử lý tại đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-delivery-008
+    title: Bằng chứng nghiệp vụ từ phiếu tiếp nhận đến kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-delivery-009
+    title: Ranh giới giữa hỗ trợ hành chính và thực hiện thay công dân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: procedure-publication
+  title: Công bố thủ tục
+  childs:
+  - slug: procedure-publication-001
+    title: Mã thủ tục và nhận diện thủ tục cùng tên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-publication-002
+    title: Danh mục lĩnh vực và cơ quan thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-publication-003
+    title: Điều kiện thực hiện được công bố cho người nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-publication-004
+    title: Thành phần hồ sơ và số lượng bản cần nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-publication-005
+    title: Thời hạn công bố và điều kiện giải quyết đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-publication-006
+    title: Phí và lệ phí trên trang thông tin thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-publication-007
+    title: Kênh nộp và địa điểm tiếp nhận được công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-publication-008
+    title: Biểu mẫu đính kèm và liên kết tải đúng phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-publication-009
+    title: Công bố mới, sửa đổi và bãi bỏ thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-publication-010
+    title: Đối chiếu trang công bố với cấu hình tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: legal-basis-and-versioning
+  title: Căn cứ và phiên bản
+  childs:
+  - slug: legal-basis-and-versioning-001
+    title: Chuỗi căn cứ từ văn bản chuyên ngành đến quyết định công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legal-basis-and-versioning-002
+    title: Ngày ban hành, ngày hiệu lực và ngày áp dụng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legal-basis-and-versioning-003
+    title: Phiên bản yêu cầu hồ sơ tại thời điểm nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legal-basis-and-versioning-004
+    title: Điều khoản chuyển tiếp cho hồ sơ đang giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legal-basis-and-versioning-005
+    title: Văn bản sửa đổi và nội dung còn được áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legal-basis-and-versioning-006
+    title: Phạm vi địa bàn của một quy tắc thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legal-basis-and-versioning-007
+    title: Truy nguyên căn cứ cho yêu cầu bổ sung giấy tờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legal-basis-and-versioning-008
+    title: Bất nhất giữa văn bản và hướng dẫn tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legal-basis-and-versioning-009
+    title: Lưu dấu phiên bản quy tắc trên từng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: legal-basis-and-versioning-010
+    title: Nghiệm thu hồ sơ nộp trước và sau ngày đổi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: authority-and-jurisdiction
+  title: Thẩm quyền và địa bàn
+  childs:
+  - slug: authority-and-jurisdiction-001
+    title: Cơ quan tiếp nhận, chủ trì và quyết định kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-and-jurisdiction-002
+    title: Thẩm quyền theo nơi cư trú và nơi phát sinh sự việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-and-jurisdiction-003
+    title: Thẩm quyền theo loại đối tượng và nội dung đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-and-jurisdiction-004
+    title: Nơi nộp thuận tiện và cơ quan giải quyết có thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-and-jurisdiction-005
+    title: Phân cấp, ủy quyền giải quyết và giới hạn trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-and-jurisdiction-006
+    title: Địa giới thay đổi và việc xác định cơ quan kế thừa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-and-jurisdiction-007
+    title: Chuyển hồ sơ khi xác định sai cơ quan giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-and-jurisdiction-008
+    title: Phân biệt chuyển xử lý với yêu cầu người dân nộp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-and-jurisdiction-009
+    title: Đầu mối chịu trách nhiệm khi nhiều đơn vị cùng tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: authority-and-jurisdiction-010
+    title: Kiểm chứng thẩm quyền từ địa chỉ và căn cứ của hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: applicants-and-representatives
+  title: Chủ thể và ủy quyền
+  childs:
+  - slug: applicants-and-representatives-001
+    title: Người đề nghị và người trực tiếp nộp hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicants-and-representatives-002
+    title: Cá nhân, tổ chức và đối tượng được giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicants-and-representatives-003
+    title: Người đại diện theo pháp luật và người được ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicants-and-representatives-004
+    title: Phạm vi ủy quyền nộp, bổ sung và nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicants-and-representatives-005
+    title: Thời hạn ủy quyền và thời điểm kiểm tra hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicants-and-representatives-006
+    title: Nhiều người cùng có quyền hoặc nghĩa vụ trong hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicants-and-representatives-007
+    title: Thay người đại diện khi hồ sơ đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicants-and-representatives-008
+    title: Người hỗ trợ kê khai và giới hạn quyền truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicants-and-representatives-009
+    title: Thông tin liên hệ của người nộp và chủ hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicants-and-representatives-010
+    title: Đối chiếu người nhận kết quả với giấy tờ đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-document-requirements
+  title: Thành phần hồ sơ
+  childs:
+  - slug: application-document-requirements-001
+    title: Bộ thành phần bắt buộc của từng trường hợp thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-002
+    title: Giấy tờ có điều kiện theo đối tượng đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-003
+    title: Quan hệ thay thế giữa các giấy tờ chứng minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-004
+    title: Số bản, loại bản và yêu cầu xuất trình bản chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-005
+    title: Hiệu lực giấy tờ tại ngày nộp và ngày thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-006
+    title: Giấy tờ dùng chung cho nhiều thành phần hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-007
+    title: Tài liệu nhiều trang và phụ lục không được tách rời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-008
+    title: Giấy tờ nước ngoài trong trường hợp thủ tục cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-009
+    title: Danh mục tài liệu nộp và tài liệu được tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-010
+    title: Chốt phiên bản bộ hồ sơ sau từng lần bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-document-requirements-011
+    title: Kiểm chứng yêu cầu giấy tờ vượt danh mục công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: forms-and-declarations
+  title: Biểu mẫu và kê khai
+  childs:
+  - slug: forms-and-declarations-001
+    title: Biểu mẫu tương ứng với trường hợp đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-declarations-002
+    title: Trường thông tin định danh người và tổ chức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-declarations-003
+    title: Địa chỉ hành chính qua các thời kỳ địa giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-declarations-004
+    title: Thông tin kê khai khác với nội dung giấy tờ đính kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-declarations-005
+    title: Trường bắt buộc theo điều kiện của thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-declarations-006
+    title: Đơn đề nghị có nhiều đối tượng hoặc nhiều nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-declarations-007
+    title: Chữ ký của người đề nghị và người đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-declarations-008
+    title: Lưu nháp và hoàn thiện đơn trước khi gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-declarations-009
+    title: Sửa tờ khai sau tiếp nhận và lưu dấu thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: forms-and-declarations-010
+    title: Nghiệm thu tờ khai thiếu thông tin quyết định thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: document-digitization
+  title: Giấy tờ và số hóa
+  childs:
+  - slug: document-digitization-001
+    title: Bản giấy, bản quét và tài liệu điện tử gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-digitization-002
+    title: Bản sao chứng thực và bản sao để đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-digitization-003
+    title: Nguồn gốc giấy tờ trong bộ hồ sơ số hóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-digitization-004
+    title: Chất lượng ảnh quét và tính đầy đủ của tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-digitization-005
+    title: Gắn tài liệu số với đúng thành phần hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-digitization-006
+    title: Dữ liệu bóc tách và nội dung gốc của giấy tờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-digitization-007
+    title: Kiểm tra chữ ký điện tử theo bối cảnh áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-digitization-008
+    title: Bản giấy bổ sung sau khi gửi hồ sơ trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-digitization-009
+    title: Thay tệp lỗi và bảo toàn lịch sử tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-digitization-010
+    title: Nghiệm thu bản quét đủ trang nhưng thiếu phần ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reuse-of-government-data
+  title: Khai thác dữ liệu có sẵn
+  childs:
+  - slug: reuse-of-government-data-001
+    title: Thông tin đã có và điều kiện được tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reuse-of-government-data-002
+    title: Nguồn dữ liệu có thẩm quyền cho từng thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reuse-of-government-data-003
+    title: Tra cứu theo định danh và mức độ khớp chủ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reuse-of-government-data-004
+    title: Thông tin cư trú tại thời điểm cần chứng minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reuse-of-government-data-005
+    title: Dữ liệu tổ chức và tình trạng đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reuse-of-government-data-006
+    title: Kết quả thủ tục trước làm đầu vào thủ tục sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reuse-of-government-data-007
+    title: Dữ liệu tra cứu không khớp giấy tờ người dân cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reuse-of-government-data-008
+    title: Dịch vụ xác minh dữ liệu không phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reuse-of-government-data-009
+    title: Lưu bằng chứng tra cứu và thời điểm khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reuse-of-government-data-010
+    title: Nghiệm thu tái sử dụng dữ liệu mà không yêu cầu nộp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: applicant-guidance-and-support
+  title: Hướng dẫn và hỗ trợ
+  childs:
+  - slug: applicant-guidance-and-support-001
+    title: Hướng dẫn chọn đúng thủ tục theo nhu cầu thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-guidance-and-support-002
+    title: Xác định trường hợp hồ sơ trước khi phát danh mục giấy tờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-guidance-and-support-003
+    title: Hẹn tư vấn và phục vụ tại điểm tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-guidance-and-support-004
+    title: Hỗ trợ người khó tiếp cận dịch vụ trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-guidance-and-support-005
+    title: Tiếp nhận qua người hỗ trợ và xác nhận ý chí người nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-guidance-and-support-006
+    title: Giải thích yêu cầu bản chính và bản sao tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-guidance-and-support-007
+    title: Thống nhất hướng dẫn giữa quầy và kênh trực tuyến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-guidance-and-support-008
+    title: Ghi nhận nội dung đã hướng dẫn cho cùng một yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-guidance-and-support-009
+    title: Chuyển câu hỏi chuyên môn đến đầu mối có trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: applicant-guidance-and-support-010
+    title: Kiểm chứng hướng dẫn sai làm người dân đi lại nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multichannel-submission
+  title: Nộp hồ sơ đa kênh
+  childs:
+  - slug: multichannel-submission-001
+    title: Hồ sơ trực tuyến từ lưu nháp đến xác nhận gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-submission-002
+    title: Nộp tại quầy và chứng từ giao nhận giấy tờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-submission-003
+    title: Nộp bưu chính và mốc cơ quan thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-submission-004
+    title: Nộp qua người đại diện đã được xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-submission-005
+    title: Thời điểm gửi ngoài giờ và thời điểm tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-submission-006
+    title: Mã giao dịch gửi và mã hồ sơ giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-submission-007
+    title: Nộp lại sau lỗi truyền mà chưa rõ kết quả gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-submission-008
+    title: Chuyển kênh nộp khi người dân cần hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-submission-009
+    title: Danh sách tài liệu thực nhận theo từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-submission-010
+    title: Đối chiếu bằng chứng gửi thành công với hồ sơ chờ tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: application-intake-checks
+  title: Kiểm tra tiếp nhận
+  childs:
+  - slug: application-intake-checks-001
+    title: Kiểm tra sơ bộ và quyết định tiếp nhận giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-002
+    title: Xác định đủ thành phần theo phiên bản yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-003
+    title: Hồ sơ đủ giấy tờ nhưng không thuộc thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-004
+    title: Giấy tờ không đọc được và hướng dẫn hoàn thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-005
+    title: Phiếu tiếp nhận và hẹn trả kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-006
+    title: Yêu cầu hoàn thiện trước tiếp nhận và yêu cầu bổ sung sau tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-007
+    title: Lý do từ chối tiếp nhận có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-008
+    title: Người tiếp nhận, thời điểm xác nhận và dấu vết thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-009
+    title: Tiếp nhận hồ sơ giấy khi hệ thống gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-010
+    title: Đối chiếu số tài liệu trên phiếu với bộ hồ sơ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: application-intake-checks-011
+    title: Nghiệm thu hồ sơ gửi cuối ngày được tiếp nhận ngày kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: duplicate-submissions
+  title: Nhận diện nộp trùng
+  childs:
+  - slug: duplicate-submissions-001
+    title: Một nhu cầu được gửi nhiều lần qua cùng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-submissions-002
+    title: Hồ sơ trực tuyến trùng bộ giấy tờ nộp tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-submissions-003
+    title: Tiêu chí nghi trùng theo chủ thể và nội dung đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-submissions-004
+    title: Hồ sơ giống giấy tờ nhưng khác đối tượng giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-submissions-005
+    title: Hồ sơ mới sau khi rút hoặc bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-submissions-006
+    title: Mã hồ sơ độc lập và quan hệ với yêu cầu ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-submissions-007
+    title: Xác minh ý chí tiếp tục của người nộp khi phát hiện trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-submissions-008
+    title: Bảo toàn phiếu tiếp nhận khi liên kết hồ sơ nghi trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: duplicate-submissions-009
+    title: Nghiệm thu hai lần gửi nhưng chỉ một hồ sơ được giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: case-assignment-and-routing
+  title: Phân công và luân chuyển
+  childs:
+  - slug: case-assignment-and-routing-001
+    title: Tiếp nhận và bàn giao hồ sơ cho đơn vị chuyên môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-assignment-and-routing-002
+    title: Phân công cán bộ theo lĩnh vực và địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-assignment-and-routing-003
+    title: Thời điểm gửi, nhận và xác nhận bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-assignment-and-routing-004
+    title: Hồ sơ chờ nhận và hồ sơ đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-assignment-and-routing-005
+    title: Chuyển nhầm đơn vị và trả lại có lý do
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-assignment-and-routing-006
+    title: Phân công lại khi cán bộ vắng mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-assignment-and-routing-007
+    title: Luân chuyển hồ sơ giấy cùng tài liệu điện tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-assignment-and-routing-008
+    title: Bàn giao công việc khi thay đổi đầu mối phụ trách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-assignment-and-routing-009
+    title: Lịch sử luân chuyển không được ghi đè bởi trạng thái mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-assignment-and-routing-010
+    title: Đối chiếu bàn giao đã gửi nhưng đơn vị nhận chưa xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: technical-case-review
+  title: Thẩm định chuyên môn
+  childs:
+  - slug: technical-case-review-001
+    title: Điều kiện pháp lý cần đánh giá cho từng đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-case-review-002
+    title: Kiểm tra tính đầy đủ và đánh giá tính hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-case-review-003
+    title: Đối chiếu nội dung kê khai với tài liệu chứng minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-case-review-004
+    title: Giấy tờ có mâu thuẫn giữa các thành phần hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-case-review-005
+    title: Đánh giá điều kiện tại thời điểm thủ tục yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-case-review-006
+    title: Kết luận thẩm định và căn cứ cho từng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-case-review-007
+    title: Thẩm định nhiều chuyên viên trên cùng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-case-review-008
+    title: Yêu cầu giải trình thuộc trách nhiệm của người đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-case-review-009
+    title: Trả hồ sơ để làm rõ ý kiến chuyên môn nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: technical-case-review-010
+    title: Kiểm chứng kết luận đủ điều kiện khi còn tài liệu chưa xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: verification-and-site-inspections
+  title: Xác minh và thực địa
+  childs:
+  - slug: verification-and-site-inspections-001
+    title: Trường hợp cần xác minh ngoài bộ giấy tờ đã nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-site-inspections-002
+    title: Yêu cầu xác minh đến cơ quan quản lý thông tin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-site-inspections-003
+    title: Nội dung, phạm vi và căn cứ kiểm tra thực địa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-site-inspections-004
+    title: Lịch kiểm tra và thông báo cho bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-site-inspections-005
+    title: Biên bản làm việc và bằng chứng hiện trạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-site-inspections-006
+    title: Người được kiểm tra vắng mặt hoặc không phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-site-inspections-007
+    title: Kết quả xác minh khác nội dung hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-site-inspections-008
+    title: Xác minh lại khi có thông tin mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-site-inspections-009
+    title: Tác động của hoạt động xác minh đến hạn giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: verification-and-site-inspections-010
+    title: Nghiệm thu kết luận dựa trên biên bản không đủ người xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supplementary-documents
+  title: Bổ sung hồ sơ
+  childs:
+  - slug: supplementary-documents-001
+    title: Yêu cầu bổ sung trong quá trình giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-002
+    title: Danh mục nội dung cần bổ sung và căn cứ kèm theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-003
+    title: Phê duyệt yêu cầu bổ sung theo trách nhiệm được giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-004
+    title: Thông báo bổ sung và bằng chứng người nộp đã nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-005
+    title: Ngày yêu cầu, hạn bổ sung và quy tắc tính liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-006
+    title: Nộp bổ sung một phần so với yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-007
+    title: Tài liệu mới thay thế tài liệu đã tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-008
+    title: Kiểm tra kết quả bổ sung và xác nhận tiếp tục xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-009
+    title: Nhiều lần yêu cầu bổ sung và nguyên nhân phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-010
+    title: Không bổ sung hoặc bổ sung sau thời hạn áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplementary-documents-011
+    title: Đối chiếu yêu cầu bổ sung với giấy hẹn và lịch sử phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interagency-coordination
+  title: Phối hợp liên cơ quan
+  childs:
+  - slug: interagency-coordination-001
+    title: Cơ quan chủ trì và đơn vị phối hợp thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-002
+    title: Đề nghị phối hợp với nội dung cần trả lời rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-003
+    title: Chuyển đúng bộ tài liệu cần cho cơ quan phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-004
+    title: Lấy ý kiến song song và lấy ý kiến tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-005
+    title: Hạn trả lời của đơn vị phối hợp theo quy định áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-006
+    title: Ý kiến phản hồi thiếu nội dung hoặc sai chủ thể hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-007
+    title: Các ý kiến chuyên môn mâu thuẫn nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-008
+    title: Đôn đốc và báo cáo trường hợp không phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-009
+    title: Phân định trách nhiệm chậm ở bước phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-010
+    title: Lưu bằng chứng gửi nhận giữa các hệ thống cơ quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interagency-coordination-011
+    title: Nghiệm thu hồ sơ chủ trì đã hoàn tất nhưng còn ý kiến bắt buộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integrated-service-bundles
+  title: Gói thủ tục liên thông
+  childs:
+  - slug: integrated-service-bundles-001
+    title: Một sự kiện phát sinh nhiều thủ tục liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-service-bundles-002
+    title: Đầu mối tiếp nhận cho gói thủ tục liên thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-service-bundles-003
+    title: Quan hệ giữa hồ sơ gốc và các hồ sơ thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-service-bundles-004
+    title: Dữ liệu chung và dữ liệu riêng của từng thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-service-bundles-005
+    title: Kết quả bước trước làm đầu vào bước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-service-bundles-006
+    title: Liên thông theo thứ tự và nhánh thực hiện độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-service-bundles-007
+    title: Một thủ tục thành phần yêu cầu bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-service-bundles-008
+    title: Một nhánh bị từ chối trong gói liên thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-service-bundles-009
+    title: Kết quả từng phần và điều kiện kết thúc cả gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integrated-service-bundles-010
+    title: Nghiệm thu gói liên thông có ngày hẹn và trách nhiệm khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: processing-deadlines
+  title: Tính thời hạn
+  childs:
+  - slug: processing-deadlines-001
+    title: Căn cứ thời hạn của thủ tục tại địa bàn áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-002
+    title: Ngày làm việc và ngày theo lịch trong từng quy định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-003
+    title: Mốc bắt đầu từ tiếp nhận hợp lệ hoặc sự kiện được quy định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-004
+    title: Hồ sơ nộp ngoài giờ và thời điểm bắt đầu tính hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-005
+    title: Lịch nghỉ lễ và lịch làm việc của cơ quan xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-006
+    title: Hạn theo giờ và thủ tục giải quyết trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-007
+    title: Khoảng thời gian chờ bổ sung theo căn cứ cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-008
+    title: Thời gian xác minh và phối hợp có được tính vào hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-009
+    title: Hạn tổng thể và thời lượng của các bước nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-010
+    title: Tính lại ngày hẹn khi thay đổi có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: processing-deadlines-011
+    title: Nghiệm thu hạn qua ngày nghỉ bằng phiếu tiếp nhận và lịch áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: overdue-case-monitoring
+  title: Theo dõi quá hạn
+  childs:
+  - slug: overdue-case-monitoring-001
+    title: Ngày hẹn công bố và ngày hoàn thành thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdue-case-monitoring-002
+    title: Thời điểm sắp đến hạn theo từng loại thủ tục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdue-case-monitoring-003
+    title: Hồ sơ còn hạn nhưng bước nội bộ đã chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdue-case-monitoring-004
+    title: Phát hiện quá hạn từ dữ liệu luân chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdue-case-monitoring-005
+    title: Giải trình nguyên nhân chậm theo cơ quan chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdue-case-monitoring-006
+    title: Thông báo xin lỗi và hẹn lại theo quy định áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdue-case-monitoring-007
+    title: Ngày hẹn lại và việc bảo toàn cam kết ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdue-case-monitoring-008
+    title: Hoàn thành xử lý nhưng chưa giao kết quả cho người dân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdue-case-monitoring-009
+    title: Hồ sơ quá hạn do chờ dữ liệu hoặc chờ phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overdue-case-monitoring-010
+    title: Đối chiếu báo cáo đúng hạn với giấy hẹn đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: withdrawal-and-suspension
+  title: Rút và dừng giải quyết
+  childs:
+  - slug: withdrawal-and-suspension-001
+    title: Yêu cầu rút hồ sơ và xác minh người có quyền yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-and-suspension-002
+    title: Thời điểm nhận yêu cầu dừng trong vòng đời xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-and-suspension-003
+    title: Hồ sơ chưa tiếp nhận và hồ sơ đã tiếp nhận khi đề nghị rút
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-and-suspension-004
+    title: Điều kiện được dừng theo thủ tục đang áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-and-suspension-005
+    title: Yêu cầu rút đến sau khi đã ban hành kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-and-suspension-006
+    title: Chấp thuận dừng và thông báo cho các bên liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-and-suspension-007
+    title: Dừng các nhánh đang xử lý trong gói liên thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-and-suspension-008
+    title: Trả tài liệu và xử lý nghĩa vụ tài chính khi dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-and-suspension-009
+    title: Nộp lại sau khi dừng và quan hệ với hồ sơ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: withdrawal-and-suspension-010
+    title: Nghiệm thu yêu cầu rút đến đồng thời với thao tác phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: intake-refusal-and-application-denial
+  title: Từ chối và không chấp thuận
+  childs:
+  - slug: intake-refusal-and-application-denial-001
+    title: Từ chối tiếp nhận và không chấp thuận sau thẩm định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intake-refusal-and-application-denial-002
+    title: Căn cứ từ chối tương ứng với nội dung đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intake-refusal-and-application-denial-003
+    title: Kết luận không đủ điều kiện và quyền giải trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intake-refusal-and-application-denial-004
+    title: Nội dung thông báo phải giải thích được cho người nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intake-refusal-and-application-denial-005
+    title: Thẩm quyền ký văn bản không chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intake-refusal-and-application-denial-006
+    title: Không chấp thuận một phần đề nghị có nhiều nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intake-refusal-and-application-denial-007
+    title: Tài liệu phải trả và tài liệu được lưu sau từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intake-refusal-and-application-denial-008
+    title: Hồ sơ nộp mới sau khi khắc phục điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: intake-refusal-and-application-denial-009
+    title: Nghiệm thu lý do từ chối không phù hợp bộ hồ sơ đã tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: signatures-and-approvals
+  title: Trình ký và phê duyệt
+  childs:
+  - slug: signatures-and-approvals-001
+    title: Bộ tài liệu đủ điều kiện trình người có thẩm quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-approvals-002
+    title: Dự thảo kết quả và kết luận chuyên môn làm căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-approvals-003
+    title: Kiểm tra thể thức và nội dung trước khi trình ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-approvals-004
+    title: Phê duyệt theo phân cấp và ủy quyền đang có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-approvals-005
+    title: Trả lại dự thảo để sửa nội dung chuyên môn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-approvals-006
+    title: Thay người ký khi người có thẩm quyền vắng mặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-approvals-007
+    title: Ký điện tử và xác nhận tính toàn vẹn văn bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-approvals-008
+    title: Số văn bản, ngày ban hành và thời điểm phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-approvals-009
+    title: Sai sót được phát hiện sau khi ký trước khi trả kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: signatures-and-approvals-010
+    title: Nghiệm thu văn bản ký đúng người nhưng sai phạm vi ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: administrative-fees
+  title: Phí và lệ phí
+  childs:
+  - slug: administrative-fees-001
+    title: Phí, lệ phí và giá dịch vụ liên quan đến hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-fees-002
+    title: Căn cứ mức thu theo thủ tục và địa bàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-fees-003
+    title: Đối tượng nộp và tổ chức có trách nhiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-fees-004
+    title: Mức thu cố định và mức thu theo số lượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-fees-005
+    title: Miễn, giảm theo đối tượng và bằng chứng đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-fees-006
+    title: Chính sách thu theo kênh nộp trong thời kỳ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-fees-007
+    title: Thời điểm xác định nghĩa vụ và thời điểm phải nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-fees-008
+    title: Nhiều khoản phải thu trên cùng hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-fees-009
+    title: Mức thu thay đổi khi hồ sơ đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-fees-010
+    title: Nghiệm thu khoản thu khác với thông tin đã công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fee-collection-and-reconciliation
+  title: Thu và đối soát
+  childs:
+  - slug: fee-collection-and-reconciliation-001
+    title: Thông báo nghĩa vụ tài chính gắn đúng mã hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-002
+    title: Người thanh toán khác người đề nghị giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-003
+    title: Thanh toán tại quầy và chứng từ thu tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-004
+    title: Thanh toán trực tuyến và mã giao dịch thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-005
+    title: Giao dịch đang chờ và giao dịch đã xác nhận thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-006
+    title: Ngân hàng báo trừ tiền nhưng hồ sơ chưa cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-007
+    title: Một nghĩa vụ được thanh toán nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-008
+    title: Thanh toán thiếu hoặc thừa số tiền cần nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-009
+    title: Biên lai điện tử và việc tra cứu chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-010
+    title: Đối soát khoản thu với cơ quan thu và đơn vị thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-collection-and-reconciliation-011
+    title: Nghiệm thu hồ sơ được trả kết quả khi nghĩa vụ chưa được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: fee-refunds-and-adjustments
+  title: Hoàn trả và điều chỉnh thu
+  childs:
+  - slug: fee-refunds-and-adjustments-001
+    title: Điều kiện hoàn trả theo căn cứ của khoản thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-refunds-and-adjustments-002
+    title: Hồ sơ dừng xử lý và khoản tiền đã thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-refunds-and-adjustments-003
+    title: Giao dịch thu trùng và số tiền cần hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-refunds-and-adjustments-004
+    title: Điều chỉnh nghĩa vụ sau khi thay đổi nội dung đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-refunds-and-adjustments-005
+    title: Xác minh người nhận tiền hoàn và tài khoản nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-refunds-and-adjustments-006
+    title: Phê duyệt hoàn trả và bằng chứng thực hiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-refunds-and-adjustments-007
+    title: Hoàn tiền thất bại hoặc chưa được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-refunds-and-adjustments-008
+    title: Điều chỉnh chứng từ đã phát hành theo quy định áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: fee-refunds-and-adjustments-009
+    title: Đối chiếu số phải thu, đã thu và đã hoàn theo hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: administrative-decisions
+  title: Kết quả hành chính
+  childs:
+  - slug: administrative-decisions-001
+    title: Quyết định, giấy phép, xác nhận và kết quả đặc thù
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-decisions-002
+    title: Kết quả có thời hạn và điều kiện bắt đầu hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-decisions-003
+    title: Nội dung kết quả theo đúng phạm vi đã đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-decisions-004
+    title: Kết quả giấy và kết quả điện tử tương ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-decisions-005
+    title: Một hồ sơ tạo nhiều kết quả cho nhiều đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-decisions-006
+    title: Kết quả của thủ tục thành phần trong gói liên thông
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-decisions-007
+    title: Mã kiểm tra và xác minh nguồn phát hành kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-decisions-008
+    title: Đính chính sai sót sau khi đã phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-decisions-009
+    title: Cấp lại, thay thế và quan hệ với kết quả trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: administrative-decisions-010
+    title: Nghiệm thu kết quả đúng mẫu nhưng sai đối tượng được giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: delivery-of-results
+  title: Giao nhận kết quả
+  childs:
+  - slug: delivery-of-results-001
+    title: Điều kiện chuyển hồ sơ sang chờ trả kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-of-results-002
+    title: Hẹn nhận tại quầy và xác minh người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-of-results-003
+    title: Nhận thay theo phạm vi đại diện hoặc ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-of-results-004
+    title: Giao kết quả điện tử đến đúng chủ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-of-results-005
+    title: Bưu chính nhận bàn giao và giao đến người dân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-of-results-006
+    title: Kết quả giao không thành công hoặc bị hoàn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-of-results-007
+    title: Người dân chưa đến nhận sau ngày hẹn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-of-results-008
+    title: Bằng chứng giao nhận và thời điểm kết thúc phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-of-results-009
+    title: Mất hoặc hỏng kết quả trong quá trình giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: delivery-of-results-010
+    title: Đối chiếu trạng thái đã trả kết quả với biên bản bàn giao và xác nhận của người nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: case-tracking-and-notifications
+  title: Tra cứu và thông báo
+  childs:
+  - slug: case-tracking-and-notifications-001
+    title: Thông tin trạng thái công khai cho người nộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-tracking-and-notifications-002
+    title: Trạng thái chuyên môn nội bộ và cách diễn đạt dễ hiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-tracking-and-notifications-003
+    title: Tra cứu bằng mã hồ sơ và điều kiện xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-tracking-and-notifications-004
+    title: Xem tiến độ của người được ủy quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-tracking-and-notifications-005
+    title: Thông báo tiếp nhận, bổ sung và hẹn trả kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-tracking-and-notifications-006
+    title: Nội dung thông báo theo đúng phiên bản hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-tracking-and-notifications-007
+    title: Thông báo gửi thất bại và lựa chọn kênh liên hệ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-tracking-and-notifications-008
+    title: Thông báo lặp hoặc đến sai thứ tự xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-tracking-and-notifications-009
+    title: Đối chiếu thông tin tra cứu với lịch sử thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: public-feedback-and-petitions
+  title: Phản ánh và kiến nghị
+  childs:
+  - slug: public-feedback-and-petitions-001
+    title: Phản ánh về phục vụ và kiến nghị về quy định hành chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-feedback-and-petitions-002
+    title: Phân biệt phản ánh với khiếu nại và tố cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-feedback-and-petitions-003
+    title: Gắn phản ánh với hồ sơ và bằng chứng liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-feedback-and-petitions-004
+    title: Tiếp nhận nội dung thiếu thông tin để xác minh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-feedback-and-petitions-005
+    title: Xác định đơn vị có thẩm quyền xử lý phản ánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-feedback-and-petitions-006
+    title: Chuyển phản ánh và theo dõi cơ quan nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-feedback-and-petitions-007
+    title: Phản ánh trùng qua nhiều kênh tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-feedback-and-petitions-008
+    title: Xác minh việc yêu cầu giấy tờ hoặc khoản thu ngoài công bố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-feedback-and-petitions-009
+    title: Trả lời, công khai và bảo vệ thông tin người phản ánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-feedback-and-petitions-010
+    title: Nghiệm thu phản ánh quá hạn có hồ sơ nghiệp vụ đã đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: case-file-archiving
+  title: Lưu trữ hồ sơ
+  childs:
+  - slug: case-file-archiving-001
+    title: Thành phần hồ sơ xử lý phải được lưu lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-file-archiving-002
+    title: Tách tài liệu người nộp và tài liệu do cơ quan tạo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-file-archiving-003
+    title: Hồ sơ điện tử đi kèm hồ sơ giấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-file-archiving-004
+    title: Mục lục tài liệu và quan hệ giữa các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-file-archiving-005
+    title: Kết thúc giải quyết và lập hồ sơ lưu trữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-file-archiving-006
+    title: Thời hạn bảo quản theo loại tài liệu và căn cứ áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-file-archiving-007
+    title: Bàn giao lưu trữ và trách nhiệm bên nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-file-archiving-008
+    title: Tra cứu phục vụ kiểm tra hoặc giải trình sau này
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-file-archiving-009
+    title: Hết thời hạn bảo quản và điều kiện xử lý tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: case-file-archiving-010
+    title: Nghiệm thu hồ sơ lưu thiếu phiếu bổ sung hoặc giấy hẹn cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: public-records-access-and-privacy
+  title: Quyền truy cập và dữ liệu
+  childs:
+  - slug: public-records-access-and-privacy-001
+    title: Quyền xem theo chủ hồ sơ và vai trò đại diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-records-access-and-privacy-002
+    title: Quyền xử lý theo cơ quan được phân công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-records-access-and-privacy-003
+    title: Phạm vi dữ liệu chia sẻ cho cơ quan phối hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-records-access-and-privacy-004
+    title: Dữ liệu nhạy cảm trong giấy tờ hành chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-records-access-and-privacy-005
+    title: Che thông tin khi công khai tiến độ và kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-records-access-and-privacy-006
+    title: Ủy quyền hết hạn và thu hồi quyền xem hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-records-access-and-privacy-007
+    title: Truy cập khẩn cấp để hỗ trợ giải quyết và dấu vết kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-records-access-and-privacy-008
+    title: Ghi nhận người xem, sửa và tải tài liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-records-access-and-privacy-009
+    title: Chia sẻ kết quả cho bên thứ ba có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-records-access-and-privacy-010
+    title: Nghiệm thu tra cứu mã hồ sơ không làm lộ giấy tờ người khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-synchronization-and-outages
+  title: Đồng bộ và gián đoạn
+  childs:
+  - slug: data-synchronization-and-outages-001
+    title: Mã hồ sơ thống nhất giữa cổng nộp và hệ thống xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-and-outages-002
+    title: Đồng bộ trạng thái theo đúng mốc nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-and-outages-003
+    title: Thông điệp gửi lại và nguy cơ tạo hồ sơ trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-and-outages-004
+    title: Dữ liệu cập nhật muộn so với thao tác tại cơ quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-and-outages-005
+    title: Đồng bộ thành phần hồ sơ và kết quả phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-and-outages-006
+    title: Tiếp nhận thủ công khi mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-and-outages-007
+    title: Nhập bù hồ sơ và giữ đúng thời điểm thực nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-and-outages-008
+    title: Phục hồi sau gián đoạn có lịch sử xử lý phân tán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-and-outages-009
+    title: Đối soát hồ sơ thiếu trên một hệ thống liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-synchronization-and-outages-010
+    title: Nghiệm thu mất kết nối sau thu tiền hoặc ký kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: public-service-quality-reports
+  title: Báo cáo chất lượng
+  childs:
+  - slug: public-service-quality-reports-001
+    title: Đơn vị đếm hồ sơ, yêu cầu và lượt giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-quality-reports-002
+    title: Số tiếp nhận mới và số chuyển kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-quality-reports-003
+    title: Hồ sơ đã giải quyết, đã trả và chưa nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-quality-reports-004
+    title: Mẫu số báo cáo tỷ lệ đúng hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-quality-reports-005
+    title: Hồ sơ bổ sung, rút và từ chối trong thống kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-quality-reports-006
+    title: Thời gian xử lý của cơ quan và thời gian người dân chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-quality-reports-007
+    title: Chất lượng phục vụ qua số lần đi lại và bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-quality-reports-008
+    title: Phân tích điểm nghẽn từ lịch sử luân chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-quality-reports-009
+    title: Đánh giá hài lòng và giới hạn của mẫu phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-quality-reports-010
+    title: Đối chiếu báo cáo tổng hợp với danh sách hồ sơ chi tiết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: procedure-changes-and-transition
+  title: Thay đổi và chuyển tiếp
+  childs:
+  - slug: procedure-changes-and-transition-001
+    title: Thay đổi thủ tục công bố thành yêu cầu xử lý cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-changes-and-transition-002
+    title: Chuyển phiên bản biểu mẫu và danh mục giấy tờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-changes-and-transition-003
+    title: Chuyển cơ quan khi tổ chức bộ máy thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-changes-and-transition-004
+    title: Chuyển địa bàn khi sắp xếp đơn vị hành chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-changes-and-transition-005
+    title: Hồ sơ đang xử lý khi quy định mới có hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-changes-and-transition-006
+    title: Chuyển dữ liệu hồ sơ và bảo toàn mã tra cứu cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-changes-and-transition-007
+    title: Chuyển lịch làm việc và quy tắc tính hạn có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-changes-and-transition-008
+    title: Ngừng tiếp nhận thủ tục đã bãi bỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-changes-and-transition-009
+    title: Đối chiếu hồ sơ trước và sau chuyển đổi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: procedure-changes-and-transition-010
+    title: Nghiệm thu không mất ngày hẹn khi chuyển cơ quan giải quyết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: public-service-acceptance-testing
+  title: Nghiệm thu vận hành
+  childs:
+  - slug: public-service-acceptance-testing-001
+    title: Bộ bằng chứng cho một hồ sơ được giải quyết đúng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-acceptance-testing-002
+    title: Tiếp nhận cùng yêu cầu qua trực tuyến và tại quầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-acceptance-testing-003
+    title: Bổ sung đúng tài liệu nhưng nộp sau hạn áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-acceptance-testing-004
+    title: Rút hồ sơ trong lúc cơ quan phối hợp đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-acceptance-testing-005
+    title: Liên thông thành công một nhánh và thất bại một nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-acceptance-testing-006
+    title: Thay người đại diện trước thời điểm nhận kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-acceptance-testing-007
+    title: Ngày hẹn qua kỳ nghỉ và yêu cầu bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-acceptance-testing-008
+    title: Thanh toán thành công nhưng thông báo bị gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-acceptance-testing-009
+    title: Phát hiện quá hạn khi trạng thái hệ thống vẫn còn hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: public-service-acceptance-testing-010
+    title: Đối soát kết quả nghiệm thu với phiếu tiếp nhận và chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: one-stop-service-case-study
+  title: Thực hành xuyên suốt
+  childs:
+  - slug: one-stop-service-case-study-001
+    title: Bối cảnh giả lập cấp phép điểm dịch vụ tại địa bàn A
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-002
+    title: Dữ liệu HC-001 đến HC-006 và danh mục tài liệu đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-003
+    title: Minh là người đề nghị và Lan được ủy quyền nộp hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-004
+    title: Chọn phiên bản yêu cầu hồ sơ HS-v1 hoặc HS-v2 theo ngày hiệu lực giả lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-005
+    title: Quy tắc giả lập năm ngày làm việc và lịch nghỉ của cơ quan A
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-006
+    title: Hai kênh nộp HC-001 và HC-002 với cùng nội dung đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-007
+    title: Phiếu tiếp nhận HC-003 và một lần yêu cầu bổ sung bản vẽ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-008
+    title: Luân chuyển HC-004 từ đầu mối A sang cơ quan phối hợp B
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-009
+    title: Yêu cầu rút HC-005 trước khi ký và khoản thu cần xem xét hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-010
+    title: HC-006 quá hạn với giấy hẹn gốc và thông báo hẹn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-011
+    title: Đối chiếu giao dịch thu trùng và bằng chứng trả kết quả cho Lan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: one-stop-service-case-study-012
+    title: Bảng kết quả nghiệm thu sáu hồ sơ và giải thích số liệu báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

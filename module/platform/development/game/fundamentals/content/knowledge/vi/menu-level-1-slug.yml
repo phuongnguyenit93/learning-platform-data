@@ -1,0 +1,142 @@
+menu:
+  - title: "Tổng quan phát triển game"
+    slug: game-development-overview
+    index: 0
+  - title: "Quy trình làm game"
+    slug: production-workflow
+    index: 1
+  - title: "Thiết kế luật chơi"
+    slug: game-rules
+    index: 2
+  - title: "Trải nghiệm cốt lõi"
+    slug: core-gameplay-experience
+    index: 3
+  - title: "Lập trình game"
+    slug: game-programming
+    index: 4
+  - title: "Toán học cho game"
+    slug: game-math
+    index: 5
+  - title: "Công cụ phát triển"
+    slug: development-tools
+    index: 6
+  - title: "Kiến trúc game"
+    slug: game-architecture
+    index: 7
+  - title: "Vòng lặp cập nhật"
+    slug: game-loop
+    index: 8
+  - title: "Điều khiển đầu vào"
+    slug: input-handling
+    index: 9
+  - title: "Không gian và biến đổi"
+    slug: coordinate-spaces-and-transforms
+    index: 10
+  - title: "Chuyển động và va chạm"
+    slug: movement-and-collisions
+    index: 11
+  - title: "Mô phỏng vật lý"
+    slug: physics-simulation
+    index: 12
+  - title: "Đồ họa 2D"
+    slug: game-graphics-2d
+    index: 13
+  - title: "Đồ họa 3D"
+    slug: game-graphics-3d
+    index: 14
+  - title: "Camera trò chơi"
+    slug: game-cameras
+    index: 15
+  - title: "Hoạt ảnh"
+    slug: animation
+    index: 16
+  - title: "Âm thanh"
+    slug: audio
+    index: 17
+  - title: "Nhân vật và tương tác"
+    slug: characters-and-interactions
+    index: 18
+  - title: "AI trong game"
+    slug: game-ai
+    index: 19
+  - title: "Giao diện trò chơi"
+    slug: game-ui
+    index: 20
+  - title: "Khả năng tiếp cận"
+    slug: accessibility
+    index: 21
+  - title: "Thiết kế màn chơi"
+    slug: level-design
+    index: 22
+  - title: "Sinh màn theo quy tắc"
+    slug: procedural-level-generation
+    index: 23
+  - title: "Tiến trình và lưu dữ liệu"
+    slug: progression-and-save-data
+    index: 24
+  - title: "Cân bằng lối chơi"
+    slug: gameplay-balancing
+    index: 25
+  - title: "Trải nghiệm chơi đơn"
+    slug: single-player-experience
+    index: 26
+  - title: "Nhiều người cục bộ"
+    slug: local-multiplayer
+    index: 27
+  - title: "Nền tảng game mạng"
+    slug: networking-fundamentals
+    index: 28
+  - title: "Đồng bộ nhiều người"
+    slug: multiplayer-synchronization
+    index: 29
+  - title: "Phiên chơi mạng"
+    slug: online-sessions
+    index: 30
+  - title: "Tài nguyên trò chơi"
+    slug: game-assets
+    index: 31
+  - title: "Bàn giao tài nguyên"
+    slug: asset-handoff
+    index: 32
+  - title: "Gỡ lỗi và chẩn đoán"
+    slug: debugging-and-diagnostics
+    index: 33
+  - title: "Chơi thử và phản hồi"
+    slug: playtesting-and-feedback
+    index: 34
+  - title: "Kiểm thử game"
+    slug: game-testing
+    index: 35
+  - title: "Tối ưu hiệu năng"
+    slug: performance-optimization
+    index: 36
+  - title: "Phát triển đa nền tảng"
+    slug: cross-platform-development
+    index: 37
+  - title: "Đóng gói và phát hành"
+    slug: packaging-and-release
+    index: 38
+  - title: "Hỗ trợ sau phát hành"
+    slug: post-launch-support
+    index: 39
+  - title: "Đồ họa với WebGPU"
+    slug: webgpu-rendering
+    index: 40
+  - title: "Vẽ và làm hoạt ảnh 2D"
+    slug: drawing-and-animation-2d
+    index: 41
+  - title: "Dựng mô hình với Blender"
+    slug: blender-modeling
+    index: 42
+  - title: "Tự xây game engine nhỏ"
+    slug: building-a-small-game-engine
+    index: 43
+  - title: "Đánh giá học máy trong game"
+    slug: evaluating-machine-learning
+    index: 44
+  - title: "Dự án thực hành"
+    slug: game-projects
+    index: 45
+  - title: "Hồ sơ lập trình game"
+    slug: game-programming-portfolio
+    index: 46

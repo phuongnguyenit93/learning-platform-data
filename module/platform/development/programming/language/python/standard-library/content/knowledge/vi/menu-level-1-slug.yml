@@ -1,0 +1,124 @@
+menu:
+  - title: "Bản đồ thư viện chuẩn"
+    slug: standard-library-map
+    index: 0
+  - title: "Container chuyên dụng"
+    slug: specialized-containers
+    index: 1
+  - title: "Tìm kiếm và ưu tiên"
+    slug: search-and-priority-tools
+    index: 2
+  - title: "Công cụ iterator"
+    slug: iterator-tools
+    index: 3
+  - title: "Hàm và phép toán"
+    slug: functional-tools
+    index: 4
+  - title: "Mô hình dữ liệu"
+    slug: data-modeling
+    index: 5
+  - title: "Số và thống kê"
+    slug: numbers-and-statistics
+    index: 6
+  - title: "Ngẫu nhiên và định danh"
+    slug: randomness-and-identifiers
+    index: 7
+  - title: "Văn bản và Unicode"
+    slug: text-and-unicode
+    index: 8
+  - title: "Chuỗi mẫu t-string"
+    slug: template-strings
+    index: 9
+  - title: "Biểu thức chính quy"
+    slug: regular-expressions
+    index: 10
+  - title: "Ngày giờ và lịch"
+    slug: dates-and-calendars
+    index: 11
+  - title: "Múi giờ và đồng hồ"
+    slug: time-zones-and-clocks
+    index: 12
+  - title: "Đường dẫn"
+    slug: paths
+    index: 13
+  - title: "Đọc ghi tệp"
+    slug: file-io
+    index: 14
+  - title: "Luồng và bộ đệm"
+    slug: streams-and-buffers
+    index: 15
+  - title: "Thư mục và tệp tạm"
+    slug: directories-and-temporary-files
+    index: 16
+  - title: "Dữ liệu nhị phân"
+    slug: binary-data
+    index: 17
+  - title: "Nén và lưu trữ"
+    slug: compression-and-archives
+    index: 18
+  - title: "JSON"
+    slug: json
+    index: 19
+  - title: "CSV và bảng văn bản"
+    slug: csv-and-text-tables
+    index: 20
+  - title: "XML và HTML"
+    slug: xml-and-html
+    index: 21
+  - title: "Cấu hình ứng dụng"
+    slug: application-configuration
+    index: 22
+  - title: "Lưu đối tượng Python"
+    slug: python-object-persistence
+    index: 23
+  - title: "SQLite"
+    slug: sqlite
+    index: 24
+  - title: "Giao diện dòng lệnh"
+    slug: command-line-interfaces
+    index: 25
+  - title: "Môi trường thực thi"
+    slug: runtime-environment
+    index: 26
+  - title: "Ghi nhật ký"
+    slug: logging
+    index: 27
+  - title: "Tiến trình con"
+    slug: subprocesses
+    index: 28
+  - title: "Quản lý tài nguyên"
+    slug: resource-management
+    index: 29
+  - title: "Công cụ đồng thời"
+    slug: concurrency-tools
+    index: 30
+  - title: "URL và HTTP client"
+    slug: urls-and-http-clients
+    index: 31
+  - title: "Socket và giao thức"
+    slug: sockets-and-protocols
+    index: 32
+  - title: "TLS và xác thực dữ liệu"
+    slug: tls-and-data-authentication
+    index: 33
+  - title: "Máy chủ HTTP thử nghiệm"
+    slug: development-http-servers
+    index: 34
+  - title: "Email và MIME"
+    slug: email-and-mime
+    index: 35
+  - title: "Nạp và khám phá module"
+    slug: module-loading-and-discovery
+    index: 36
+  - title: "Kiểm thử thư viện"
+    slug: library-testing
+    index: 37
+  - title: "Chẩn đoán và hiệu năng"
+    slug: diagnostics-and-performance
+    index: 38
+  - title: "Tương thích và độ bền"
+    slug: compatibility-and-resilience
+    index: 39
+  - title: "Công thức tự động hóa"
+    slug: automation-recipes
+    index: 40

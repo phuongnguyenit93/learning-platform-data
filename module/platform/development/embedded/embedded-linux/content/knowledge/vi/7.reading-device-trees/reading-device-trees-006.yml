@@ -1,0 +1,3 @@
+menuLevel1: Đọc device tree
+menuLevel2: Đọc compatible và đối chiếu với binding cùng bảng nhận diện của driver
+status: ""

@@ -1,0 +1,7 @@
+references:
+  - title: "GS1 – EPCIS and CBV Implementation Guideline"
+    url: "https://ref.gs1.org/guidelines/epcis-cbv/2.0.0/"
+    description: "Đối chiếu thời điểm, địa điểm và bước nghiệp vụ khi tái dựng hành trình kiện hàng."
+  - title: "Amazon Science – Last Mile Routing Research Challenge Data Set"
+    url: "https://www.amazon.science/publications/2021-amazon-last-mile-routing-research-challenge-data-set"
+    description: "Thực hành trên dữ liệu tuyến, điểm dừng, kiện hàng và thời gian di chuyển."

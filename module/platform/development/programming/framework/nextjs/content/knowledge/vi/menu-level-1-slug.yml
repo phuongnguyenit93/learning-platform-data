@@ -1,0 +1,103 @@
+menu:
+  - title: "Tổng quan Next.js"
+    slug: nextjs-overview
+    index: 0
+  - title: "Khởi tạo dự án"
+    slug: project-setup
+    index: 1
+  - title: "React cho App Router"
+    slug: react-for-app-router
+    index: 2
+  - title: "Định tuyến App Router"
+    slug: app-router-fundamentals
+    index: 3
+  - title: "Layout và Template"
+    slug: layouts-and-templates
+    index: 4
+  - title: "Điều hướng"
+    slug: navigation
+    index: 5
+  - title: "Định tuyến nâng cao"
+    slug: advanced-routing
+    index: 6
+  - title: "Server Components"
+    slug: server-components
+    index: 7
+  - title: "Client Components"
+    slug: client-components
+    index: 8
+  - title: "Chiến lược dựng trang"
+    slug: rendering-strategies
+    index: 9
+  - title: "Tải dữ liệu máy chủ"
+    slug: server-data-fetching
+    index: 10
+  - title: "Bộ nhớ đệm"
+    slug: caching
+    index: 11
+  - title: "Làm mới dữ liệu"
+    slug: data-revalidation
+    index: 12
+  - title: "Route Handlers"
+    slug: route-handlers
+    index: 13
+  - title: "Server Functions"
+    slug: server-functions
+    index: 14
+  - title: "Biểu mẫu và tương tác"
+    slug: forms-and-interactions
+    index: 15
+  - title: "Xác thực"
+    slug: authentication
+    index: 16
+  - title: "Phân quyền và dữ liệu riêng"
+    slug: authorization-and-private-data
+    index: 17
+  - title: "Lớp xử lý yêu cầu"
+    slug: middleware-and-proxy
+    index: 18
+  - title: "Định tuyến đa ngôn ngữ"
+    slug: internationalized-routing
+    index: 19
+  - title: "Siêu dữ liệu và SEO"
+    slug: metadata-and-seo
+    index: 20
+  - title: "Ảnh và tài nguyên"
+    slug: images-and-assets
+    index: 21
+  - title: "Phong cách và giao diện"
+    slug: styling-and-ui
+    index: 22
+  - title: "Loading và lỗi"
+    slug: loading-and-error-states
+    index: 23
+  - title: "Tích hợp dữ liệu"
+    slug: data-integration
+    index: 24
+  - title: "Bảo mật ứng dụng"
+    slug: application-security
+    index: 25
+  - title: "Hiệu năng ứng dụng"
+    slug: application-performance
+    index: 26
+  - title: "Quan sát và chẩn đoán"
+    slug: observability-and-diagnostics
+    index: 27
+  - title: "Kiểm thử thành phần"
+    slug: component-testing
+    index: 28
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 29
+  - title: "Cấu hình và build"
+    slug: build-and-configuration
+    index: 30
+  - title: "Triển khai và vận hành"
+    slug: deployment-and-operations
+    index: 31
+  - title: "Nâng cấp và chuyển đổi"
+    slug: upgrades-and-migration
+    index: 32
+  - title: "Dự án thực hành"
+    slug: app-router-projects
+    index: 33

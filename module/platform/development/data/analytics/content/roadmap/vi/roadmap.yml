@@ -1,0 +1,67 @@
+roadmap:
+  - id: cau-hoi-va-ke-hoach
+    title: "Câu hỏi và kế hoạch"
+    purpose: "Chốt quyết định cần hỗ trợ và cách đo kết quả."
+    objectives:
+      - "Xác định người ra quyết định, câu hỏi, đối tượng và kỳ phân tích."
+      - "Ghi rõ đơn vị quan sát, mẫu số, nguồn chuẩn và điều kiện loại trừ."
+      - "Chọn phương pháp, sản phẩm bàn giao và tiêu chí nghiệm thu."
+  - id: chuan-bi-du-lieu
+    title: "Chuẩn bị dữ liệu"
+    purpose: "Tạo tập dữ liệu có thể đối soát từ nguồn đến kết quả."
+    objectives:
+      - "Kiểm tra quyền sử dụng, độ đầy đủ, khóa trùng và sai lệch thu thập."
+      - "Ôn JOIN, CTE và hàm cửa sổ trong DATABASE_SQL nếu cần."
+      - "Tính chỉ số bằng SQL và đối chiếu với bảng tính trong BUSINESS_INTELLIGENCE."
+      - "Chọn Python hoặc R để làm sạch, ghép bảng và lưu các bước có thể chạy lại."
+  - id: kham-pha-du-lieu
+    title: "Khám phá và giải thích"
+    purpose: "Giải thích biến động bằng bảng, biểu đồ và thống kê mô tả."
+    objectives:
+      - "Kiểm tra phân phối, dữ liệu thiếu và ngoại lệ theo từng nhóm."
+      - "Phân rã biến động doanh thu theo giá, lượng và cơ cấu."
+      - "Trình bày phát hiện đầu tiên và phân biệt liên hệ quan sát được với nguyên nhân."
+  - id: suy-luan-thong-ke
+    title: "Suy luận thống kê"
+    purpose: "Đánh giá mức độ chắc chắn của kết luận từ dữ liệu mẫu."
+    objectives:
+      - "Chọn đại lượng cần ước lượng và kiểm tra giả định của phép so sánh."
+      - "Diễn giải kích thước hiệu ứng, khoảng tin cậy và p-value theo bối cảnh."
+      - "Học sâu về kiểm định nhiều lần, suy luận Bayes hoặc trọng số khảo sát khi cần."
+  - id: phan-tich-thu-nghiem
+    title: "Thử nghiệm và nhân quả"
+    purpose: "Đánh giá một thay đổi khi công việc cần bằng chứng về tác động."
+    objectives:
+      - "Thiết kế A/B test với đơn vị ngẫu nhiên, cỡ mẫu, chỉ số bảo vệ và quy tắc dừng."
+      - "Kiểm tra phân nhóm và đo lường trước khi ước lượng tác động."
+      - "Nêu giả định cần có để ước lượng tác động khi không thể chia nhóm ngẫu nhiên."
+  - id: phan-khuc
+    title: "Phân khúc và nghiệp vụ"
+    purpose: "Chọn một bài toán sản phẩm, marketing hoặc tài chính để phân tích sâu."
+    objectives:
+      - "Xây dựng phân khúc theo quy tắc hoặc phân cụm và kiểm tra độ ổn định."
+      - "Đối chiếu sự kiện, đo kích hoạt, DAU/MAU và giữ chân theo nhóm người dùng."
+      - "Phân biệt doanh thu được quy gán với hiệu quả tăng thêm của chiến dịch."
+      - "Đối soát hoàn tiền, lợi nhuận đóng góp hoặc biến động MRR theo mô hình kinh doanh."
+  - id: du-bao
+    title: "Dự báo theo nhu cầu"
+    purpose: "Ước lượng nhu cầu tương lai và lượng hóa rủi ro khi dùng dự báo."
+    objectives:
+      - "Chọn chân trời dự báo và mô hình cơ sở theo mùa vụ."
+      - "Đánh giá theo thứ tự thời gian và loại thông tin chưa có tại thời điểm dự báo."
+      - "So sánh sai số, độ phủ khoảng dự báo và chi phí quyết định sai."
+  - id: khuyen-nghi-va-theo-doi
+    title: "Khuyến nghị và theo dõi"
+    purpose: "Đưa ra đề xuất có căn cứ và cách đánh giá sau triển khai."
+    objectives:
+      - "Trình bày bằng chứng, giả định, độ bất định và cách giải thích khác."
+      - "So sánh phương án theo giá trị kỳ vọng, chi phí và rủi ro."
+      - "Chốt hành động, người phụ trách và thời điểm kiểm tra kết quả."
+  - id: du-an-va-ho-so
+    title: "Dự án và hồ sơ năng lực"
+    purpose: "Bàn giao một phân tích mà người khác có thể kiểm tra và tái lập."
+    objectives:
+      - "Giải thích chênh lệch giữa doanh số và tiền thuần từ đơn hàng có hoàn tiền."
+      - "Kiểm chứng bảng tính, SQL và dashboard trên cùng bộ dữ liệu mẫu."
+      - "Nộp mã, hướng dẫn chạy lại, bảng đối chứng và đề xuất một trang."
+      - "Chọn dữ liệu được phép công bố và bảo vệ kết luận trước người phản biện."

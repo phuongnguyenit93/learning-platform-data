@@ -1,0 +1,3 @@
+menuLevel1: Phối hợp nhiều worker
+menuLevel2: Dùng fencing token tại kho dữ liệu để từ chối lượt ghi của worker đã mất quyền
+status: ""

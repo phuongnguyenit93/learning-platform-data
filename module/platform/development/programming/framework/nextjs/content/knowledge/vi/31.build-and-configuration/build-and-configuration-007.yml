@@ -1,0 +1,3 @@
+menuLevel1: Cấu hình và build
+menuLevel2: Chuyển cấu hình loader và alias từ Webpack sang Turbopack hoặc chọn --webpack khi còn phụ thuộc plugin cũ
+status: ""

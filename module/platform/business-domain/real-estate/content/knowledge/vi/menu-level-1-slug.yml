@@ -1,0 +1,109 @@
+menu:
+  - title: "Bản đồ giao dịch"
+    slug: property-transactions
+    index: 0
+  - title: "Dự án và quỹ sản phẩm"
+    slug: projects-and-unit-inventory
+    index: 1
+  - title: "Diện tích và quyền sử dụng"
+    slug: floor-area-and-usage-rights
+    index: 2
+  - title: "Hồ sơ và điều kiện kinh doanh"
+    slug: property-records-and-eligibility
+    index: 3
+  - title: "Chủ thể và thẩm quyền"
+    slug: parties-and-signing-authority
+    index: 4
+  - title: "Phân phối sản phẩm"
+    slug: property-sales-channels
+    index: 5
+  - title: "Tin đăng và chào hàng"
+    slug: listings-and-offers
+    index: 6
+  - title: "Nhu cầu và lịch xem"
+    slug: buyer-needs-and-viewings
+    index: 7
+  - title: "Giá và ưu đãi"
+    slug: property-pricing-and-incentives
+    index: 8
+  - title: "Giữ chỗ và phân bổ"
+    slug: unit-reservations-and-allocation
+    index: 9
+  - title: "Đặt cọc mua bán"
+    slug: purchase-deposits
+    index: 10
+  - title: "Hết hạn và xử lý cọc"
+    slug: deposit-expiry-and-settlement
+    index: 11
+  - title: "Hợp đồng mua bán"
+    slug: property-sale-contracts
+    index: 12
+  - title: "Ký kết và hiệu lực"
+    slug: contract-signing-and-effectiveness
+    index: 13
+  - title: "Lịch thanh toán"
+    slug: installment-schedules
+    index: 14
+  - title: "Thu tiền và đối soát"
+    slug: property-payment-reconciliation
+    index: 15
+  - title: "Công nợ và quá hạn"
+    slug: property-receivables-and-arrears
+    index: 16
+  - title: "Điều chỉnh mua bán"
+    slug: sale-contract-amendments
+    index: 17
+  - title: "Chuyển nhượng và hủy bán"
+    slug: sale-transfers-and-cancellations
+    index: 18
+  - title: "Tiến độ dự án"
+    slug: construction-progress
+    index: 19
+  - title: "Chuẩn bị bàn giao"
+    slug: handover-preparation
+    index: 20
+  - title: "Nghiệm thu bàn giao"
+    slug: property-handover-and-acceptance
+    index: 21
+  - title: "Hồ sơ sở hữu và hậu mãi"
+    slug: ownership-records-and-aftercare
+    index: 22
+  - title: "Danh mục mặt bằng thuê"
+    slug: leasable-space-inventory
+    index: 23
+  - title: "Đàm phán thuê"
+    slug: lease-negotiation
+    index: 24
+  - title: "Hợp đồng thuê và chiếm dụng"
+    slug: leases-and-occupancy
+    index: 25
+  - title: "Tiền thuê và điều chỉnh giá"
+    slug: rent-and-escalation
+    index: 26
+  - title: "Cọc thuê và bảo đảm"
+    slug: lease-deposits-and-guarantees
+    index: 27
+  - title: "Phí và quyết toán khai thác"
+    slug: service-charge-reconciliation
+    index: 28
+  - title: "Vận hành quan hệ thuê"
+    slug: tenancy-management
+    index: 29
+  - title: "Gia hạn và biến động thuê"
+    slug: lease-renewals-and-changes
+    index: 30
+  - title: "Trả mặt bằng và thanh lý"
+    slug: move-out-and-lease-settlement
+    index: 31
+  - title: "Hoa hồng và hợp tác"
+    slug: broker-commissions-and-partnerships
+    index: 32
+  - title: "Dữ liệu và liên thông"
+    slug: property-data-interoperability
+    index: 33
+  - title: "Báo cáo và kiểm soát"
+    slug: property-reporting-and-controls
+    index: 34
+  - title: "Thực hành xuyên suốt"
+    slug: property-sales-and-leasing-case-study
+    index: 35

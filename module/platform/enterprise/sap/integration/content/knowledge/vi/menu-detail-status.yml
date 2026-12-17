@@ -1,0 +1,3847 @@
+menu:
+- slug: integration-scope
+  title: Phạm vi tích hợp
+  childs:
+  - slug: integration-scope-001
+    title: Phác họa luồng S/4HANA, ứng dụng và đối tác trên một sơ đồ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-scope-002
+    title: Chốt hệ thống giữ dữ liệu gốc cho đơn hàng, đối tác và trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-scope-003
+    title: Phân định trách nhiệm giữa SAP, nền tảng tích hợp và bên nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-scope-004
+    title: Tách yêu cầu nghiệp vụ khỏi cách truyền thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-scope-005
+    title: Khoanh vùng dữ liệu và thao tác được phép qua ranh giới hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-scope-006
+    title: Đặt tiêu chí hoàn thành từ yêu cầu gửi đến chứng từ được ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-scope-007
+    title: Lập danh sách giả định cần xác minh với chủ hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-scope-008
+    title: Nhận diện rủi ro mất phản hồi, gửi trùng và ghi nhận một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-scope-009
+    title: Chọn giao diện được công bố để giữ lõi S/4HANA ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-scope-010
+    title: Xác lập bộ chứng cứ nghiệm thu cho từng luồng tích hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-contracts
+  title: Hợp đồng dữ liệu
+  childs:
+  - slug: data-contracts-001
+    title: Định nghĩa cấu trúc yêu cầu, phản hồi và mã lỗi dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-002
+    title: Phân biệt mã thông điệp, mã tương quan và khóa nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-003
+    title: Thống nhất khóa đơn theo đối tác, loại chứng từ và hệ thống nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-004
+    title: Quy định trường bắt buộc, giá trị rỗng và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-005
+    title: Chuẩn hóa múi giờ, ngày nghiệp vụ và dấu thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-006
+    title: Chốt đơn vị đo, số thập phân và mã tiền tệ tại ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-007
+    title: Quản lý bộ mã và bảng quy đổi có chủ sở hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-008
+    title: Mô tả giới hạn kích thước, số dòng và thời gian phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-009
+    title: Thiết kế lỗi đủ để bên gửi phân biệt sửa dữ liệu với thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-010
+    title: Quy định thay đổi tương thích và thay đổi cần phiên bản mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-contracts-011
+    title: Xuất bộ mẫu hợp lệ, sai định dạng và thiếu dữ liệu để kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: message-exchange-patterns
+  title: Mô hình trao đổi
+  childs:
+  - slug: message-exchange-patterns-001
+    title: Chọn đồng bộ khi bên gọi cần kết quả trong một phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-exchange-patterns-002
+    title: Thiết kế bất đồng bộ với phản hồi tiếp nhận và kết quả cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-exchange-patterns-003
+    title: Chọn xử lý theo lô cho dữ liệu lớn và cửa sổ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-exchange-patterns-004
+    title: Vẽ các điểm xác nhận trong chuỗi gửi, nhận và ghi chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-exchange-patterns-005
+    title: Xác định ý nghĩa thành công của HTTP so với kết quả nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-exchange-patterns-006
+    title: Đặt thời gian chờ theo khả năng thực tế của từng bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-exchange-patterns-007
+    title: Chọn cơ chế lưu đệm khi bên nhận gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-exchange-patterns-008
+    title: Thiết kế yêu cầu tra cứu trạng thái sau khi mất phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-exchange-patterns-009
+    title: Ước lượng tải đỉnh và sức chứa hàng đợi trước khi chọn mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-exchange-patterns-010
+    title: So sánh phương án theo độ trễ, khả năng phục hồi và chi phí vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interface-catalog
+  title: Danh mục giao diện
+  childs:
+  - slug: interface-catalog-001
+    title: Tìm API và nội dung tích hợp phù hợp trên SAP Business Accelerator Hub
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-catalog-002
+    title: Đối chiếu giao diện với edition, phiên bản và phạm vi S/4HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-catalog-003
+    title: Đọc tài liệu xác thực, phân trang, giới hạn và mã lỗi của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-catalog-004
+    title: Thử giao diện bằng bộ mẫu và ghi lại hành vi thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-catalog-005
+    title: Chọn nội dung chuẩn để cấu hình hoặc mở rộng có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-catalog-006
+    title: Lập danh mục chiều truyền, chủ sở hữu và phụ thuộc của giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-catalog-007
+    title: Ghi nhận điểm chưa đáp ứng và phương án bù ngoài lõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-catalog-008
+    title: Đánh dấu giao diện ngừng hỗ trợ và lập kế hoạch thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-catalog-009
+    title: Chốt hồ sơ lựa chọn giao diện cùng tiêu chí chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: s4hana-connectivity
+  title: Kết nối S/4HANA
+  childs:
+  - slug: s4hana-connectivity-001
+    title: Kiểm tra khả năng tích hợp theo Public Cloud, Private Cloud và on-premise
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-002
+    title: Xác định kịch bản giao tiếp được hỗ trợ cho từng luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-003
+    title: Tạo communication user với quyền đúng phạm vi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-004
+    title: Khai báo communication system và nhận diện hệ thống đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-005
+    title: Thiết lập communication arrangement theo kịch bản được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-006
+    title: Phân biệt cấu hình chiều vào và chiều ra trên S/4HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-007
+    title: Kiểm chứng xác thực và quyền truy cập bằng một yêu cầu tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-008
+    title: Lập ma trận endpoint cho môi trường phát triển, kiểm thử và sản xuất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-009
+    title: Xác minh đường mạng qua Cloud Connector khi kiến trúc yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-010
+    title: Chẩn đoán lỗi kết nối theo lớp mạng, chứng thực và phân quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: s4hana-connectivity-011
+    title: Lưu hồ sơ cấu hình và bằng chứng kết nối để bàn giao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: identity-and-security
+  title: Danh tính và bảo mật
+  childs:
+  - slug: identity-and-security-001
+    title: Chọn phương thức xác thực được cả hai đầu hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-002
+    title: Tách tài khoản kỹ thuật theo luồng, đối tác và môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-003
+    title: Lưu thông tin xác thực trong kho bảo mật thay vì mã iFlow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-004
+    title: Phân quyền tối thiểu cho triển khai, giám sát và xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-005
+    title: Thiết lập chứng chỉ TLS và xác minh chuỗi tin cậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-006
+    title: Lập lịch thay chứng chỉ với khoảng chuyển tiếp có kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-007
+    title: Thay API key và thông tin xác thực OAuth theo lịch đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-008
+    title: Lấy token, xử lý hết hạn và xin token mới theo luồng OAuth đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-009
+    title: Ẩn dữ liệu nhạy cảm khỏi nhật ký, lỗi và thông điệp cảnh báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-010
+    title: Quy định thời hạn lưu payload và quyền xem dữ liệu lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-security-011
+    title: Thu hồi quyền và thông tin xác thực khi ngừng giao diện hoặc đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rfc-and-bapi
+  title: RFC và BAPI
+  childs:
+  - slug: rfc-and-bapi-001
+    title: Xác minh RFC và BAPI có phù hợp với edition cùng chính sách hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rfc-and-bapi-002
+    title: Đọc chữ ký hàm, cấu trúc bảng và thông báo trả về của BAPI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rfc-and-bapi-003
+    title: Thiết lập kết nối RFC trong phạm vi quyền được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rfc-and-bapi-004
+    title: Ánh xạ tham số đầu vào và kiểm tra lỗi nghiệp vụ trong kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rfc-and-bapi-005
+    title: Làm rõ ranh giới giao dịch và yêu cầu commit của BAPI được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rfc-and-bapi-006
+    title: Kiểm chứng hành vi phiên làm việc trước khi phối hợp nhiều lời gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rfc-and-bapi-007
+    title: Xử lý hết thời gian chờ khi BAPI có thể đã tạo chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rfc-and-bapi-008
+    title: Tra cứu chứng từ theo khóa nguồn trước khi quyết định gọi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rfc-and-bapi-009
+    title: Đóng gói kết quả gọi BAPI thành hợp đồng ổn định cho bên dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: ale-and-idoc
+  title: ALE và IDoc
+  childs:
+  - slug: ale-and-idoc-001
+    title: Đọc control record, data record và status record của IDoc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-002
+    title: Đối chiếu message type, basic type và extension với hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-003
+    title: Thiết kế quy ước đối tác và định tuyến IDoc theo hệ thống nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-004
+    title: Kiểm tra partner profile cùng cổng truyền với đội sở hữu SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-005
+    title: Thiết lập luồng IDoc vào và kiểm chứng chứng từ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-006
+    title: Thiết lập luồng IDoc ra và đối chiếu dữ liệu nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-007
+    title: Phân biệt trạng thái truyền IDoc với kết quả xử lý nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-008
+    title: Lần theo lỗi tRFC để xác định điểm truyền chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-009
+    title: Đánh giá thứ tự hàng đợi qRFC và tác động khi một mục bị chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-010
+    title: Xử lý lại IDoc có kiểm tra khóa để tránh tạo thêm chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: ale-and-idoc-011
+    title: Lập bảng truy vết giữa mã IDoc, khóa nguồn và số chứng từ SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: soap-and-file-exchange
+  title: SOAP và tệp
+  childs:
+  - slug: soap-and-file-exchange-001
+    title: Đọc WSDL, thao tác dịch vụ và cấu trúc SOAP Fault
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: soap-and-file-exchange-002
+    title: Cấu hình lời gọi SOAP theo chính sách bảo mật của dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: soap-and-file-exchange-003
+    title: Phân loại lỗi truyền, SOAP Fault và lỗi trong phản hồi nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: soap-and-file-exchange-004
+    title: Thiết kế tệp trao đổi với mã hóa ký tự và dấu phân cách rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: soap-and-file-exchange-005
+    title: Quy định tên tệp, thư mục và dấu hiệu tệp đã ghi hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: soap-and-file-exchange-006
+    title: Thiết lập SFTP bằng khóa và xác minh dấu vân tay máy chủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: soap-and-file-exchange-007
+    title: Chọn lịch lấy tệp phù hợp với cửa sổ dữ liệu của bên gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: soap-and-file-exchange-008
+    title: Xử lý tệp rỗng, tệp dở dang và bản sao cùng nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: soap-and-file-exchange-009
+    title: Lưu trữ, cách ly và chuyển tệp sau khi xử lý thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: soap-and-file-exchange-010
+    title: Đối soát số bản ghi, tổng kiểm và chứng từ cho mỗi tệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pi-po-migration
+  title: Chuyển đổi PI/PO
+  childs:
+  - slug: pi-po-migration-001
+    title: Kiểm kê kênh, ánh xạ và phụ thuộc của luồng PI/PO hiện có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pi-po-migration-002
+    title: Đánh giá nội dung có thể tái sử dụng và phần cần thiết kế lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pi-po-migration-003
+    title: Đối chiếu adapter cùng tính năng đặc thù trước khi chọn đích chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pi-po-migration-004
+    title: Chuyển quy tắc định tuyến và ánh xạ thành đặc tả độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pi-po-migration-005
+    title: Nhận diện phụ thuộc vào mô-đun riêng, mã tùy chỉnh và thứ tự xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pi-po-migration-006
+    title: Chọn phạm vi thí điểm với dữ liệu và tiêu chí so sánh rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pi-po-migration-007
+    title: Chạy so sánh đầu ra mà không tạo hai lần chứng từ thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pi-po-migration-008
+    title: Lập kế hoạch chuyển kênh gửi và xử lý thông điệp còn tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pi-po-migration-009
+    title: Chốt điều kiện khôi phục tuyến cũ và ngừng luồng PI/PO
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iflow-setup
+  title: Khởi tạo iFlow
+  childs:
+  - slug: iflow-setup-001
+    title: Tổ chức package trong Cloud Integration theo miền và vòng đời phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-setup-002
+    title: Sao chép nội dung chuẩn và ghi lại phạm vi tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-setup-003
+    title: Dựng iFlow tối thiểu từ điểm nhận đến điểm gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-setup-004
+    title: Đặt tên thành phần để đọc được đường đi của thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-setup-005
+    title: Tách cấu hình môi trường bằng tham số bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-setup-006
+    title: Phân biệt body, header và property trong một lần xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-setup-007
+    title: Ghi và đọc Data Store với khóa truy vết và thời hạn lưu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-setup-008
+    title: Triển khai bản đầu và kiểm tra trạng thái chạy trên tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-setup-009
+    title: Gửi thông điệp mẫu rồi đối chiếu đầu ra với hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-setup-010
+    title: Xuất gói cấu hình và mô tả phụ thuộc cần cho lần triển khai tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: adapters-and-connections
+  title: Adapter và kết nối
+  childs:
+  - slug: adapters-and-connections-001
+    title: Chọn adapter theo giao thức, chiều truyền và khả năng môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-002
+    title: Cấu hình HTTP sender cùng giới hạn đầu vào của luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-003
+    title: Giới hạn đích gọi HTTP theo danh sách được phê duyệt cho từng môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-004
+    title: Phân biệt cấu hình OData với lời gọi HTTP thuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-005
+    title: Xử lý phân trang và giới hạn kết quả khi đọc OData
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-006
+    title: Ghi dữ liệu OData và kiểm tra phản hồi ở cấp thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-007
+    title: Kiểm chứng thao tác cập nhật cùng cơ chế chống ghi đè của API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-008
+    title: Cấu hình SOAP adapter và đối chiếu cấu trúc phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-009
+    title: Dùng ProcessDirect khi cần gọi luồng nội bộ cùng tenant
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-010
+    title: So sánh lưu tạm bằng Data Store và xếp hàng bằng JMS khi phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: adapters-and-connections-011
+    title: Chẩn đoán lỗi adapter bằng yêu cầu tối thiểu và mã tương quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: message-routing
+  title: Định tuyến thông điệp
+  childs:
+  - slug: message-routing-001
+    title: Rẽ nhánh theo đối tác, loại chứng từ và phiên bản hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-routing-002
+    title: Đặt nhánh mặc định cho dữ liệu không khớp điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-routing-003
+    title: Dùng local integration process để gom một đoạn xử lý có trách nhiệm rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-routing-004
+    title: Chọn gọi đồng bộ hoặc gửi một chiều theo nhu cầu phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-routing-005
+    title: Tách lô thành từng đơn vị xử lý có khóa truy vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-routing-006
+    title: Giữ thứ tự dòng khi tách và ghép lại chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-routing-007
+    title: Tổng hợp kết quả từng phần mà vẫn giữ được lỗi của từng dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-routing-008
+    title: Đánh giá multicast khi các nhánh có mức độ phụ thuộc khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-routing-009
+    title: Kiểm soát số lời gọi bên nhận khi xử lý một thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: message-routing-010
+    title: Vẽ lại đường đi thực tế để phát hiện nhánh bỏ sót và vòng gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: data-transformation
+  title: Biến đổi dữ liệu
+  childs:
+  - slug: data-transformation-001
+    title: Chuyển JSON sang XML và kiểm tra cấu trúc danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-002
+    title: Chuyển XML sang JSON mà không làm mất giá trị rỗng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-003
+    title: Đọc CSV có ký tự đặc biệt và trường chứa dấu phân cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-004
+    title: Xử lý namespace XML trong truy vấn và biến đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-005
+    title: Đặt Content Modifier cho giá trị tĩnh, header và thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-006
+    title: Dùng XSLT cho phép biến đổi phù hợp với cấu trúc XML
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-007
+    title: Chuẩn hóa dấu thời gian và múi giờ trước khi gửi SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-008
+    title: Chuyển số lượng và số tiền theo quy tắc làm tròn đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-009
+    title: Loại trường thừa và che dữ liệu trước khi chuyển qua ranh giới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-010
+    title: Giữ nguyên dữ liệu gốc cần thiết để điều tra sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: data-transformation-011
+    title: So sánh payload trước và sau biến đổi bằng bộ mẫu biên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: business-data-mapping
+  title: Ánh xạ nghiệp vụ
+  childs:
+  - slug: business-data-mapping-001
+    title: Xây message mapping từ hợp đồng nguồn đến hợp đồng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-mapping-002
+    title: Ánh xạ danh sách lặp mà không ghép nhầm ngữ cảnh dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-mapping-003
+    title: Quy đổi mã vật tư theo đối tác và phạm vi hệ thống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-mapping-004
+    title: Quy đổi mã địa điểm giao hàng với bảng giá trị được quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-mapping-005
+    title: Giữ khóa dòng nguồn để truy ngược phản hồi SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-mapping-006
+    title: Tách kiểm tra trường bắt buộc khỏi phép quy đổi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-mapping-007
+    title: Xử lý mã chưa có trong bảng quy đổi bằng lỗi có thể sửa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-mapping-008
+    title: Lập quy tắc mặc định có điều kiện và ghi rõ nguồn quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-mapping-009
+    title: Quản lý phiên bản bảng quy đổi cùng phiên bản luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: business-data-mapping-010
+    title: Đối chiếu toàn bộ dòng đầu ra với kỳ vọng của chủ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: groovy-scripting
+  title: Groovy có kiểm soát
+  childs:
+  - slug: groovy-scripting-001
+    title: Chọn Groovy khi bước dựng sẵn không đáp ứng yêu cầu cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groovy-scripting-002
+    title: Giới hạn script trong một trách nhiệm xử lý có thể kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groovy-scripting-003
+    title: Đọc và cập nhật body, header, property đúng phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groovy-scripting-004
+    title: Chọn cách đọc payload để giữ bộ nhớ trong giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groovy-scripting-005
+    title: Xử lý giá trị rỗng, kiểu dữ liệu và mã hóa ký tự nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groovy-scripting-006
+    title: Giữ việc gọi hệ thống đích trong thành phần có quản lý kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groovy-scripting-007
+    title: Trả lỗi có mã nghiệp vụ mà không lộ payload hoặc thông tin xác thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groovy-scripting-008
+    title: Rà soát thư viện và API được môi trường thực thi hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: groovy-scripting-009
+    title: Kiểm chứng script bằng đầu vào biên và kết quả mong đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iflow-exception-handling
+  title: Ngoại lệ trong iFlow
+  childs:
+  - slug: iflow-exception-handling-001
+    title: Đặt exception subprocess tại phạm vi cần thu hồi lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-002
+    title: Phân loại lỗi dữ liệu, xác thực, giới hạn tải và gián đoạn đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-003
+    title: Giữ mã lỗi gốc cùng khóa truy vết khi chuẩn hóa phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-004
+    title: Trả phản hồi an toàn cho bên gọi khi luồng thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-005
+    title: Phân biệt thông điệp đã xử lý với thông điệp chỉ được tiếp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-006
+    title: Đánh giá cơ chế thử lại của từng adapter trước khi bổ sung logic
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-007
+    title: Giới hạn số lần thử và giãn khoảng cách khi bên nhận quá tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-008
+    title: Dừng thử lại khi dữ liệu sai hoặc quyền truy cập bị từ chối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-009
+    title: Chuyển lỗi cần can thiệp sang nơi cách ly có chủ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-010
+    title: Giữ chứng cứ lỗi khi nhánh xử lý ngoại lệ kết thúc thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-exception-handling-011
+    title: Kiểm tra đường lỗi để phát hiện trường hợp bị báo thành công nhầm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-proxies
+  title: Tạo API proxy
+  childs:
+  - slug: api-proxies-001
+    title: Chọn API và nhóm ứng dụng cần công bố qua API Management
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-proxies-002
+    title: Tạo kết nối tới dịch vụ đích với cấu hình theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-proxies-003
+    title: Dựng API proxy với đường dẫn và tài nguyên nhất quán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-proxies-004
+    title: Chốt hợp đồng REST về tài nguyên, phương thức, tham số và mã trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-proxies-005
+    title: Tách xác thực phía ứng dụng khỏi thông tin xác thực tới SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-proxies-006
+    title: Giới hạn các thao tác đích được công bố qua proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-proxies-007
+    title: Định nghĩa sản phẩm API theo phạm vi sử dụng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-proxies-008
+    title: Đăng ký ứng dụng dùng API và quản lý thông tin truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-proxies-009
+    title: Xuất tài liệu cùng ví dụ gọi có thể kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-proxies-010
+    title: Kiểm chứng một yêu cầu xuyên proxy đến chứng từ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-policies
+  title: Chính sách API
+  childs:
+  - slug: api-policies-001
+    title: Chọn API key hoặc OAuth 2.0 để xác thực ứng dụng gọi API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-002
+    title: Xác minh token, hạn dùng và quyền truy cập trước khi gọi dịch vụ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-003
+    title: Đặt hạn mức theo ứng dụng để phân bổ năng lực dùng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-004
+    title: Hạn chế đột biến lưu lượng để bảo vệ hệ thống đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-005
+    title: Kiểm tra kích thước và cấu trúc yêu cầu ở cửa vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-006
+    title: Loại header nội bộ và trường nhạy cảm khỏi phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-007
+    title: Chuẩn hóa lỗi từ SAP thành mã mà bên gọi có thể xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-008
+    title: Chuyển đổi thông điệp tại proxy khi phạm vi biến đổi phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-009
+    title: Đánh giá cache theo độ nhạy dữ liệu và tính thay đổi của kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-010
+    title: Kiểm chứng hành vi quá hạn mức và hướng dẫn bên gọi thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-policies-011
+    title: Sắp thứ tự chính sách và đo tác động đến độ trễ API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: api-lifecycle
+  title: Vòng đời API
+  childs:
+  - slug: api-lifecycle-001
+    title: Chọn cách đánh phiên bản theo mức thay đổi hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-lifecycle-002
+    title: Cho hai phiên bản API cùng hoạt động trong giai đoạn chuyển tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-lifecycle-003
+    title: Theo dõi ứng dụng còn gọi phiên bản sắp ngừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-lifecycle-004
+    title: Thông báo lộ trình chuyển phiên bản kèm bộ mẫu kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-lifecycle-005
+    title: Đọc thống kê mã lỗi và độ trễ để phát hiện vấn đề ở proxy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-lifecycle-006
+    title: Truy vết yêu cầu qua proxy, iFlow và dịch vụ SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-lifecycle-007
+    title: Triển khai chính sách API với tiêu chí khôi phục cấu hình trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-lifecycle-008
+    title: Thu hồi khóa ứng dụng và dừng sản phẩm không còn sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: api-lifecycle-009
+    title: Lưu lịch sử cấu hình proxy cùng bằng chứng kiểm thử phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: trading-partner-management
+  title: Quản lý đối tác
+  childs:
+  - slug: trading-partner-management-001
+    title: Lập hồ sơ đối tác với định danh, liên hệ và phạm vi trao đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-partner-management-002
+    title: Kiểm tra khả năng Trading Partner Management trong môi trường được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-partner-management-003
+    title: Mô hình hóa hệ thống gửi, hệ thống nhận và định danh trao đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-partner-management-004
+    title: Thiết lập thỏa thuận đối tác theo loại chứng từ và chiều truyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-partner-management-005
+    title: Liên kết thỏa thuận với kênh, chứng chỉ và quy tắc ánh xạ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-partner-management-006
+    title: Tách cấu hình dùng chung khỏi khác biệt riêng của từng đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-partner-management-007
+    title: Kiểm chứng việc chọn đúng thỏa thuận bằng định danh trong thông điệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-partner-management-008
+    title: Tiếp nhận đối tác mới bằng bộ mẫu và tiêu chí vận hành chính thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-partner-management-009
+    title: Thay cấu hình đối tác trong khoảng hiệu lực đã thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: trading-partner-management-010
+    title: Đóng hồ sơ đối tác và xử lý chứng từ còn đang trao đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: edi-message-specifications
+  title: Hợp đồng EDI
+  childs:
+  - slug: edi-message-specifications-001
+    title: Chọn chuẩn, phiên bản và tập chứng từ EDI cùng đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-002
+    title: Đối chiếu đơn, xác nhận, giao hàng và hóa đơn trong chuỗi trao đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-003
+    title: Phân biệt MIG đặc tả thông điệp và MAG đặc tả ánh xạ trong Integration Advisor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-004
+    title: Tạo MIG cho ORDERS của UN/EDIFACT với trường và điều kiện dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-005
+    title: Quy định các nhóm lặp, bộ mã và ràng buộc giữa các trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-006
+    title: Tạo MAG ánh xạ ORDERS sang yêu cầu tạo đơn bán SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-007
+    title: Rà soát đề xuất ánh xạ bằng dữ liệu nghiệp vụ đã được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-008
+    title: Xuất tài nguyên MIG/MAG và kiểm chứng khi tích hợp vào iFlow
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-009
+    title: Phân biệt xác nhận tiếp nhận EDI với chấp nhận nghiệp vụ từng dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-010
+    title: Tạo mẫu kiểm chứng cho đoạn thiếu, mã sai và dòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: edi-message-specifications-011
+    title: Chốt phiên bản hợp đồng EDI cùng bộ mẫu được hai bên duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: b2b-channels
+  title: Kênh B2B
+  childs:
+  - slug: b2b-channels-001
+    title: Chọn AS2 hoặc SFTP theo thỏa thuận kết nối với đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: b2b-channels-002
+    title: Thiết lập định danh gửi và nhận cho kênh AS2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: b2b-channels-003
+    title: Kiểm chứng chữ ký, mã hóa và chứng chỉ trong trao đổi AS2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: b2b-channels-004
+    title: Thiết kế xử lý MDN theo chế độ và thời gian chờ đã thống nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: b2b-channels-005
+    title: Phân biệt MDN thành công với chứng từ được SAP chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: b2b-channels-006
+    title: Đặt quy tắc thư mục SFTP cho tệp gửi, nhận và phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: b2b-channels-007
+    title: Đối chiếu số điều khiển phong bì EDI với khóa chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: b2b-channels-008
+    title: Ngăn đọc lại tệp nhưng vẫn giữ khả năng phục hồi có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: b2b-channels-009
+    title: Thử tình huống mất kết nối sau khi đối tác đã nhận dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: b2b-channels-010
+    title: Lưu bằng chứng giao nhận để giải quyết tranh chấp với đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inbound-partner-orders
+  title: Đơn hàng đối tác
+  childs:
+  - slug: inbound-partner-orders-001
+    title: Nhận đơn mua của đối tác và xác định luồng tạo đơn bán SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-002
+    title: Kiểm tra định danh bên mua, bên nhận và đơn vị bán theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-003
+    title: Ánh xạ số đơn mua của đối tác vào tham chiếu truy vết SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-004
+    title: Đối chiếu mã vật tư, đơn vị đo và số lượng của từng dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-005
+    title: Chốt chính sách nhận toàn đơn hoặc nhận một phần với chủ nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-006
+    title: Tách phản hồi đã nhận đơn khỏi phản hồi chấp nhận từng dòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-007
+    title: Trả số đơn SAP cùng khóa dòng để đối tác tự đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-008
+    title: Phát hiện đơn gửi lại có cùng khóa nhưng nội dung đã đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-009
+    title: Xử lý sửa đơn và hủy đơn theo khả năng giao diện được chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-010
+    title: Định tuyến phản hồi theo hồ sơ đối tác đã nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-partner-orders-011
+    title: Đối soát trạng thái đơn giữa đối tác, iFlow và SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: inbound-supplier-invoices
+  title: Hóa đơn mua vào
+  childs:
+  - slug: inbound-supplier-invoices-001
+    title: Đặt luồng hóa đơn nhà cung cấp trong bối cảnh đơn mua của doanh nghiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-002
+    title: Liên kết hóa đơn với nhà cung cấp, đơn mua và dòng tham chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-003
+    title: Kiểm tra trường bắt buộc trước khi gọi giao diện nhận hóa đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-004
+    title: Nhận diện hóa đơn đến trước chứng từ nhận hàng của đơn mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-005
+    title: Chọn chờ, từ chối hoặc tiếp nhận theo khả năng SAP và quy tắc đã duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-006
+    title: Lưu hóa đơn chờ cùng lý do, điều kiện và hạn xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-007
+    title: Đưa hóa đơn chờ vào xử lý lại khi có chứng từ nhận hàng phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-008
+    title: Đối chiếu số lượng, số tiền và thuế theo dữ liệu chủ nghiệp vụ cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-009
+    title: Phản hồi trạng thái tiếp nhận khác với trạng thái hóa đơn đã ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-010
+    title: Ngăn hóa đơn gửi lại tạo thêm bản ghi theo khóa nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: inbound-supplier-invoices-011
+    title: Đối soát hóa đơn chờ và chuyển ngoại lệ quá hạn cho người phụ trách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-contracts
+  title: Hợp đồng sự kiện
+  childs:
+  - slug: event-contracts-001
+    title: Chọn sự kiện để thông báo thay đổi đã xảy ra trong hệ thống nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-contracts-002
+    title: Phân biệt sự kiện nghiệp vụ với yêu cầu thực hiện một lệnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-contracts-003
+    title: Xác định nguồn phát và khả năng sự kiện của edition S/4HANA
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-contracts-004
+    title: Quy định mã sự kiện, khóa đối tượng, thời điểm và phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-contracts-005
+    title: Chọn dữ liệu mang theo hoặc tham chiếu để bên nhận đọc bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-contracts-006
+    title: Thiết kế sự kiện tránh lộ thông tin nhạy cảm tới bên không liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-contracts-007
+    title: Định nghĩa phạm vi thứ tự theo đối tượng nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-contracts-008
+    title: Công bố điều kiện tương thích khi thêm hoặc đổi trường sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-contracts-009
+    title: Lập danh mục bên tiêu thụ và hành động phát sinh từ mỗi loại sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-contracts-010
+    title: Tạo bộ mẫu để bên phát và bên nhận kiểm thử độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-mesh-topics-and-queues
+  title: Topic và hàng đợi
+  childs:
+  - slug: event-mesh-topics-and-queues-001
+    title: Xác minh loại dịch vụ Event Mesh và tính năng tenant được cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-002
+    title: Đặt namespace và topic theo miền, đối tượng và loại sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-003
+    title: Tạo queue theo trách nhiệm của từng bên tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-004
+    title: Thiết lập subscription và thử các mẫu topic được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-005
+    title: Phân quyền phát, nhận và quản trị theo phạm vi ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-006
+    title: Cấu hình kết nối phát sự kiện từ nguồn được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-007
+    title: Chọn giao thức và thư viện kết nối theo khả năng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-008
+    title: Kiểm tra độ bền lưu trữ cùng giới hạn kích thước và tồn đọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-009
+    title: Đánh giá hàng đợi lỗi và thời hạn lưu theo khả năng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-010
+    title: Tách nhóm tiêu thụ độc lập để lỗi một ứng dụng không chặn tất cả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-mesh-topics-and-queues-011
+    title: Kiểm chứng tuyến topic đến queue bằng sự kiện có mã truy vết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: event-consumption
+  title: Tiêu thụ sự kiện
+  childs:
+  - slug: event-consumption-001
+    title: Chốt thời điểm ack dựa trên việc lưu nhận và xử lý nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-002
+    title: Thử lỗi trước và sau ack để quan sát hành vi giao lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-003
+    title: Xử lý sự kiện trùng bằng khóa nghiệp vụ tại bên tiêu thụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-004
+    title: Nhận diện sự kiện sai thứ tự theo phiên bản hoặc trạng thái đối tượng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-005
+    title: Chọn bỏ qua, chờ hoặc đọc lại nguồn khi nhận sự kiện cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-006
+    title: Giới hạn số xử lý song song theo năng lực hệ thống đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-007
+    title: Cách ly sự kiện có dữ liệu gây lỗi lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-008
+    title: Phân quyền xử lý lại sự kiện bị cách ly và ghi lịch sử thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-009
+    title: Theo dõi tốc độ nhận, tốc độ xử lý và tuổi sự kiện tồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-010
+    title: Phục hồi bên tiêu thụ sau gián đoạn mà không làm quá tải SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-011
+    title: Chọn phát lại từ broker hoặc bản lưu sự kiện theo khả năng đã kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: event-consumption-012
+    title: Đối chiếu thay đổi tại SAP với các sự kiện đã xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: idempotency-and-deduplication
+  title: Chống ghi nhận trùng
+  childs:
+  - slug: idempotency-and-deduplication-001
+    title: Phân biệt mã lần gửi với khóa nhận diện cùng một yêu cầu nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-002
+    title: Xác định phạm vi khóa theo đối tác, nguồn và loại chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-003
+    title: Chuẩn hóa khóa mà không gộp nhầm đơn của hai đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-004
+    title: Gắn dấu kiểm nội dung để phát hiện cùng khóa nhưng khác dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-005
+    title: Lưu ánh xạ từ khóa nguồn đến số chứng từ và kết quả phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-006
+    title: Đánh giá Idempotent Process Call trong phạm vi nhánh iFlow được gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-007
+    title: Kiểm chứng thời điểm lưu khóa khi nhánh được gọi thành công hoặc lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-008
+    title: Xác minh phạm vi lưu khóa, thời hạn giữ và hành vi sau hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-009
+    title: Ngăn hai bản gửi đồng thời cùng vượt qua bước kiểm tra khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-010
+    title: Tra cứu bên nhận để bù khoảng trống giữa ghi SAP và lưu kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-011
+    title: Trả lại kết quả đã ghi nhận cho lần gửi mới của cùng đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: idempotency-and-deduplication-012
+    title: Kiểm chứng số chứng từ bên nhận sau các lần gửi lặp và phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: transaction-recovery
+  title: Phục hồi giao dịch
+  childs:
+  - slug: transaction-recovery-001
+    title: Vẽ các trạng thái nhận yêu cầu, gọi SAP và trả kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-002
+    title: Xác minh kết quả khi hết thời gian chờ gọi SAP tạo chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-003
+    title: Tra cứu khóa tham chiếu trước khi cho phép gửi lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-004
+    title: Xử lý trường hợp SAP đã tạo đơn nhưng chưa lưu được số đơn ở trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-005
+    title: Khôi phục phản hồi khi bên gửi ngắt kết nối sau ghi nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-006
+    title: Phân tách dòng thành công và dòng lỗi khi đích hỗ trợ kết quả một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-007
+    title: Thử lại phần chưa hoàn tất mà không tạo lại phần đã thành công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-008
+    title: Đặt giới hạn lần thử, thời gian chờ và điểm chuyển người xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-009
+    title: Thiết kế xử lý bù bằng thao tác nghiệp vụ được SAP cho phép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-010
+    title: Ngăn xử lý lại cạnh tranh giữa tác vụ tự động và nhân viên vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: transaction-recovery-011
+    title: Lưu dấu vết quyết định phục hồi cùng kết quả cuối của từng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: document-reconciliation
+  title: Đối soát chứng từ
+  childs:
+  - slug: document-reconciliation-001
+    title: Chọn đối tượng và mốc thời gian làm căn cứ đối soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-reconciliation-002
+    title: Thu thập khóa nguồn, số chứng từ SAP và trạng thái bên nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-reconciliation-003
+    title: Phân biệt chưa đến hạn xử lý với chứng từ thật sự bị thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-reconciliation-004
+    title: Đối soát số đơn và số dòng giữa yêu cầu nguồn với SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-reconciliation-005
+    title: So sánh số lượng và tổng tiền sau quy đổi được chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-reconciliation-006
+    title: Phát hiện một khóa nguồn gắn với nhiều chứng từ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-reconciliation-007
+    title: Nhận diện chứng từ đã có nhưng phản hồi chưa tới đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-reconciliation-008
+    title: Lập danh sách sai lệch theo mức ảnh hưởng và chủ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-reconciliation-009
+    title: Chạy đối soát lại sau phục hồi để đóng từng sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: document-reconciliation-010
+    title: Lưu báo cáo đối soát cùng bằng chứng xác nhận của các bên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: contract-testing
+  title: Kiểm thử hợp đồng
+  childs:
+  - slug: contract-testing-001
+    title: Chuyển từng điều khoản giao diện thành trường hợp kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-002
+    title: Kiểm tra cấu trúc dữ liệu bằng schema và ràng buộc bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-003
+    title: Dựng hệ thống mô phỏng SAP với phản hồi thành công và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-004
+    title: Mô phỏng đối tác nhận phản hồi theo đúng định danh kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-005
+    title: Kiểm thử trường thiếu, mã sai và giá trị sát giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-006
+    title: Đối chiếu ánh xạ từng dòng bằng kết quả kỳ vọng đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-007
+    title: Kiểm tra lỗi trả ra có đủ mã, khóa và hướng xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-008
+    title: Chạy bộ kiểm thử tương thích giữa phiên bản cũ và mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-009
+    title: Dùng dữ liệu đã ẩn danh nhưng giữ đặc điểm cần kiểm chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: contract-testing-010
+    title: Đóng gói bộ kiểm thử hợp đồng làm điều kiện phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: resilience-testing
+  title: Kiểm thử khả năng phục hồi
+  childs:
+  - slug: resilience-testing-001
+    title: Ngắt phản hồi sau khi SAP đã ghi để kiểm tra kết quả chưa rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-testing-002
+    title: Gửi trùng bằng hai mã thông điệp với cùng khóa nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-testing-003
+    title: Gửi đồng thời hai yêu cầu cùng khóa để phát hiện tranh chấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-testing-004
+    title: Thay nội dung trong lần gửi lại để kiểm tra xung đột dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-testing-005
+    title: Gây lỗi ở một dòng để xác minh chính sách nhận một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-testing-006
+    title: Dừng bên nhận rồi đo số lần thử và thời gian chuyển cách ly
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-testing-007
+    title: Đưa sự kiện cũ đến sau sự kiện mới để kiểm tra trạng thái cuối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-testing-008
+    title: Dừng bên tiêu thụ sau cập nhật qua API mô phỏng nhưng trước ack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-testing-009
+    title: Kiểm thử trạng thái chờ khi hóa đơn đến trước phiếu nhận và điều kiện kích hoạt xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: resilience-testing-010
+    title: Đối soát sau từng phép thử để xác nhận không thiếu hoặc thừa chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: load-and-latency
+  title: Tải và độ trễ
+  childs:
+  - slug: load-and-latency-001
+    title: Lập hồ sơ tải từ số đối tác, tần suất và kích thước chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-latency-002
+    title: Thiết kế tập dữ liệu có lô lớn, nhiều dòng và khóa phân tán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-latency-003
+    title: Đo độ trễ từ lúc tiếp nhận đến lúc có kết quả nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-latency-004
+    title: Theo dõi thời gian phản hồi theo phân vị để thấy các yêu cầu chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-latency-005
+    title: Tăng tải từng bước và xác định nút thắt ở proxy, iFlow hoặc SAP
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-latency-006
+    title: Đo bộ nhớ và thời gian xử lý khi payload tăng kích thước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-latency-007
+    title: Kiểm tra giới hạn đồng thời và tốc độ rút hàng đợi sau gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-latency-008
+    title: Điều chỉnh kích thước lô cùng nhịp gửi theo kết quả đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: load-and-latency-009
+    title: Chốt năng lực vận hành và ngưỡng phải mở rộng hoặc giảm tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: iflow-releases
+  title: Phát hành iFlow
+  childs:
+  - slug: iflow-releases-001
+    title: Đóng phiên bản package cùng danh sách iFlow và tài nguyên phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-releases-002
+    title: Tách endpoint, thông tin xác thực và tham số khỏi gói chuyển môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-releases-003
+    title: Chọn cơ chế vận chuyển được tenant và tổ chức hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-releases-004
+    title: Kiểm tra quyền triển khai và cấu hình đích trước phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-releases-005
+    title: Xác nhận bảng quy đổi, chứng chỉ và hàng đợi đã sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-releases-006
+    title: Triển khai theo thứ tự phụ thuộc để tránh tuyến gọi chưa tồn tại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-releases-007
+    title: Chạy kiểm tra nhanh bằng dữ liệu được phép trên môi trường đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-releases-008
+    title: Chuyển lưu lượng theo cửa sổ đã thống nhất với đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-releases-009
+    title: Khôi phục phiên bản trước có xét thông điệp đang xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: iflow-releases-010
+    title: Ghi biên bản phát hành với người chịu trách nhiệm và điều kiện kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-observability
+  title: Quan sát vận hành
+  childs:
+  - slug: integration-observability-001
+    title: Chọn các chỉ số tiếp nhận, thành công, lỗi và chưa rõ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-002
+    title: Truy vết một khóa nghiệp vụ qua Message Processing Log
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-003
+    title: Gắn mã tương quan xuyên proxy, iFlow, SAP và phản hồi đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-004
+    title: Bật trace có thời hạn để điều tra một lỗi cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-005
+    title: Lọc và che payload trước khi cho phép người vận hành xem
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-006
+    title: Theo dõi độ sâu hàng đợi cùng tuổi thông điệp cũ nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-007
+    title: Theo dõi lỗi API theo ứng dụng và loại phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-008
+    title: Phát hiện đối tác ngừng gửi bằng lịch kỳ vọng có căn cứ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-009
+    title: Đặt cảnh báo chứng chỉ hết hạn, lỗi xác thực và nghẽn luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-010
+    title: Chọn ngưỡng cảnh báo theo ảnh hưởng và tránh báo lặp cùng sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-observability-011
+    title: Liên kết cảnh báo với hướng dẫn xử lý và người trực chịu trách nhiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: incident-response
+  title: Ứng cứu sự cố
+  childs:
+  - slug: incident-response-001
+    title: Phân loại sự cố theo mất dữ liệu, trùng chứng từ và chậm xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incident-response-002
+    title: Khoanh phạm vi ảnh hưởng bằng khóa, đối tác và khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incident-response-003
+    title: Thu bằng chứng tối thiểu trước khi thay cấu hình hoặc xử lý lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incident-response-004
+    title: Xử lý lỗi chứng chỉ sau khi xác minh bên nào thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incident-response-005
+    title: Khôi phục kênh SFTP khi tệp tồn mà không lấy lại tệp đã hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incident-response-006
+    title: Gỡ nghẽn hàng đợi theo nguyên nhân và thứ tự nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incident-response-007
+    title: Tạm dừng tuyến tạo chứng từ khi xuất hiện dấu hiệu ghi nhận trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incident-response-008
+    title: Lấy danh sách kết quả chưa rõ để tra cứu trước khi phát lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incident-response-009
+    title: Thông báo trạng thái sự cố cho đúng đầu mối theo mức ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: incident-response-010
+    title: Đóng sự cố sau đối soát và lập hành động ngăn tái diễn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interface-change-management
+  title: Quản lý thay đổi
+  childs:
+  - slug: interface-change-management-001
+    title: Phân tích ảnh hưởng khi S/4HANA đổi phiên bản giao diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-change-management-002
+    title: Kiểm soát thay đổi bộ mã vật tư và định danh đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-change-management-003
+    title: Đồng bộ hiệu lực bảng quy đổi với thời điểm phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-change-management-004
+    title: Đánh giá ảnh hưởng của thay đổi khóa chống trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-change-management-005
+    title: Chuyển cấu hình đối tác có kiểm thử hai chiều trước hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-change-management-006
+    title: Duy trì bộ kiểm thử hồi quy theo các lỗi đã từng xảy ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-change-management-007
+    title: Ghi nhận thay đổi giới hạn dịch vụ và điều chỉnh năng lực luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-change-management-008
+    title: Rà soát nội dung chuẩn đã tùy chỉnh khi nhà cung cấp cập nhật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-change-management-009
+    title: Quyết định ngừng giao diện sau khi đối tác và thông điệp tồn đã chuyển hết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: partner-integration-project
+  title: Dự án đối tác
+  childs:
+  - slug: partner-integration-project-001
+    title: Chốt PO-4711 của đối tác A gồm 3 chiếc M1 và 5 chiếc M2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-002
+    title: Gửi MSG-A1 rồi làm mất phản hồi sau khi SAP đã tạo đơn bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-003
+    title: Gửi lại PO-4711 bằng MSG-A2 để kích hoạt kiểm tra khóa nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-004
+    title: Gửi đồng thời hai bản PO-4711 và kiểm chứng chỉ một lượt tạo đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-005
+    title: Xác nhận sau khi gửi lại chỉ có một đơn bán SAP gồm 3 chiếc M1 và 5 chiếc M2
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-006
+    title: Trả cùng số đơn SAP cho MSG-A2 về đúng đối tác A
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-007
+    title: Cho đối tác B gửi PO-4711 và chứng minh khóa không bị gộp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-008
+    title: Gửi lại PO-4711 đã đổi một dòng để kiểm tra phản hồi xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-009
+    title: Đối chiếu số lượt chuyển thông điệp với số đơn tại đích sau một đợt gửi trùng có tải tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-010
+    title: Nhận hóa đơn mua vào trước chứng từ nhận hàng trong luồng mua riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-011
+    title: Bổ sung phiếu nhận GR-C rồi đối soát khoản phải trả 200.000 đồng khi đối tác gửi lặp hóa đơn INV-C
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-012
+    title: Khôi phục sau gián đoạn rồi đối soát đơn, hóa đơn và phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: partner-integration-project-013
+    title: Nộp sơ đồ, cấu hình, nhật ký và báo cáo làm bằng chứng nghiệm thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-handover
+  title: Bàn giao vận hành
+  childs:
+  - slug: integration-handover-001
+    title: Lập danh sách giao diện cùng chủ nghiệp vụ và chủ kỹ thuật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-handover-002
+    title: Bàn giao cấu hình môi trường và nơi quản lý thông tin xác thực theo quyền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-handover-003
+    title: Viết hướng dẫn tra cứu kết quả khi đối tác báo mất phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-handover-004
+    title: Bàn giao quy trình xử lý lại có kiểm tra chống trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-handover-005
+    title: Diễn tập khôi phục luồng với người trực tiếp nhận vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-handover-006
+    title: Chốt lịch đối soát, thời hạn lưu và trách nhiệm xử lý sai lệch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-handover-007
+    title: Chốt chủ phát hành, quyền khôi phục phiên bản trước và đầu mối đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-handover-008
+    title: Bàn giao tồn đọng có thời hạn và tiêu chí đóng từng hạng mục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-handover-009
+    title: Ký nghiệm thu khi đội vận hành tự truy vết và xử lý được tình huống mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-handover-010
+    title: Trình diễn luồng xử lý đơn gửi lặp khi phỏng vấn tích hợp và chứng minh số chứng từ thực tạo ở đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

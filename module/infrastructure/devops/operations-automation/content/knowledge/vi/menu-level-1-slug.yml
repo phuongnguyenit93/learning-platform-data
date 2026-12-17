@@ -1,0 +1,94 @@
+menu:
+  - title: "Nền tảng tự động hóa"
+    slug: automation-foundations
+    index: 0
+  - title: "Đặc tả tác vụ"
+    slug: task-specification
+    index: 1
+  - title: "Môi trường đa nền tảng"
+    slug: cross-platform-environments
+    index: 2
+  - title: "Thiết kế dòng lệnh"
+    slug: cli-design
+    index: 3
+  - title: "Lập trình Bash"
+    slug: bash-scripting
+    index: 4
+  - title: "Lập trình PowerShell"
+    slug: powershell-scripting
+    index: 5
+  - title: "Lập trình Python"
+    slug: python-scripting
+    index: 6
+  - title: "Cấu hình và inventory"
+    slug: configuration-and-inventory
+    index: 7
+  - title: "Kiểm tra trước khi chạy"
+    slug: preflight-checks
+    index: 8
+  - title: "Thực thi tiến trình"
+    slug: process-execution
+    index: 9
+  - title: "Chạy lặp an toàn"
+    slug: idempotent-execution
+    index: 10
+  - title: "Trạng thái và checkpoint"
+    slug: state-and-checkpoints
+    index: 11
+  - title: "Khóa và đồng thời"
+    slug: locking-and-concurrency
+    index: 12
+  - title: "Tệp và artifact"
+    slug: files-and-artifacts
+    index: 13
+  - title: "Điều khiển từ xa"
+    slug: remote-execution
+    index: 14
+  - title: "Tích hợp HTTP API"
+    slug: http-api-integration
+    index: 15
+  - title: "Bí mật và phân quyền"
+    slug: secrets-and-access-control
+    index: 16
+  - title: "Gói và dịch vụ"
+    slug: packages-and-services
+    index: 17
+  - title: "Lập lịch tác vụ"
+    slug: task-scheduling
+    index: 18
+  - title: "Triển khai theo đợt"
+    slug: batched-rollouts
+    index: 19
+  - title: "Xác minh kết quả"
+    slug: result-verification
+    index: 20
+  - title: "Khôi phục và quay lui"
+    slug: recovery-and-rollback
+    index: 21
+  - title: "Xử lý lỗi và thử lại"
+    slug: error-handling-and-retries
+    index: 22
+  - title: "Nhật ký và quan sát"
+    slug: logging-and-observability
+    index: 23
+  - title: "Kiểm thử và chất lượng"
+    slug: testing-and-quality
+    index: 24
+  - title: "Đóng gói công cụ"
+    slug: tool-packaging
+    index: 25
+  - title: "Bảo vệ bản phát hành"
+    slug: release-security
+    index: 26
+  - title: "Phân phối và cập nhật"
+    slug: distribution-and-updates
+    index: 27
+  - title: "Tích hợp CI/CD"
+    slug: ci-cd-integration
+    index: 28
+  - title: "Vận hành và bảo trì"
+    slug: operations-and-maintenance
+    index: 29
+  - title: "Bài thực hành tổng hợp"
+    slug: integrated-exercises
+    index: 30

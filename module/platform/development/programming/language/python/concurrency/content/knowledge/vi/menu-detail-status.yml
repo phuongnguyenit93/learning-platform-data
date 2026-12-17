@@ -1,0 +1,3313 @@
+menu:
+- slug: concurrency-fundamentals
+  title: Nền tảng đồng thời
+  childs:
+  - slug: concurrency-fundamentals-001
+    title: Phân biệt đồng thời, song song và thực thi bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-fundamentals-002
+    title: Tác vụ CPU-bound, I/O-bound và khối lượng công việc hỗn hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-fundamentals-003
+    title: Luồng, tiến trình, coroutine và tài nguyên mà mỗi mô hình sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-fundamentals-004
+    title: Lịch chạy, chuyển ngữ cảnh và thứ tự thực thi không xác định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-fundamentals-005
+    title: Trạng thái dùng chung, message passing và quyền sở hữu dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-fundamentals-006
+    title: Thông lượng, độ trễ, khả năng đáp ứng và hiệu quả sử dụng tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-fundamentals-007
+    title: Tác động của chi phí điều phối khi tác vụ quá nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-fundamentals-008
+    title: Xác định yêu cầu về thứ tự, lỗi, hủy và hoàn tất trước khi triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: python-gil
+  title: Python và GIL
+  childs:
+  - slug: python-gil-001
+    title: Vai trò của interpreter và khác biệt giữa các triển khai Python
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-gil-002
+    title: GIL trong CPython và giới hạn khi chạy mã Python bằng nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-gil-003
+    title: Thao tác I/O và thư viện native có thể giải phóng GIL
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-gil-004
+    title: Vì sao GIL không thay thế khóa bảo vệ bất biến dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-gil-005
+    title: Khác biệt giữa tính an toàn của một thao tác và của chuỗi thao tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-gil-006
+    title: Bản dựng free-threaded, khả năng hỗ trợ và yêu cầu kiểm tra môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-gil-007
+    title: Ảnh hưởng của extension native và thư viện bên thứ ba đến tính an toàn luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: python-gil-008
+    title: Lựa chọn dựa trên đo đạc thay vì suy luận rằng mọi tác vụ CPU đều giống nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: execution-model-selection
+  title: Chọn mô hình thực thi
+  childs:
+  - slug: execution-model-selection-001
+    title: Chọn threading cho I/O đồng bộ và thư viện có API chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-selection-002
+    title: Chọn multiprocessing cho CPU và nhu cầu cách ly trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-selection-003
+    title: Chọn asyncio cho nhiều hoạt động I/O có API awaitable
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-selection-004
+    title: So sánh chi phí tạo worker, bộ nhớ, truyền dữ liệu và chuyển ngữ cảnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-selection-005
+    title: Nhận diện giới hạn của thư viện không hỗ trợ cách thực thi đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-selection-006
+    title: Phối hợp event loop với thread pool hoặc process pool cho tác vụ hỗn hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-selection-007
+    title: InterpreterPoolExecutor, cách ly interpreter và giới hạn thư viện khi được hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-selection-008
+    title: Xây dựng bảng quyết định theo tải, môi trường triển khai và yêu cầu vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: execution-model-selection-009
+    title: Xác định trường hợp thực thi tuần tự đơn giản và hiệu quả hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thread-lifecycle
+  title: Vòng đời luồng
+  childs:
+  - slug: thread-lifecycle-001
+    title: Tạo Thread bằng target hoặc lớp kế thừa và truyền tham số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-lifecycle-002
+    title: start, run, join và khác biệt giữa khởi động với gọi hàm trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-lifecycle-003
+    title: Theo dõi trạng thái sống, tên luồng và định danh để gỡ lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-lifecycle-004
+    title: Luồng daemon, luồng thường và hành vi khi tiến trình kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-lifecycle-005
+    title: Truyền kết quả và lỗi từ luồng về bên điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-lifecycle-006
+    title: threading.excepthook và giới hạn của xử lý lỗi tại luồng gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-lifecycle-007
+    title: Dừng luồng bằng tín hiệu hợp tác thay vì giả định có thể cưỡng bức an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-lifecycle-008
+    title: Quản lý tài nguyên cục bộ của worker và giải phóng trong finally
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-lifecycle-009
+    title: Thiết kế luồng sống lâu với vòng lặp nhận việc và điều kiện kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shared-state-and-races
+  title: Trạng thái và tranh chấp
+  childs:
+  - slug: shared-state-and-races-001
+    title: Race condition, lost update và thao tác đọc sửa ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-and-races-002
+    title: Xác định vùng tới hạn và bất biến cần giữ khi nhiều worker truy cập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-and-races-003
+    title: Kiểm tra rồi hành động và lỗi time-of-check to time-of-use
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-and-races-004
+    title: Không dựa vào bytecode hoặc tính nguyên tử tình cờ của container
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-and-races-005
+    title: Ưu tiên dữ liệu bất biến, bản sao và quyền sở hữu đơn nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-and-races-006
+    title: Phân biệt chia sẻ tham chiếu giữa luồng với sao chép dữ liệu giữa tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-and-races-007
+    title: Thu nhỏ phạm vi dữ liệu dùng chung trước khi thêm khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-and-races-008
+    title: Nhận diện lỗi chỉ xuất hiện dưới lịch chạy hiếm hoặc tải cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shared-state-and-races-009
+    title: Mô phỏng xen kẽ thao tác để giải thích nguyên nhân sai dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: locks-and-deadlocks
+  title: Khóa và deadlock
+  childs:
+  - slug: locks-and-deadlocks-001
+    title: threading.Lock và bảo vệ vùng tới hạn bằng context manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-deadlocks-002
+    title: RLock và tình huống cần khóa cho phép tái nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-deadlocks-003
+    title: acquire có timeout, release và xử lý lỗi khi đang giữ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-deadlocks-004
+    title: Thứ tự lấy nhiều khóa và các điều kiện gây deadlock
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-deadlocks-005
+    title: Tránh I/O chặn hoặc callback không kiểm soát trong vùng giữ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-deadlocks-006
+    title: Livelock, starvation và giới hạn về tính công bằng của khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-deadlocks-007
+    title: Khóa theo khóa dữ liệu để giảm tranh chấp trên tài nguyên độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-deadlocks-008
+    title: Phát hiện deadlock qua stack dump và thông tin worker đang chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: locks-and-deadlocks-009
+    title: Thiết kế giao diện bảo vệ toàn bộ bất biến thay vì từng thuộc tính rời rạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thread-synchronization
+  title: Tín hiệu đồng bộ luồng
+  childs:
+  - slug: thread-synchronization-001
+    title: Event cho tín hiệu dừng, sẵn sàng và phối hợp nhiều worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-synchronization-002
+    title: Condition cùng vòng lặp kiểm tra predicate khi thức dậy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-synchronization-003
+    title: wait, notify, notify_all và quan hệ với khóa đi kèm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-synchronization-004
+    title: threading.Semaphore và BoundedSemaphore để giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-synchronization-005
+    title: Barrier, các pha phối hợp và xử lý BrokenBarrierError
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-synchronization-006
+    title: threading.local cho trạng thái riêng từng luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-synchronization-007
+    title: Phân biệt thông báo một lần với trạng thái điều kiện tồn tại lâu dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-synchronization-008
+    title: Thiết kế timeout và đường thoát khi một bên tham gia thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thread-queues
+  title: Hàng đợi luồng
+  childs:
+  - slug: thread-queues-001
+    title: Queue, LifoQueue, PriorityQueue và SimpleQueue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-queues-002
+    title: Mô hình producer-consumer và hàng đợi có sức chứa giới hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-queues-003
+    title: put, get có timeout và xử lý Empty hoặc Full
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-queues-004
+    title: task_done, join và bất biến giữa nhận việc với xác nhận hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-queues-005
+    title: Sentinel kết thúc cùng số lượng consumer và thứ tự gửi tín hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-queues-006
+    title: Cơ chế shutdown của Queue khi phiên bản hỗ trợ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-queues-007
+    title: Tránh dùng qsize, empty hoặc full để suy luận an toàn về lịch chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-queues-008
+    title: Đẩy kết quả, lỗi và yêu cầu hủy qua các kênh rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-queues-009
+    title: Dừng producer trước khi drain hoặc kết thúc consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: thread-pools
+  title: Thread pool
+  childs:
+  - slug: thread-pools-001
+    title: ThreadPoolExecutor, submit và giới hạn max_workers
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-002
+    title: Dùng context manager để quản lý vòng đời executor
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-003
+    title: Khởi tạo trạng thái riêng của worker bằng initializer khi cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-004
+    title: So sánh submit với map theo cách nhận đầu vào và trả kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-005
+    title: Giới hạn đầu vào bằng buffersize khi được hỗ trợ hoặc cửa sổ submit hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-006
+    title: Deadlock khi worker chờ Future cần chính pool đang đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-007
+    title: Ảnh hưởng của tác vụ dài đến công bằng và độ trễ của tác vụ ngắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-008
+    title: shutdown, cancel_futures và phân biệt việc chưa chạy với việc đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: thread-pools-009
+    title: Chọn pool dùng chung hoặc pool riêng theo vòng đời và loại tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: futures-and-results
+  title: Future và kết quả
+  childs:
+  - slug: futures-and-results-001
+    title: Vòng đời pending, running, finished và cancelled của concurrent.futures.Future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-and-results-002
+    title: result, exception, done và timeout khi chờ Future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-and-results-003
+    title: cancel chỉ thành công trước khi công việc bắt đầu trong các executor phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-and-results-004
+    title: add_done_callback và ngữ cảnh callback có thể được gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-and-results-005
+    title: as_completed để thu kết quả theo thứ tự hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-and-results-006
+    title: wait với FIRST_COMPLETED, FIRST_EXCEPTION và ALL_COMPLETED
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-and-results-007
+    title: Giữ ánh xạ Future về đầu vào để liên hệ kết quả và lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-and-results-008
+    title: Phân biệt timeout của thao tác chờ với giới hạn thời gian chạy tác vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: futures-and-results-009
+    title: Tránh callback nặng, khóa vòng tròn và Future không được quan sát lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-lifecycle
+  title: Vòng đời tiến trình
+  childs:
+  - slug: process-lifecycle-001
+    title: Tạo Process, truyền tham số và quản lý start, join, is_alive
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-002
+    title: exitcode, lỗi worker và phát hiện tiến trình kết thúc bất thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-003
+    title: spawn, fork, forkserver và lựa chọn multiprocessing context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-004
+    title: Bảo vệ điểm vào bằng if __name__ == '__main__'
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-005
+    title: Khác biệt nền tảng và mặc định start method giữa các phiên bản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-006
+    title: Yêu cầu import được module cùng khả năng serialize hàm và đối số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-007
+    title: Tài nguyên được kế thừa hoặc phải khởi tạo lại trong tiến trình con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-008
+    title: Daemon process, tiến trình con và giới hạn vòng đời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-lifecycle-009
+    title: Dừng hợp tác trước khi cân nhắc terminate hoặc kill
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interprocess-communication
+  title: Giao tiếp tiến trình
+  childs:
+  - slug: interprocess-communication-001
+    title: Pipe và Connection cho trao đổi giữa các tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-communication-002
+    title: multiprocessing.Queue, SimpleQueue và kênh nhiều producer-consumer
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-communication-003
+    title: Chi phí pickle, sao chép dữ liệu và giới hạn kiểu đối tượng truyền được
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-communication-004
+    title: Thiết kế thông điệp có mã công việc, loại dữ liệu và trạng thái kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-communication-005
+    title: Thứ tự thông điệp từ nhiều producer và nhu cầu gắn số thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-communication-006
+    title: Feeder thread của Queue và nguy cơ treo khi join sai thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-communication-007
+    title: Đóng đầu kênh, báo EOF và xử lý worker mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-communication-008
+    title: Giới hạn bộ đệm và điều tiết producer khi consumer chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-communication-009
+    title: Không truyền khóa, kết nối hoặc tài nguyên không tương thích qua kênh tùy tiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interprocess-shared-data
+  title: Dữ liệu giữa tiến trình
+  childs:
+  - slug: interprocess-shared-data-001
+    title: Value, Array và đồng bộ các thao tác cập nhật phức hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-shared-data-002
+    title: SharedMemory cho dữ liệu lớn và trách nhiệm close hoặc unlink
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-shared-data-003
+    title: Tách mô tả dữ liệu khỏi vùng nhớ để truyền thông tin hiệu quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-shared-data-004
+    title: Manager và proxy cho dữ liệu dùng chung qua tiến trình quản lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-shared-data-005
+    title: Đánh đổi giữa proxy thuận tiện với chi phí giao tiếp và tính nguyên tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-shared-data-006
+    title: Lock, RLock, Event, Condition và Semaphore trong multiprocessing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-shared-data-007
+    title: Nguy cơ trạng thái dở dang khi cưỡng bức dừng tiến trình đang giữ khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-shared-data-008
+    title: Quy định quyền sở hữu, vòng đời và đồng bộ khi dùng shared memory
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interprocess-shared-data-009
+    title: Giảm sao chép bằng chia phân vùng dữ liệu và gom kết quả từng phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: process-pools
+  title: Process pool
+  childs:
+  - slug: process-pools-001
+    title: ProcessPoolExecutor và lựa chọn mp_context phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-pools-002
+    title: multiprocessing.Pool với apply_async, map, imap và imap_unordered
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-pools-003
+    title: Chọn chunksize và đánh đổi giữa chi phí truyền với cân bằng tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-pools-004
+    title: Giới hạn lượng công việc đang chờ và đọc kết quả dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-pools-005
+    title: Initializer để thiết lập dữ liệu hoặc tài nguyên trong từng worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-pools-006
+    title: Tái sử dụng worker, tái tạo worker và giới hạn phiên bản của cấu hình liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-pools-007
+    title: BrokenProcessPool, lỗi serialize và lỗi khiến worker chết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-pools-008
+    title: Không gọi lại điều phối executor từ bên trong tác vụ process pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: process-pools-009
+    title: Đóng pool, chờ hoàn tất và dọn tài nguyên khi có lỗi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multiprocessing-safety
+  title: An toàn đa tiến trình
+  childs:
+  - slug: multiprocessing-safety-001
+    title: Tránh fork từ tiến trình có nhiều luồng và khóa đang được giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiprocessing-safety-002
+    title: Khởi tạo kết nối mạng, kết nối cơ sở dữ liệu và thư viện native đúng phía worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiprocessing-safety-003
+    title: Định nghĩa hàm worker ở phạm vi module để tương thích spawn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiprocessing-safety-004
+    title: Giới hạn của lambda, closure và đối tượng phụ thuộc trạng thái toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiprocessing-safety-005
+    title: Khác biệt khi chạy từ script, notebook, môi trường tương tác và ứng dụng đóng gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiprocessing-safety-006
+    title: freeze_support khi phù hợp với cách phân phối ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiprocessing-safety-007
+    title: Giới hạn số CPU được phép dùng, quota container và khả năng oversubscription
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiprocessing-safety-008
+    title: Xử lý tín hiệu, KeyboardInterrupt và trách nhiệm điều phối ở tiến trình chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multiprocessing-safety-009
+    title: Thu gom tiến trình con, kênh IPC và vùng nhớ chia sẻ sau thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coroutines-and-await
+  title: Coroutine và await
+  childs:
+  - slug: coroutines-and-await-001
+    title: Hàm async def, đối tượng coroutine và thời điểm thân hàm bắt đầu chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-await-002
+    title: Awaitable, coroutine, Task và asyncio.Future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-await-003
+    title: await nhường quyền điều khiển khi thao tác cần chờ thay vì luôn tạo chuyển lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-await-004
+    title: Thực thi đồng bộ trong coroutine và giới hạn hợp tác của asyncio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-await-005
+    title: Chuỗi await tuần tự và khởi động nhiều công việc bằng Task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-await-006
+    title: Lỗi coroutine chưa được await và tác vụ được tạo nhưng không theo dõi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-await-007
+    title: async with và async for trong quản lý tài nguyên bất đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutines-and-await-008
+    title: Tách hàm xử lý CPU khỏi lớp điều phối coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asyncio-event-loop
+  title: Vòng lặp asyncio
+  childs:
+  - slug: asyncio-event-loop-001
+    title: asyncio.run và ranh giới sở hữu event loop của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-event-loop-002
+    title: asyncio.Runner khi cần nhiều lần gọi trong cùng vòng đời được kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-event-loop-003
+    title: get_running_loop và giới hạn khi chưa có vòng lặp đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-event-loop-004
+    title: Callback sẵn sàng, timer và đăng ký bằng call_soon hoặc call_later
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-event-loop-005
+    title: loop.time cùng lập lịch theo mốc thời gian đơn điệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-event-loop-006
+    title: Đặc điểm selector, proactor và khả năng hỗ trợ I/O theo nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-event-loop-007
+    title: Không chạy vòng lặp lồng nhau trong notebook hoặc framework đang sở hữu loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-event-loop-008
+    title: Tác vụ chặn làm đình trệ toàn bộ vòng lặp và cách nhận diện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-event-loop-009
+    title: Chế độ debug và cảnh báo callback chạy chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asyncio-tasks-and-futures
+  title: Task và Future asyncio
+  childs:
+  - slug: asyncio-tasks-and-futures-001
+    title: create_task, đặt tên Task và giữ tham chiếu đến công việc đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-tasks-and-futures-002
+    title: Theo dõi done, result, exception và callback khi Task hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-tasks-and-futures-003
+    title: asyncio.Future để nối API callback với cơ chế await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-tasks-and-futures-004
+    title: Đặt kết quả hoặc lỗi đúng một lần và xử lý Future đã bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-tasks-and-futures-005
+    title: Phân biệt asyncio.Future với concurrent.futures.Future
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-tasks-and-futures-006
+    title: Giới hạn an toàn luồng của đối tượng asyncio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-tasks-and-futures-007
+    title: Cách task factory hoặc eager execution có thể làm đổi thời điểm bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-tasks-and-futures-008
+    title: Tránh tác vụ nền sống ngoài phạm vi tài nguyên mà nó cần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-tasks-and-futures-009
+    title: Thiết lập điểm thu lỗi cho Task không được chờ trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: coroutine-coordination
+  title: Phối hợp coroutine
+  childs:
+  - slug: coroutine-coordination-001
+    title: gather với thứ tự kết quả theo đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-coordination-002
+    title: gather khi có lỗi và ảnh hưởng của return_exceptions
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-coordination-003
+    title: wait với điều kiện hoàn tất và trách nhiệm xử lý tập pending
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-coordination-004
+    title: as_completed để tiêu thụ theo thứ tự hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-coordination-005
+    title: Chọn Task hoặc coroutine đúng hợp đồng của từng API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-coordination-006
+    title: Khởi động tác vụ độc lập trước khi chờ để tránh waterfall
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-coordination-007
+    title: Phân biệt lỗi một tác vụ với việc hủy chính thao tác điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-coordination-008
+    title: Không giả định mọi tác vụ còn lại tự bị hủy khi một tác vụ thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: coroutine-coordination-009
+    title: Thu toàn bộ kết quả hoặc lỗi trước khi kết thúc phạm vi điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: structured-task-groups
+  title: Nhóm tác vụ
+  childs:
+  - slug: structured-task-groups-001
+    title: TaskGroup và phạm vi sống có cấu trúc của tác vụ con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-task-groups-002
+    title: Tạo Task trong nhóm và chờ nhóm hoàn tất khi thoát context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-task-groups-003
+    title: Lỗi một tác vụ con, hủy các tác vụ liên quan và chờ cleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-task-groups-004
+    title: ExceptionGroup, BaseExceptionGroup và xử lý bằng except*
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-task-groups-005
+    title: Nhóm lồng nhau cùng sự lan truyền lỗi và hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-task-groups-006
+    title: Phân biệt chính sách TaskGroup với gather
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-task-groups-007
+    title: Thiết kế xử lý lỗi từng phần ngay trong tác vụ khi cần tiếp tục nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-task-groups-008
+    title: Không nuốt CancelledError làm sai cơ chế đồng bộ của nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: structured-task-groups-009
+    title: Xác định tác vụ nào thuộc cùng yêu cầu và tác vụ nào cần vòng đời riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cooperative-cancellation
+  title: Hủy hợp tác
+  childs:
+  - slug: cooperative-cancellation-001
+    title: Task.cancel và thời điểm CancelledError được đưa vào coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-cancellation-002
+    title: Điểm await có thể nhận hủy và tác vụ CPU không nhường quyền chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-cancellation-003
+    title: Dọn dẹp bằng try/finally rồi truyền tiếp yêu cầu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-cancellation-004
+    title: Phân biệt CancelledError với lỗi nghiệp vụ và Exception thông thường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-cancellation-005
+    title: Đua giữa hoàn tất tác vụ và yêu cầu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-cancellation-006
+    title: Yêu cầu hủy, chờ xác nhận kết thúc và giới hạn thời gian cleanup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-cancellation-007
+    title: Tín hiệu dừng hợp tác cho thread và process worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-cancellation-008
+    title: Hủy Future của executor không bảo đảm dừng công việc đã chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cooperative-cancellation-009
+    title: Thiết kế hợp đồng dừng xuyên event loop, worker và thao tác I/O
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: timeouts-and-deadlines
+  title: Timeout và deadline
+  childs:
+  - slug: timeouts-and-deadlines-001
+    title: Phân biệt timeout của một lần chờ với deadline toàn quy trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-002
+    title: asyncio.timeout và timeout_at trong phạm vi coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-003
+    title: wait_for, hủy tác vụ được chờ và thời gian thực tế có thể vượt timeout
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-004
+    title: shield và trách nhiệm tiếp tục theo dõi tác vụ được bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-005
+    title: Timeout trên Future.result, Lock và Queue theo mô hình thực thi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-006
+    title: Tính ngân sách thời gian còn lại qua nhiều bước và nhiều lần retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-007
+    title: Đua giữa timeout, lỗi và hủy từ bên gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-008
+    title: Dùng đồng hồ đơn điệu để đo khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: timeouts-and-deadlines-009
+    title: Tránh tạo tác vụ mồ côi sau khi phía gọi ngừng chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asyncio-synchronization
+  title: Đồng bộ asyncio
+  childs:
+  - slug: asyncio-synchronization-001
+    title: asyncio.Lock để giữ bất biến qua nhiều điểm await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-synchronization-002
+    title: Event và Condition để báo trạng thái giữa các coroutine
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-synchronization-003
+    title: asyncio.Semaphore và BoundedSemaphore để giới hạn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-synchronization-004
+    title: Barrier khi nhiều coroutine cần hoàn tất cùng một pha
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-synchronization-005
+    title: async with và giải phóng khóa khi có lỗi hoặc hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-synchronization-006
+    title: Race condition vẫn xảy ra khi trạng thái được sửa qua các điểm await
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-synchronization-007
+    title: Tránh deadlock do giữ khóa rồi chờ tác vụ cần chính khóa đó
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-synchronization-008
+    title: Không dùng threading.Lock như khóa chờ coroutine trong event loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-synchronization-009
+    title: Phạm vi sử dụng của primitive asyncio và ranh giới với luồng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asyncio-queues
+  title: Hàng đợi asyncio
+  childs:
+  - slug: asyncio-queues-001
+    title: asyncio.Queue, LifoQueue và PriorityQueue
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-queues-002
+    title: Producer-consumer với get, put và giới hạn maxsize
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-queues-003
+    title: task_done, join và xác nhận cả trường hợp xử lý thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-queues-004
+    title: Backpressure qua await put khi hàng đợi đầy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-queues-005
+    title: Sentinel, số consumer và giao thức đóng hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-queues-006
+    title: Shutdown của Queue khi phiên bản hỗ trợ và chính sách drain
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-queues-007
+    title: Hủy consumer khi đang chờ hoặc đang xử lý một phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-queues-008
+    title: Ngăn producer bị kẹt khi consumer đã thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asyncio-queues-009
+    title: Thiết kế pipeline nhiều tầng với sức chứa và vòng đời rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-and-rate-limits
+  title: Giới hạn tải
+  childs:
+  - slug: concurrency-and-rate-limits-001
+    title: Phân biệt giới hạn Task được tạo với giới hạn công việc đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rate-limits-002
+    title: Dùng Semaphore khi đầu vào vừa phải và worker pool khi nguồn rất lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rate-limits-003
+    title: Giữ số tác vụ đang chờ hữu hạn thay vì create_task cho toàn bộ dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rate-limits-004
+    title: Giới hạn đồng thời khác với giới hạn tốc độ theo thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rate-limits-005
+    title: Token bucket, cửa sổ thời gian và tôn trọng hạn mức dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rate-limits-006
+    title: Chia nhóm tài nguyên bằng các pool hoặc semaphore riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rate-limits-007
+    title: Phản hồi quá tải bằng chờ, từ chối, giảm tải hoặc bỏ dữ liệu theo chính sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rate-limits-008
+    title: Tính công bằng và ưu tiên khi nhiều loại công việc dùng chung worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-and-rate-limits-009
+    title: Giới hạn theo toàn hệ thống khi có nhiều tiến trình hoặc nhiều máy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: asynchronous-io
+  title: I/O bất đồng bộ
+  childs:
+  - slug: asynchronous-io-001
+    title: Chọn thư viện có API asyncio và kiểm tra điểm có thể chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-002
+    title: Quản lý client, kết nối và pool bằng async context manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-003
+    title: asyncio streams với open_connection và start_server
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-004
+    title: read, write, drain và backpressure khi gửi dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-005
+    title: Framing thông điệp và xử lý dữ liệu đến theo nhiều phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-006
+    title: EOF, lỗi mạng, timeout và đóng writer với wait_closed
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-007
+    title: asyncio subprocess cho chương trình ngoài và phân biệt với process pool
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-008
+    title: Đọc đồng thời stdout, stderr để tránh bế tắc bộ đệm subprocess
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: asynchronous-io-009
+    title: Đóng tài nguyên I/O khi coroutine bị hủy hoặc đối tác mất kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: async-source-orchestration
+  title: Điều phối nguồn async
+  childs:
+  - slug: async-source-orchestration-001
+    title: Đọc nhiều nguồn async mà không để nguồn chậm chặn các nguồn khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-source-orchestration-002
+    title: Xây pipeline map, filter và batch xử lý dữ liệu dần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-source-orchestration-003
+    title: Giới hạn đọc trước và số tác vụ xử lý từng phần tử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-source-orchestration-004
+    title: Phối hợp consumer chậm bằng hàng đợi hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-source-orchestration-005
+    title: Dừng tiêu thụ sớm và đóng nguồn bằng contextlib.aclosing
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-source-orchestration-006
+    title: Hủy tác vụ đang đọc rồi chờ generator dọn tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-source-orchestration-007
+    title: Đọc phân trang và luồng sự kiện dài hạn trong TaskGroup
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-source-orchestration-008
+    title: Chọn backpressure cho nguồn pull và chính sách quá tải cho nguồn push
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: async-source-orchestration-009
+    title: Kiểm thử dừng sớm, consumer lỗi và tài nguyên còn mở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-interoperability
+  title: Kết nối các mô hình
+  childs:
+  - slug: concurrency-interoperability-001
+    title: asyncio.to_thread cho hàm I/O chặn và cách truyền context
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-interoperability-002
+    title: run_in_executor với thread pool hoặc process pool được quản lý rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-interoperability-003
+    title: call_soon_threadsafe để thông báo an toàn vào event loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-interoperability-004
+    title: run_coroutine_threadsafe và nhận Future từ phía luồng gọi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-interoperability-005
+    title: wrap_future để tích hợp Future của executor vào asyncio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-interoperability-006
+    title: Tránh chặn event loop bằng result, join hoặc queue.get đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-interoperability-007
+    title: Không dùng trực tiếp asyncio.Queue giữa nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-interoperability-008
+    title: Truyền hủy qua ranh giới mô hình bằng giao thức dừng hợp tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-interoperability-009
+    title: Quy định rõ bên sở hữu loop, executor và vòng đời worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: anyio-and-trio
+  title: AnyIO và Trio
+  childs:
+  - slug: anyio-and-trio-001
+    title: Chọn backend asyncio hoặc Trio qua anyio.run và backend_options
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-trio-002
+    title: Kiểm tra giới hạn của thư viện thuần asyncio khi chạy trên backend Trio
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-trio-003
+    title: Đối chiếu AnyIO TaskGroup với Trio nursery khi khởi chạy, gặp lỗi và kết thúc tác vụ con
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-trio-004
+    title: So sánh level cancellation của AnyIO và Trio với edge cancellation của asyncio tại các điểm chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-trio-005
+    title: Lồng cancel scope, deadline và shield để kiểm soát phạm vi hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-trio-006
+    title: Dọn tài nguyên bằng cancel scope có shield và timeout hữu hạn rồi truyền tiếp yêu cầu hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-trio-007
+    title: Thực hành move_on_after và fail_after khi hết hạn hoặc bị hủy từ phạm vi ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-trio-008
+    title: Dùng pytest với anyio_backend để kiểm thử trên asyncio và Trio, phát hiện phụ thuộc backend
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: anyio-and-trio-009
+    title: Cấu hình use_uvloop cho backend asyncio khi nền tảng hỗ trợ và đo tác động của lựa chọn loop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: errors-and-retries
+  title: Lỗi và thử lại
+  childs:
+  - slug: errors-and-retries-001
+    title: Thu lỗi từ thread, process, Future và Task theo đúng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-retries-002
+    title: Chọn fail-fast, thu kết quả từng phần hoặc tiếp tục độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-retries-003
+    title: Phân biệt lỗi công việc với worker chết, mất kết nối và lỗi điều phối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-retries-004
+    title: Lưu đầu vào, traceback và mã công việc để chẩn đoán thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-retries-005
+    title: Retry lỗi tạm thời với số lần thử và tổng ngân sách hữu hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-retries-006
+    title: Backoff, jitter và hủy trong thời gian chờ thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-retries-007
+    title: Idempotency và nguy cơ lặp tác động phụ khi kết quả thất lạc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-retries-008
+    title: Cho các lần retry đi qua cùng cơ chế giới hạn tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: errors-and-retries-009
+    title: Không che lỗi bằng kết quả mặc định hoặc báo cáo trùng nhiều tầng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: result-ordering
+  title: Thứ tự kết quả
+  childs:
+  - slug: result-ordering-001
+    title: Thứ tự đầu vào, thứ tự bắt đầu và thứ tự hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-ordering-002
+    title: map giữ thứ tự và nguy cơ kết quả nhanh bị chặn sau tác vụ chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-ordering-003
+    title: as_completed hoặc imap_unordered để xử lý kết quả sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-ordering-004
+    title: Gắn chỉ số đầu vào và lắp lại kết quả theo đúng vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-ordering-005
+    title: Giới hạn bộ đệm khi phải sắp thứ tự một luồng kết quả dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-ordering-006
+    title: Latest-wins và số phiên bản để bỏ phản hồi lỗi thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-ordering-007
+    title: Phân vùng theo khóa để giữ thứ tự từng đối tượng mà vẫn xử lý song song
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-ordering-008
+    title: Trùng lặp, mất kết quả và giới hạn của tuyên bố xử lý đúng một lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: result-ordering-009
+    title: Thiết kế commit kết quả sau khi kiểm tra ngữ cảnh vẫn còn hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: shutdown-and-cleanup
+  title: Dừng và dọn dẹp
+  childs:
+  - slug: shutdown-and-cleanup-001
+    title: Dừng nhận việc mới trước khi kết thúc worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-and-cleanup-002
+    title: Drain hàng đợi, báo dừng và chờ tác vụ đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-and-cleanup-003
+    title: Giới hạn thời gian shutdown cùng chính sách khi quá hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-and-cleanup-004
+    title: Dọn task, thread, process, executor và tài nguyên I/O theo thứ tự phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-and-cleanup-005
+    title: Khác biệt giữa close, join, shutdown, terminate và kill
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-and-cleanup-006
+    title: Xử lý KeyboardInterrupt, tín hiệu hệ điều hành và hủy phạm vi ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-and-cleanup-007
+    title: Tránh cleanup chạy nhiều lần gây lỗi hoặc mất dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-and-cleanup-008
+    title: Kiểm tra tiến trình con, thread thường và tác vụ nền còn giữ chương trình sống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: shutdown-and-cleanup-009
+    title: Bảo toàn lỗi ban đầu nếu cleanup cũng thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: context-and-observability
+  title: Ngữ cảnh và quan sát
+  childs:
+  - slug: context-and-observability-001
+    title: contextvars và ngữ cảnh được sao chép khi tạo Task
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-and-observability-002
+    title: Phân biệt contextvars với threading.local
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-and-observability-003
+    title: Truyền mã tương quan qua thread, process và hàng đợi công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-and-observability-004
+    title: Logging từ nhiều luồng và thiết kế một đầu ghi cho nhiều tiến trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-and-observability-005
+    title: Đo số worker hoạt động, độ sâu hàng đợi và thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-and-observability-006
+    title: Theo dõi event loop lag, tốc độ xử lý, timeout, hủy và retry
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-and-observability-007
+    title: Xem stack của thread, Task và trạng thái worker bị kẹt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-and-observability-008
+    title: faulthandler, asyncio debug và công cụ profiling phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: context-and-observability-009
+    title: Giảm tác động của logging và tracing lên kết quả đo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrency-testing
+  title: Kiểm thử đồng thời
+  childs:
+  - slug: concurrency-testing-001
+    title: Kiểm tra bất biến dữ liệu và số công việc đang hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-002
+    title: Dùng Event, Barrier hoặc Future điều khiển được để tạo lịch xen kẽ mong muốn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-003
+    title: Kiểm thử hủy trước khi chạy, khi chờ hàng đợi và trong lúc giữ tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-004
+    title: Kiểm thử timeout mà không phụ thuộc sleep cố định dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-005
+    title: Mô phỏng worker chết, lỗi serialize và kết nối bị đóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-006
+    title: Kiểm thử nguồn dữ liệu đến sai thứ tự và công việc hoàn tất cùng lúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-007
+    title: Phát hiện Task chưa được chờ, coroutine bỏ quên và exception không được quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-008
+    title: Kiểm tra tài nguyên còn sống sau mỗi ca và sau toàn bộ bộ kiểm thử
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-009
+    title: Chạy kiểm thử spawn và các môi trường mục tiêu để phát hiện phụ thuộc nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrency-testing-010
+    title: Kết hợp kiểm thử có lịch điều khiển với stress test nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: performance-measurement
+  title: Đo hiệu quả
+  childs:
+  - slug: performance-measurement-001
+    title: Xây dựng đường cơ sở tuần tự trên cùng dữ liệu và cùng điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-002
+    title: Đo wall time, CPU time, thông lượng và phân phối độ trễ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-003
+    title: Speedup, hiệu suất song song và giới hạn của phần công việc tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-004
+    title: Đo chi phí tạo worker, warm-up, serialize và truyền dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-005
+    title: Thử nhiều mức worker, chunksize và sức chứa hàng đợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-006
+    title: Theo dõi bộ nhớ, CPU, I/O và tranh chấp khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-007
+    title: Nhận diện oversubscription do pool lồng nhau hoặc thư viện native dùng nhiều luồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-008
+    title: Phân biệt độ trễ chờ hàng đợi với thời gian xử lý công việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-009
+    title: Kiểm soát nhiễu và so sánh nhiều lần đo thay vì một kết quả duy nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: performance-measurement-010
+    title: Chọn cấu hình theo mục tiêu tải và giới hạn triển khai thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: patterns-and-pitfalls
+  title: Mẫu thiết kế và lỗi
+  childs:
+  - slug: patterns-and-pitfalls-001
+    title: Pipeline nhiều tầng cho tải I/O, CPU và ghi kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patterns-and-pitfalls-002
+    title: Map-reduce cục bộ với phân vùng dữ liệu và tổng hợp kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patterns-and-pitfalls-003
+    title: Single-flight để gộp công việc trùng đang chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patterns-and-pitfalls-004
+    title: Tác vụ nền có chủ sở hữu, kênh báo lỗi và điều kiện kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patterns-and-pitfalls-005
+    title: Tránh pool lồng nhau và phụ thuộc vòng giữa các worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patterns-and-pitfalls-006
+    title: Tránh dùng sleep làm cơ chế đồng bộ hoặc dùng busy-wait khi có primitive phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patterns-and-pitfalls-007
+    title: Nhận diện API async giả khi nội bộ vẫn thực hiện I/O chặn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patterns-and-pitfalls-008
+    title: Không giữ kết nối hoặc client không an toàn luồng trong trạng thái dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: patterns-and-pitfalls-009
+    title: Rà soát hợp đồng đầu vào, thứ tự, lỗi, hủy và cleanup trước khi đưa vào sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: integration-exercises
+  title: Bài tập tổng hợp
+  childs:
+  - slug: integration-exercises-001
+    title: Thiết kế producer-consumer có hàng đợi hữu hạn và shutdown an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-002
+    title: Mô phỏng race condition rồi sửa bằng khóa hoặc quyền sở hữu đơn nhất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: integration-exercises-003
+    title: Kết hợp thư viện chặn với asyncio qua executor và tín hiệu dừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: service-aggregation-project
+  title: Dự án tổng hợp dịch vụ
+  childs:
+  - slug: service-aggregation-project-001
+    title: Xác định đầu vào, kết quả và tiêu chí hoàn tất khi tổng hợp nhiều dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-002
+    title: Dựng nguồn giả lập có độ trễ khác nhau, lỗi tạm thời và phản hồi không kết thúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-003
+    title: Xây bản gọi tuần tự và bản bất đồng bộ trên cùng tập yêu cầu để so sánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-004
+    title: Quản lý vòng đời client và pool kết nối theo phạm vi ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-005
+    title: Dùng TaskGroup để điều phối các truy vấn thuộc cùng một yêu cầu tổng hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-006
+    title: Giới hạn số yêu cầu đang chạy và số tác vụ đang chờ theo từng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-007
+    title: Truyền hạn chót qua các bước truy vấn và các lần thử lại có backoff
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-008
+    title: Trả kết quả một phần kèm trạng thái từng nguồn khi một dịch vụ lỗi hoặc hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-009
+    title: Hủy truy vấn khi bên gọi ngừng chờ, chờ dọn dẹp và đóng tài nguyên đúng thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-010
+    title: Gắn mã tương quan và đo thời gian chờ, thời gian gọi cùng lỗi của từng nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-011
+    title: Mô phỏng tải tăng dần, nguồn chậm và nguồn lỗi để đánh giá cơ chế giới hạn tải
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-012
+    title: So sánh thông lượng, phân phối độ trễ và tỷ lệ lỗi với bản tuần tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-013
+    title: Kiểm tra Task, kết nối và client còn mở sau thành công, hết hạn và hủy giữa chừng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-014
+    title: Ghép tùy chọn với endpoint FastAPI qua hợp đồng gọi, hạn chót và vòng đời client
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: service-aggregation-project-015
+    title: Lập báo cáo cấu hình, kết quả thử tải và đánh đổi giữa độ đầy đủ dữ liệu với thời gian phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: parallel-file-processing-project
+  title: Dự án xử lý tệp
+  childs:
+  - slug: parallel-file-processing-project-001
+    title: Chọn tập tệp và phép xử lý có tải I/O, CPU cùng kích thước dữ liệu khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-002
+    title: Xây bản tuần tự làm đường cơ sở và lưu kết quả chuẩn để đối chiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-003
+    title: Triển khai bản ThreadPoolExecutor với thao tác đọc, xử lý và ghi tệp có chủ sở hữu rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-004
+    title: Triển khai bản ProcessPoolExecutor với worker tương thích spawn và chia lô dữ liệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-005
+    title: Đánh giá InterpreterPoolExecutor khi Python hỗ trợ và thư viện dùng trong bài tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-006
+    title: Đo chi phí tuần tự hóa và truyền đường dẫn, nội dung tệp hoặc kết quả giữa các worker
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-007
+    title: Giới hạn số công việc đã gửi chưa hoàn tất và tiêu thụ kết quả dần để kiểm soát bộ nhớ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-008
+    title: Thử các mức worker và kích thước lô để cân bằng chi phí điều phối với tải không đều
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-009
+    title: Giữ liên hệ kết quả với từng tệp và lắp lại đúng thứ tự khi worker hoàn tất khác thứ tự đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-010
+    title: Ghi kết quả an toàn khi một tệp lỗi và tránh lặp tác động phụ khi thử lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-011
+    title: Thiết kế dừng hợp tác, ngừng gửi việc mới và dọn tệp cùng executor khi bị hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-012
+    title: Thử worker tiến trình kết thúc bất thường và xử lý BrokenProcessPool cùng công việc còn chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-013
+    title: Kiểm tra kết quả giữa các mô hình và phát hiện tệp còn mở hoặc worker còn sống sau thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-014
+    title: Đo nhiều lần với số worker tăng dần, theo dõi CPU, I/O, bộ nhớ và giới hạn CPU của môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: parallel-file-processing-project-015
+    title: Lập báo cáo khả năng mở rộng với speedup, hiệu suất, chi phí tuần tự hóa và điểm nghẽn của từng mô hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

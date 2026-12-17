@@ -1,0 +1,94 @@
+menu:
+  - title: "Tổng quan collection và LINQ"
+    slug: overview
+    index: 0
+  - title: "Giao diện collection"
+    slug: collection-interfaces
+    index: 1
+  - title: "Mảng và danh sách"
+    slug: arrays-lists
+    index: 2
+  - title: "Dictionary và tra cứu"
+    slug: dictionaries
+    index: 3
+  - title: "Tập hợp và thứ tự"
+    slug: sets-ordering
+    index: 4
+  - title: "Hàng đợi và cấu trúc chuyên biệt"
+    slug: queues
+    index: 5
+  - title: "Collection bất biến"
+    slug: immutable-collections
+    index: 6
+  - title: "Equality và comparer"
+    slug: comparers
+    index: 7
+  - title: "Enumerable và iterator"
+    slug: iterators
+    index: 8
+  - title: "Cú pháp truy vấn LINQ"
+    slug: query-syntax
+    index: 9
+  - title: "Lọc và chiếu dữ liệu"
+    slug: filter-project
+    index: 10
+  - title: "Truy cập và kiểm tra phần tử"
+    slug: element-operators
+    index: 11
+  - title: "Sắp xếp dữ liệu"
+    slug: sorting
+    index: 12
+  - title: "Phân đoạn và kết hợp dãy"
+    slug: partitioning
+    index: 13
+  - title: "Phép toán tập hợp"
+    slug: set-operators
+    index: 14
+  - title: "Kết nối dữ liệu"
+    slug: joins
+    index: 15
+  - title: "Nhóm và tra cứu nhiều giá trị"
+    slug: grouping
+    index: 16
+  - title: "Tổng hợp dữ liệu"
+    slug: aggregation
+    index: 17
+  - title: "Thời điểm thực thi"
+    slug: deferred-execution
+    index: 18
+  - title: "Tạo kết quả và số lần duyệt"
+    slug: materialization
+    index: 19
+  - title: "IQueryable"
+    slug: queryable
+    index: 20
+  - title: "Ranh giới bộ nhớ và máy chủ"
+    slug: query-boundaries
+    index: 21
+  - title: "Truy vấn động"
+    slug: dynamic-queries
+    index: 22
+  - title: "Dữ liệu bất đồng bộ"
+    slug: async-streams
+    index: 23
+  - title: "Collection đồng thời"
+    slug: concurrent-collections
+    index: 24
+  - title: "PLINQ"
+    slug: plinq
+    index: 25
+  - title: "Thiết kế API collection"
+    slug: api-design
+    index: 26
+  - title: "Hiệu năng và bộ nhớ"
+    slug: performance
+    index: 27
+  - title: "Kiểm thử truy vấn"
+    slug: testing
+    index: 28
+  - title: "Chẩn đoán truy vấn"
+    slug: diagnostics
+    index: 29
+  - title: "Dự án thực hành"
+    slug: projects
+    index: 30

@@ -1,0 +1,7 @@
+# Kỹ thuật dữ liệu: Xây dựng và vận hành luồng dữ liệu
+
+Kỹ thuật dữ liệu (Data Engineering) tạo nền tảng để dữ liệu từ nhiều hệ thống trở thành nguồn thông tin có thể sử dụng và tin cậy. Công việc này kết nối thiết kế kiến trúc, mô hình lưu trữ, thu thập, biến đổi và vận hành. Một lựa chọn phù hợp cần xét đồng thời cách người dùng truy vấn, khối lượng dữ liệu, độ trễ cho phép, chi phí và khả năng phục hồi khi có lỗi.
+
+Module này hướng dẫn thiết kế kho dữ liệu và lakehouse, xây dựng luồng thu thập toàn bộ hoặc tăng dần, rồi xử lý theo lô và thời gian thực. Bạn sẽ thực hành biến đổi với dbt và Spark, điều phối tác vụ, kiểm tra chất lượng và ghi nhận nguồn gốc dữ liệu. Trọng tâm là hiểu dữ liệu đi qua từng bước như thế nào: một tác vụ chạy thành công vẫn cần được đối soát đầu ra; một lần chạy lại cần tránh tạo dữ liệu trùng; thay đổi ở nguồn cần được đánh giá tác động đến các bảng và ứng dụng sử dụng phía sau.
+
+Nội dung phù hợp với người đã biết SQL, lập trình và cơ sở dữ liệu cơ bản, muốn xây dựng hệ thống phục vụ phân tích hoặc các sản phẩm dữ liệu. Sau khi học, bạn có thể lựa chọn kiến trúc phù hợp, tổ chức luồng xử lý có thể kiểm tra và truy vết, đồng thời áp dụng DataOps để quản lý phiên bản, kiểm tra, triển khai và giám sát. Chất lượng, khả năng quan sát và phương án phục hồi được xem là một phần của thiết kế ngay từ đầu để luồng dữ liệu tiếp tục đáp ứng nhu cầu khi hệ thống thay đổi.

@@ -1,0 +1,127 @@
+menu:
+  - title: "Chuỗi công cụ"
+    slug: toolchain
+    index: 0
+  - title: "Lệnh tsc"
+    slug: tsc-cli
+    index: 1
+  - title: "Phạm vi dự án"
+    slug: project-scope
+    index: 2
+  - title: "Kế thừa cấu hình"
+    slug: config-inheritance
+    index: 3
+  - title: "Kiểm tra nghiêm ngặt"
+    slug: strict-checking
+    index: 4
+  - title: "Chính sách chất lượng"
+    slug: quality-options
+    index: 5
+  - title: "Target và thư viện kiểu"
+    slug: target-and-libraries
+    index: 6
+  - title: "Sinh mã và source map"
+    slug: emit-and-source-maps
+    index: 7
+  - title: "ESM và CommonJS"
+    slug: esm-and-commonjs
+    index: 8
+  - title: "Phân giải module"
+    slug: module-resolution
+    index: 9
+  - title: "Import và kiểu"
+    slug: type-imports
+    index: 10
+  - title: "Alias và đường dẫn"
+    slug: path-aliases
+    index: 11
+  - title: "Chẩn đoán cấu hình"
+    slug: config-diagnostics
+    index: 12
+  - title: "Tích hợp Node.js"
+    slug: node-integration
+    index: 13
+  - title: "Tích hợp trình duyệt"
+    slug: browser-integration
+    index: 14
+  - title: "DOM và sự kiện có kiểu"
+    slug: typed-dom-and-events
+    index: 15
+  - title: "JSX và framework"
+    slug: jsx-and-frameworks
+    index: 16
+  - title: "Transpiler và bundler"
+    slug: transpilers-and-bundlers
+    index: 17
+  - title: "Tệp khai báo"
+    slug: declaration-files
+    index: 18
+  - title: "Ambient và dependency kiểu"
+    slug: ambient-types-and-dependencies
+    index: 19
+  - title: "Sinh declaration"
+    slug: declaration-emit
+    index: 20
+  - title: "Đóng gói thư viện"
+    slug: library-packaging
+    index: 21
+  - title: "API và tính tương thích"
+    slug: api-compatibility
+    index: 22
+  - title: "Monorepo và workspace"
+    slug: monorepos-and-workspaces
+    index: 23
+  - title: "Project references"
+    slug: project-references
+    index: 24
+  - title: "Hiệu năng công cụ"
+    slug: tooling-performance
+    index: 25
+  - title: "Chuyển đổi JavaScript"
+    slug: javascript-migration
+    index: 26
+  - title: "JSDoc có kiểu"
+    slug: typed-jsdoc
+    index: 27
+  - title: "Tương tác JavaScript"
+    slug: javascript-interop
+    index: 28
+  - title: "Kiểm tra dữ liệu lúc chạy"
+    slug: runtime-validation
+    index: 29
+  - title: "Quản lý hợp đồng dữ liệu"
+    slug: data-contracts
+    index: 30
+  - title: "Máy khách API có kiểu"
+    slug: typed-api-clients
+    index: 31
+  - title: "Tích hợp ứng dụng và dịch vụ"
+    slug: app-and-service-integration
+    index: 32
+  - title: "Phân quyền và dữ liệu nhạy cảm"
+    slug: authorization-and-sensitive-data
+    index: 33
+  - title: "Kiểm thử hành vi"
+    slug: runtime-tests
+    index: 34
+  - title: "Kiểm thử kiểu của gói"
+    slug: package-type-tests
+    index: 35
+  - title: "Lint và định dạng"
+    slug: linting-and-formatting
+    index: 36
+  - title: "Tự động hóa CI"
+    slug: ci-automation
+    index: 37
+  - title: "Nâng cấp và bảo trì"
+    slug: upgrades-and-maintenance
+    index: 38
+  - title: "Phân tích mã với Compiler API"
+    slug: compiler-api-analysis
+    index: 39
+  - title: "Biến đổi và sinh mã"
+    slug: transforms-and-codegen
+    index: 40
+  - title: "Bài tập tổng hợp"
+    slug: practice-projects
+    index: 41

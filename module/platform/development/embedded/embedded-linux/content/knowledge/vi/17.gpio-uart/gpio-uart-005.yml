@@ -1,0 +1,3 @@
+menuLevel1: GPIO và UART
+menuLevel2: Mở cổng nối tiếp và cấu hình baud rate, parity, stop bit bằng termios
+status: ""

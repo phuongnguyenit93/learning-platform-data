@@ -1,0 +1,79 @@
+menu:
+  - title: "Quy ước mẫu"
+    slug: recipe-conventions
+    index: 0
+  - title: "Mảng và tập hợp"
+    slug: arrays-and-collections
+    index: 1
+  - title: "Từ điển và chỉ mục"
+    slug: dictionaries-and-indexes
+    index: 2
+  - title: "Biến đổi đối tượng"
+    slug: object-transformations
+    index: 3
+  - title: "Chuỗi và số"
+    slug: strings-and-numbers
+    index: 4
+  - title: "Dữ liệu đầu vào"
+    slug: input-validation
+    index: 5
+  - title: "Kiểu tiện ích"
+    slug: utility-types
+    index: 6
+  - title: "Kiểu có điều kiện"
+    slug: conditional-types
+    index: 7
+  - title: "Chuỗi kiểu và đường dẫn"
+    slug: type-level-strings-and-paths
+    index: 8
+  - title: "Hàm và suy luận"
+    slug: functions-and-inference
+    index: 9
+  - title: "Mô hình dữ liệu"
+    slug: data-modeling
+    index: 10
+  - title: "Promise và bất đồng bộ"
+    slug: promises-and-async
+    index: 11
+  - title: "Luồng và đồng thời"
+    slug: streams-and-concurrency
+    index: 12
+  - title: "Máy khách HTTP"
+    slug: http-clients
+    index: 13
+  - title: "API và phân trang"
+    slug: apis-and-pagination
+    index: 14
+  - title: "Bộ nhớ đệm"
+    slug: caching
+    index: 15
+  - title: "Biểu mẫu"
+    slug: forms
+    index: 16
+  - title: "Sự kiện"
+    slug: events
+    index: 17
+  - title: "Trạng thái ứng dụng"
+    slug: application-state
+    index: 18
+  - title: "DOM và trình duyệt"
+    slug: dom-and-browser
+    index: 19
+  - title: "Lưu trữ phía máy khách"
+    slug: client-side-storage
+    index: 20
+  - title: "Tệp và luồng dữ liệu"
+    slug: files-and-data-streams
+    index: 21
+  - title: "Thời gian và lịch"
+    slug: time-and-calendars
+    index: 22
+  - title: "Lỗi và phục hồi"
+    slug: errors-and-recovery
+    index: 23
+  - title: "Kiểm thử mẫu"
+    slug: recipe-testing
+    index: 24
+  - title: "Đóng gói mẫu"
+    slug: recipe-packaging
+    index: 25

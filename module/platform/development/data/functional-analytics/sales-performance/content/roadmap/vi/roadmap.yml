@@ -1,0 +1,31 @@
+roadmap:
+  - id: lich-su-co-hoi
+    title: "Lịch sử cơ hội"
+    purpose: "Tái hiện danh sách cơ hội tại ngày chốt dự báo."
+    objectives:
+      - "Xác định phiên bản giá trị và ngày chốt có hiệu lực."
+      - "Loại thông tin chỉ xuất hiện sau mốc dự báo."
+  - id: bien-dong-trong-ky
+    title: "Biến động trong kỳ"
+    purpose: "Giải thích từng phần thay đổi của giá trị cơ hội mở."
+    objectives:
+      - "Phân loại mở mới, dời kỳ, thắng và mất."
+      - "Cân đối giá trị khi tách hoặc mở lại cơ hội."
+  - id: du-bao-doanh-so
+    title: "Dự báo doanh số"
+    purpose: "Đánh giá khả năng chốt của những cơ hội còn mở."
+    objectives:
+      - "Ước lượng xác suất theo giai đoạn và tuổi cơ hội."
+      - "So sai số ở cùng khoảng cách tới cuối quý."
+  - id: chi-tieu-va-dia-ban
+    title: "Chỉ tiêu và địa bàn"
+    purpose: "Ghi nhận doanh số đúng người và đúng kỳ."
+    objectives:
+      - "Áp dụng chỉ tiêu theo ngày hiệu lực."
+      - "Kiểm tra tổng tỷ lệ chia khi đổi người phụ trách."
+  - id: nang-suat-doi-ban
+    title: "Năng suất đội bán"
+    purpose: "Xác định nguyên nhân chênh lệch mức đạt chỉ tiêu."
+    objectives:
+      - "Chuẩn hóa thâm niên và tiềm năng địa bàn."
+      - "Đề xuất điều chỉnh nguồn lực và kiểm tra tổng doanh số."

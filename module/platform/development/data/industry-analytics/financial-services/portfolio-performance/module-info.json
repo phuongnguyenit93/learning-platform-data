@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Dùng vị thế và giá trị tài sản đã đối soát từ BUSINESS_DOMAIN_SECURITIES. Tách dòng tiền bên ngoài khỏi thu nhập và biến động giá. So sánh lợi suất theo thời gian với lợi suất theo dòng tiền, liên kết đóng góp qua nhiều kỳ và giải thích phần chênh còn lại khi tái cân bằng. Ngân sách doanh nghiệp thuộc FINANCIAL_PLANNING_AND_ANALYSIS."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "PORTFOLIO_PERFORMANCE_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Đo lợi suất danh mục có nộp rút vốn và phân rã chênh lệch so với danh mục chuẩn theo phân bổ, lựa chọn, phí và tỷ giá."
+  }
+}

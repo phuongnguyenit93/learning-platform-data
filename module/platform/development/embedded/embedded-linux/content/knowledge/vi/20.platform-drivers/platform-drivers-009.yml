@@ -1,0 +1,3 @@
+menuLevel1: Platform driver
+menuLevel2: Lựa chọn phân hệ GPIO, IIO hay giao diện sẵn có trước khi tạo ABI riêng
+status: ""

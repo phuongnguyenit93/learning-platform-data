@@ -1,0 +1,9 @@
+# Công cụ và Tích hợp TypeScript trong Dự án Thực tế
+
+Sử dụng TypeScript hiệu quả ở quy mô sản phẩm không chỉ dừng ở cú pháp hệ thống kiểu, mà còn phụ thuộc vào cách cấu hình trình biên dịch, phân giải mô-đun và kết nối với hệ sinh thái công cụ xung quanh. Module này giúp người học hiểu rõ mối liên kết giữa `tsconfig.json`, `package.json`, trình đóng gói hoặc runtime Node.js, cũng như cách tổ chức mã nguồn nhiều gói để duy trì tốc độ biên dịch và độ tin cậy của kiểu dữ liệu xuyên suốt vòng đời phát triển.
+
+Với ứng dụng, hãy theo đường đi của một yêu cầu từ dữ liệu chưa biết kiểu đến bước kiểm tra cấu trúc, kiểm tra quyền trên máy chủ và chọn trường được phép trả về. Với thư viện, hãy bắt đầu từ các điểm nhập, tệp khai báo và kiểm thử gói trong một dự án độc lập. Các bài dùng `Program` và `TypeChecker` dựa trên Compiler API 6.0. Bạn có thể chạy công cụ này song song với `tsc` 7.0 và xem phần TypeScript qua các phiên bản để đối chiếu API mới.
+
+Phạm vi học phần bao gồm cấu hình trình biên dịch với `strict`, lựa chọn chế độ `module` và `moduleResolution`, phát sinh tệp khai báo `.d.ts` để xuất bản thư viện, và chia tách kiến trúc monorepo bằng Project References. Bên cạnh đó, người học tiếp cận chiến lược chuyển đổi từng bước từ JavaScript sang TypeScript qua `allowJs`, `checkJs` và JSDoc, bổ sung lớp kiểm tra dữ liệu bên ngoài khi chạy (runtime validation) để bù đắp việc xóa kiểu lúc biên dịch, đồng thời tích hợp lint có nhận thức kiểu và tự động hóa kiểm thử.
+
+Module phù hợp với lập trình viên đã nắm nền tảng TypeScript và chuẩn bị thiết lập dự án ứng dụng, thư viện npm hoặc dẫn dắt quá trình chuyển đổi mã nguồn hiện có. Sau khi hoàn thành, bạn có thể tự chủ cấu hình biên dịch chuẩn xác theo môi trường chạy, xuất bản gói có đầy đủ định nghĩa kiểu, bảo vệ ranh giới dữ liệu runtime và vận hành quy trình kiểm tra tự động nhất quán.

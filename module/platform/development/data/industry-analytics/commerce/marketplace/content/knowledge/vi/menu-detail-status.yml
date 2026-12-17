@@ -1,0 +1,2675 @@
+menu:
+- slug: two-sided-decisions
+  title: Quyết định hai phía
+  childs:
+  - slug: two-sided-decisions-001
+    title: Chuyển mục tiêu tăng trưởng sàn thành câu hỏi về khả năng ghép cung cầu trong từng thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-decisions-002
+    title: Phân biệt nhiều người đăng ký với nhiều yêu cầu có nguồn cung thực sự đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-decisions-003
+    title: Liên kết giá trị phía khách với thu nhập, thời gian chờ và mức tham gia của nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-decisions-004
+    title: Chọn đơn vị quyết định theo yêu cầu, nhà cung cấp, vùng và khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-decisions-005
+    title: Tách tăng giao dịch toàn mạng khỏi dịch chuyển giữa vùng, thời điểm và nhóm người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-decisions-006
+    title: Đặt chỉ số bảo vệ khi kích cầu có thể làm tăng chờ đợi hoặc giảm chất lượng ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-decisions-007
+    title: Xác định ranh giới phân tích ghép thị trường với xử lý đơn bán lẻ và giao nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-decisions-008
+    title: Lập giả định và tiêu chí kiểm chứng trước khi mở thị trường hoặc phân bổ trợ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-boundaries
+  title: Ranh giới thị trường
+  childs:
+  - slug: market-boundaries-001
+    title: Xác định thị trường theo vùng phục vụ, thời gian và loại nhu cầu có thể thay thế nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-boundaries-002
+    title: So sánh vùng hành chính với vùng được hình thành từ khả năng phục vụ thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-boundaries-003
+    title: Dùng quan hệ yêu cầu và nhà cung cấp để nhận diện các vùng có liên kết mạnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-boundaries-004
+    title: Xử lý nhu cầu nằm sát ranh giới và nhà cung cấp nhận phục vụ từ nhiều vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-boundaries-005
+    title: Giữ lịch sử ranh giới khi vùng được tách, gộp hoặc mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-boundaries-006
+    title: Phân biệt thị trường đặt ngay với thị trường đặt trước có thời điểm phục vụ khác ngày yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-boundaries-007
+    title: Tách các loại dịch vụ cùng địa bàn nhưng không có nguồn cung thay thế cho nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-boundaries-008
+    title: Kiểm tra kết luận khi thay đổi độ lớn ô địa lý và độ dài khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-boundaries-009
+    title: Xác định phạm vi lân cận cần theo dõi khi một chính sách chỉ áp dụng ở vùng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-boundaries-010
+    title: Lập bảng đối chiếu địa bàn cố định để so sánh các kỳ có thay đổi phạm vi hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: identity-and-capacity
+  title: Danh tính và năng lực
+  childs:
+  - slug: identity-and-capacity-001
+    title: Nối người mua, nhà cung cấp, tổ chức sở hữu và đơn vị trực tiếp phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-capacity-002
+    title: Phân biệt nhiều tài khoản hiển thị với nhiều nguồn lực độc lập có thể nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-capacity-003
+    title: Theo dõi một nhà cung cấp hoạt động ở nhiều vùng và nhiều loại dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-capacity-004
+    title: Giữ lịch sử điều kiện tham gia, kỹ năng, phương tiện hoặc quyền cung ứng theo thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-capacity-005
+    title: Biểu diễn số việc có thể nhận đồng thời thay vì mặc định mỗi nhà cung cấp có một chỗ trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-capacity-006
+    title: Nối lịch sẵn sàng, lịch đã cam kết và thời điểm kết thúc khả năng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-capacity-007
+    title: Xử lý tổ chức có nhiều chi nhánh chia sẻ nhân lực hoặc tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-capacity-008
+    title: Nhận diện phần năng lực có thể được dành cho nền tảng khác nhưng chưa quan sát đầy đủ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: identity-and-capacity-009
+    title: Kiểm tra sai ghép danh tính gây đếm trùng cung hoặc chia nhỏ lịch sử nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: request-history
+  title: Lịch sử yêu cầu
+  childs:
+  - slug: request-history-001
+    title: Dựng chuỗi tạo yêu cầu, tìm ứng viên, gửi đề nghị, chấp nhận và xác nhận ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-history-002
+    title: Phân biệt yêu cầu gốc với lần tìm lại hoặc đề nghị được gửi lại cho nhà cung cấp khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-history-003
+    title: Giữ yêu cầu không ghép được, bị từ chối và bị hủy trong dữ liệu phân tích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-history-004
+    title: Tách thời điểm cần phục vụ khỏi thời điểm khách gửi nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-history-005
+    title: Theo dõi khách thay đổi vùng, thời gian hoặc điều kiện sau khi chưa tìm được cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-history-006
+    title: Nối nhiều yêu cầu cho cùng một nhu cầu để tránh coi thử lại là tăng nhu cầu thực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-history-007
+    title: Xử lý yêu cầu được ghép rồi hủy và ghép lại sang nhà cung cấp khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-history-008
+    title: Đối chiếu trạng thái ghép thành công với đầu ra hoàn tất giao dịch được cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-history-009
+    title: Phân biệt bản tin trạng thái đến muộn với thay đổi thứ tự hành vi thật
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: request-history-010
+    title: Lập các dòng thời gian kiểm tra cho yêu cầu có nhiều lần đề nghị và nhiều lần hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: eligible-supply
+  title: Nguồn cung đủ điều kiện
+  childs:
+  - slug: eligible-supply-001
+    title: Lập tập nhà cung cấp đủ điều kiện tại thời điểm phát sinh từng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-002
+    title: Kết hợp vùng phục vụ, loại nhu cầu, kỹ năng và thời gian sẵn sàng để xác định tập ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-003
+    title: Tách nhà cung cấp trực tuyến khỏi nhà cung cấp thực sự có thể nhận thêm việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-004
+    title: Khấu trừ phần năng lực đã được giữ chỗ hoặc đã cam kết cho yêu cầu khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-005
+    title: Đánh giá độ cũ của vị trí và trạng thái sẵn sàng trước khi dùng làm bằng chứng có cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-006
+    title: Phân biệt đủ điều kiện phục vụ với đã được thuật toán chọn để nhìn thấy yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-007
+    title: Giữ tập ứng viên trước quyết định ghép để tránh dùng kết quả sau đó làm điều kiện đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-008
+    title: Xử lý điều kiện thay đổi giữa lúc gửi yêu cầu và lúc nhà cung cấp phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-009
+    title: Đo số lựa chọn và tổng năng lực khả dụng mà từng yêu cầu thực sự có thể tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-010
+    title: Tách thiếu cung đủ điều kiện khỏi lỗi hiển thị hoặc cơ chế phân phối đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-011
+    title: Kiểm tra các yêu cầu bị bỏ sót vì không có bất kỳ ứng viên nào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: eligible-supply-012
+    title: Đối chiếu tập đủ điều kiện bằng các trường hợp có thể xem lại lịch sử nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-region-supply-overlap
+  title: Cung giao nhau giữa vùng
+  childs:
+  - slug: cross-region-supply-overlap-001
+    title: Loại trùng nhà cung cấp cùng xuất hiện trong các vùng phục vụ giao nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-supply-overlap-002
+    title: Phân biệt đếm cung theo vùng với tổng cung duy nhất trên toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-supply-overlap-003
+    title: Phân bổ thời lượng sẵn sàng giữa các vùng mà không làm tăng tổng năng lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-supply-overlap-004
+    title: Xử lý một nguồn lực được nhiều vùng xem là có thể phục vụ tại cùng thời điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-supply-overlap-005
+    title: Biểu diễn khả năng tiếp cận chéo bằng quan hệ nhà cung cấp và yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-supply-overlap-006
+    title: Tách nguồn cung dùng riêng cho vùng với nguồn cung có thể được vùng lân cận sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-supply-overlap-007
+    title: Kiểm tra tổng thiếu cung khi các vùng cùng kỳ vọng dùng một nguồn lực dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-supply-overlap-008
+    title: Đo thay đổi cung thực sự sau khử trùng lặp thay vì chỉ cộng số nhà cung cấp của từng vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-supply-overlap-009
+    title: Đánh giá độ nhạy khi vùng phục vụ được mở rộng hoặc vị trí nguồn cung không chắc chắn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-supply-overlap-010
+    title: Đối chiếu bảng vùng và khung giờ với tổng năng lực độc lập của toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: demand-and-choice
+  title: Nhu cầu và lựa chọn
+  childs:
+  - slug: demand-and-choice-001
+    title: Phân biệt lượt tìm kiếm, nhu cầu có thể phục vụ và yêu cầu đã được gửi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-and-choice-002
+    title: Đo nhu cầu bị mất trước khi tạo yêu cầu vì khách thấy không có lựa chọn phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-and-choice-003
+    title: Theo dõi tập lựa chọn theo giá, chất lượng, thời gian và vị trí tại lúc khách quyết định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-and-choice-004
+    title: Phân biệt khách đổi thời gian hoặc vùng với nhu cầu mới hoàn toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-and-choice-005
+    title: Tách yêu cầu trùng do thử lại khỏi nhiều nhu cầu độc lập của cùng khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-and-choice-006
+    title: Đánh giá khả năng nhu cầu chuyển sang loại dịch vụ khác trên cùng nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-and-choice-007
+    title: Ghi rõ phần nhu cầu chuyển ra ngoài sàn không được quan sát trực tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-and-choice-008
+    title: Chuẩn hóa cơ cấu loại nhu cầu khi so sánh mức ghép giữa các vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-and-choice-009
+    title: Đối chiếu lượng nhu cầu quan sát với thay đổi khả năng nhìn thấy nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: matching-funnel
+  title: Phễu ghép cung cầu
+  childs:
+  - slug: matching-funnel-001
+    title: Đo chuỗi từ yêu cầu hợp lệ đến có ứng viên, nhận đề nghị, chấp nhận và hoàn tất ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-funnel-002
+    title: Chọn mẫu số theo yêu cầu gốc thay vì số lần gửi đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-funnel-003
+    title: Tách thất bại do không có cung, cung từ chối và khách không chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-funnel-004
+    title: Xử lý đề nghị gửi song song và tuần tự khi đo tỷ lệ phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-funnel-005
+    title: Đối chiếu ghép lần đầu với ghép sau nhiều lần tìm lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-funnel-006
+    title: Theo dõi yêu cầu đã được nhận nhưng mất ghép trước thời điểm phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-funnel-007
+    title: Đo xác suất ghép trong một khoảng chờ khách có thể chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-funnel-008
+    title: So sánh phễu trong cùng nhóm nhu cầu và mức đủ điều kiện nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-funnel-009
+    title: Ước lượng số giao dịch có thể phục hồi ở từng điểm nghẽn mà không cộng trùng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: matching-funnel-010
+    title: Lập cầu nối yêu cầu đầu vào với kết quả ghép và lý do mất ở từng trạng thái
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: waiting-and-cancellations
+  title: Chờ đợi và hủy yêu cầu
+  childs:
+  - slug: waiting-and-cancellations-001
+    title: Đo thời gian từ tạo yêu cầu đến đề nghị đầu tiên, chấp nhận và xác nhận ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-cancellations-002
+    title: Giữ yêu cầu bị hủy và chưa có kết quả khi mô tả thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-cancellations-003
+    title: Phân biệt chờ đến ghép thành công với chờ trước khi khách bỏ cuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-cancellations-004
+    title: Đo xác suất còn chờ, được ghép và bị hủy theo thời gian kể từ lúc gửi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-cancellations-005
+    title: Tách hủy chủ động của khách, rút của nhà cung cấp và kết thúc do hết hạn tìm kiếm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-cancellations-006
+    title: Xử lý yêu cầu đang chờ ở cuối cửa sổ mà chưa thể kết luận thất bại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-cancellations-007
+    title: Đối chiếu thời gian chờ được hứa với trải nghiệm thực tế của toàn bộ yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-cancellations-008
+    title: Phân tích đuôi chờ dài thay vì chỉ dùng thời gian bình quân của yêu cầu đã ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-cancellations-009
+    title: Đánh giá khách giảm yêu cầu chất lượng hoặc đổi thời điểm để rút ngắn chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: waiting-and-cancellations-010
+    title: Kiểm tra kết quả khi độ dài cửa sổ đánh giá khác nhau giữa các thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: concurrent-demand-competition
+  title: Nhu cầu cạnh tranh đồng thời
+  childs:
+  - slug: concurrent-demand-competition-001
+    title: Xác định các yêu cầu cùng tranh một tập nguồn cung trong cùng khoảng thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-demand-competition-002
+    title: Phân biệt mỗi yêu cầu đều có ứng viên với toàn bộ yêu cầu đều có thể được đáp ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-demand-competition-003
+    title: Đối chiếu tỷ số cung cầu tổng hợp với cấu trúc ghép khả thi theo kỹ năng và vị trí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-demand-competition-004
+    title: Đo phần năng lực bị giữ bởi đề nghị đang chờ phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-demand-competition-005
+    title: Theo dõi nhu cầu bị thay thế khi một nhóm được ưu tiên tiếp cận nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-demand-competition-006
+    title: Phân tích ảnh hưởng của ghép hiện tại lên lựa chọn còn lại cho yêu cầu tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-demand-competition-007
+    title: Xử lý nhu cầu đặt trước cạnh tranh với yêu cầu phát sinh tức thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-demand-competition-008
+    title: Đánh giá thứ tự đến và mức khẩn cấp khi so sánh cơ hội ghép giữa các nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-demand-competition-009
+    title: Kiểm tra chính sách ưu tiên bằng tỷ lệ ghép và chờ đợi của toàn bộ tập nhu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: concurrent-demand-competition-010
+    title: Phân biệt cải thiện phân bổ nguồn cung với tăng thực sự tổng năng lực phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: provider-responses
+  title: Phản hồi nhà cung cấp
+  childs:
+  - slug: provider-responses-001
+    title: Chọn tập nhà cung cấp thực sự nhận được đề nghị khi đo tỷ lệ chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-responses-002
+    title: Phân biệt không nhìn thấy, không phản hồi, từ chối và không còn khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-responses-003
+    title: Nối lịch sử đề nghị để đánh giá việc cùng một yêu cầu được gửi lại nhiều lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-responses-004
+    title: Phân tích phản hồi theo thu nhập dự kiến, điều kiện công việc và thời gian phải cam kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-responses-005
+    title: Tách giảm chấp nhận do cơ cấu đề nghị xấu hơn khỏi thay đổi hành vi trong cùng loại việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-responses-006
+    title: Đo mức tập trung đề nghị vào một số nhà cung cấp trong khi nguồn lực khác ít được tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-responses-007
+    title: Theo dõi hủy sau chấp nhận và tác động đến cơ hội ghép lại của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-responses-008
+    title: Đánh giá độ tin cậy của lý do từ chối khi cách thu thập thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: provider-responses-009
+    title: Xác định điểm cần sửa điều kiện ghép thay vì chỉ tăng thưởng nhận việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: match-quality
+  title: Chất lượng ghép
+  childs:
+  - slug: match-quality-001
+    title: Định nghĩa ghép tốt bằng mức đáp ứng nhu cầu của khách và điều kiện tham gia của nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: match-quality-002
+    title: Nối kết quả hoàn tất, khiếu nại và yêu cầu ghép lại từ các hệ thống nghiệp vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: match-quality-003
+    title: Tách tỷ lệ ghép cao do nới điều kiện khỏi cải thiện khả năng đáp ứng thực sự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: match-quality-004
+    title: Đánh giá đánh đổi giữa chờ ngắn, mức phù hợp và xác suất hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: match-quality-005
+    title: So sánh chất lượng trên cùng loại nhu cầu và cơ cấu nhà cung cấp đủ điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: match-quality-006
+    title: Phân tích phản hồi hai phía với mức độ thiếu và thiên lệch người phản hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: match-quality-007
+    title: Theo dõi sự cố ghép lặp lại ở cấp vùng và nhóm nhu cầu thay vì chỉ từng giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: match-quality-008
+    title: Đo khả năng ghép lại sau sự cố và chi phí hai phía phải chịu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: match-quality-009
+    title: Chọn chỉ số bảo vệ khi thay đổi quy tắc tìm kiếm hoặc ưu tiên ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: liquidity-mapping
+  title: Bản đồ thanh khoản
+  childs:
+  - slug: liquidity-mapping-001
+    title: Dựng ô thị trường theo vùng, khung giờ và loại dịch vụ có thể thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-mapping-002
+    title: Kết hợp xác suất ghép, thời gian chờ và số lựa chọn đủ điều kiện trong hồ sơ thanh khoản
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-mapping-003
+    title: Phân biệt ô thiếu cung, thiếu cầu và có cung cầu nhưng không tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-mapping-004
+    title: Đo tỷ lệ thời gian thị trường thiếu năng lực thay vì chỉ xem tổng số giao dịch trong ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-mapping-005
+    title: Tách thanh khoản nền khỏi cao điểm do mùa vụ hoặc sự kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-mapping-006
+    title: Chuẩn hóa quy mô và cơ cấu nhu cầu khi so sánh các vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-mapping-007
+    title: Nhận diện ô nhỏ có tỷ lệ biến động mạnh vì rất ít yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-mapping-008
+    title: Theo dõi thanh khoản ở ranh giới nơi các vùng cùng tiếp cận một nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-mapping-009
+    title: Đối chiếu hồ sơ theo vùng với kết quả gộp sau khử trùng lặp toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: liquidity-mapping-010
+    title: Ưu tiên khoảng thiếu theo lượng nhu cầu mất và khả năng bổ sung nguồn lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-concentration
+  title: Tập trung nguồn cung
+  childs:
+  - slug: supply-concentration-001
+    title: Đo mức tập trung theo nhà cung cấp độc lập thay vì theo số tài khoản hoặc chi nhánh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-concentration-002
+    title: So sánh tập trung theo năng lực đủ điều kiện, giao dịch được nhận và giá trị giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-concentration-003
+    title: Đánh giá độ tập trung trong từng thị trường có thể thay thế thay vì toàn sàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-concentration-004
+    title: Đối chiếu tỷ trọng nhóm lớn với phân bố cơ hội của phần nhà cung cấp còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-concentration-005
+    title: Phân tích phụ thuộc vào một tổ chức sở hữu nhiều đơn vị cung ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-concentration-006
+    title: Mô phỏng mức thiếu ghép khi một nguồn cung lớn tạm ngừng tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-concentration-007
+    title: Tách lợi thế do chất lượng và độ sẵn sàng khỏi chênh lệch do phân phối đề nghị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-concentration-008
+    title: Theo dõi sự tập trung tăng khi trợ giá ưu tiên nhóm đã có nhiều giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-concentration-009
+    title: Đánh giá khả năng thay thế trong ngắn hạn và thời gian hình thành nguồn dự phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-concentration-010
+    title: Trình bày mức tập trung cùng chất lượng ghép để tránh coi phân tán luôn là kết quả tốt hơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: two-sided-unit-economics
+  title: Kinh tế giao dịch hai phía
+  childs:
+  - slug: two-sided-unit-economics-001
+    title: Lập cầu nối từ giá khách trả đến thu nhập nhà cung cấp và doanh thu nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-unit-economics-002
+    title: Phân biệt tổng giá trị giao dịch với doanh thu thực giữ lại của sàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-unit-economics-003
+    title: Đưa trợ giá khách, thưởng cung và phí đối tác vào đóng góp cùng một giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-unit-economics-004
+    title: Xử lý hủy, hoàn tiền và bồi hoàn làm chi phí phát sinh dù không có giao dịch hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-unit-economics-005
+    title: Đối chiếu tỷ lệ thu phí danh nghĩa với tỷ lệ thực thu sau ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-unit-economics-006
+    title: Phân bổ chi phí theo vùng và thời điểm mà không nhân đôi giao dịch xuyên vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-unit-economics-007
+    title: Tách tăng đóng góp do nhiều giao dịch khỏi thay đổi cơ cấu giao dịch và mức thu phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-unit-economics-008
+    title: Đánh giá thu nhập nhà cung cấp theo thời gian cam kết và thời gian chờ không có việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-unit-economics-009
+    title: Theo dõi lợi ích một phía được tạo bằng việc chuyển chi phí sang phía còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-unit-economics-010
+    title: So sánh đóng góp toàn mạng trước khi xếp hạng chương trình theo kết quả vùng đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-prices-and-fees
+  title: Giá và phí thị trường
+  childs:
+  - slug: market-prices-and-fees-001
+    title: Nối giá chào khách và khoản nhà cung cấp được nhận tại cùng cơ hội ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-prices-and-fees-002
+    title: Phân biệt phản ứng của khách với giá và phản ứng của nguồn cung với thu nhập dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-prices-and-fees-003
+    title: Theo dõi thay đổi thu phí làm ảnh hưởng cả mức tham gia cung và xác suất khách tìm được dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-prices-and-fees-004
+    title: Tách giá tăng vì thiếu cung khỏi tác động của giá lên mức thiếu cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-prices-and-fees-005
+    title: Đối chiếu giá trong ô thị trường với giá và nguồn cung của các ô lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-prices-and-fees-006
+    title: Đánh giá thay đổi cơ cấu nhu cầu sau khi giá tăng hoặc phí được điều chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-prices-and-fees-007
+    title: Theo dõi khách chuyển thời điểm, đổi loại dịch vụ hoặc không gửi yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-prices-and-fees-008
+    title: So sánh phương án giá bằng kết quả ghép, thu nhập hai phía và đóng góp nền tảng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-prices-and-fees-009
+    title: Nêu rõ giới hạn mô tả khi điều chỉnh giá và trạng thái thị trường cùng thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-incentives
+  title: Khuyến khích nguồn cung
+  childs:
+  - slug: supply-incentives-001
+    title: Chọn mục tiêu bổ sung cung đúng vùng, đúng giờ và đúng kỹ năng đang thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-incentives-002
+    title: Phân biệt thưởng hiện diện, thưởng nhận việc và thưởng hoàn tất chuỗi điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-incentives-003
+    title: Đo năng lực sẵn sàng tăng thêm sau khi loại nguồn cung chỉ đổi trạng thái hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-incentives-004
+    title: Tách người mới tham gia, tăng thời gian hoạt động và chuyển từ vùng lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-incentives-005
+    title: Đánh giá thưởng cho nhà cung cấp vốn đã có kế hoạch hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-incentives-006
+    title: Theo dõi hành vi dồn nhận việc quanh ngưỡng và thời hạn đạt thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-incentives-007
+    title: Đưa thời gian chờ tăng khi quá nhiều cung cùng tham gia vào kết quả chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-incentives-008
+    title: Kiểm tra hiệu quả sau khi ưu đãi kết thúc và nguồn cung có thể rút đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-incentives-009
+    title: Đối chiếu chi phí thưởng với giao dịch và đóng góp tăng thêm toàn thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-incentives-010
+    title: Chọn phương án khuyến khích theo thiếu hụt ròng thay vì chỉ theo số nhà cung cấp đăng ký
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: demand-subsidies
+  title: Trợ giá nhu cầu
+  childs:
+  - slug: demand-subsidies-001
+    title: Xác định nhóm đủ điều kiện, được chào và thực sự dùng trợ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-subsidies-002
+    title: Tách nhu cầu mới khỏi giao dịch vốn sẽ phát sinh và phần dời thời điểm mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-subsidies-003
+    title: Đánh giá trợ giá khi nguồn cung đang đủ tải và khách được ưu đãi có thể chiếm chỗ khách khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-subsidies-004
+    title: Theo dõi tăng thời gian chờ và giảm tỷ lệ ghép của nhóm không nhận trợ giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-subsidies-005
+    title: Phân biệt mở rộng toàn thị trường với chuyển nhu cầu giữa vùng hoặc loại dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-subsidies-006
+    title: Đánh giá kết quả theo điều kiện thanh khoản nền trước khi chương trình bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-subsidies-007
+    title: Đưa chi phí các yêu cầu không ghép được và khoản bồi hoàn vào đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-subsidies-008
+    title: Theo dõi quay lại sau ưu đãi cùng khả năng phục vụ nhu cầu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-subsidies-009
+    title: So sánh trợ giá cầu đơn lẻ với phối hợp bổ sung nguồn cung ở cùng ô thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: demand-subsidies-010
+    title: Đặt tiêu chí tiếp tục chương trình bằng đóng góp ròng và chất lượng ghép toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cross-region-displacement
+  title: Dịch chuyển giữa vùng
+  childs:
+  - slug: cross-region-displacement-001
+    title: Dựng luồng nhà cung cấp theo vùng hoạt động trước, trong và sau chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-002
+    title: Phân biệt nguồn cung chuyển nơi hiển thị với thay đổi nơi thực sự nhận và phục vụ yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-003
+    title: Theo dõi yêu cầu được chuyển vùng hoặc được phục vụ bởi nguồn cung từ vùng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-004
+    title: Đo giao dịch tăng ở vùng đích cùng phần tăng giảm ở các vùng có liên kết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-005
+    title: Tách thay đổi tổng giao dịch khỏi dịch chuyển dựa trên định danh và lịch sử phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-006
+    title: Bài đối chiếu một vùng tăng giao dịch và vùng lân cận giảm trên mạng chỉ có hai vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-007
+    title: Giải thích vì sao số tổng của hai vùng chưa đủ chứng minh giao dịch đã chuyển hoặc chương trình gây tăng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-008
+    title: Giữ luồng chuyển vùng trong kết quả thay vì loại đối tượng theo nơi hoạt động sau can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-009
+    title: Đánh giá chi phí và thu nhập toàn mạng khi nguồn cung dịch chuyển để nhận ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-010
+    title: Kiểm tra ảnh hưởng ngoài biên khi phạm vi quan sát chưa bao phủ hết vùng bị tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cross-region-displacement-011
+    title: Đối chiếu kết luận dưới các cách xác định vùng gốc và thời gian ghi nhận dịch chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-interference
+  title: Ảnh hưởng lẫn nhau
+  childs:
+  - slug: market-interference-001
+    title: Vẽ quan hệ chia sẻ cung và thay thế nhu cầu để xác định đường lan truyền can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-interference-002
+    title: Phân biệt tác động lên người được ưu đãi với thay đổi kết quả cân bằng của cả thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-interference-003
+    title: Nhận diện việc nhóm can thiệp và nhóm so sánh cùng tranh một nguồn cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-interference-004
+    title: Đánh giá vì sao phân bổ ngẫu nhiên từng khách có thể không đo được hiệu quả toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-interference-005
+    title: Chọn cụm thị trường theo liên kết thực tế thay vì chỉ theo ranh giới quản trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-interference-006
+    title: Kiểm tra mức trao đổi cung cầu còn lại giữa các cụm được phân bổ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-interference-007
+    title: Xác định kết quả cần đo khi mức bao phủ ưu đãi làm thay đổi hiệu ứng mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-interference-008
+    title: Tách kết quả ngắn hạn trước khi cung thích nghi khỏi trạng thái sau khi hai phía phản ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-interference-009
+    title: Đánh giá giới hạn khi hiệu quả ở quy mô thử nhỏ không cộng được thành hiệu quả triển khai rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-interference-010
+    title: Lập giả định về phạm vi ảnh hưởng trước khi chọn thiết kế đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: switchback-experiments
+  title: Thử nghiệm luân phiên
+  childs:
+  - slug: switchback-experiments-001
+    title: Thiết kế phân bổ theo vùng và khối thời gian khi không thể tách người dùng độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-002
+    title: Chọn độ dài khối dựa trên thời gian tìm ghép, cam kết nguồn cung và mức lưu tác động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-003
+    title: Cân bằng lịch phân bổ theo khung giờ, ngày trong tuần và sự kiện có thể dự báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-004
+    title: Đặt khoảng đệm khi phản ứng của nguồn cung hoặc nhu cầu còn kéo sang khối tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-005
+    title: Giữ lịch phân bổ ban đầu và theo dõi mức áp dụng thực tế của từng khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-006
+    title: Xác định yêu cầu thuộc khối nào khi tạo, ghép và hoàn tất nằm ở các khối khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-007
+    title: Theo dõi nhà cung cấp chuyển giữa vùng có trạng thái can thiệp khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-008
+    title: Đưa chi phí thưởng có điều kiện kéo dài nhiều khối vào đúng phạm vi đánh giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-009
+    title: Kiểm tra mất cân bằng dữ liệu và các khối bị gián đoạn mà không loại theo kết quả thuận lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-010
+    title: Chọn đơn vị phân tích và độ bất định phù hợp với đơn vị phân bổ vùng và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-experiments-011
+    title: Xác định giới hạn khi tác động lưu kéo dài hơn nhịp luân phiên có thể triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: experiment-results
+  title: Đọc kết quả thử nghiệm
+  childs:
+  - slug: experiment-results-001
+    title: Đối chiếu tập được phân bổ với tập đủ điều kiện và mức tiếp xúc thực tế hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-002
+    title: Đo giao dịch hoàn tất ròng trên toàn phạm vi bị ảnh hưởng thay vì chỉ vùng nhận ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-003
+    title: Phân rã kết quả thành thay đổi yêu cầu, xác suất ghép và khả năng hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-004
+    title: Theo dõi chờ đợi, hủy, thu nhập nhà cung cấp và chi phí trợ giá cùng kết quả chính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-005
+    title: Đánh giá độ bất định có xét tương quan trong cụm và tác động kéo qua các khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-006
+    title: Kiểm tra kết quả theo thanh khoản nền với phân nhóm được xác định trước can thiệp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-007
+    title: Đối chiếu hiệu quả vùng đích với hao hụt ở vùng lân cận và phần ngoài phạm vi quan sát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-008
+    title: Kiểm tra độ nhạy với khoảng đệm, lịch ghi nhận và quy tắc tính chi phí chương trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-009
+    title: Phân biệt chưa đủ bằng chứng với chương trình có lợi ích nhỏ hơn ngưỡng kinh tế cần đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: experiment-results-010
+    title: Đặt quyết định mở rộng, sửa đổi hoặc dừng theo đóng góp tăng thêm và chỉ số bảo vệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: two-sided-retention
+  title: Duy trì hai phía
+  childs:
+  - slug: two-sided-retention-001
+    title: Theo dõi khách quay lại với cơ hội tiếp cận nguồn cung tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-retention-002
+    title: Đo nhà cung cấp tiếp tục tham gia bằng năng lực sẵn sàng và việc thực sự được nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-retention-003
+    title: Tách rời sàn khỏi đổi vùng, đổi tài khoản và tạm nghỉ theo mùa vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-retention-004
+    title: Phân tích vòng lặp thiếu việc làm cung rời đi rồi làm khả năng ghép tiếp tục giảm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-retention-005
+    title: Đánh giá nhu cầu quay lại sau trải nghiệm không ghép được hoặc chờ quá lâu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-retention-006
+    title: Theo dõi nguồn cung mới sau khi hết thưởng gia nhập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-retention-007
+    title: Đối chiếu giữ chân một phía với thay đổi chất lượng và thu nhập phía còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-retention-008
+    title: Phân biệt phục hồi tham gia thật với dịch chuyển từ một thị trường khác của cùng sàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: two-sided-retention-009
+    title: Chọn hành động duy trì theo nguyên nhân thiếu thanh khoản thay vì chỉ theo mức hoạt động thấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: new-market-launches
+  title: Mở thị trường mới
+  childs:
+  - slug: new-market-launches-001
+    title: Xác định tập nhu cầu tối thiểu và nguồn cung phù hợp cần khởi tạo cùng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-market-launches-002
+    title: Chọn vùng mở dựa trên khả năng tiếp cận nguồn lực và liên kết với thị trường hiện hữu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-market-launches-003
+    title: Đánh giá nguồn cung cam kết trước với năng lực thực tế sẵn sàng khi bắt đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-market-launches-004
+    title: Theo dõi thời gian đến mức thanh khoản có thể duy trì mà không cần trợ giá cao
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-market-launches-005
+    title: Tách tăng trưởng mới khỏi chuyển giao dịch từ vùng đã hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-market-launches-006
+    title: Đánh giá phát triển nhiều ô nhỏ cùng lúc so với tập trung đạt thanh khoản trong một vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-market-launches-007
+    title: Đưa thời gian học nhu cầu và hình thành uy tín vào kế hoạch mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-market-launches-008
+    title: Đặt mốc kiểm chứng hiệu quả hai phía trước mỗi bước mở phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: new-market-launches-009
+    title: Lập điều kiện thu hẹp hoặc dừng khi chi phí hình thành thị trường vượt khả năng bù đắp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: disruption-recovery
+  title: Phục hồi sau gián đoạn
+  childs:
+  - slug: disruption-recovery-001
+    title: Xác định sự cố làm mất cung, tăng đột biến cầu hoặc ngắt khả năng kết nối hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-002
+    title: Phân biệt thiếu thanh khoản thật với trạng thái trực tuyến và yêu cầu bị ghi nhận chậm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-003
+    title: Đo nhu cầu tồn đọng cùng khả năng nguồn cung còn sẵn sàng sau gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-004
+    title: Theo dõi chờ đợi, hủy và từ chối trong quá trình thị trường quay lại hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-005
+    title: Đánh giá ưu tiên ghép lại yêu cầu cũ cùng ảnh hưởng lên nhu cầu mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-006
+    title: Tách phục hồi nhờ nguồn cung mới với huy động từ vùng lân cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-007
+    title: Đo thời gian trở lại vùng nền của xác suất ghép và thu nhập nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-008
+    title: Kiểm tra chi phí bồi hoàn và trợ giá phục hồi trên toàn phạm vi bị ảnh hưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: disruption-recovery-009
+    title: Đặt tiêu chí kết thúc hỗ trợ khẩn cấp khi thanh khoản đã đủ bền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-balance-forecasting
+  title: Dự báo cân đối thị trường
+  childs:
+  - slug: market-balance-forecasting-001
+    title: Dự báo yêu cầu theo vùng, giờ và loại dịch vụ trong phạm vi có khả năng thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-balance-forecasting-002
+    title: Ước lượng nguồn cung khả dụng sau cam kết hiện tại và xác suất tham gia
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-balance-forecasting-003
+    title: Khử trùng lặp nguồn lực đa vùng trước khi dự báo khoảng thiếu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-balance-forecasting-004
+    title: Đưa cạnh tranh đồng thời và tương thích kỹ năng vào kiểm tra khả năng ghép
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-balance-forecasting-005
+    title: Phân biệt nhu cầu quan sát với nhu cầu bị che vì khách không thấy lựa chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-balance-forecasting-006
+    title: Mô phỏng nguồn cung chuyển vùng khi thay đổi giá hoặc thưởng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-balance-forecasting-007
+    title: So sánh bổ sung cung, điều chuyển nhu cầu và phối hợp trợ giá hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-balance-forecasting-008
+    title: Kiểm tra kịch bản khi phản ứng sau triển khai khác phản ứng trong thử nghiệm nhỏ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-balance-forecasting-009
+    title: Đánh giá độ nhạy của đóng góp ròng với thời gian chờ và phần nhu cầu bị thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-balance-forecasting-010
+    title: Đặt tín hiệu cập nhật kế hoạch khi thị trường lệch khỏi cân đối dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: market-network-operations
+  title: Điều hành mạng thị trường
+  childs:
+  - slug: market-network-operations-001
+    title: Thiết kế bảng điều hành nối cung đủ điều kiện, nhu cầu, ghép, chờ và đóng góp hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-network-operations-002
+    title: Hiển thị kết quả từng vùng cùng kết quả toàn mạng sau khử trùng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-network-operations-003
+    title: Cảnh báo thiếu cung theo mức mất nhu cầu và khả năng bổ sung trong thời gian còn lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-network-operations-004
+    title: Theo dõi luồng cung cầu giữa vùng để tránh báo thành công cục bộ khi toàn mạng không cải thiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-network-operations-005
+    title: Đối chiếu chi phí trợ giá tích lũy với nghĩa vụ thưởng chưa quyết toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-network-operations-006
+    title: Bảo vệ thông tin vị trí và lịch sử hoạt động cá nhân khi chia sẻ báo cáo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-network-operations-007
+    title: Duy trì phiên bản ranh giới, tập đủ điều kiện và quy tắc đếm yêu cầu gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-network-operations-008
+    title: Lập bộ tình huống đối chiếu cho vùng giao nhau, yêu cầu thử lại và cung nhận nhiều việc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: market-network-operations-009
+    title: Theo dõi hành động đến kết quả toàn thị trường với giới hạn kết luận được ghi rõ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multi-region-supply-project
+  title: Dự án nguồn cung đa vùng
+  childs:
+  - slug: multi-region-supply-project-001
+    title: Đề bài tìm khung giờ thiếu cung khi nhà cung cấp cùng xuất hiện ở hai vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-region-supply-project-002
+    title: Thiết kế dữ liệu yêu cầu, vùng phục vụ, lịch sẵn sàng và năng lực nhận đồng thời
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-region-supply-project-003
+    title: Dùng nhật ký nhận việc để tìm nhà cung cấp vẫn hiển thị sẵn sàng dù đang bận ở vùng khác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-region-supply-project-004
+    title: Khử trùng lặp và đối chiếu tổng năng lực giữa bảng vùng với toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-region-supply-project-005
+    title: Phân tích các yêu cầu cùng cạnh tranh một nguồn lực dù mỗi yêu cầu đều có ứng viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-region-supply-project-006
+    title: Đo xác suất ghép và chờ đợi có giữ yêu cầu hủy hoặc chưa có kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-region-supply-project-007
+    title: Kiểm tra kết luận khi đổi ranh giới và độ dài khung giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multi-region-supply-project-008
+    title: Nộp bản đồ thiếu cung có phép đối chiếu và đề xuất hành động trên năng lực ròng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: switchback-subsidy-project
+  title: Dự án trợ giá luân phiên
+  childs:
+  - slug: switchback-subsidy-project-001
+    title: Đề bài đánh giá thử nghiệm trợ giá luân phiên theo vùng và thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-subsidy-project-002
+    title: Dựng lịch phân bổ, mức áp dụng và mạng liên kết cung cầu giữa các vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-subsidy-project-003
+    title: Chọn cách ghi nhận yêu cầu và chi phí khi quá trình ghép kéo qua ranh giới khối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-subsidy-project-004
+    title: Đối chiếu bài toán vùng đích tăng và vùng lân cận giảm bằng tổng toàn mạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-subsidy-project-005
+    title: Theo dõi luồng nhà cung cấp và nhu cầu để kiểm tra phần dịch chuyển có bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-subsidy-project-006
+    title: Đo giao dịch ròng, chờ đợi và thu nhập hai phía cùng chi phí trợ giá toàn phạm vi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-subsidy-project-007
+    title: Đánh giá độ bất định và độ nhạy với khoảng đệm hoặc tác động lưu sang khối sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: switchback-subsidy-project-008
+    title: Nộp bảng quyết định tiếp tục, thu hẹp hoặc dừng trợ giá theo đóng góp ròng toàn mạng, dịch chuyển giao dịch liên
+      vùng và ràng buộc hai phía
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supply-dependence-project
+  title: Dự án phụ thuộc nguồn cung
+  childs:
+  - slug: supply-dependence-project-001
+    title: Đề bài đánh giá rủi ro thanh khoản khi một nhóm nhà cung cấp lớn tạm rời thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-dependence-project-002
+    title: Nối tài khoản, tổ chức sở hữu và nguồn lực độc lập để đo tập trung đúng đơn vị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-dependence-project-003
+    title: Dựng mức tập trung theo năng lực đủ điều kiện và giao dịch trong từng ô thị trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-dependence-project-004
+    title: Kiểm tra khả năng thay thế từ nguồn lực hiện hữu mà không cộng trùng giữa các vùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-dependence-project-005
+    title: Mô phỏng chờ đợi, hủy và nhu cầu bị thay thế trong các kịch bản thiếu cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-dependence-project-006
+    title: So sánh phát triển nguồn dự phòng, thay đổi phân phối đề nghị và khuyến khích bổ sung cung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-dependence-project-007
+    title: Đánh giá chi phí phương án cùng chất lượng ghép và thu nhập nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supply-dependence-project-008
+    title: Nộp kế hoạch giảm phụ thuộc có ngưỡng hành động và tiêu chí kiểm chứng phục hồi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

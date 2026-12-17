@@ -1,0 +1,3 @@
+menuLevel1: Trạng thái channel
+menuLevel2: Nhận diện panic khi đóng channel nil hoặc đóng lại channel
+status: ""

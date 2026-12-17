@@ -1,0 +1,31 @@
+roadmap:
+- id: startup
+  title: Khởi động ứng dụng
+  purpose: Theo dõi cách ứng dụng nhận kết nối.
+  objectives:
+  - Chuẩn bị cấu hình theo môi trường.
+  - Phân biệt vai trò Kestrel và proxy.
+- id: request
+  title: Vòng đời HTTP
+  purpose: Dự đoán đường đi của request qua pipeline.
+  objectives:
+  - Xác định phạm vi dịch vụ và thứ tự middleware.
+  - Kiểm tra lựa chọn endpoint và phản hồi lỗi.
+- id: integration
+  title: Tích hợp web
+  purpose: Quản lý trạng thái và tài nguyên theo yêu cầu.
+  objectives:
+  - Chọn chính sách cache và xử lý tệp.
+  - Giới hạn thời gian gọi dịch vụ ngoài.
+- id: operations
+  title: Kiểm thử và vận hành
+  purpose: Quan sát hành vi khi triển khai.
+  objectives:
+  - Liên hệ log, trace và kết quả HTTP.
+  - Kiểm tra cấu hình IIS, proxy hoặc container.
+- id: delivery
+  title: Đơn hàng và worker
+  purpose: Xác minh xử lý bất đồng bộ qua nhiều tiến trình.
+  objectives:
+  - Theo dõi thông điệp từ outbox đến worker.
+  - Đối chiếu dữ liệu khi thông điệp được giao lại.

@@ -1,0 +1,115 @@
+menu:
+  - title: "Tư duy quy trình ERP"
+    slug: process-fundamentals
+    index: 0
+  - title: "Cơ cấu tổ chức"
+    slug: organizational-structure
+    index: 1
+  - title: "Dữ liệu chủ"
+    slug: master-data
+    index: 2
+  - title: "Luồng chứng từ"
+    slug: document-flow
+    index: 3
+  - title: "Điểm kiểm soát"
+    slug: process-controls
+    index: 4
+  - title: "Vòng đời nhà cung cấp"
+    slug: supplier-lifecycle
+    index: 5
+  - title: "Mua hàng"
+    slug: purchasing
+    index: 6
+  - title: "Ngân sách và cam kết chi"
+    slug: budgets-and-commitments
+    index: 7
+  - title: "Nhận hàng và đối chiếu"
+    slug: goods-receipt-and-invoice-matching
+    index: 8
+  - title: "Công nợ phải trả"
+    slug: accounts-payable
+    index: 9
+  - title: "Tiềm năng và cơ hội"
+    slug: leads-and-opportunities
+    index: 10
+  - title: "Bán hàng"
+    slug: sales-orders
+    index: 11
+  - title: "Giao hàng và hóa đơn"
+    slug: delivery-and-invoicing
+    index: 12
+  - title: "Hợp đồng và hậu mãi"
+    slug: contracts-and-after-sales-service
+    index: 13
+  - title: "Công nợ phải thu"
+    slug: accounts-receivable
+    index: 14
+  - title: "Quản lý kho"
+    slug: warehouse-and-inventory-management
+    index: 15
+  - title: "Kho, vận tải và đối soát cước"
+    slug: shipping-and-freight-reconciliation
+    index: 16
+  - title: "Định giá tồn kho"
+    slug: inventory-valuation
+    index: 17
+  - title: "Vòng đời sản phẩm"
+    slug: product-lifecycle
+    index: 18
+  - title: "Hoạch định cung ứng"
+    slug: supply-planning
+    index: 19
+  - title: "Sản xuất"
+    slug: manufacturing-operations
+    index: 20
+  - title: "Sản xuất theo mẻ"
+    slug: batch-manufacturing
+    index: 21
+  - title: "Chất lượng và thu hồi"
+    slug: quality-and-recalls
+    index: 22
+  - title: "Bảo trì và chi phí thiết bị"
+    slug: maintenance-and-equipment-costs
+    index: 23
+  - title: "Nhân sự"
+    slug: human-resources
+    index: 24
+  - title: "Chấm công và tiền lương"
+    slug: timekeeping-and-payroll
+    index: 25
+  - title: "Chi phí nhân viên"
+    slug: employee-expenses
+    index: 26
+  - title: "Tài sản và dự án"
+    slug: fixed-assets-and-projects
+    index: 27
+  - title: "Dự án dịch vụ và lợi nhuận"
+    slug: service-project-profitability
+    index: 28
+  - title: "Tài chính kế toán"
+    slug: financial-accounting
+    index: 29
+  - title: "Ngân quỹ và thanh toán"
+    slug: treasury-and-payments
+    index: 30
+  - title: "Vốn lưu động và chu kỳ tiền mặt"
+    slug: working-capital-and-cash-cycle
+    index: 31
+  - title: "Giao dịch nội bộ"
+    slug: internal-and-intercompany-transactions
+    index: 32
+  - title: "Khóa sổ và đối chiếu"
+    slug: period-close-and-reconciliation
+    index: 33
+  - title: "Ngoại lệ và điều chỉnh"
+    slug: exceptions-and-adjustments
+    index: 34
+  - title: "Tích hợp và tự động hóa"
+    slug: integration-and-automation
+    index: 35
+  - title: "Phân tích và cải tiến"
+    slug: process-analysis-and-improvement
+    index: 36
+  - title: "Thực hành liên phòng ban"
+    slug: cross-functional-workshops
+    index: 37

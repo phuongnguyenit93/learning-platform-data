@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Dùng dữ liệu giả lập hoặc đã khử định danh. Phân biệt lịch hẹn, lượt đến, đợt lưu viện và khoảng thời gian ở từng khoa. Đối chiếu giờ giường sử dụng với giờ giường sẵn sàng phục vụ khi có chuyển khoa, đóng giường hoặc đợt chưa kết thúc. Bảo vệ nhóm nhỏ. Giữ phạm vi vận hành, không suy diễn chẩn đoán hay hiệu quả điều trị."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "HEALTHCARE_OPERATIONS_ANALYTICS"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích luồng lượt khám, thời gian chờ, sử dụng giường và năng lực phục vụ theo khoa và khung giờ tại cơ sở y tế."
+  }
+}

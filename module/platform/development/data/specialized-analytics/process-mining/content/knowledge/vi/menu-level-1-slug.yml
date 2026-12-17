@@ -1,0 +1,94 @@
+menu:
+  - title: "Câu hỏi quy trình"
+    slug: process-analysis-questions
+    index: 0
+  - title: "Một lần thực hiện"
+    slug: process-instance-boundaries
+    index: 1
+  - title: "Nhật ký nhiều đối tượng"
+    slug: object-centric-event-logs
+    index: 2
+  - title: "Nguồn gốc sự kiện"
+    slug: event-provenance
+    index: 3
+  - title: "Vòng đời hoạt động"
+    slug: activity-lifecycle
+    index: 4
+  - title: "Thứ tự và đồng thời"
+    slug: event-ordering-and-concurrency
+    index: 5
+  - title: "Nhân dòng và vòng lặp giả"
+    slug: join-duplication-and-false-loops
+    index: 6
+  - title: "Phạm vi quan sát"
+    slug: observation-scope
+    index: 7
+  - title: "Mức chi tiết hoạt động"
+    slug: activity-granularity
+    index: 8
+  - title: "Luồng và biến thể"
+    slug: process-flows-and-variants
+    index: 9
+  - title: "Khám phá mô hình"
+    slug: process-model-discovery
+    index: 10
+  - title: "Lựa chọn và song song"
+    slug: choice-and-parallelism
+    index: 11
+  - title: "Chất lượng mô hình"
+    slug: process-model-quality
+    index: 12
+  - title: "Mô hình chuẩn có phiên bản"
+    slug: versioned-reference-models
+    index: 13
+  - title: "Đối chiếu đường đi"
+    slug: trace-conformance-checking
+    index: 14
+  - title: "Ràng buộc và ngoại lệ"
+    slug: process-constraints-and-exceptions
+    index: 15
+  - title: "Làm lại và vòng lặp"
+    slug: rework-and-loops
+    index: 16
+  - title: "Phân rã thời gian"
+    slug: cycle-time-decomposition
+    index: 17
+  - title: "Chờ có thể cải thiện"
+    slug: reducible-waiting-time
+    index: 18
+  - title: "Bàn giao và hàng đợi"
+    slug: handoffs-and-queues
+    index: 19
+  - title: "Nút thắt và đường găng"
+    slug: bottlenecks-and-critical-paths
+    index: 20
+  - title: "Hiệu năng nhiều đối tượng"
+    slug: object-centric-performance
+    index: 21
+  - title: "So sánh nhóm hồ sơ"
+    slug: case-cohort-comparisons
+    index: 22
+  - title: "Biến đổi theo thời gian"
+    slug: process-drift
+    index: 23
+  - title: "Theo dõi hồ sơ đang mở"
+    slug: running-case-monitoring
+    index: 24
+  - title: "Đánh giá cải tiến"
+    slug: process-improvement-evaluation
+    index: 25
+  - title: "Kịch bản luồng xử lý"
+    slug: process-flow-simulation
+    index: 26
+  - title: "Quản trị và trình bày"
+    slug: governance-and-reporting
+    index: 27
+  - title: "Dự án nhật ký nhiều đối tượng"
+    slug: object-centric-event-log-project
+    index: 28
+  - title: "Dự án sai lệch quy trình"
+    slug: process-conformance-project
+    index: 29
+  - title: "Dự án giảm thời gian chờ"
+    slug: waiting-time-reduction-project
+    index: 30

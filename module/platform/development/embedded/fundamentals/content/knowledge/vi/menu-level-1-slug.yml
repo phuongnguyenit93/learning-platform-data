@@ -1,0 +1,88 @@
+menu:
+  - title: "Tư duy hệ nhúng"
+    slug: embedded-systems-thinking
+    index: 0
+  - title: "Chọn nền tảng"
+    slug: platform-selection
+    index: 1
+  - title: "Đọc tài liệu kỹ thuật"
+    slug: technical-documentation
+    index: 2
+  - title: "Điện và mạch cơ bản"
+    slug: electricity-and-circuits
+    index: 3
+  - title: "Tín hiệu số"
+    slug: digital-signals
+    index: 4
+  - title: "Nguồn và reset"
+    slug: power-and-reset
+    index: 5
+  - title: "Sơ đồ và bo mạch"
+    slug: schematics-and-boards
+    index: 6
+  - title: "Đo kiểm trên bàn"
+    slug: bench-measurements
+    index: 7
+  - title: "Dự án Pico đầu tiên"
+    slug: first-pico-project
+    index: 8
+  - title: "Thực hành Wokwi"
+    slug: wokwi-practice
+    index: 9
+  - title: "GPIO và nút nhấn"
+    slug: gpio-and-buttons
+    index: 10
+  - title: "Nhịp thời gian"
+    slug: timing-basics
+    index: 11
+  - title: "TMP36 và số đo"
+    slug: tmp36-temperature-sensing
+    index: 12
+  - title: "Bộ ghi nhiệt độ"
+    slug: temperature-logger
+    index: 13
+  - title: "Biểu diễn dữ liệu"
+    slug: data-representation
+    index: 14
+  - title: "CPU và tập lệnh"
+    slug: cpu-and-instruction-sets
+    index: 15
+  - title: "C và hợp ngữ"
+    slug: c-and-assembly
+    index: 16
+  - title: "Bộ nhớ và bus"
+    slug: memory-and-buses
+    index: 17
+  - title: "Lõi Cortex-M"
+    slug: cortex-m-core
+    index: 18
+  - title: "Xung nhịp và khởi động"
+    slug: clocks-and-startup
+    index: 19
+  - title: "Mô hình thực thi"
+    slug: execution-models
+    index: 20
+  - title: "Khả năng riêng của Pico"
+    slug: pico-hardware-features
+    index: 21
+  - title: "Đối chiếu RISC-V"
+    slug: risc-v-comparison
+    index: 22
+  - title: "Chuyển sang Arduino"
+    slug: porting-to-arduino
+    index: 23
+  - title: "Chuyển sang STM32"
+    slug: porting-to-stm32
+    index: 24
+  - title: "Chuyển sang ESP32"
+    slug: porting-to-esp32
+    index: 25
+  - title: "C++ cho firmware"
+    slug: cpp-for-firmware
+    index: 26
+  - title: "Rust và tài nguyên"
+    slug: rust-resource-management
+    index: 27
+  - title: "Python trên bo"
+    slug: python-on-microcontrollers
+    index: 28

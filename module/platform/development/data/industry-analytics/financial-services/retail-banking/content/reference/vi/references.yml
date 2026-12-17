@@ -1,0 +1,7 @@
+references:
+  - title: "FDIC – Summary of Deposits"
+    url: "https://banks.data.fdic.gov/bankfind-suite/sod"
+    description: "Khai thác số dư tiền gửi theo chi nhánh và địa bàn để đo mức tập trung."
+  - title: "FDIC – 2024 Risk Review, Market Risks"
+    url: "https://www.fdic.gov/system/files/2024-07/2024-risk-review-section-3.pdf"
+    description: "Đọc biến động cơ cấu tiền gửi và chi phí nguồn vốn trong bối cảnh lãi suất thay đổi."

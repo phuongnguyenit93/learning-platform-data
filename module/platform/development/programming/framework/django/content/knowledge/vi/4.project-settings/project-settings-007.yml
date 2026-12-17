@@ -1,0 +1,3 @@
+menuLevel1: Cấu hình Django
+menuLevel2: Đọc cấu hình qua django.conf.settings và kiểm tra biến bắt buộc khi khởi động
+status: ""

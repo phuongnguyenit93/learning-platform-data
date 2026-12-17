@@ -1,0 +1,31 @@
+roadmap:
+  - id: gia-va-co-hoi-mua
+    title: "Giá và cơ hội mua"
+    purpose: "Dựng lịch sử mức giá theo sản phẩm và điểm bán."
+    objectives:
+      - "Nối giá chào với thời gian có hàng."
+      - "Tách giá thực thu sau chiết khấu và hoàn trả."
+  - id: nhom-so-sanh
+    title: "Nhóm so sánh"
+    purpose: "Xác định phần biến động có thể do yếu tố khác."
+    objectives:
+      - "Kiểm tra thay đổi cơ cấu khách và khuyến mãi."
+      - "Chọn kỳ hoặc điểm bán đối chứng phù hợp."
+  - id: do-co-gian
+    title: "Độ co giãn"
+    purpose: "Đo phản ứng của lượng mua theo mức giá."
+    objectives:
+      - "Tính độ co giãn bằng công thức trung điểm."
+      - "So sánh các phân khúc trong khoảng giá quan sát được."
+  - id: tac-dong-cheo
+    title: "Tác động chéo"
+    purpose: "Xác định phần doanh số dịch chuyển giữa sản phẩm."
+    objectives:
+      - "Đo độ co giãn chéo trên nhóm hàng liên quan."
+      - "Tách mua tích trữ khỏi nhu cầu tăng bền vững."
+  - id: phuong-an-gia
+    title: "Phương án giá"
+    purpose: "Chọn mức giá theo lợi ích toàn danh mục."
+    objectives:
+      - "Tính đóng góp sau biến phí và giới hạn công suất."
+      - "Kiểm tra độ nhạy và xác định ngưỡng dừng thử nghiệm."

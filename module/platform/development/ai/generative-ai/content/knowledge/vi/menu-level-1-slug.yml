@@ -1,0 +1,85 @@
+menu:
+  - title: "Tổng quan"
+    slug: generative-ai-overview
+    index: 0
+  - title: "Nền tảng mô hình"
+    slug: model-foundations
+    index: 1
+  - title: "Thiết kế ứng dụng"
+    slug: application-design
+    index: 2
+  - title: "Lựa chọn mô hình"
+    slug: model-selection
+    index: 3
+  - title: "Tích hợp mô hình"
+    slug: model-integration
+    index: 4
+  - title: "Thiết kế lời nhắc"
+    slug: prompt-design
+    index: 5
+  - title: "Quản lý ngữ cảnh"
+    slug: context-management
+    index: 6
+  - title: "Hội thoại nhiều lượt"
+    slug: multi-turn-conversations
+    index: 7
+  - title: "Đầu ra có cấu trúc"
+    slug: structured-outputs
+    index: 8
+  - title: "Tạo sinh văn bản"
+    slug: text-generation
+    index: 9
+  - title: "Hiểu dữ liệu đa phương thức"
+    slug: multimodal-understanding
+    index: 10
+  - title: "Tạo sinh đa phương thức"
+    slug: multimodal-generation
+    index: 11
+  - title: "Chuẩn bị tri thức"
+    slug: knowledge-preparation
+    index: 12
+  - title: "Truy xuất tăng cường"
+    slug: retrieval-augmented-generation
+    index: 13
+  - title: "Trả lời có trích dẫn"
+    slug: answers-with-citations
+    index: 14
+  - title: "Gọi hàm chỉ đọc"
+    slug: read-only-function-calling
+    index: 15
+  - title: "Điều phối tác vụ"
+    slug: task-orchestration
+    index: 16
+  - title: "An toàn ứng dụng"
+    slug: application-safety
+    index: 17
+  - title: "Quyền riêng tư"
+    slug: data-privacy
+    index: 18
+  - title: "Thiết kế đánh giá"
+    slug: evaluation-design
+    index: 19
+  - title: "Đánh giá chất lượng"
+    slug: quality-evaluation
+    index: 20
+  - title: "Tinh chỉnh mô hình"
+    slug: model-fine-tuning
+    index: 21
+  - title: "Triển khai mô hình"
+    slug: model-deployment
+    index: 22
+  - title: "Tối ưu hiệu năng"
+    slug: performance-optimization
+    index: 23
+  - title: "Quản lý chi phí"
+    slug: cost-management
+    index: 24
+  - title: "Quan sát vận hành"
+    slug: operational-observability
+    index: 25
+  - title: "Kiểm thử và phát hành"
+    slug: testing-and-release
+    index: 26
+  - title: "Thực hành tổng hợp"
+    slug: integrated-practice
+    index: 27

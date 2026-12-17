@@ -1,0 +1,112 @@
+menu:
+  - title: "Thiết kế ứng dụng"
+    slug: application-design
+    index: 0
+  - title: "Môi trường dự án"
+    slug: project-environment
+    index: 1
+  - title: "Tổ chức theo tính năng"
+    slug: feature-based-architecture
+    index: 2
+  - title: "Thiết kế component"
+    slug: component-design
+    index: 3
+  - title: "Bố cục và giao diện"
+    slug: layout-and-styling
+    index: 4
+  - title: "Điều hướng và URL"
+    slug: navigation-and-urls
+    index: 5
+  - title: "React Router"
+    slug: react-router
+    index: 6
+  - title: "Dữ liệu React Router"
+    slug: react-router-data
+    index: 7
+  - title: "Trạng thái cục bộ"
+    slug: local-state
+    index: 8
+  - title: "Trạng thái dùng chung"
+    slug: shared-state
+    index: 9
+  - title: "Redux Toolkit"
+    slug: redux-toolkit
+    index: 10
+  - title: "RTK Query"
+    slug: rtk-query
+    index: 11
+  - title: "Zustand"
+    slug: zustand
+    index: 12
+  - title: "Biểu mẫu ứng dụng"
+    slug: application-forms
+    index: 13
+  - title: "Kiểm tra dữ liệu nhập"
+    slug: input-validation
+    index: 14
+  - title: "React Hook Form"
+    slug: react-hook-form
+    index: 15
+  - title: "Zod cho biểu mẫu"
+    slug: zod-form-validation
+    index: 16
+  - title: "Dữ liệu từ máy chủ"
+    slug: server-data
+    index: 17
+  - title: "Cập nhật dữ liệu"
+    slug: data-mutations
+    index: 18
+  - title: "TanStack Query"
+    slug: tanstack-query
+    index: 19
+  - title: "Phiên và phân quyền"
+    slug: sessions-and-authorization
+    index: 20
+  - title: "Lỗi và khả năng phục hồi"
+    slug: errors-and-resilience
+    index: 21
+  - title: "Khả năng truy cập"
+    slug: accessibility
+    index: 22
+  - title: "Tương tác giao diện"
+    slug: ui-interactions
+    index: 23
+  - title: "Tệp và nội dung"
+    slug: files-and-content
+    index: 24
+  - title: "Đa ngôn ngữ"
+    slug: internationalization
+    index: 25
+  - title: "Bảo mật phía trình duyệt"
+    slug: browser-security
+    index: 26
+  - title: "Kiểm thử component"
+    slug: component-testing
+    index: 27
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 28
+  - title: "Kiểm thử đầu cuối"
+    slug: end-to-end-testing
+    index: 29
+  - title: "Gỡ lỗi và quan sát"
+    slug: debugging-and-observability
+    index: 30
+  - title: "Đo và tối ưu hiệu năng"
+    slug: performance-and-optimization
+    index: 31
+  - title: "Build và cấu hình"
+    slug: builds-and-configuration
+    index: 32
+  - title: "Phát hành ứng dụng"
+    slug: application-deployment
+    index: 33
+  - title: "Bảo trì dự án"
+    slug: project-maintenance
+    index: 34
+  - title: "Tích hợp thư viện"
+    slug: library-integration
+    index: 35
+  - title: "Thực hành tổng hợp"
+    slug: capstone-project
+    index: 36

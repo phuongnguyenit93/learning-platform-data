@@ -1,0 +1,3 @@
+menuLevel1: Zustand
+menuLevel2: Tạo store Zustand bằng create, đọc state qua get và cập nhật bằng set
+status: ""

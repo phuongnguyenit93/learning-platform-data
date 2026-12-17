@@ -1,0 +1,3 @@
+menuLevel1: Web Crypto và tính toàn vẹn
+menuLevel2: Mã hóa văn bản thành byte UTF-8 bằng TextEncoder trước khi tính SHA-256 với subtle.digest
+status: ""

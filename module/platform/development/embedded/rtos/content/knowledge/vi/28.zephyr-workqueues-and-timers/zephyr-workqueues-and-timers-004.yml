@@ -1,0 +1,3 @@
+menuLevel1: Workqueue và timer
+menuLevel2: Dùng k_work để chuyển phần xử lý dài ra khỏi ngữ cảnh ngắt
+status: ""

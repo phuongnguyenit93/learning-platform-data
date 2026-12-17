@@ -1,0 +1,59 @@
+roadmap:
+- id: muc-tieu-van-hanh
+  title: Mục tiêu vận hành
+  purpose: Xác định hệ thống AI cần đáp ứng điều gì khi phục vụ người dùng thực tế.
+  objectives:
+  - Phân biệt yêu cầu vận hành của mô hình dự đoán và ứng dụng AI tạo sinh.
+  - Đặt mục tiêu chất lượng, độ trễ, độ sẵn sàng và ngân sách theo tác vụ.
+  - Xác định phạm vi sử dụng, mức rủi ro và trách nhiệm của các nhóm liên quan.
+- id: phien-ban-va-truy-vet
+  title: Phiên bản và truy vết
+  purpose: Liên kết các thành phần để tái hiện và giải thích mỗi phiên bản hệ thống.
+  objectives:
+  - Liên kết phiên bản mã, dữ liệu, mô hình và môi trường chạy.
+  - Ghi lại tham số, kết quả thử nghiệm và nguồn gốc từng gói mô hình.
+  - Quản lý phiên bản prompt, cấu hình truy hồi và chỉ mục khi ứng dụng sử dụng chúng.
+- id: danh-gia-chat-luong
+  title: Đánh giá chất lượng
+  purpose: Kiểm chứng hành vi hệ thống trước khi cho phép thay đổi đi vào vận hành.
+  objectives:
+  - Tạo tập đánh giá đại diện và tách biệt với dữ liệu dùng để huấn luyện hoặc điều chỉnh.
+  - Chọn chỉ số dự đoán hoặc tiêu chí chấm câu trả lời phù hợp với tác vụ.
+  - Đánh giá theo nhóm dữ liệu và kiểm tra chéo kết quả chấm tự động với con người.
+  - Đặt ngưỡng chấp nhận và kiểm thử hồi quy về chất lượng, độ tin cậy và an toàn.
+- id: pipeline-va-phat-hanh
+  title: Pipeline và phát hành
+  purpose: Tự động hóa các bước kiểm chứng và đưa phiên bản mới vào sử dụng có kiểm soát.
+  objectives:
+  - Tổ chức pipeline xử lý dữ liệu, huấn luyện hoặc cấu hình ứng dụng, kiểm thử và đóng gói.
+  - Kiểm tra môi trường, phụ thuộc và tương thích trước triển khai.
+  - Phát hành từng phần, so sánh với phiên bản hiện tại và chuẩn bị khôi phục.
+- id: dich-vu-suy-luan
+  title: Dịch vụ suy luận
+  purpose: Thiết kế cách phục vụ dự đoán và kết quả sinh phù hợp với tải sử dụng.
+  objectives:
+  - Lựa chọn xử lý theo lô hoặc trực tuyến, tự lưu trữ mô hình hoặc dùng API bên ngoài.
+  - Xác định đầu vào, đầu ra và giữ nhất quán các bước xử lý dữ liệu giữa các môi trường.
+  - Thiết lập kiểm tra sẵn sàng, thời gian chờ, giới hạn tải và phương án dự phòng.
+- id: hieu-nang-va-chi-phi
+  title: Hiệu năng và chi phí
+  purpose: Tối ưu tài nguyên dựa trên số đo và mức chất lượng cần giữ.
+  objectives:
+  - Đo độ trễ theo phân vị, thông lượng, bộ nhớ và chi phí cho mỗi tác vụ.
+  - Thử nghiệm gom lô, bộ nhớ đệm và cấp phát tài nguyên theo tải.
+  - Kiểm chứng đánh đổi chất lượng khi chọn mô hình, giới hạn token hoặc tối ưu cách suy luận.
+- id: giam-sat-va-cap-nhat
+  title: Giám sát và cập nhật
+  purpose: Phát hiện thay đổi và duy trì chất lượng trong suốt quá trình sử dụng.
+  objectives:
+  - Gắn log, chỉ số và dấu vết xử lý với phiên bản mô hình và cấu hình.
+  - Theo dõi chất lượng đầu ra, biến đổi phân phối dữ liệu và phản hồi thực tế.
+  - Đặt cảnh báo và đánh giá lại trước khi huấn luyện lại hoặc cập nhật hệ thống.
+- id: rui-ro-va-su-co
+  title: Rủi ro và sự cố
+  purpose: Giới hạn tác động của hành vi không mong muốn và chuẩn bị khả năng phục hồi.
+  objectives:
+  - Bảo vệ dữ liệu nhạy cảm, bí mật và quyền truy cập vào mô hình, công cụ.
+  - Kiểm thử rò rỉ dữ liệu, prompt injection và xử lý đầu ra thiếu kiểm soát.
+  - Xác định điểm cần con người xem xét, quy trình xử lý sự cố và điều kiện dừng hệ thống.
+  - Diễn tập khôi phục và bổ sung ca đánh giá từ sự cố đã phát hiện.

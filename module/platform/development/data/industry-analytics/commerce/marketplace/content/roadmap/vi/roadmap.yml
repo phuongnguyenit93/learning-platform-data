@@ -1,0 +1,31 @@
+roadmap:
+  - id: nguon-cung-kha-dung
+    title: "Nguồn cung khả dụng"
+    purpose: "Xác định ai có thể phục vụ từng yêu cầu."
+    objectives:
+      - "Ghép điều kiện, địa điểm và thời gian rảnh."
+      - "Khử trùng lặp nguồn cung ở vùng giao nhau."
+  - id: thanh-khoan-tung-vung
+    title: "Thanh khoản từng vùng"
+    purpose: "Đo xác suất và tốc độ ghép thành công."
+    objectives:
+      - "Tính thời gian chờ cả khi khách hủy."
+      - "So sánh khung giờ có mức cầu tương đương."
+  - id: tap-trung-va-thay-the
+    title: "Tập trung và thay thế"
+    purpose: "Đánh giá mức phụ thuộc vào một nhóm nhà cung cấp."
+    objectives:
+      - "Đo tỷ trọng giao dịch của nhóm lớn."
+      - "Theo dõi nguồn cung chuyển vùng và yêu cầu cạnh tranh."
+  - id: hieu-qua-tro-gia
+    title: "Hiệu quả trợ giá"
+    purpose: "Xác định phần giao dịch tăng thêm trên toàn mạng."
+    objectives:
+      - "Đối chiếu giao dịch ở vùng đích và vùng lân cận."
+      - "Tính chi phí trên kết quả tăng thêm có đối chứng."
+  - id: thu-nghiem-thi-truong
+    title: "Thử nghiệm thị trường"
+    purpose: "Kiểm tra phương án khi hai phía tác động lẫn nhau."
+    objectives:
+      - "Chọn vùng và khung giờ luân phiên."
+      - "Quyết định trợ giá theo lợi ích ròng và dịch chuyển giữa vùng."

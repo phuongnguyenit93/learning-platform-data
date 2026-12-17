@@ -1,0 +1,121 @@
+menu:
+  - title: "Tổng quan Node.js"
+    slug: overview
+    index: 0
+  - title: "Môi trường phát triển"
+    slug: development-environment
+    index: 1
+  - title: "JavaScript nền tảng"
+    slug: javascript-fundamentals
+    index: 2
+  - title: "CommonJS và ESM"
+    slug: commonjs-and-esm
+    index: 3
+  - title: "Gói và phụ thuộc"
+    slug: packages-and-dependencies
+    index: 4
+  - title: "TypeScript và công cụ"
+    slug: typescript-and-tooling
+    index: 5
+  - title: "Vòng lặp sự kiện"
+    slug: event-loop
+    index: 6
+  - title: "Bất đồng bộ"
+    slug: asynchronous-programming
+    index: 7
+  - title: "Sự kiện và bộ hẹn giờ"
+    slug: events-and-timers
+    index: 8
+  - title: "Lỗi và khả năng phục hồi"
+    slug: errors-and-resilience
+    index: 9
+  - title: "Ngữ cảnh bất đồng bộ"
+    slug: asynchronous-context
+    index: 10
+  - title: "Buffer và mã hóa"
+    slug: buffers-and-encoding
+    index: 11
+  - title: "Tệp và đường dẫn"
+    slug: files-and-paths
+    index: 12
+  - title: "Luồng dữ liệu"
+    slug: streams
+    index: 13
+  - title: "Nén và tuần tự hóa"
+    slug: compression-and-serialization
+    index: 14
+  - title: "Tiến trình và hệ điều hành"
+    slug: process-and-operating-system
+    index: 15
+  - title: "Tiến trình con"
+    slug: child-processes
+    index: 16
+  - title: "Worker và đa lõi"
+    slug: workers-and-multicore
+    index: 17
+  - title: "Mạng và DNS"
+    slug: networking-and-dns
+    index: 18
+  - title: "TLS và HTTPS"
+    slug: tls-and-https
+    index: 19
+  - title: "Máy chủ HTTP"
+    slug: http-servers
+    index: 20
+  - title: "HTTP client và Web API"
+    slug: http-clients-and-web-apis
+    index: 21
+  - title: "Dịch vụ và API"
+    slug: services-and-apis
+    index: 22
+  - title: "Dữ liệu và tác vụ nền"
+    slug: data-and-background-jobs
+    index: 23
+  - title: "Mật mã và xác thực"
+    slug: cryptography-and-authentication
+    index: 24
+  - title: "Bảo mật ứng dụng"
+    slug: application-security
+    index: 25
+  - title: "Công cụ dòng lệnh"
+    slug: command-line-tools
+    index: 26
+  - title: "Thiết kế thư viện"
+    slug: library-design
+    index: 27
+  - title: "Phát hành gói"
+    slug: package-publishing
+    index: 28
+  - title: "Kiểm thử"
+    slug: testing
+    index: 29
+  - title: "Gỡ lỗi"
+    slug: debugging
+    index: 30
+  - title: "Quan sát hệ thống"
+    slug: observability
+    index: 31
+  - title: "V8 và bộ nhớ"
+    slug: v8-and-memory
+    index: 32
+  - title: "Hiệu năng"
+    slug: performance
+    index: 33
+  - title: "Chẩn đoán sự cố"
+    slug: incident-diagnostics
+    index: 34
+  - title: "Mã native và WebAssembly"
+    slug: native-addons-and-webassembly
+    index: 35
+  - title: "Cấu hình và kiến trúc"
+    slug: configuration-and-architecture
+    index: 36
+  - title: "Triển khai"
+    slug: deployment
+    index: 37
+  - title: "Nâng cấp và bảo trì"
+    slug: upgrades-and-maintenance
+    index: 38
+  - title: "Thực hành tổng hợp"
+    slug: practical-projects
+    index: 39

@@ -1,0 +1,65 @@
+roadmap:
+  - id: module-va-phu-thuoc
+    title: "Module và phụ thuộc"
+    purpose: "Tổ chức ứng dụng NestJS thành các phần có trách nhiệm và hợp đồng rõ ràng."
+    objectives:
+      - "Phân biệt module, controller và provider trong cấu trúc ứng dụng."
+      - "Khai báo imports, providers và exports để chia sẻ chức năng có kiểm soát."
+      - "Hiểu token, cơ chế tiêm phụ thuộc và phạm vi tồn tại của provider."
+      - "Đưa logic nghiệp vụ vào service và nhận diện phụ thuộc vòng."
+  - id: controller-va-http
+    title: "Controller và HTTP"
+    purpose: "Xây dựng điểm vào HTTP gắn với dịch vụ nghiệp vụ."
+    objectives:
+      - "Định nghĩa route, phương thức HTTP và lấy dữ liệu từ yêu cầu."
+      - "Dùng DTO để diễn đạt dữ liệu trao đổi và phân biệt kiểu tĩnh với kiểm tra lúc chạy."
+      - "Trả kết quả, mã trạng thái và lỗi phù hợp với hợp đồng API."
+      - "Tổ chức xử lý bất đồng bộ bằng Promise hoặc Observable khi phù hợp."
+  - id: kiem-soat-luong-xu-ly
+    title: "Kiểm soát luồng xử lý"
+    purpose: "Đặt kiểm tra đầu vào, quyền truy cập và xử lý chung đúng vị trí."
+    objectives:
+      - "Theo dõi vòng đời yêu cầu qua middleware, guard, interceptor, pipe và handler."
+      - "Dùng pipe để kiểm tra hoặc chuyển đổi dữ liệu trước khi xử lý."
+      - "Dùng guard quyết định quyền thực thi và interceptor bao quanh lời gọi handler."
+      - "Chọn phạm vi gắn thành phần và xử lý ngoại lệ bằng filter phù hợp."
+  - id: tich-hop-http
+    title: "Tích hợp HTTP"
+    purpose: "Gọi dịch vụ bên ngoài thông qua provider có cấu hình và hành vi lỗi rõ ràng."
+    objectives:
+      - "Đóng gói HTTP client trong module hoặc provider để tái sử dụng."
+      - "Quản lý URL, header, thông tin xác thực và thời gian chờ theo môi trường."
+      - "Chọn điều kiện thử lại theo tính chất yêu cầu và tránh lặp tác dụng phụ."
+      - "Chuẩn hóa lỗi bên ngoài thành kết quả phù hợp với ứng dụng."
+  - id: giao-tiep-graphql
+    title: "Giao tiếp GraphQL"
+    purpose: "Cung cấp dữ liệu qua schema và resolver kết hợp với dịch vụ có sẵn."
+    objectives:
+      - "Chọn hướng code first hoặc schema first theo cách quản lý hợp đồng."
+      - "Xây dựng query, mutation, kiểu dữ liệu và resolver."
+      - "Tái sử dụng provider và kiểm tra quyền theo ngữ cảnh GraphQL."
+      - "Kiểm tra dữ liệu đầu vào, lỗi và số lần truy cập dữ liệu khi giải quyết các trường."
+  - id: hang-doi-tac-vu
+    title: "Hàng đợi tác vụ"
+    purpose: "Tách công việc nền khỏi vòng xử lý yêu cầu để kiểm soát tiến trình và lỗi."
+    objectives:
+      - "Xác định khi nào cần enqueue job thay vì xử lý trực tiếp trong yêu cầu."
+      - "Đăng ký queue, producer và consumer trong cấu trúc module."
+      - "Quản lý tiến độ, thử lại, trì hoãn và tác vụ thất bại."
+      - "Thiết kế xử lý lặp an toàn và quan sát hoạt động của worker."
+  - id: vi-dich-vu
+    title: "Vi dịch vụ"
+    purpose: "Kết nối các ứng dụng qua thông điệp với ranh giới và bảo đảm truyền tải rõ ràng."
+    objectives:
+      - "Phân biệt request–response với giao tiếp theo sự kiện."
+      - "Chọn transporter và tổ chức client, message handler theo hợp đồng dữ liệu."
+      - "Kiểm tra thời gian chờ, xác nhận và hành vi truyền lại theo transport."
+      - "Quản lý lỗi, tương thích thông điệp và tác động khi dịch vụ phụ thuộc gián đoạn."
+  - id: kiem-thu-module-va-ung-dung
+    title: "Kiểm thử hệ thống"
+    purpose: "Xác minh hành vi từ provider riêng lẻ đến ứng dụng với các luồng tích hợp."
+    objectives:
+      - "Tạo TestingModule và thay thế provider để kiểm thử logic độc lập."
+      - "Kiểm tra kết nối giữa module, cơ chế tiêm phụ thuộc và thành phần xử lý chung."
+      - "Chạy kiểm thử toàn ứng dụng cho HTTP, GraphQL và các đường đi lỗi quan trọng."
+      - "Kiểm soát dữ liệu, dịch vụ ngoài, worker và dọn tài nguyên sau kiểm thử."

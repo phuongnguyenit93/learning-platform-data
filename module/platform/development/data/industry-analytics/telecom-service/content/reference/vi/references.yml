@@ -1,0 +1,7 @@
+references:
+  - title: "ITU-T E.812 – Crowdsourcing and end-to-end quality of service"
+    url: "https://www.itu.int/rec/T-REC-E.812/en"
+    description: "Đánh giá phạm vi và giới hạn của phép đo chất lượng dịch vụ do người dùng đóng góp."
+  - title: "Opensignal – Our Approach"
+    url: "https://www.opensignal.com/methodology-overview"
+    description: "Xem cách đo trải nghiệm mạng trong điều kiện sử dụng thực của thuê bao."

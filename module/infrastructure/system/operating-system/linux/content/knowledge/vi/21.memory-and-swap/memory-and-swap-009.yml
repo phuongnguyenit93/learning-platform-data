@@ -1,0 +1,3 @@
+menuLevel1: Bộ nhớ và swap
+menuLevel2: Đối chiếu memory.current, memory.high, memory.max và memory.events khi một dịch vụ thiếu bộ nhớ
+status: WRITTEN

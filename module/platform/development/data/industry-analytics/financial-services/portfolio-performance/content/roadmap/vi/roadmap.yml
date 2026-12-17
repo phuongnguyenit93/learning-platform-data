@@ -1,0 +1,31 @@
+roadmap:
+  - id: gia-tri-danh-muc
+    title: "Giá trị danh mục"
+    purpose: "Đối chiếu giá trị đầu kỳ với cuối kỳ."
+    objectives:
+      - "Phân loại nộp rút, thu nhập và sự kiện doanh nghiệp."
+      - "Kiểm tra đơn vị tiền tệ và ngày định giá."
+  - id: loi-suat-va-dong-tien
+    title: "Lợi suất và dòng tiền"
+    purpose: "Chọn phép đo phù hợp với góc nhìn đánh giá."
+    objectives:
+      - "Chia kỳ tại mốc nộp rút để liên kết lợi suất."
+      - "So với lợi suất có xét quy mô và thời điểm dòng tiền."
+  - id: chuan-so-sanh
+    title: "Chuẩn so sánh"
+    purpose: "Thiết lập danh mục chuẩn nhất quán qua các kỳ."
+    objectives:
+      - "Khớp lịch, đồng tiền và cách xử lý thu nhập."
+      - "Theo dõi thay đổi trọng số khi tái cân bằng."
+  - id: nguon-dong-gop
+    title: "Nguồn đóng góp"
+    purpose: "Giải thích phần hơn kém so với chuẩn."
+    objectives:
+      - "Tách phân bổ, lựa chọn và tương tác."
+      - "Xác định đóng góp của tỷ giá và phí."
+  - id: doi-soat-nhieu-ky
+    title: "Đối soát nhiều kỳ"
+    purpose: "Nối phân rã từng kỳ với kết quả tích lũy."
+    objectives:
+      - "Kiểm tra tổng đóng góp và phần dư."
+      - "Phân tích mức bám chuẩn khi thay đổi cơ cấu."

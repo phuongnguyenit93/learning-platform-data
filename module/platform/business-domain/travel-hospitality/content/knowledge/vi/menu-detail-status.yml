@@ -1,0 +1,3511 @@
+menu:
+- slug: travel-value-chain
+  title: Chuỗi kinh doanh du lịch
+  childs:
+  - slug: travel-value-chain-001
+    title: Vai trò của cơ sở lưu trú, lữ hành và đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-value-chain-002
+    title: Bán trực tiếp, bán qua đại lý và bán buôn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-value-chain-003
+    title: Quan hệ giữa chuyến đi, kỳ lưu trú và dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-value-chain-004
+    title: Cam kết với khách và cam kết với nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-value-chain-005
+    title: Luồng phòng, suất dịch vụ và dòng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-value-chain-006
+    title: Đơn vị bán và đơn vị phục vụ trong từng sản phẩm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-value-chain-007
+    title: Ngày kinh doanh, ngày lịch và múi giờ cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-value-chain-008
+    title: Ranh giới trách nhiệm giữa đặt chỗ và vận hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-value-chain-009
+    title: Chứng từ xuyên suốt vòng đời chuyến đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-value-chain-010
+    title: Nghiệm thu chuỗi bán gói có nhiều nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: guest-and-payer-profiles
+  title: Hồ sơ khách và bên thanh toán
+  childs:
+  - slug: guest-and-payer-profiles-001
+    title: Người đặt, người lưu trú và người tham gia tour
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-and-payer-profiles-002
+    title: Khách chính và khách đi cùng trong một phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-and-payer-profiles-003
+    title: Nhóm tuổi và tuổi tại ngày sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-and-payer-profiles-004
+    title: Hồ sơ công ty, đại lý và người liên hệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-and-payer-profiles-005
+    title: Bên thanh toán và người được xuất chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-and-payer-profiles-006
+    title: Yêu cầu về giường, ăn uống và khả năng tiếp cận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-and-payer-profiles-007
+    title: Thông tin giấy tờ theo điểm đến và thời điểm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-and-payer-profiles-008
+    title: Nhận diện khách trùng và lịch sử lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-and-payer-profiles-009
+    title: Phạm vi chia sẻ hồ sơ giữa cơ sở và đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-and-payer-profiles-010
+    title: Nghiệm thu thay người ở khi người đặt giữ nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: room-inventory
+  title: Danh mục phòng
+  childs:
+  - slug: room-inventory-001
+    title: Loại phòng thương mại và phòng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-inventory-002
+    title: Cấu hình giường và sức chứa tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-inventory-003
+    title: Sức chứa tiêu chuẩn và người ở bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-inventory-004
+    title: Phòng thông nhau và yêu cầu ở liền kề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-inventory-005
+    title: Phòng ghép thành căn và công suất dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-inventory-006
+    title: Phòng linh hoạt có thể đổi cấu hình giường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-inventory-007
+    title: Phòng dùng trong ngày và phòng qua đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-inventory-008
+    title: Phòng đưa vào khai thác và ngừng khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-inventory-009
+    title: Ánh xạ loại phòng nội bộ với loại phòng trên kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-inventory-010
+    title: Nghiệm thu bán loại phòng trước khi gán số phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: guest-services-and-capacity
+  title: Dịch vụ và suất phục vụ
+  childs:
+  - slug: guest-services-and-capacity-001
+    title: Dịch vụ tính theo khách, phòng, lượt và ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-services-and-capacity-002
+    title: Khung giờ phục vụ và sức chứa từng phiên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-services-and-capacity-003
+    title: Suất ăn theo ngày lưu trú và ngày khởi hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-services-and-capacity-004
+    title: Vé tham quan có ngày giờ và vé sử dụng linh hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-services-and-capacity-005
+    title: Dịch vụ riêng và dịch vụ ghép đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-services-and-capacity-006
+    title: Công suất xe, chỗ ngồi và hành lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-services-and-capacity-007
+    title: Giường phụ, nôi trẻ em và thiết bị thuê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-services-and-capacity-008
+    title: Suất dịch vụ dùng chung giữa nhiều gói bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-services-and-capacity-009
+    title: Phiếu sử dụng và bằng chứng đã phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-services-and-capacity-010
+    title: Nghiệm thu hết suất khi phòng vẫn còn trống
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: travel-packages-and-itineraries
+  title: Gói du lịch và hành trình
+  childs:
+  - slug: travel-packages-and-itineraries-001
+    title: Gói lưu trú kèm dịch vụ và tour trọn gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-002
+    title: Thành phần bắt buộc và lựa chọn bổ sung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-003
+    title: Hành trình nhiều chặng và nhiều điểm lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-004
+    title: Lịch khởi hành cố định và ngày đi linh hoạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-005
+    title: Thời lượng di chuyển và khoảng đệm giữa dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-006
+    title: Số khách tối thiểu để tổ chức chuyến đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-007
+    title: Tách phần bao gồm và phần khách tự chi trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-008
+    title: Phân bổ suất dịch vụ cho từng người trong gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-009
+    title: Thay nhà cung cấp trong cùng hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-010
+    title: Phiên bản gói bán tại thời điểm khách đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-packages-and-itineraries-011
+    title: Nghiệm thu gói còn phòng nhưng thiếu chỗ tour
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: travel-supplier-contracts
+  title: Hợp đồng cung ứng
+  childs:
+  - slug: travel-supplier-contracts-001
+    title: Giá mua và điều kiện cung ứng theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-contracts-002
+    title: Cam kết mua trước và mua theo phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-contracts-003
+    title: Quỹ phòng dành riêng và phòng xin xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-contracts-004
+    title: Hạn trả phòng chưa bán cho nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-contracts-005
+    title: Ngày không áp dụng giá hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-contracts-006
+    title: Cam kết số khách và suất phục vụ tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-contracts-007
+    title: Điều kiện thay thế dịch vụ tương đương
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-contracts-008
+    title: Trách nhiệm chi phí khi nhà cung cấp vi phạm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-contracts-009
+    title: Hiệu lực hợp đồng và phụ lục thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-contracts-010
+    title: Nghiệm thu đơn đặt đi qua hai kỳ hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: rate-structure
+  title: Cấu trúc giá
+  childs:
+  - slug: rate-structure-001
+    title: Giá phòng, giá gói và giá từng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-002
+    title: Giá bán công khai và giá dành cho hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-003
+    title: Giá mua thuần và giá có hoa hồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-004
+    title: Giá theo ngày ở và ngày sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-005
+    title: Mùa giá, ngày trong tuần và ngày cao điểm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-006
+    title: Giá gốc và bảng giá phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-007
+    title: Thuế, phí bắt buộc và giá đã bao gồm phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-008
+    title: Tiền tệ niêm yết và tiền tệ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-009
+    title: Quy tắc làm tròn từng đêm và toàn đơn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-010
+    title: Lưu vết giá đã chốt khi bảng giá thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: rate-structure-011
+    title: Nghiệm thu tổng giá qua nhiều mức giá theo đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: occupancy-and-stay-based-rates
+  title: Giá theo khách và kỳ ở
+  childs:
+  - slug: occupancy-and-stay-based-rates-001
+    title: Giá theo phòng và giá theo số người ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-and-stay-based-rates-002
+    title: Phụ thu người thứ ba và giường phụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-and-stay-based-rates-003
+    title: Giá trẻ em theo nhóm tuổi và loại dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-and-stay-based-rates-004
+    title: Trẻ em dùng chung giường với người lớn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-and-stay-based-rates-005
+    title: Giá một người ở trong phòng hai người
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-and-stay-based-rates-006
+    title: Giá theo độ dài kỳ lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-and-stay-based-rates-007
+    title: Đêm miễn phí và cách phân bổ tiền phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-and-stay-based-rates-008
+    title: Nhận sớm, trả muộn và phụ thu theo giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-and-stay-based-rates-009
+    title: Giá tour theo số khách và quy mô nhóm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: occupancy-and-stay-based-rates-010
+    title: Nghiệm thu thay số khách khi giá đã được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: promotions-and-upselling
+  title: Ưu đãi và bán thêm
+  childs:
+  - slug: promotions-and-upselling-001
+    title: Ưu đãi đặt sớm và đặt sát ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-upselling-002
+    title: Ưu đãi theo thị trường và nhóm khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-upselling-003
+    title: Mã giảm giá và hạn mức sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-upselling-004
+    title: Quy tắc cộng gộp và loại trừ ưu đãi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-upselling-005
+    title: Nâng hạng trả phí và nâng hạng miễn phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-upselling-006
+    title: Bán thêm bữa ăn, đưa đón và trải nghiệm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-upselling-007
+    title: Quyền lợi thành viên theo kỳ lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-upselling-008
+    title: Ưu đãi gắn với điều kiện không hoàn tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-upselling-009
+    title: Phân bổ giảm giá khi hủy một phần gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: promotions-and-upselling-010
+    title: Nghiệm thu ưu đãi chỉ áp dụng cho một số đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: booking-restrictions
+  title: Điều kiện bán
+  childs:
+  - slug: booking-restrictions-001
+    title: Bán mở, đóng bán và hạn chế theo ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-002
+    title: Số đêm tối thiểu và tối đa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-003
+    title: Hạn chế ngày nhận phòng và ngày trả phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-004
+    title: Thời gian đặt trước và thời điểm ngừng nhận đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-005
+    title: Điều kiện thanh toán trước và tiền cọc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-006
+    title: Bảo đảm đặt chỗ bằng thẻ hoặc bảo lãnh công ty
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-007
+    title: Hạn hủy tính theo giờ địa phương của cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-008
+    title: Mức phí theo từng khoảng thời gian hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-009
+    title: Điều kiện bán khác nhau giữa các kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-restrictions-010
+    title: Nghiệm thu tìm phòng trống nhưng không đủ điều kiện bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: room-availability-and-occupancy
+  title: Lịch phòng và công suất
+  childs:
+  - slug: room-availability-and-occupancy-001
+    title: Lịch công suất theo loại phòng và từng ngày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-002
+    title: Đêm phòng và khoảng ngày nhận đến trả phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-003
+    title: Số phòng vật lý và số phòng đưa vào khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-004
+    title: Trạng thái đặt chỗ nào làm giảm số phòng còn bán theo từng đêm?
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-005
+    title: Quỹ phòng đoàn trong tổng công suất cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-006
+    title: Phòng hỏng và tác động lên khả năng bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-007
+    title: Quỹ phòng dùng chung giữa các mức giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-008
+    title: Công suất phòng ghép và cấu phần dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-009
+    title: Phòng còn bán theo hành trình nhiều đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-010
+    title: Đối chiếu lịch phòng với hồ sơ đặt và nhật ký thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-availability-and-occupancy-011
+    title: Nghiệm thu một đêm kín trong kỳ ở ba đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: booking-holds-and-waitlists
+  title: Giữ chỗ và danh sách chờ
+  childs:
+  - slug: booking-holds-and-waitlists-001
+    title: Giữ chỗ theo loại phòng và giữ phòng cụ thể
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-holds-and-waitlists-002
+    title: Giữ giá và giữ công suất là hai cam kết khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-holds-and-waitlists-003
+    title: Thời hạn giữ chỗ và thời điểm gia hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-holds-and-waitlists-004
+    title: Giữ chỗ hết hạn và hoàn trả công suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-holds-and-waitlists-005
+    title: Chuyển giữ chỗ thành đặt đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-holds-and-waitlists-006
+    title: Thanh toán đến sau khi giữ chỗ hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-holds-and-waitlists-007
+    title: Tranh chấp suất cuối giữa hai yêu cầu đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-holds-and-waitlists-008
+    title: Thứ tự ưu tiên trong danh sách chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-holds-and-waitlists-009
+    title: Mời khách nhận chỗ vừa được giải phóng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: booking-holds-and-waitlists-010
+    title: Nghiệm thu hết hạn giữ chỗ đúng ranh giới thời gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: room-blocks-and-group-bookings
+  title: Quỹ phòng và đặt đoàn
+  childs:
+  - slug: room-blocks-and-group-bookings-001
+    title: Quỹ phòng đoàn theo ngày và loại phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-002
+    title: Phân biệt quỹ phòng cam kết cho đoàn với số phòng dự kiến chưa giữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-003
+    title: Tách đặt cá nhân từ quỹ phòng đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-004
+    title: Danh sách xếp phòng và người đại diện đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-005
+    title: Khách đến hoặc đi lệch lịch chung của đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-006
+    title: Hạn chốt danh sách và hạn trả quỹ phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-007
+    title: Tăng giảm số phòng sau khi chốt đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-008
+    title: Suất miễn phí cho trưởng đoàn và hướng dẫn viên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-009
+    title: Cọc đoàn, công nợ chung và chi phí cá nhân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-010
+    title: Đối chiếu phòng cam kết với phòng thực dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: room-blocks-and-group-bookings-011
+    title: Nghiệm thu trả quỹ phòng khi còn đặt cá nhân hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: overbooking
+  title: Bán vượt công suất
+  childs:
+  - slug: overbooking-001
+    title: Giới hạn bán theo loại phòng và toàn cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-002
+    title: Mức vượt cho phép theo ngày và phân khúc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-003
+    title: Dự kiến hủy, khách không đến và rủi ro thiếu phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-004
+    title: Thẩm quyền bán vượt và bằng chứng phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-005
+    title: Bán vượt có chủ đích và đặt vượt do lệch đồng bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-006
+    title: Nâng hạng để giải quyết thiếu loại phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-007
+    title: Chuyển khách sang cơ sở khác và chấp thuận của khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-008
+    title: Chi phí vận chuyển và bồi hoàn khi chuyển cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-009
+    title: Theo dõi thực hiện cam kết tại cơ sở thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: overbooking-010
+    title: Nghiệm thu còn hạn mức loại phòng nhưng hết hạn mức cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: multichannel-distribution
+  title: Phân phối đa kênh
+  childs:
+  - slug: multichannel-distribution-001
+    title: Vai trò của hệ quản lý cơ sở và quản lý kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-distribution-002
+    title: Phân phối phòng qua website, đại lý và tổng đài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-distribution-003
+    title: Ánh xạ cơ sở, loại phòng và bảng giá giữa các kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-distribution-004
+    title: Quỹ phòng riêng và quỹ phòng dùng chung theo kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-distribution-005
+    title: Giới hạn bán và đóng bán từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-distribution-006
+    title: Giá bán lẻ, giá bán buôn và giá chỉ dành cho gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-distribution-007
+    title: Nội dung quyền lợi và điều kiện hiển thị cho khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-distribution-008
+    title: Đồng bộ công suất sau đặt, đổi và hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-distribution-009
+    title: Khôi phục bán khi kênh bị gián đoạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: multichannel-distribution-010
+    title: Nghiệm thu lệch ánh xạ khiến bán sai loại phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: quotes-and-service-selection
+  title: Báo giá và chọn dịch vụ
+  childs:
+  - slug: quotes-and-service-selection-001
+    title: Điều kiện tìm kiếm theo ngày và cơ cấu khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-service-selection-002
+    title: So sánh giá có cùng quyền lợi và điều kiện hủy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-service-selection-003
+    title: Báo giá tạm tính và giá nhà cung cấp xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-service-selection-004
+    title: Thời hạn hiệu lực của báo giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-service-selection-005
+    title: Chọn phòng và dịch vụ cho từng nhóm khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-service-selection-006
+    title: Thu thập thông tin bắt buộc trước khi đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-service-selection-007
+    title: Kiểm tra lại giá và công suất trước khi chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-service-selection-008
+    title: Khách chấp thuận thay giá hoặc thay quyền lợi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-service-selection-009
+    title: Giỏ dịch vụ có thành phần hết chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: quotes-and-service-selection-010
+    title: Nghiệm thu giá đổi giữa lúc tìm kiếm và xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reservation-records
+  title: Hồ sơ đặt chỗ
+  childs:
+  - slug: reservation-records-001
+    title: Đơn đặt, phòng đặt và từng dòng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-002
+    title: Mã nội bộ và mã đặt chỗ của từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-003
+    title: Mã nhà cung cấp và mã xác nhận phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-004
+    title: Ngày đến, ngày đi, số đêm và số lượng phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-005
+    title: Phân bổ khách vào phòng và dịch vụ đã chọn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-006
+    title: Trạng thái yêu cầu, chờ xác nhận và đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-007
+    title: Trạng thái phục vụ và trạng thái thanh toán độc lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-008
+    title: Giá, chính sách và quyền lợi được chốt trên hồ sơ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-009
+    title: Lịch sử phiên bản và liên kết đặt thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-010
+    title: Chứng từ xác nhận gửi cho người đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-records-011
+    title: Nghiệm thu đơn hai phòng có trạng thái phục vụ khác nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: supplier-confirmations
+  title: Xác nhận nhà cung cấp
+  childs:
+  - slug: supplier-confirmations-001
+    title: Xác nhận tức thời và xác nhận theo yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-confirmations-002
+    title: Hạn phản hồi của nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-confirmations-003
+    title: Xác nhận từng phần trong gói nhiều dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-confirmations-004
+    title: Nhà cung cấp yêu cầu đổi giá hoặc đổi giờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-confirmations-005
+    title: Hết thời hạn phản hồi nhưng chưa có kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-confirmations-006
+    title: Xác nhận đến muộn sau khi khách đã rút yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-confirmations-007
+    title: Phiếu dịch vụ và điều kiện phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-confirmations-008
+    title: Thông tin đón khách và điểm sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-confirmations-009
+    title: Đối chiếu xác nhận qua hệ thống và qua chứng từ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: supplier-confirmations-010
+    title: Nghiệm thu khách trả tiền nhưng tour chưa được xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reservation-synchronization
+  title: Đồng bộ hồ sơ đặt
+  childs:
+  - slug: reservation-synchronization-001
+    title: Nguồn quyết định dữ liệu của từng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-synchronization-002
+    title: Nhận đơn nhiều phòng mà không gộp mất định danh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-synchronization-003
+    title: Nhận lại cùng thông báo mà không tạo đặt trùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-synchronization-004
+    title: Phân biệt đặt trùng với hai đặt thực sự của một khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-synchronization-005
+    title: Thứ tự xử lý khi sửa đổi đến trước đơn gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-synchronization-006
+    title: Xác nhận đã tiếp nhận và đã xử lý đặt chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-synchronization-007
+    title: Sửa thủ công tại cơ sở và thay đổi từ đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-synchronization-008
+    title: Khôi phục đặt bị thiếu sau gián đoạn kết nối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-synchronization-009
+    title: Đối chiếu ảnh chụp hồ sơ giữa cơ sở và kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-synchronization-010
+    title: Nghiệm thu gửi lại thông báo hủy không hoàn công suất hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reservation-changes
+  title: Sửa đổi đặt chỗ
+  childs:
+  - slug: reservation-changes-001
+    title: Đổi ngày toàn đơn và đổi ngày từng phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-002
+    title: Giữ công suất mới trước khi giải phóng công suất cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-003
+    title: Đổi loại phòng và giữ nguyên hay tính lại giá
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-004
+    title: Thêm bớt đêm khi kỳ ở đi qua mùa giá mới
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-005
+    title: Thay người ở và thay cơ cấu người lớn, trẻ em
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-006
+    title: Thêm hoặc bớt dịch vụ trong gói đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-007
+    title: Tính chênh lệch phải thu và phải hoàn khi đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-008
+    title: Điều kiện sửa của từng kênh và nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-009
+    title: Thay đổi thất bại ở một thành phần của gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-010
+    title: Chấp thuận ngoại lệ giá và lưu bằng chứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-changes-011
+    title: Nghiệm thu đổi một phòng của đơn hai phòng sang ngày hết chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: cancellations-and-no-shows
+  title: Hủy và khách không đến
+  childs:
+  - slug: cancellations-and-no-shows-001
+    title: Hủy toàn đơn, hủy phòng và hủy dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-002
+    title: Hủy một số đêm trước khi bắt đầu lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-003
+    title: Hủy một người trong nhóm sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-004
+    title: Tính phí hủy theo phiên bản chính sách đã chốt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-005
+    title: Miễn phí hủy theo thẩm quyền ngoại lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-006
+    title: Hoàn công suất sau khi hủy được chấp nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-007
+    title: Khách không đến toàn đơn và một phần số phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-008
+    title: Khách đến muộn sau khi bị ghi nhận không đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-009
+    title: Nhà cung cấp hủy và phương án thay thế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-010
+    title: Tác động của hủy lên ưu đãi và số khách tối thiểu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-011
+    title: Phí khách chịu và phí phải trả nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: cancellations-and-no-shows-012
+    title: Nghiệm thu hủy một phòng với tiền cọc dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: pre-arrival-preparation
+  title: Chuẩn bị đón khách
+  childs:
+  - slug: pre-arrival-preparation-001
+    title: Danh sách khách đến theo ngày và giờ dự kiến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-arrival-preparation-002
+    title: Xác nhận lại thời gian đến và phương tiện di chuyển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-arrival-preparation-003
+    title: Kiểm tra tiền cọc và bảo đảm trước ngày đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-arrival-preparation-004
+    title: Xếp phòng trước theo loại phòng và yêu cầu khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-arrival-preparation-005
+    title: Ưu tiên khách cần phòng tiếp cận và phòng liền kề
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-arrival-preparation-006
+    title: Chuẩn bị phòng cho khách đến sớm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-arrival-preparation-007
+    title: Danh sách khách đoàn và phân công tiếp đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-arrival-preparation-008
+    title: Bàn giao quyền lợi gói cho các bộ phận phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-arrival-preparation-009
+    title: Cảnh báo thiếu phòng và dịch vụ chưa xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: pre-arrival-preparation-010
+    title: Nghiệm thu phòng dự kiến giao bị hỏng sát giờ khách đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: guest-check-in
+  title: Nhận phòng
+  childs:
+  - slug: guest-check-in-001
+    title: Đối chiếu người đến với hồ sơ đặt chỗ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-in-002
+    title: Kiểm tra giấy tờ theo quy định áp dụng tại cơ sở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-in-003
+    title: Điều kiện giao phòng sạch và đã kiểm tra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-in-004
+    title: Giao phòng thực tế khác với loại phòng đã mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-in-005
+    title: Xác nhận số khách và quyền lợi khi nhận phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-in-006
+    title: Nhận phòng từng phần cho đơn nhiều phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-in-007
+    title: Khách vãng lai chưa có đặt trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-in-008
+    title: Thu cọc bổ sung và xác lập hạn mức chi tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-in-009
+    title: Cấp khóa theo phòng và thời hạn lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-in-010
+    title: Nghiệm thu nhận phòng khi bảo đảm thanh toán chưa đạt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: housekeeping-and-maintenance
+  title: Buồng phòng và bảo trì
+  childs:
+  - slug: housekeeping-and-maintenance-001
+    title: Trạng thái sạch, bẩn và đã kiểm tra của phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: housekeeping-and-maintenance-002
+    title: Trạng thái có khách và trạng thái sẵn sàng phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: housekeeping-and-maintenance-003
+    title: Chênh lệch tình trạng phòng giữa lễ tân và buồng phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: housekeeping-and-maintenance-004
+    title: Phòng tạm ngừng phục vụ và phòng ngừng khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: housekeeping-and-maintenance-005
+    title: Lịch sửa chữa cắt ngang đặt đã xác nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: housekeeping-and-maintenance-006
+    title: Ưu tiên dọn phòng cho khách chờ nhận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: housekeeping-and-maintenance-007
+    title: Khách từ chối dọn phòng và lịch phục vụ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: housekeeping-and-maintenance-008
+    title: Đồ thất lạc gắn với phòng và kỳ lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: housekeeping-and-maintenance-009
+    title: Bàn giao phòng sau trả phòng và sau bảo trì
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: housekeeping-and-maintenance-010
+    title: Nghiệm thu phòng trống nhưng chưa được phép giao khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: in-stay-services
+  title: Phục vụ trong kỳ ở
+  childs:
+  - slug: in-stay-services-001
+    title: Quyền lợi ăn sáng theo phòng và số khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stay-services-002
+    title: Ghi nhận suất đã dùng và suất còn lại trong gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stay-services-003
+    title: Dịch vụ phát sinh có tính phí trong kỳ lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stay-services-004
+    title: Chuyển phòng và chuyển quyền lợi đang hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stay-services-005
+    title: Gia hạn ở khi phòng hiện tại đã có khách kế tiếp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stay-services-006
+    title: Tách hoặc nhập phòng trong cùng nhóm khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stay-services-007
+    title: Khách ở chung nhưng thanh toán riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stay-services-008
+    title: Khách rời tạm thời và giữ phòng trong kỳ ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stay-services-009
+    title: Yêu cầu phục vụ chưa hoàn tất trước giờ trả phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: in-stay-services-010
+    title: Nghiệm thu đổi phòng không ghi trùng tiền phòng một đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tour-operations-and-transfers
+  title: Điều hành tour và đón trả
+  childs:
+  - slug: tour-operations-and-transfers-001
+    title: Danh sách hành khách theo chuyến và điểm đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-002
+    title: Giờ đón, giờ khởi hành và thời gian chờ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-003
+    title: Phân xe, chỗ ngồi và giới hạn hành lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-004
+    title: Phân công hướng dẫn viên và bàn giao danh sách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-005
+    title: Xác nhận khách có mặt trước khi sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-006
+    title: Kiểm tra phiếu và chống sử dụng lặp suất dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-007
+    title: Khách bỏ một chặng trong hành trình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-008
+    title: Chuyến bay chậm làm thay đổi lịch đón
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-009
+    title: Thời tiết xấu và thay đổi lịch hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-010
+    title: Bằng chứng hoàn thành dịch vụ với nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tour-operations-and-transfers-011
+    title: Nghiệm thu tour ghép thiếu khách tối thiểu trước giờ chạy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: guest-check-out
+  title: Trả phòng
+  childs:
+  - slug: guest-check-out-001
+    title: Danh sách khách dự kiến đi và giờ trả phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-out-002
+    title: Rút ngắn kỳ ở khi khách đang lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-out-003
+    title: Trả muộn và công suất phòng cho khách tiếp theo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-out-004
+    title: Kiểm tra chi phí chưa ghi nhận từ bộ phận dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-out-005
+    title: Chốt tiền phòng, phụ thu và dịch vụ đã dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-out-006
+    title: Trả từng phòng trong đơn nhiều phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-out-007
+    title: Khách đi trước và đoàn thanh toán sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-out-008
+    title: Trả phòng còn công nợ được phê duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-out-009
+    title: Thu hồi khóa và bàn giao buồng phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-check-out-010
+    title: Nghiệm thu minibar phát sinh sau khi khách đã trả phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: guest-folios-and-charge-allocation
+  title: Bảng kê và phân bổ chi phí
+  childs:
+  - slug: guest-folios-and-charge-allocation-001
+    title: Bảng kê chi phí kỳ lưu trú và chứng từ thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-002
+    title: Tiền phòng theo đêm và khoản phát sinh theo lượt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-003
+    title: Phân bổ chi phí cho khách, công ty và đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-004
+    title: Chuyển tiền phòng sang tài khoản đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-005
+    title: Tách chi phí cá nhân khỏi phần công ty bảo lãnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-006
+    title: Chia tiền phòng giữa người ở chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-007
+    title: Phân bổ doanh thu của gói có nhiều thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-008
+    title: Điều chỉnh khoản ghi sai và truy vết khoản gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-009
+    title: Khoản tạm tính và khoản đã chốt phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-010
+    title: Số dư bảng kê khi chuyển phòng hoặc đổi người trả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-folios-and-charge-allocation-011
+    title: Nghiệm thu chuyển phí không làm thay đổi tổng phải thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: payments-and-card-guarantees
+  title: Thu tiền và bảo đảm thẻ
+  childs:
+  - slug: payments-and-card-guarantees-001
+    title: Cọc đặt chỗ, cọc phát sinh và khoản thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payments-and-card-guarantees-002
+    title: Ủy quyền giữ tiền thẻ và thu tiền thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payments-and-card-guarantees-003
+    title: Hạn mức bảo đảm và nhu cầu bổ sung trong kỳ ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payments-and-card-guarantees-004
+    title: Khách trả tại cơ sở và kênh thu hộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payments-and-card-guarantees-005
+    title: Thẻ thanh toán của khách và thẻ ảo của đại lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payments-and-card-guarantees-006
+    title: Một đơn có nhiều lần thu và nhiều phương thức
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payments-and-card-guarantees-007
+    title: Thu tiền khác đồng tiền niêm yết
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payments-and-card-guarantees-008
+    title: Thanh toán chậm xác nhận hoặc không rõ kết quả
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payments-and-card-guarantees-009
+    title: Chuyển cọc sang đơn thay thế theo chấp thuận
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: payments-and-card-guarantees-010
+    title: Nghiệm thu nhận lại thông báo thu tiền không ghi thu hai lần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: travel-refunds-and-disputes
+  title: Hoàn tiền và tranh chấp
+  childs:
+  - slug: travel-refunds-and-disputes-001
+    title: Số tiền được hoàn và số tiền thực tế đã thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-refunds-and-disputes-002
+    title: Hoàn cọc sau trừ phí hủy hoặc hư hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-refunds-and-disputes-003
+    title: Hoàn một phần cho phòng hoặc dịch vụ riêng lẻ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-refunds-and-disputes-004
+    title: Hoàn qua kênh thu tiền ban đầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-refunds-and-disputes-005
+    title: Giải phóng khoản giữ thẻ khác với hoàn giao dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-refunds-and-disputes-006
+    title: Hoàn thất bại và khoản phải trả khách còn treo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-refunds-and-disputes-007
+    title: Chênh lệch tỷ giá và phí không được hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-refunds-and-disputes-008
+    title: Khách khiếu nại giao dịch sau khi đã được hoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-refunds-and-disputes-009
+    title: Bộ chứng từ phục vụ giải quyết tranh chấp thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-refunds-and-disputes-010
+    title: Nghiệm thu hủy thành công nhưng hoàn tiền chưa hoàn tất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: agency-reconciliation
+  title: Đối soát đại lý
+  childs:
+  - slug: agency-reconciliation-001
+    title: Mô hình hoa hồng và mô hình giá thuần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-002
+    title: Cơ sở tính hoa hồng theo hợp đồng kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-003
+    title: Khoản được tính và không được tính hoa hồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-004
+    title: Mã đặt kênh và mã phòng đặt trong bảng kê
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-005
+    title: Tiền khách trả, tiền đại lý chuyển và khoản cơ sở thu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-006
+    title: Hoa hồng khi sửa giá hoặc rút ngắn kỳ ở
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-007
+    title: Hoa hồng với phí hủy và khách không đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-008
+    title: Kỳ đối soát theo ngày đặt, ngày ở và ngày chuyển tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-009
+    title: Phí thanh toán, khấu trừ và điều chỉnh kỳ trước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-010
+    title: Bảng kê thiếu đơn, trùng đơn hoặc sai đồng tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-011
+    title: Khiếu nại chênh lệch và chốt số phải thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: agency-reconciliation-012
+    title: Nghiệm thu đơn hai phòng hủy một phòng có hoa hồng riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: travel-supplier-payables
+  title: Công nợ nhà cung cấp
+  childs:
+  - slug: travel-supplier-payables-001
+    title: Đơn đặt dịch vụ và khoản phải trả đối tác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-payables-002
+    title: Đối chiếu xác nhận đặt với bằng chứng đã phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-payables-003
+    title: Giá mua thực tế và giá mua theo hợp đồng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-payables-004
+    title: Ứng trước nhà cung cấp và khấu trừ khi thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-payables-005
+    title: Phí hủy phải trả dù chưa thu được tiền khách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-payables-006
+    title: Nhà cung cấp hoàn tiền hoặc cấp khoản tín dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-payables-007
+    title: Thanh toán theo đoàn và theo đợt khởi hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-payables-008
+    title: Chênh lệch số khách và số suất được tính tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-payables-009
+    title: Bù trừ công nợ với đối tác vừa mua vừa bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: travel-supplier-payables-010
+    title: Nghiệm thu khách được miễn hủy nhưng nhà cung cấp vẫn thu phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: night-audit-and-revenue
+  title: Kết thúc ngày và doanh thu
+  childs:
+  - slug: night-audit-and-revenue-001
+    title: Xác định ngày kinh doanh của khoản thu phòng phát sinh trong lúc chốt sổ đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-002
+    title: Ghi nhận tiền phòng theo từng đêm đã lưu trú
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-003
+    title: Ghi nhận dịch vụ theo ngày thực tế sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-004
+    title: Cọc chưa phục vụ và doanh thu đã phát sinh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-005
+    title: Rà soát khách chưa đến và khách quá ngày đi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-006
+    title: Đối chiếu phòng có khách với tiền phòng đã ghi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-007
+    title: Doanh thu gói và dịch vụ chưa sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-008
+    title: Điều chỉnh sau khi kỳ kinh doanh đã khóa
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-009
+    title: Chứng từ bán hàng theo cơ sở và thời điểm áp dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-010
+    title: Bàn giao chênh lệch tiền mặt giữa các ca
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: night-audit-and-revenue-011
+    title: Nghiệm thu chạy lại kết thúc ngày không ghi trùng tiền phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: hospitality-performance
+  title: Hiệu quả kinh doanh
+  childs:
+  - slug: hospitality-performance-001
+    title: Công suất phòng và mẫu số phòng có thể bán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hospitality-performance-002
+    title: Giá phòng bình quân và doanh thu phòng khả dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hospitality-performance-003
+    title: Đêm phòng, lượt khách và độ dài lưu trú bình quân
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hospitality-performance-004
+    title: Lượng đặt tích lũy và tốc độ nhận đặt theo ngày đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hospitality-performance-005
+    title: Khoảng thời gian từ đặt đến sử dụng dịch vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hospitality-performance-006
+    title: Tỷ lệ hủy và không đến theo nhóm đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hospitality-performance-007
+    title: Doanh thu thuần sau hoa hồng và chi phí kênh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hospitality-performance-008
+    title: Biên lợi nhuận gói theo chi phí cung ứng thực tế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hospitality-performance-009
+    title: Công suất tour theo chuyến và suất có thể phục vụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: hospitality-performance-010
+    title: Nghiệm thu báo cáo có phòng miễn phí và phòng ngừng khai thác
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: guest-service-quality-controls
+  title: Chất lượng và kiểm soát phục vụ
+  childs:
+  - slug: guest-service-quality-controls-001
+    title: Khiếu nại gắn với phòng, dịch vụ và nhà cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-service-quality-controls-002
+    title: Bù dịch vụ, giảm phí và hoàn tiền sau sự cố
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-service-quality-controls-003
+    title: Khách phản ánh thiếu quyền lợi đã mua
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-service-quality-controls-004
+    title: Sự cố an toàn và điều phối hỗ trợ tại điểm đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-service-quality-controls-005
+    title: Bảo vệ thông tin khách trong danh sách đoàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-service-quality-controls-006
+    title: Phân quyền thay giá, bán vượt và miễn phí
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-service-quality-controls-007
+    title: Dấu vết thao tác trên phòng, đặt chỗ và tiền
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-service-quality-controls-008
+    title: Bàn giao thủ công khi hệ thống cơ sở ngừng hoạt động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-service-quality-controls-009
+    title: Khôi phục dữ liệu vận hành và đối chiếu chứng từ giấy
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: guest-service-quality-controls-010
+    title: Nghiệm thu khôi phục sau gián đoạn không mất khách đã nhận phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: reservation-lifecycle-case-study
+  title: Thực hành chuỗi đặt chỗ
+  childs:
+  - slug: reservation-lifecycle-case-study-001
+    title: Bối cảnh khách sạn 20 phòng và tour ghép 12 suất
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-002
+    title: Dữ liệu 12 phòng tiêu chuẩn, 8 phòng cao cấp và phòng 103 bị hỏng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-003
+    title: Bảng giá 1,2 triệu đồng một đêm và cọc 30 phần trăm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-004
+    title: Quy tắc giữ chỗ 15 phút và bán vượt tối đa một phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-005
+    title: Đơn trực tiếp cùng hai đơn đại lý có mã kênh riêng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-006
+    title: Đối chiếu lịch phòng khi hai kênh cùng bán phòng cuối cho một đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-007
+    title: Xử lý tiền về sau khi giữ chỗ 15 phút đã hết hạn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-008
+    title: Đổi ngày một phòng trong đơn hai phòng ba đêm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-009
+    title: Hủy một khách đi tour và tính lại quyền lợi gói
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-010
+    title: Xử lý khách đến muộn sau khi lễ tân đã ghi nhận khách không đến
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-011
+    title: Chuyển khách sang cơ sở khác khi số phòng đã đặt vượt số phòng sẵn sàng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-012
+    title: Nhận phòng, đổi phòng và ghi suất ăn thực dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-013
+    title: Trả sớm một đêm và chốt bảng kê theo bên thanh toán
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-014
+    title: Đối soát bảng kê hoa hồng 15 phần trăm với đơn hủy một phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: reservation-lifecycle-case-study-015
+    title: Đối chiếu công suất, chứng từ và số dư sau các lần đổi, hủy và chuyển phòng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

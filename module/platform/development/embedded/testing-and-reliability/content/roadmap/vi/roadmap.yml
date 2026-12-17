@@ -1,0 +1,61 @@
+roadmap:
+- id: tieu-chi-tin-cay
+  title: Tiêu chí độ tin cậy
+  purpose: Biến yêu cầu hệ thống thành điều kiện kiểm chứng và bằng chứng cần thu thập.
+  objectives:
+  - Xác định hành vi đúng, giới hạn tài nguyên và thời gian phục hồi chấp nhận được.
+  - Phân bổ kiểm thử cho logic, mô phỏng và phần cứng theo rủi ro.
+  - Đặt tiêu chí cho bộ ghi cảm biến về mất mẫu, dấu thời gian và dữ liệu còn lại sau reset.
+- id: go-loi-bang-chung
+  title: Gỡ lỗi và bằng chứng
+  purpose: Tái hiện lỗi và liên hệ dấu vết chạy với đúng cấu hình thiết bị.
+  objectives:
+  - Dùng debugger, log và core dump để thu thập trạng thái khi lỗi.
+  - Gắn bằng chứng với phiên bản firmware, bo mạch và điều kiện tái hiện.
+  - Nhận diện ảnh hưởng của breakpoint và ghi log lên hành vi thời gian thực.
+- id: do-thoi-gian-tai-nguyen
+  title: Đo thời gian và tài nguyên
+  purpose: Đánh giá hệ thống bằng số đo dưới tải và điều kiện đại diện.
+  objectives:
+  - Đo chu kỳ lấy mẫu, độ trễ, jitter và thông lượng ghi dữ liệu.
+  - Theo dõi stack, bộ nhớ, tải CPU và điện năng theo ngân sách thiết bị.
+  - Kết hợp đo trong phần mềm với thiết bị đo ngoài và ghi rõ điều kiện đo.
+- id: kiem-thu-logic
+  title: Kiểm thử logic
+  purpose: Kiểm chứng quy tắc xử lý trước khi ghép với thiết bị và ngoại vi.
+  objectives:
+  - Tách logic có thể kiểm thử khỏi driver và thời gian thực.
+  - Viết test với Ztest và dữ liệu giả cho điều kiện biên, timeout và bộ đệm đầy.
+  - Kiểm tra mã hóa bản ghi, thứ tự mẫu và chính sách xử lý đầu vào lỗi.
+- id: mo-phong-twister
+  title: Mô phỏng và Twister
+  purpose: Tự động chạy các cấu hình kiểm thử và nhận biết phạm vi mà mô phỏng bao phủ.
+  objectives:
+  - Dùng Twister để chọn, biên dịch, chạy và tổng hợp kết quả theo cấu hình.
+  - Chạy logic phù hợp trên native_sim hoặc nền tảng mô phỏng được hỗ trợ.
+  - Phân biệt build thành công, test đã chạy, test bị bỏ qua và test lỗi.
+  - Ghi rõ các đặc tính phần cứng và thời gian chưa được mô phỏng.
+- id: kiem-thu-phan-cung
+  title: Kiểm thử phần cứng
+  purpose: Xác minh đường dữ liệu và hành vi trên thiết bị cùng ngoại vi thực.
+  objectives:
+  - Chuẩn bị thiết bị đích, sơ đồ đấu nối và fixture lặp lại được.
+  - Khai báo hardware map, harness và fixture cho Twister khi chạy trên bo mạch.
+  - Kiểm tra cảm biến, bus, lưu trữ và truyền dữ liệu trong luồng tích hợp.
+  - Chạy thử tải dài hạn và đối chiếu dữ liệu ghi với nguồn mẫu tham chiếu.
+- id: chen-loi-phuc-hoi
+  title: Chèn lỗi và phục hồi
+  purpose: Xác minh hệ thống đi tới trạng thái đã định khi có gián đoạn hoặc hỏng hóc.
+  objectives:
+  - Chèn lỗi cảm biến, lỗi bus, hết chỗ lưu và mất nguồn tại các thời điểm ghi.
+  - Kiểm tra dữ liệu đã xác nhận, bản ghi dang dở và khả năng khởi động lại.
+  - Thiết kế watchdog theo tiến độ công việc và xác minh phục hồi sau treo.
+  - Đánh giá hao mòn lưu trữ và khả năng tránh lặp reset kéo dài.
+- id: phat-hanh-ban-giao
+  title: Phát hành và bàn giao
+  purpose: Chuyển bản firmware đã kiểm chứng thành gói có thể triển khai và bảo trì.
+  objectives:
+  - Chốt firmware, cấu hình, toolchain và danh sách bo mạch đã kiểm thử.
+  - Xác minh cập nhật, gián đoạn cập nhật và đường phục hồi theo bootloader được chọn.
+  - Bàn giao artifact, báo cáo kiểm thử, lỗi đã biết và quy trình thu thập chẩn đoán.
+  - Xác định tiêu chí chấp nhận cùng hướng dẫn triển khai và khôi phục thiết bị.

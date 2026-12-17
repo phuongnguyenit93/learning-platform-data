@@ -1,0 +1,3 @@
+menuLevel1: Trạng thái ứng dụng
+menuLevel2: Tích hợp @pinia/nuxt và truy cập đúng instance store trong plugin hoặc middleware
+status: ""

@@ -1,0 +1,37 @@
+roadmap:
+  - id: du-lieu-theo-thoi-diem
+    title: "Dữ liệu theo thời điểm"
+    purpose: "Tái dựng thông tin sẵn có lúc lập dự báo."
+    objectives:
+      - "Phân biệt ngày lập, kỳ đích và ngày công bố."
+      - "Lưu các phiên bản số thực tế để tránh rò rỉ."
+  - id: danh-gia-cuon-chieu
+    title: "Đánh giá cuốn chiếu"
+    purpose: "So sánh phương án dự báo trên cùng lịch sử."
+    objectives:
+      - "Dịch mốc xuất phát và giữ cùng kỳ hạn dự báo."
+      - "So với phương án đơn giản theo mùa."
+  - id: nhu-cau-gian-doan
+    title: "Nhu cầu gián đoạn"
+    purpose: "Chọn cách đánh giá chuỗi có nhiều kỳ bằng không."
+    objectives:
+      - "Tách thời điểm phát sinh và quy mô mỗi lần."
+      - "Kiểm tra sai số theo kỳ và theo tổng thời gian chờ."
+  - id: du-bao-xac-suat
+    title: "Dự báo xác suất"
+    purpose: "Kiểm tra mức bất định mà dự báo thể hiện."
+    objectives:
+      - "Đo độ phủ và độ rộng khoảng dự báo."
+      - "Chọn phân vị theo chi phí thiếu và thừa."
+  - id: du-bao-phan-cap
+    title: "Dự báo phân cấp"
+    purpose: "Giữ nhất quán giữa kết quả chi tiết và toàn hệ thống."
+    objectives:
+      - "Đối chiếu dự báo độc lập ở từng cấp."
+      - "Đánh giá lại sai số sau điều hòa."
+  - id: giam-sat-quyet-dinh
+    title: "Giám sát quyết định"
+    purpose: "Xác định khi nào cần điều chỉnh cách dự báo."
+    objectives:
+      - "So chi phí thực tế của các phương án sử dụng dự báo."
+      - "Theo dõi thiên lệch theo kỳ đích và nhóm đối tượng."

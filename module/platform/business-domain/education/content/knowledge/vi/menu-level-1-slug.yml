@@ -1,0 +1,121 @@
+menu:
+  - title: "Bối cảnh đào tạo"
+    slug: academic-operations
+    index: 0
+  - title: "Quy chế học vụ"
+    slug: academic-regulations
+    index: 1
+  - title: "Kế hoạch tuyển sinh"
+    slug: admissions-planning
+    index: 2
+  - title: "Hồ sơ và xét tuyển"
+    slug: applications-and-selection
+    index: 3
+  - title: "Nhập học"
+    slug: student-enrollment
+    index: 4
+  - title: "Hồ sơ người học"
+    slug: student-records
+    index: 5
+  - title: "Cấu trúc chương trình"
+    slug: curriculum-structure
+    index: 6
+  - title: "Danh mục học phần"
+    slug: course-catalog
+    index: 7
+  - title: "Chương trình theo khóa"
+    slug: cohort-curricula
+    index: 8
+  - title: "Lịch học vụ"
+    slug: academic-calendar
+    index: 9
+  - title: "Nhu cầu mở lớp"
+    slug: course-demand-planning
+    index: 10
+  - title: "Lớp học phần"
+    slug: course-sections
+    index: 11
+  - title: "Phân công giảng dạy"
+    slug: teaching-assignments
+    index: 12
+  - title: "Xếp lịch học"
+    slug: class-scheduling
+    index: 13
+  - title: "Điều kiện đăng ký"
+    slug: registration-eligibility
+    index: 14
+  - title: "Giao dịch đăng ký"
+    slug: course-registration
+    index: 15
+  - title: "Danh sách chờ"
+    slug: course-waitlists
+    index: 16
+  - title: "Điều chỉnh đăng ký"
+    slug: course-adds-and-drops
+    index: 17
+  - title: "Học lại và cải thiện"
+    slug: retakes-and-grade-improvement
+    index: 18
+  - title: "Giảng dạy và chuyên cần"
+    slug: teaching-and-attendance
+    index: 19
+  - title: "Học tập trực tuyến"
+    slug: online-learning
+    index: 20
+  - title: "Thiết kế đánh giá"
+    slug: assessment-design
+    index: 21
+  - title: "Kế hoạch thi"
+    slug: exam-scheduling
+    index: 22
+  - title: "Lần thi và ngoại lệ"
+    slug: exam-attempts-and-exceptions
+    index: 23
+  - title: "Quản lý điểm"
+    slug: grade-management
+    index: 24
+  - title: "Phúc khảo và sửa điểm"
+    slug: grade-appeals-and-corrections
+    index: 25
+  - title: "Tích lũy và xếp loại"
+    slug: credits-and-academic-standing
+    index: 26
+  - title: "Công nhận tín chỉ"
+    slug: credit-recognition
+    index: 27
+  - title: "Biểu phí đào tạo"
+    slug: tuition-and-fee-schedules
+    index: 28
+  - title: "Thanh toán và công nợ"
+    slug: student-payments-and-balances
+    index: 29
+  - title: "Hỗ trợ và hoàn phí"
+    slug: financial-aid-and-fee-refunds
+    index: 30
+  - title: "Tiến độ và cảnh báo"
+    slug: academic-progress-and-alerts
+    index: 31
+  - title: "Trạng thái học tập"
+    slug: student-status
+    index: 32
+  - title: "Thực tập và khóa luận"
+    slug: internships-and-theses
+    index: 33
+  - title: "Chuẩn đầu ra"
+    slug: learning-outcomes
+    index: 34
+  - title: "Xét tốt nghiệp"
+    slug: graduation-eligibility
+    index: 35
+  - title: "Bảng điểm và văn bằng"
+    slug: transcripts-and-diplomas
+    index: 36
+  - title: "Báo cáo đào tạo"
+    slug: academic-reporting
+    index: 37
+  - title: "Liên thông dữ liệu"
+    slug: education-data-interoperability
+    index: 38
+  - title: "Thực hành xuyên suốt"
+    slug: student-lifecycle-case-study
+    index: 39

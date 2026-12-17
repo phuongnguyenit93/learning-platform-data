@@ -1,0 +1,3 @@
+menuLevel1: Đồng bộ trạng thái
+menuLevel2: Khởi tạo tài nguyên đúng một lần bằng sync.Once
+status: ""

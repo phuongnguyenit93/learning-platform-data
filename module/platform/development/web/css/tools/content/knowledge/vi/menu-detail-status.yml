@@ -1,0 +1,2269 @@
+menu:
+- slug: tool-ecosystem
+  title: Hệ sinh thái công cụ
+  childs:
+  - slug: tool-ecosystem-001
+    title: Vai trò của preprocessor, PostCSS, CSS Modules và utility framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-ecosystem-002
+    title: Phân biệt công cụ biên dịch, biến đổi, tổ chức và kiểm tra CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-ecosystem-003
+    title: Lựa chọn Sass, Tailwind CSS hoặc Bootstrap theo yêu cầu dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-ecosystem-004
+    title: Quan hệ giữa CSS gốc, CSS sinh ra và stylesheet chạy trên trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-ecosystem-005
+    title: Cascade, specificity và cascade layers trong pipeline công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-ecosystem-006
+    title: Phân chia CSS toàn cục, CSS thành phần và design tokens
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-ecosystem-007
+    title: Lập sơ đồ pipeline từ mã nguồn đến CSS production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-ecosystem-008
+    title: Đọc tài liệu theo phiên bản và kiểm soát thay đổi công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: project-setup
+  title: Thiết lập dự án
+  childs:
+  - slug: project-setup-001
+    title: Khởi tạo dự án và cài đặt dependency bằng package manager
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-002
+    title: Tổ chức thư mục styles, assets, components và cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-003
+    title: Phân biệt dependency build, dependency runtime và công cụ CLI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-004
+    title: Khai báo script phát triển, kiểm tra và build production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-005
+    title: Khóa phiên bản dependency và tái lập môi trường cài đặt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-006
+    title: Thiết lập trình soạn thảo, định dạng và hỗ trợ cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-007
+    title: Quản lý môi trường development, preview và production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: project-setup-008
+    title: Tạo dự án mẫu để đo và so sánh CSS đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: scss-syntax
+  title: Cú pháp SCSS
+  childs:
+  - slug: scss-syntax-001
+    title: Cấu trúc stylesheet, khai báo thuộc tính và chú thích SCSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scss-syntax-002
+    title: Biến Sass, phạm vi biến và khác biệt với CSS custom properties
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scss-syntax-003
+    title: Nesting selector, selector cha và kiểm soát độ sâu lồng nhau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scss-syntax-004
+    title: Nesting thuộc tính và xử lý các quy tắc CSS đặc biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scss-syntax-005
+    title: Kiểu dữ liệu number, string, color, boolean và null
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scss-syntax-006
+    title: List, map, thao tác dữ liệu và truy xuất giá trị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scss-syntax-007
+    title: Nội suy chuỗi, selector và tên thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scss-syntax-008
+    title: Tính toán đơn vị, phép chia và sử dụng mô-đun sass:math
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: scss-syntax-009
+    title: Kết hợp giá trị Sass với calc và hàm CSS gốc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sass-reusability
+  title: Tái sử dụng với Sass
+  childs:
+  - slug: sass-reusability-001
+    title: Khai báo mixin, tham số bắt buộc và giá trị mặc định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-reusability-002
+    title: Tham số đặt tên, danh sách đối số và mở rộng đối số
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-reusability-003
+    title: Content block và truyền nội dung vào mixin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-reusability-004
+    title: Hàm Sass và thiết kế giao diện hàm có thể tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-reusability-005
+    title: Điều kiện @if, @else và xử lý nhánh cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-reusability-006
+    title: Vòng lặp @each, @for và @while để sinh stylesheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-reusability-007
+    title: Placeholder selector, @extend và ảnh hưởng đến selector đầu ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-reusability-008
+    title: So sánh mixin, function, placeholder và class dùng chung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-reusability-009
+    title: Chẩn đoán với @debug, @warn và @error
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sass-module-system
+  title: Hệ mô-đun Sass
+  childs:
+  - slug: sass-module-system-001
+    title: Tách partial và thiết kế điểm vào biên dịch
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-module-system-002
+    title: Nạp mô-đun bằng @use và quản lý namespace
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-module-system-003
+    title: Cấu hình biến mặc định bằng !default và @use with
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-module-system-004
+    title: Tái xuất API thư viện bằng @forward
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-module-system-005
+    title: Kiểm soát thành viên public, private và tên xuất ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-module-system-006
+    title: Tổ chức dependency để tránh vòng phụ thuộc
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-module-system-007
+    title: Sử dụng thư viện chuẩn sass:map, sass:list và sass:string
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-module-system-008
+    title: Xử lý màu bằng sass:color và lựa chọn không gian màu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-module-system-009
+    title: Di chuyển mã dùng @import và hàm toàn cục sang hệ mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sass-architecture
+  title: Kiến trúc Sass
+  childs:
+  - slug: sass-architecture-001
+    title: Tổ chức tokens, nền tảng, layout, thành phần và tiện ích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-architecture-002
+    title: Xây dựng bảng màu, thang khoảng cách và typography bằng map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-architecture-003
+    title: Thiết kế mixin breakpoint và quy ước responsive
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-architecture-004
+    title: Sinh utility có kiểm soát từ design tokens
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-architecture-005
+    title: Kết hợp Sass với CSS custom properties cho theme runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-architecture-006
+    title: Tổ chức theme sáng, tối và nhiều thương hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-architecture-007
+    title: Giới hạn nesting, @extend và CSS sinh từ vòng lặp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-architecture-008
+    title: Đóng gói thư viện SCSS với API cấu hình ổn định
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: sass-compilation
+  title: Biên dịch Sass
+  childs:
+  - slug: sass-compilation-001
+    title: Cài đặt và sử dụng trình biên dịch Dart Sass
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-compilation-002
+    title: Biên dịch một điểm vào hoặc nhiều stylesheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-compilation-003
+    title: Watch mode và cập nhật stylesheet trong quá trình phát triển
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-compilation-004
+    title: Cấu hình đường dẫn nạp mô-đun và giải quyết dependency
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-compilation-005
+    title: Định dạng CSS đầu ra và sinh source map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-compilation-006
+    title: Tích hợp Sass qua CLI, API và công cụ build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-compilation-007
+    title: Xử lý cảnh báo deprecation và chuyển đổi mã cũ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-compilation-008
+    title: Chẩn đoán lỗi cú pháp, thiếu mô-đun và sai đường dẫn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: sass-compilation-009
+    title: Đọc CSS đầu ra để phát hiện khai báo lặp và selector phình to
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: postcss-foundations
+  title: Nền tảng PostCSS
+  childs:
+  - slug: postcss-foundations-001
+    title: Cơ chế phân tích CSS thành cây cú pháp và biến đổi qua plugin
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-foundations-002
+    title: Phân biệt PostCSS core, plugin và cú pháp đầu vào
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-foundations-003
+    title: Cài đặt PostCSS CLI và khai báo tệp cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-foundations-004
+    title: Tổ chức danh sách plugin và tham số theo môi trường
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-foundations-005
+    title: Xác định thứ tự plugin theo đầu vào và đầu ra của từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-foundations-006
+    title: Truyền source map qua nhiều giai đoạn xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-foundations-007
+    title: Phối hợp Sass và PostCSS trong cùng pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-foundations-008
+    title: Chẩn đoán lỗi parse, plugin và cấu hình không được nạp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: postcss-plugins
+  title: Plugin PostCSS
+  childs:
+  - slug: postcss-plugins-001
+    title: Tự động thêm tiền tố bằng Autoprefixer theo trình duyệt mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-plugins-002
+    title: Xử lý cú pháp CSS mới với postcss-preset-env
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-plugins-003
+    title: Phân biệt CSS nesting chuẩn và nesting do preprocessor tạo ra
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-plugins-004
+    title: Xử lý @import, URL và dependency của stylesheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-plugins-005
+    title: Biến đổi custom media và khả năng giới hạn của custom properties
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-plugins-006
+    title: Tối ưu CSS bằng cssnano và lựa chọn preset phù hợp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-plugins-007
+    title: Tạo stylesheet RTL và kiểm tra tác động đến logical properties
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-plugins-008
+    title: Chọn plugin theo khả năng bảo trì, phạm vi và xung đột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: postcss-plugins-009
+    title: Kiểm tra thứ tự import, biến đổi cú pháp, prefix và minify
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: extending-postcss
+  title: Mở rộng PostCSS
+  childs:
+  - slug: extending-postcss-001
+    title: Đọc cấu trúc Root, Rule, AtRule, Declaration và Comment
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extending-postcss-002
+    title: Viết plugin với visitor để kiểm tra hoặc biến đổi khai báo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extending-postcss-003
+    title: Thêm, sửa và xóa node mà vẫn giữ thông tin nguồn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extending-postcss-004
+    title: Phát cảnh báo có vị trí và thông điệp dễ xử lý
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extending-postcss-005
+    title: Thiết kế phép biến đổi có thể chạy lặp an toàn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extending-postcss-006
+    title: Kiểm thử plugin bằng trường hợp đầu vào và CSS kỳ vọng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extending-postcss-007
+    title: Đo thời gian plugin và giới hạn phép duyệt cây cú pháp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: extending-postcss-008
+    title: Đóng gói và tài liệu hóa plugin nội bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: css-modules
+  title: CSS Modules
+  childs:
+  - slug: css-modules-001
+    title: Cơ chế phạm vi cục bộ và ánh xạ tên class khi build
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-modules-002
+    title: Quy ước tệp .module.css và .module.scss
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-modules-003
+    title: Import stylesheet và sử dụng class trong thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-modules-004
+    title: Kết hợp nhiều class và biểu diễn trạng thái có điều kiện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-modules-005
+    title: Cấu hình tên class phát triển và tên class production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-modules-006
+    title: Sử dụng :local, :global và kiểm soát vùng CSS toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-modules-007
+    title: Tái sử dụng class bằng composes và giới hạn của composition
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-modules-008
+    title: Phạm vi animation, keyframes và selector liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-modules-009
+    title: Xuất giá trị, chia sẻ tokens và đánh giá mức phụ thuộc công cụ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-modules-010
+    title: Sinh khai báo kiểu và kiểm tra tên class trong TypeScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: component-styling
+  title: Kiểu cho thành phần
+  childs:
+  - slug: component-styling-001
+    title: Tổ chức CSS Modules theo cấu trúc component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-002
+    title: Tích hợp CSS Modules với React và cơ chế stylesheet của framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-003
+    title: Tích hợp Sass và PostCSS trước bước tạo class cục bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-004
+    title: Truyền biến thể, kích thước và trạng thái qua API component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-005
+    title: Theme thành phần bằng CSS custom properties
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-006
+    title: Áp dụng kiểu cho phần tử con và thành phần từ thư viện ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-007
+    title: Xử lý thứ tự import, cascade và class được ghép từ nhiều mô-đun
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-008
+    title: Giữ tên class nhất quán giữa server rendering và hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: component-styling-009
+    title: Chẩn đoán class undefined, class không áp dụng và xung đột global
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tailwind-foundations
+  title: Nền tảng Tailwind
+  childs:
+  - slug: tailwind-foundations-001
+    title: Cài đặt Tailwind CSS với công cụ tích hợp phù hợp dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-foundations-002
+    title: Thiết lập stylesheet đầu vào và nhập các lớp Tailwind
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-foundations-003
+    title: Đọc utility theo thuộc tính CSS và giá trị trong hệ thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-foundations-004
+    title: Cơ chế phát hiện class và xác định nguồn quét nội dung
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-foundations-005
+    title: Khai báo class đầy đủ cho trạng thái và biến thể động
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-foundations-006
+    title: Sử dụng giá trị tùy ý và thuộc tính tùy ý có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-foundations-007
+    title: Breakpoint, responsive variants và phương pháp mobile first
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-foundations-008
+    title: Variant hover, focus, active, disabled và trạng thái biểu mẫu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-foundations-009
+    title: Group, peer, data attributes và arbitrary variants
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-foundations-010
+    title: Kiểm soát specificity, important và lớp CSS tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tailwind-interfaces
+  title: Giao diện Tailwind
+  childs:
+  - slug: tailwind-interfaces-001
+    title: Dựng layout bằng utility cho flexbox và grid
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-interfaces-002
+    title: Thiết lập khoảng cách, kích thước và giới hạn chiều rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-interfaces-003
+    title: Xây dựng typography, màu sắc, viền, bóng và hiệu ứng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-interfaces-004
+    title: Tổ chức bố cục responsive và container queries
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-interfaces-005
+    title: Thiết kế biểu mẫu với trạng thái lỗi và focus rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-interfaces-006
+    title: Tạo nút, thẻ, thanh điều hướng và hộp thoại có thể tái sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-interfaces-007
+    title: Tách component khi chuỗi utility lặp lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-interfaces-008
+    title: Kết hợp utility với CSS tùy chỉnh và lựa chọn dùng @apply
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-interfaces-009
+    title: Tối ưu trạng thái tương tác, chuyển động và reduced motion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tailwind-theming
+  title: Chủ đề Tailwind
+  childs:
+  - slug: tailwind-theming-001
+    title: Khai báo theme tokens cho màu sắc, font và khoảng cách
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-theming-002
+    title: Cấu hình breakpoint và thang kích thước theo hệ thiết kế
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-theming-003
+    title: Liên kết theme tokens với CSS custom properties
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-theming-004
+    title: Triển khai chế độ tối theo hệ thống và lựa chọn người dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-theming-005
+    title: Tùy biến theme theo vùng giao diện và nhiều thương hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-theming-006
+    title: Định nghĩa utility tùy chỉnh và variant tùy chỉnh
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-theming-007
+    title: Tích hợp plugin cho typography, forms hoặc nhu cầu chuyên biệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-theming-008
+    title: Chia sẻ theme giữa nhiều ứng dụng trong monorepo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-theming-009
+    title: Quản lý nội dung bên ngoài, thư viện thành phần và class cần giữ lại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-theming-010
+    title: Chuyển đổi cấu hình giữa các thế hệ Tailwind và kiểm tra CSS thay đổi
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tailwind-integration
+  title: Tích hợp Tailwind
+  childs:
+  - slug: tailwind-integration-001
+    title: Tích hợp Tailwind với Vite và pipeline PostCSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-integration-002
+    title: Phối hợp Tailwind với CSS Modules và stylesheet toàn cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-integration-003
+    title: Sắp xếp layer cho reset, theme, components và utilities
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-integration-004
+    title: Xử lý xung đột giữa Preflight và CSS có sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-integration-005
+    title: Xây dựng thư viện component với variant dựa trên utility
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-integration-006
+    title: Xử lý class trùng chức năng và thứ tự utility
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-integration-007
+    title: Chẩn đoán utility thiếu, nguồn quét sai và theme không hiệu lực
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tailwind-integration-008
+    title: Kiểm tra kích thước CSS và khác biệt giữa development với production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bootstrap-foundations
+  title: Nền tảng Bootstrap
+  childs:
+  - slug: bootstrap-foundations-001
+    title: Lựa chọn cài đặt Bootstrap qua package hoặc tài nguyên phân phối sẵn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-foundations-002
+    title: Nhập CSS, JavaScript và dependency cần thiết cho thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-foundations-003
+    title: Reboot, kiểu nền và tác động đến giao diện sẵn có
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-foundations-004
+    title: Hệ thống container, row, column và gutter
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-foundations-005
+    title: Breakpoint, cột responsive và sắp xếp thứ tự cột
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-foundations-006
+    title: Utility cho display, flex, spacing, sizing và position
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-foundations-007
+    title: Typography, màu sắc, bảng và nội dung media
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-foundations-008
+    title: Thiết kế form, validation và trạng thái disabled
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-foundations-009
+    title: Nhận diện khác biệt API và class giữa các phiên bản Bootstrap
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bootstrap-components
+  title: Thành phần Bootstrap
+  childs:
+  - slug: bootstrap-components-001
+    title: Dựng navigation, navbar, breadcrumb và pagination
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-components-002
+    title: Thiết kế button, button group, badge và alert
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-components-003
+    title: Tổ chức card, list group và accordion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-components-004
+    title: Triển khai modal, offcanvas và backdrop
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-components-005
+    title: Sử dụng dropdown, collapse, tab và carousel
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-components-006
+    title: Khởi tạo tooltip, popover và toast
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-components-007
+    title: Phân biệt Data API với khởi tạo thành phần bằng JavaScript
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-components-008
+    title: Quản lý vòng đời, sự kiện và dọn dẹp instance trong framework
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-components-009
+    title: Kiểm tra bàn phím, focus và thuộc tính ARIA của thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: bootstrap-customization
+  title: Tùy biến Bootstrap
+  childs:
+  - slug: bootstrap-customization-001
+    title: Ghi đè biến Sass theo đúng thứ tự nhập của phiên bản đang dùng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-customization-002
+    title: Tùy biến màu thương hiệu, typography, spacing và breakpoint
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-customization-003
+    title: Mở rộng map cấu hình và xây dựng biến thể component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-customization-004
+    title: Sử dụng mixin và function Sass được Bootstrap cung cấp
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-customization-005
+    title: Tạo utility theo nhu cầu bằng Utilities API
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-customization-006
+    title: Dùng CSS custom properties để tùy biến tại runtime
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-customization-007
+    title: Thiết lập color modes và giao diện sáng tối
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-customization-008
+    title: Chỉ nhập các phần Sass và JavaScript cần sử dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-customization-009
+    title: Kết hợp Bootstrap với CSS Modules và CSS của ứng dụng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: bootstrap-customization-010
+    title: Xử lý theme RTL và kiểm tra bố cục với nội dung đa ngôn ngữ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stylelint
+  title: Stylelint
+  childs:
+  - slug: stylelint-001
+    title: Cài đặt Stylelint và chọn cấu hình nền phù hợp CSS hoặc SCSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylelint-002
+    title: Tổ chức tệp cấu hình, extends, rules và overrides
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylelint-003
+    title: Cấu hình custom syntax và plugin cho SCSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylelint-004
+    title: Thiết lập quy tắc selector, khai báo và giá trị thuộc tính
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylelint-005
+    title: Giới hạn specificity, độ sâu nesting và selector bị cấm
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylelint-006
+    title: Áp dụng quy ước tên class, biến và custom properties
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylelint-007
+    title: Xử lý at-rule của Tailwind, Sass và công cụ mở rộng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylelint-008
+    title: Cấu hình ignore cho CSS sinh ra và mã từ thư viện
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylelint-009
+    title: Tự động sửa lỗi và phân biệt lỗi cần chỉnh thủ công
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylelint-010
+    title: Đọc báo cáo, mã thoát và xử lý cảnh báo trong CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: stylesheet-standards
+  title: Quy chuẩn stylesheet
+  childs:
+  - slug: stylesheet-standards-001
+    title: Phân chia trách nhiệm giữa Stylelint và công cụ định dạng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylesheet-standards-002
+    title: Thống nhất thứ tự thuộc tính và quy ước trình bày
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylesheet-standards-003
+    title: Kiểm tra trùng lặp, shorthand xung đột và khai báo không hợp lệ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylesheet-standards-004
+    title: Quản lý ngoại lệ lint có phạm vi và lý do rõ ràng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylesheet-standards-005
+    title: Chuẩn hóa cấu hình dùng chung cho nhiều package
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylesheet-standards-006
+    title: Kiểm tra thay đổi trước commit bằng công cụ chạy trên tệp liên quan
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylesheet-standards-007
+    title: Triển khai lint dần cho codebase cũ và xử lý nợ quy chuẩn
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: stylesheet-standards-008
+    title: Nâng cấp Stylelint, cấu hình và plugin tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: build-integration
+  title: Tích hợp build
+  childs:
+  - slug: build-integration-001
+    title: Lắp ghép thứ tự Sass, PostCSS, CSS Modules và minifier
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-integration-002
+    title: Tích hợp stylesheet với Vite và luồng hot module replacement
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-integration-003
+    title: Cấu hình loader và plugin xử lý CSS trong webpack
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-integration-004
+    title: Tích hợp stylesheet vào framework có server rendering
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-integration-005
+    title: Tách CSS khỏi JavaScript và chia CSS theo tuyến hoặc thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-integration-006
+    title: Xử lý URL ảnh, font, đường dẫn public và base path
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-integration-007
+    title: Thiết lập hash tên tệp, manifest và cache tài nguyên
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-integration-008
+    title: Truyền source map xuyên suốt pipeline và kiểm soát việc phát hành
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-integration-009
+    title: Đảm bảo thứ tự CSS khi tải động và trong production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: build-integration-010
+    title: Chia sẻ cấu hình build cho thư viện và ứng dụng trong monorepo
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: browser-compatibility
+  title: Tương thích trình duyệt
+  childs:
+  - slug: browser-compatibility-001
+    title: Xác định tập trình duyệt mục tiêu bằng Browserslist
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-compatibility-002
+    title: Đồng bộ mục tiêu tương thích giữa các công cụ trong pipeline
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-compatibility-003
+    title: Quản lý dữ liệu trình duyệt và cập nhật cơ sở dữ liệu tương thích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-compatibility-004
+    title: Phân biệt thêm vendor prefix, biến đổi cú pháp và tính năng không thể polyfill
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-compatibility-005
+    title: Đánh giá hỗ trợ nesting, layers, màu sắc và truy vấn hiện đại
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-compatibility-006
+    title: Thiết kế fallback, @supports và progressive enhancement
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-compatibility-007
+    title: Kiểm tra flexbox, grid, form controls và font trên trình duyệt mục tiêu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-compatibility-008
+    title: Xác minh prefix hoặc fallback còn tồn tại sau minification
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: browser-compatibility-009
+    title: Ghi nhận giới hạn hỗ trợ và kiểm thử khi thay đổi mục tiêu trình duyệt
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: css-optimization
+  title: Tối ưu CSS
+  childs:
+  - slug: css-optimization-001
+    title: Đo CSS thô, dung lượng truyền và chi phí parse stylesheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-optimization-002
+    title: Phát hiện CSS không sử dụng bằng công cụ trình duyệt và phân tích bundle
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-optimization-003
+    title: Loại bỏ selector thừa mà vẫn giữ class động và nội dung bên ngoài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-optimization-004
+    title: Minify CSS, chuẩn hóa giá trị và loại bỏ mã lặp có kiểm soát
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-optimization-005
+    title: Giảm CSS sinh từ Sass, utility và thư viện thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-optimization-006
+    title: Tách critical CSS và giảm tài nguyên chặn hiển thị
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-optimization-007
+    title: Chia CSS theo trang và cân bằng cache với số lượng yêu cầu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-optimization-008
+    title: Tối ưu tải font, tài nguyên liên quan và hiệu ứng làm dịch chuyển bố cục
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-optimization-009
+    title: Kiểm tra tác động của rút gọn selector, gộp rule và thay đổi thứ tự
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: css-optimization-010
+    title: Thiết lập ngân sách dung lượng và phát hiện hồi quy kích thước CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: interface-testing
+  title: Kiểm thử giao diện
+  childs:
+  - slug: interface-testing-001
+    title: Kiểm tra CSS sau build trên bản preview production
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-testing-002
+    title: Xây dựng trang mẫu cho component, trạng thái và biến thể theme
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-testing-003
+    title: Kiểm thử ảnh chụp giao diện và đánh giá khác biệt có chủ đích
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-testing-004
+    title: Kiểm tra responsive tại breakpoint và khoảng kích thước trung gian
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-testing-005
+    title: Kiểm thử theme sáng tối, RTL và nội dung dài
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-testing-006
+    title: Đánh giá contrast, focus, zoom và reduced motion
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-testing-007
+    title: Kiểm tra class động, stylesheet tải lười và server hydration
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-testing-008
+    title: Truy vết rule qua DevTools, computed styles và source map
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: interface-testing-009
+    title: Chẩn đoán lỗi chỉ xuất hiện khi minify hoặc triển khai
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: tool-maintenance
+  title: Bảo trì công cụ
+  childs:
+  - slug: tool-maintenance-001
+    title: Tích hợp lint, build và kiểm thử giao diện vào CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-maintenance-002
+    title: Cache dependency và kết quả build theo khóa cấu hình
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-maintenance-003
+    title: Ghi nhận phiên bản công cụ và tạo artifact có thể tái lập
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-maintenance-004
+    title: Nâng cấp Sass, PostCSS và framework CSS theo từng bước
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-maintenance-005
+    title: Phát hiện plugin không còn cần thiết khi trình duyệt tiến bộ
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-maintenance-006
+    title: Lập kế hoạch chuyển từ CSS toàn cục sang kiểu thành phần
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-maintenance-007
+    title: Chuẩn hóa tài liệu tokens, quy ước CSS và cách thêm component
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: tool-maintenance-008
+    title: Đánh giá dependency và loại bỏ công cụ trùng chức năng
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+- slug: practical-exercises
+  title: Bài thực hành
+  childs:
+  - slug: practical-exercises-001
+    title: Xây dựng pipeline SCSS và PostCSS có source map và tự động prefix
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-exercises-002
+    title: Xây dựng thư viện Sass với tokens, mixin và cấu hình nhiều theme
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-exercises-003
+    title: Chuyển giao diện có CSS toàn cục sang CSS Modules
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-exercises-004
+    title: Dựng trang dashboard responsive bằng Tailwind CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-exercises-005
+    title: Tạo hệ thống theme sáng tối và thương hiệu bằng Tailwind CSS
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-exercises-006
+    title: Dựng website responsive và tùy biến Bootstrap theo thương hiệu
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-exercises-007
+    title: Viết plugin PostCSS xử lý một quy ước CSS của dự án
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-exercises-008
+    title: Thiết lập Stylelint và kiểm tra tự động cho dự án nhiều stylesheet
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-exercises-009
+    title: Tối ưu bundle CSS và đối chiếu dung lượng trước sau
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""
+  - slug: practical-exercises-010
+    title: Hoàn thiện dự án tích hợp với kiểm thử theme, tương thích và CI
+    status: ""
+    difficult: ""
+    focus: ""
+    problemSolved: ""
+    mechanism: ""
+    applicationValue: ""
+    summary: ""

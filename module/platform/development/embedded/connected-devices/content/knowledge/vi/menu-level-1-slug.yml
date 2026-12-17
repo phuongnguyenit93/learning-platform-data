@@ -1,0 +1,97 @@
+menu:
+  - title: "Yêu cầu kết nối"
+    slug: connectivity-requirements
+    index: 0
+  - title: "Mạng IP"
+    slug: ip-networking
+    index: 1
+  - title: "Ngăn xếp và tài nguyên"
+    slug: network-stacks-and-resources
+    index: 2
+  - title: "Wi-Fi"
+    slug: wifi-connectivity
+    index: 3
+  - title: "Kết nối di động"
+    slug: cellular-connectivity
+    index: 4
+  - title: "Bluetooth Low Energy"
+    slug: bluetooth-low-energy
+    index: 5
+  - title: "Thread, Zigbee và Matter"
+    slug: thread-zigbee-and-matter
+    index: 6
+  - title: "LoRa và LoRaWAN"
+    slug: lora-and-lorawan
+    index: 7
+  - title: "Chọn giao thức IoT"
+    slug: iot-protocol-selection
+    index: 8
+  - title: "MQTT"
+    slug: mqtt
+    index: 9
+  - title: "HTTPS và CoAP"
+    slug: https-and-coap
+    index: 10
+  - title: "Hợp đồng dữ liệu"
+    slug: data-contracts
+    index: 11
+  - title: "Lấy mẫu ngoại tuyến"
+    slug: offline-sampling
+    index: 12
+  - title: "Hàng đợi lưu bền"
+    slug: durable-queues
+    index: 13
+  - title: "Kết nối lại"
+    slug: reconnection-strategies
+    index: 14
+  - title: "Đồng bộ dữ liệu"
+    slug: data-synchronization
+    index: 15
+  - title: "Thời gian dữ liệu"
+    slug: timekeeping-and-data-expiry
+    index: 16
+  - title: "Danh tính thiết bị"
+    slug: device-identity
+    index: 17
+  - title: "TLS và khóa bí mật"
+    slug: tls-and-secret-keys
+    index: 18
+  - title: "Bảo vệ firmware"
+    slug: firmware-security
+    index: 19
+  - title: "Quản lý cấu hình"
+    slug: configuration-management
+    index: 20
+  - title: "Quan sát thiết bị"
+    slug: device-observability
+    index: 21
+  - title: "Chuỗi khởi động"
+    slug: boot-chain
+    index: 22
+  - title: "Phân vùng và cứu hộ"
+    slug: flash-layout-and-recovery
+    index: 23
+  - title: "Tin cậy firmware"
+    slug: firmware-trust
+    index: 24
+  - title: "Tải và cài cập nhật"
+    slug: update-download-and-installation
+    index: 25
+  - title: "Khởi động thử và phục hồi"
+    slug: trial-boot-and-recovery
+    index: 26
+  - title: "Vận hành cập nhật"
+    slug: firmware-update-operations
+    index: 27
+  - title: "Thử lỗi và nghiệm thu"
+    slug: fault-testing-and-acceptance
+    index: 28
+  - title: "Dự án cảm biến BLE"
+    slug: zephyr-ble-sensor-project
+    index: 29
+  - title: "Dự án giám sát phòng"
+    slug: esp32-room-monitor-project
+    index: 30
+  - title: "Dự án cập nhật an toàn"
+    slug: secure-firmware-update-project
+    index: 31

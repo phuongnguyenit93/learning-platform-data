@@ -1,0 +1,3 @@
+menuLevel1: HTTP nâng cao
+menuLevel2: 'Đặt header động bằng @Res({ passthrough: true }) và để Nest gửi phản hồi'
+status: ""

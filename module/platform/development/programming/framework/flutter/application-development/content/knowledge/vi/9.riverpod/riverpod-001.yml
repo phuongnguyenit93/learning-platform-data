@@ -1,0 +1,3 @@
+menuLevel1: Trạng thái với Riverpod
+menuLevel2: Tách nguồn dữ liệu và trạng thái màn hình bằng ProviderScope và provider theo tài khoản
+status: ""

@@ -1,0 +1,91 @@
+menu:
+  - title: "Nền tảng .NET"
+    slug: dotnet-foundations
+    index: 0
+  - title: "SDK và công cụ"
+    slug: sdk-and-tools
+    index: 1
+  - title: "Solution và project"
+    slug: solutions-and-projects
+    index: 2
+  - title: "Framework đích"
+    slug: target-frameworks
+    index: 3
+  - title: "Cấu hình MSBuild"
+    slug: msbuild-configuration
+    index: 4
+  - title: "Quy trình MSBuild"
+    slug: msbuild-workflow
+    index: 5
+  - title: "Quản lý NuGet"
+    slug: nuget-management
+    index: 6
+  - title: "Nguồn gói"
+    slug: package-sources
+    index: 7
+  - title: "Đóng gói thư viện"
+    slug: library-packaging
+    index: 8
+  - title: "Thiết kế thư viện"
+    slug: library-design
+    index: 9
+  - title: "Ứng dụng dòng lệnh"
+    slug: command-line-applications
+    index: 10
+  - title: "Host và vòng đời"
+    slug: hosting-and-lifecycle
+    index: 11
+  - title: "Cấu hình và bí mật"
+    slug: configuration-and-secrets
+    index: 12
+  - title: "Ghi log và quan sát"
+    slug: logging-and-observability
+    index: 13
+  - title: "I/O và tài nguyên"
+    slug: io-and-resources
+    index: 14
+  - title: "Bất đồng bộ"
+    slug: asynchronous-programming
+    index: 15
+  - title: "Văn hóa và dữ liệu"
+    slug: culture-and-data
+    index: 16
+  - title: "Runtime và bộ nhớ"
+    slug: runtime-and-memory
+    index: 17
+  - title: "Kiểm thử hành vi"
+    slug: behavior-testing
+    index: 18
+  - title: "Kiểm thử tích hợp"
+    slug: integration-testing
+    index: 19
+  - title: "Hiệu năng và giới hạn"
+    slug: performance-and-limits
+    index: 20
+  - title: "Chẩn đoán sự cố"
+    slug: troubleshooting
+    index: 21
+  - title: "Phát hành ứng dụng"
+    slug: application-publishing
+    index: 22
+  - title: "Trimming và AOT"
+    slug: trimming-and-aot
+    index: 23
+  - title: "Tương thích môi trường"
+    slug: environment-compatibility
+    index: 24
+  - title: "Container và CI/CD"
+    slug: containers-and-ci-cd
+    index: 25
+  - title: "Liên tác và mở rộng"
+    slug: interop-and-extensibility
+    index: 26
+  - title: "Bảo mật ứng dụng"
+    slug: application-security
+    index: 27
+  - title: "Phiên bản và nâng cấp"
+    slug: versioning-and-upgrades
+    index: 28
+  - title: "Dự án thực hành"
+    slug: practice-project
+    index: 29

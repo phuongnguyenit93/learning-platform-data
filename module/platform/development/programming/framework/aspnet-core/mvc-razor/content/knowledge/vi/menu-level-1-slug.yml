@@ -1,0 +1,100 @@
+menu:
+  - title: "Tổng quan"
+    slug: mvc-and-razor-overview
+    index: 0
+  - title: "Môi trường"
+    slug: development-environment
+    index: 1
+  - title: "Cú pháp Razor"
+    slug: razor-syntax
+    index: 2
+  - title: "Định tuyến"
+    slug: routing
+    index: 3
+  - title: "Controller"
+    slug: controllers
+    index: 4
+  - title: "Razor Pages"
+    slug: razor-pages
+    index: 5
+  - title: "ViewModel"
+    slug: view-models
+    index: 6
+  - title: "Model binding"
+    slug: model-binding
+    index: 7
+  - title: "Kiểm tra dữ liệu"
+    slug: data-validation
+    index: 8
+  - title: "Biểu mẫu"
+    slug: forms
+    index: 9
+  - title: "Views"
+    slug: views
+    index: 10
+  - title: "Layout"
+    slug: layouts
+    index: 11
+  - title: "Tag Helpers"
+    slug: tag-helpers
+    index: 12
+  - title: "Partial Views"
+    slug: partial-views
+    index: 13
+  - title: "View Components"
+    slug: view-components
+    index: 14
+  - title: "Lớp ứng dụng"
+    slug: application-layer
+    index: 15
+  - title: "Luồng CRUD"
+    slug: crud-workflows
+    index: 16
+  - title: "Danh sách"
+    slug: lists-and-pagination
+    index: 17
+  - title: "Tệp và hình ảnh"
+    slug: files-and-images
+    index: 18
+  - title: "Trạng thái"
+    slug: state-management
+    index: 19
+  - title: "Luồng điều hướng"
+    slug: navigation-flows
+    index: 20
+  - title: "Xác thực và quyền"
+    slug: authentication-and-authorization
+    index: 21
+  - title: "Bảo mật"
+    slug: security
+    index: 22
+  - title: "Xử lý lỗi"
+    slug: error-handling
+    index: 23
+  - title: "Đa ngôn ngữ"
+    slug: localization
+    index: 24
+  - title: "Khả năng tiếp cận"
+    slug: accessibility
+    index: 25
+  - title: "Tài nguyên giao diện"
+    slug: ui-assets
+    index: 26
+  - title: "Tương tác từng phần"
+    slug: partial-page-interactions
+    index: 27
+  - title: "Đóng gói giao diện"
+    slug: ui-packaging
+    index: 28
+  - title: "Hiệu năng"
+    slug: performance
+    index: 29
+  - title: "Kiểm thử"
+    slug: testing
+    index: 30
+  - title: "Vận hành"
+    slug: deployment-and-operations
+    index: 31
+  - title: "Thực hành tổng hợp"
+    slug: integrated-practice
+    index: 32

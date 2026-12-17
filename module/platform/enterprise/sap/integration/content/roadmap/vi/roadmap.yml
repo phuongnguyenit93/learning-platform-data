@@ -1,0 +1,64 @@
+roadmap:
+  - id: thiet-ke-giao-dien
+    title: "Thiết kế giao diện"
+    purpose: "Xác định trách nhiệm của mỗi hệ thống trong luồng đơn hàng."
+    objectives:
+      - "Chọn API, sự kiện hoặc tệp theo độ trễ cho phép và số giao dịch mỗi giờ."
+      - "Thống nhất khóa nghiệp vụ, cấu trúc thông điệp và cách báo lỗi."
+      - "Chọn giao diện được hỗ trợ cho phiên bản SAP S/4HANA đang dùng."
+
+  - id: ket-noi-sap
+    title: "Kết nối SAP S/4HANA"
+    purpose: "Thiết lập đường truyền và quyền truy cập cho từng môi trường."
+    objectives:
+      - "Xác định bên gọi và bên nhận trong kịch bản giao tiếp."
+      - "Cấu hình danh tính kỹ thuật và kiểm tra quyền tối thiểu."
+      - "Thử kết nối đúng đích và kiểm tra trường hợp bị từ chối."
+
+  - id: xay-dung-iflow
+    title: "Xây dựng iFlow"
+    purpose: "Chuyển đơn của đối tác sang định dạng mà hệ thống đích tiếp nhận."
+    objectives:
+      - "Chọn adapter và ánh xạ mã hàng, đơn vị tính, số lượng."
+      - "Định tuyến theo đối tác và tách thông điệp sai để xử lý."
+      - "Kiểm thử luồng với dữ liệu hợp lệ và dữ liệu thiếu trường."
+
+  - id: quan-ly-api
+    title: "Quản lý API"
+    purpose: "Công bố giao diện có kiểm soát qua API Management."
+    objectives:
+      - "Tạo API proxy và quy định quyền sử dụng sản phẩm API."
+      - "Thử hạn mức, phản hồi lỗi và khả năng tương thích giữa các phiên bản."
+
+  - id: trao-doi-b2b
+    title: "Trao đổi B2B và EDI"
+    purpose: "Đưa một đối tác vào quy trình trao đổi đơn và hóa đơn."
+    objectives:
+      - "Thiết lập thỏa thuận, kênh truyền và quy tắc ánh xạ EDI."
+      - "Phân biệt việc đối tác đã nhận thông điệp với việc họ chấp nhận từng dòng đơn."
+      - "Xử lý hóa đơn đến trước khi bên mua xác nhận đã nhận hàng."
+
+  - id: su-kien-va-hang-doi
+    title: "Sự kiện và hàng đợi"
+    purpose: "Phân phối thay đổi trạng thái đơn qua Event Mesh."
+    objectives:
+      - "Ghép chủ đề sự kiện với hàng đợi của từng bên nhận."
+      - "Xử lý sự kiện trùng, đến muộn hoặc sai thứ tự."
+      - "Theo dõi thông điệp tồn đọng khi một bên nhận tạm ngừng."
+
+  - id: chong-trung-va-phuc-hoi
+    title: "Chống trùng và phục hồi"
+    purpose: "Hạn chế rủi ro ghi nhận hai lần khi kết quả giao dịch chưa rõ."
+    objectives:
+      - "Phân biệt mã lần gửi với khóa nhận diện cùng một yêu cầu."
+      - "Tra cứu chứng từ tại đích trước khi quyết định gửi lại."
+      - "Đối soát các dòng thành công và chạy bù phần còn thiếu."
+
+  - id: nghiem-thu-va-van-hanh
+    title: "Nghiệm thu và vận hành"
+    purpose: "Chứng minh luồng đáp ứng yêu cầu khi tải tăng hoặc có sự cố."
+    objectives:
+      - "Đo độ trễ và số đơn xử lý được khi tải tăng đột biến."
+      - "Truy vết hai lần gửi đến một đơn SAP và phản hồi đúng đối tác."
+      - "Bàn giao cảnh báo, điều kiện xử lý lại và kết quả đối soát."
+      - "Trình diễn cách phục hồi phản hồi bị mất bằng lịch sử yêu cầu và số chứng từ tại đích."

@@ -1,0 +1,3 @@
+menuLevel1: Gửi yêu cầu với reqwest
+menuLevel2: Dùng error_for_status mà vẫn giữ bằng chứng lỗi cần thiết
+status: ""

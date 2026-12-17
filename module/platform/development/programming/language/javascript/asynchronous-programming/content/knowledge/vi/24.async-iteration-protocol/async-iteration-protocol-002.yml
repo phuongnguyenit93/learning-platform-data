@@ -1,0 +1,3 @@
+menuLevel1: Giao thức async iterator
+menuLevel2: Symbol.asyncIterator cùng hợp đồng next trả về Promise của IteratorResult
+status: ""

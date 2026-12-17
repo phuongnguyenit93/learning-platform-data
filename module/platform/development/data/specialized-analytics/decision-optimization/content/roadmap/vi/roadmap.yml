@@ -1,0 +1,32 @@
+roadmap:
+  - id: bien-quyet-dinh
+    title: "Biến quyết định"
+    purpose: "Xác định phần phương án mà người quản lý có thể thay đổi."
+    objectives:
+      - "Chọn đơn vị phân công, thời gian và nguồn lực."
+      - "Phân biệt dữ liệu đầu vào với đại lượng cần quyết định."
+  - id: muc-tieu-va-chi-phi
+    title: "Mục tiêu và chi phí"
+    purpose: "Quy đổi lợi ích và tổn thất về thước đo phù hợp."
+    objectives:
+      - "Tính chi phí thực hiện và chi phí thiếu phục vụ."
+      - "Xác định cách đánh đổi khi có nhiều mục tiêu."
+  - id: rang-buoc-thuc-te
+    title: "Ràng buộc thực tế"
+    purpose: "Biểu diễn điều kiện làm cho phương án dùng được."
+    objectives:
+      - "Tách yêu cầu bắt buộc khỏi ưu tiên có thể nới."
+      - "Kiểm tra kỹ năng, tải xe và giới hạn ngân sách."
+  - id: kiem-tra-kha-thi
+    title: "Kiểm tra khả thi"
+    purpose: "Tìm và giải thích điểm làm phương án không thể thực hiện."
+    objectives:
+      - "Khoanh nhóm điều kiện mâu thuẫn."
+      - "Kiểm tra lại từng ràng buộc sau làm tròn."
+      - "Đọc cận và khoảng cách tối ưu khi bộ giải dừng sớm."
+  - id: gia-tri-phuong-an
+    title: "Giá trị phương án"
+    purpose: "Đo phần cải thiện có thể thực hiện được."
+    objectives:
+      - "So chính sách hiện hành trên cùng dữ liệu."
+      - "Trừ chi phí chuyển đổi và thử kịch bản biến động."

@@ -1,0 +1,31 @@
+roadmap:
+  - id: khoang-do-va-don-vi
+    title: "Khoảng đo và đơn vị"
+    purpose: "Dựng chuỗi công suất từ điện năng ghi nhận."
+    objectives:
+      - "Quy đổi kWh sang kW theo độ dài khoảng."
+      - "Đối chiếu tổng ngày sau khi xử lý số đọc thiếu."
+  - id: dang-phu-tai
+    title: "Dạng phụ tải"
+    purpose: "Mô tả thời điểm sử dụng điện của từng nhóm."
+    objectives:
+      - "So đường phụ tải ngày làm việc và ngày nghỉ."
+      - "Tính hệ số phụ tải trên cùng khoảng thời gian."
+  - id: dinh-dong-thoi
+    title: "Đỉnh đồng thời"
+    purpose: "Xác định thời điểm toàn vùng chịu tải cao nhất."
+    objectives:
+      - "Căn chỉnh các điểm đo trước khi cộng."
+      - "So đỉnh chuỗi tổng với tổng các đỉnh riêng."
+  - id: duong-co-so
+    title: "Đường cơ sở"
+    purpose: "Ước lượng mức dùng kỳ vọng khi điều kiện thay đổi."
+    objectives:
+      - "Chọn ngày có nhiệt độ và lịch tương đồng."
+      - "Kiểm tra sai số riêng tại các giờ đỉnh."
+  - id: dich-chuyen-nhu-cau
+    title: "Dịch chuyển nhu cầu"
+    purpose: "Đánh giá mức giảm tải và phần tiêu thụ tăng bù."
+    objectives:
+      - "Đo công suất giảm so với đường cơ sở."
+      - "Cân đối điện năng trong và sau khung giờ can thiệp."

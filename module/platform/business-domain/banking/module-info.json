@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ ngân hàng. Dùng hồ sơ, bút toán và biến động số dư để làm rõ quy tắc, ngoại lệ và tiêu chí nghiệm thu. Phân biệt một lệnh chuyển tiền bị gửi lại với hai lệnh hợp lệ cùng trừ tiền trên một tài khoản. Khi phân tích tải cao, nêu yêu cầu về độ trễ, tính đúng của số dư và cách đối soát giao dịch chưa rõ kết quả. Không dạy lại phương pháp BA hay kỹ thuật hệ thống chung."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_BANKING"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích nghiệp vụ ngân hàng từ mở tài khoản, tiền gửi và tín dụng đến chuyển tiền, ghi sổ và đối soát cuối ngày. Xác định cách từng giao dịch tác động đến số dư, hạn mức và quyền phê duyệt."
+  }
+}

@@ -1,0 +1,109 @@
+menu:
+  - title: "Bức tranh thanh toán"
+    slug: payment-ecosystem
+    index: 0
+  - title: "Các bên tham gia"
+    slug: payment-participants
+    index: 1
+  - title: "Phạm vi sản phẩm"
+    slug: payment-product-scope
+    index: 2
+  - title: "Dữ liệu và định danh"
+    slug: payment-data-and-identifiers
+    index: 3
+  - title: "Số tiền và tiền tệ"
+    slug: amounts-and-currencies
+    index: 4
+  - title: "Phương thức thanh toán"
+    slug: payment-methods
+    index: 5
+  - title: "Trải nghiệm trả tiền"
+    slug: payer-experience
+    index: 6
+  - title: "Vòng đời thanh toán"
+    slug: payment-lifecycle
+    index: 7
+  - title: "Đơn hàng và lần thử"
+    slug: orders-and-payment-attempts
+    index: 8
+  - title: "Cấp phép"
+    slug: payment-authorization
+    index: 9
+  - title: "Thu tiền"
+    slug: payment-capture
+    index: 10
+  - title: "Hủy và hết hạn"
+    slug: voids-and-expiration
+    index: 11
+  - title: "Xác thực thanh toán"
+    slug: payment-authentication
+    index: 12
+  - title: "Giao tiếp với bên xử lý"
+    slug: processor-communication
+    index: 13
+  - title: "Thông báo sự kiện"
+    slug: payment-event-notifications
+    index: 14
+  - title: "Xử lý trùng lặp"
+    slug: payment-idempotency
+    index: 15
+  - title: "Kết quả chưa rõ"
+    slug: unknown-payment-outcomes
+    index: 16
+  - title: "Thanh toán kết hợp"
+    slug: split-tender-payments
+    index: 17
+  - title: "Thanh toán định kỳ"
+    slug: recurring-payments
+    index: 18
+  - title: "Hoàn tiền"
+    slug: payment-refunds
+    index: 19
+  - title: "Hoàn tiền từng phần"
+    slug: partial-refunds
+    index: 20
+  - title: "Tranh chấp thanh toán"
+    slug: payment-disputes
+    index: 21
+  - title: "Phí thanh toán"
+    slug: payment-fees
+    index: 22
+  - title: "Chia tiền"
+    slug: marketplace-funds-allocation
+    index: 23
+  - title: "Đối soát"
+    slug: payment-reconciliation
+    index: 24
+  - title: "Sai lệch đối soát"
+    slug: reconciliation-discrepancies
+    index: 25
+  - title: "Quyết toán"
+    slug: payment-settlement
+    index: 26
+  - title: "Chi trả cho người bán"
+    slug: merchant-payouts
+    index: 27
+  - title: "Sổ theo dõi thanh toán"
+    slug: payment-ledger
+    index: 28
+  - title: "Đơn hàng và giao hàng"
+    slug: orders-and-fulfillment
+    index: 29
+  - title: "Rủi ro thanh toán"
+    slug: payment-risk
+    index: 30
+  - title: "Bảo vệ dữ liệu"
+    slug: payment-data-protection
+    index: 31
+  - title: "Vận hành và hỗ trợ"
+    slug: payment-operations-and-support
+    index: 32
+  - title: "Báo cáo nghiệp vụ"
+    slug: payment-reporting
+    index: 33
+  - title: "Cấu hình và chuyển đổi"
+    slug: provider-configuration-and-migration
+    index: 34
+  - title: "Tình huống tổng hợp"
+    slug: payment-lifecycle-scenarios
+    index: 35

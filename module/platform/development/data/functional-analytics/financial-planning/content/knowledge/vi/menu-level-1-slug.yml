@@ -1,0 +1,109 @@
+menu:
+  - title: "Bài toán FP&A"
+    slug: fpa-decision-framework
+    index: 0
+  - title: "Nền dữ liệu kế hoạch"
+    slug: planning-data-foundations
+    index: 1
+  - title: "Phiên bản kế hoạch"
+    slug: plan-versioning
+    index: 2
+  - title: "Lịch và phạm vi"
+    slug: fiscal-calendar-and-scope
+    index: 3
+  - title: "Quy đổi cơ cấu"
+    slug: account-and-cost-center-restatement
+    index: 4
+  - title: "Đối soát thực tế"
+    slug: actuals-reconciliation
+    index: 5
+  - title: "Hệ biến vận hành"
+    slug: operational-drivers
+    index: 6
+  - title: "Ngân sách linh hoạt"
+    slug: flexible-budgeting
+    index: 7
+  - title: "Cầu nối chênh lệch"
+    slug: variance-bridge
+    index: 8
+  - title: "Sản lượng và đơn giá"
+    slug: volume-and-price-variance
+    index: 9
+  - title: "Cơ cấu và hiệu suất"
+    slug: mix-and-efficiency-variance
+    index: 10
+  - title: "Ảnh hưởng tỷ giá"
+    slug: foreign-exchange-effects
+    index: 11
+  - title: "Thay đổi phân bổ"
+    slug: cost-allocation-changes
+    index: 12
+  - title: "Kế hoạch doanh thu"
+    slug: revenue-planning
+    index: 13
+  - title: "Chi phí vận hành"
+    slug: operating-expense-planning
+    index: 14
+  - title: "Kế hoạch nhân sự"
+    slug: workforce-planning
+    index: 15
+  - title: "Công suất và đầu tư"
+    slug: capacity-and-capital-planning
+    index: 16
+  - title: "Kế hoạch lợi nhuận"
+    slug: profit-planning
+    index: 17
+  - title: "Dự báo cuốn chiếu"
+    slug: rolling-forecasts
+    index: 18
+  - title: "Kiểm chứng dự báo"
+    slug: forecast-validation
+    index: 19
+  - title: "Kịch bản liên kết"
+    slug: integrated-scenarios
+    index: 20
+  - title: "Phải thu và thu tiền"
+    slug: receivables-and-collections
+    index: 21
+  - title: "Phải trả và chi tiền"
+    slug: payables-and-disbursements
+    index: 22
+  - title: "Vốn lưu động"
+    slug: working-capital
+    index: 23
+  - title: "Dòng tiền 13 tuần"
+    slug: thirteen-week-cash-flow
+    index: 24
+  - title: "Từ lợi nhuận đến dòng tiền"
+    slug: profit-to-cash-flow
+    index: 25
+  - title: "Thanh khoản và tài trợ"
+    slug: liquidity-and-financing
+    index: 26
+  - title: "Liên kết báo cáo"
+    slug: integrated-financial-statements
+    index: 27
+  - title: "Kế hoạch nhiều đơn vị"
+    slug: multi-entity-planning
+    index: 28
+  - title: "Hiệu quả nguồn lực"
+    slug: resource-efficiency
+    index: 29
+  - title: "Sai lệch hành vi"
+    slug: planning-behavioral-biases
+    index: 30
+  - title: "Điều hành tài chính"
+    slug: financial-management-reporting
+    index: 31
+  - title: "Tình huống tổng hợp"
+    slug: integrated-case-studies
+    index: 32
+  - title: "Dự án chênh lệch"
+    slug: variance-analysis-project
+    index: 33
+  - title: "Dự án dự báo"
+    slug: rolling-forecast-project
+    index: 34
+  - title: "Dự án dòng tiền"
+    slug: cash-flow-project
+    index: 35

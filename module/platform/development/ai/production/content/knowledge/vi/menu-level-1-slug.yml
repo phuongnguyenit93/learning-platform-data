@@ -1,0 +1,88 @@
+menu:
+  - title: "AI trong sản xuất"
+    slug: production-ai-fundamentals
+    index: 0
+  - title: "Kiến trúc và yêu cầu"
+    slug: architecture-and-requirements
+    index: 1
+  - title: "Dữ liệu sản xuất"
+    slug: production-data-management
+    index: 2
+  - title: "Phiên bản và truy xuất"
+    slug: versioning-and-lineage
+    index: 3
+  - title: "Đặc trưng và embedding"
+    slug: features-and-embeddings
+    index: 4
+  - title: "Pipeline học máy"
+    slug: ml-pipelines
+    index: 5
+  - title: "Đánh giá mô hình"
+    slug: model-evaluation
+    index: 6
+  - title: "Registry và artifact"
+    slug: model-registry-and-artifacts
+    index: 7
+  - title: "Hạ tầng suy luận"
+    slug: inference-infrastructure
+    index: 8
+  - title: "Dịch vụ suy luận"
+    slug: inference-services
+    index: 9
+  - title: "Tối ưu hiệu năng"
+    slug: inference-performance
+    index: 10
+  - title: "Triển khai và phát hành"
+    slug: deployment-and-releases
+    index: 11
+  - title: "Mô hình và prompt"
+    slug: models-and-prompts
+    index: 12
+  - title: "RAG trong sản xuất"
+    slug: production-rag
+    index: 13
+  - title: "Công cụ và tác tử"
+    slug: tools-and-agents
+    index: 14
+  - title: "Đánh giá AI tạo sinh"
+    slug: generative-ai-evaluation
+    index: 15
+  - title: "Quan sát hệ thống"
+    slug: system-observability
+    index: 16
+  - title: "Chất lượng và drift"
+    slug: quality-and-drift-monitoring
+    index: 17
+  - title: "Thử nghiệm trực tuyến"
+    slug: online-experimentation
+    index: 18
+  - title: "Quản lý chi phí"
+    slug: cost-management
+    index: 19
+  - title: "Khả dụng và sự cố"
+    slug: availability-and-incident-response
+    index: 20
+  - title: "Bảo mật hệ thống AI"
+    slug: ai-system-security
+    index: 21
+  - title: "An toàn và trách nhiệm"
+    slug: ai-safety-and-responsibility
+    index: 22
+  - title: "Quyền riêng tư dữ liệu"
+    slug: data-privacy
+    index: 23
+  - title: "Quản trị và kiểm toán"
+    slug: governance-and-auditing
+    index: 24
+  - title: "Cải tiến và tái huấn luyện"
+    slug: improvement-and-retraining
+    index: 25
+  - title: "Tự động hóa CI/CD"
+    slug: ci-cd-automation
+    index: 26
+  - title: "Vận hành vòng đời"
+    slug: lifecycle-operations
+    index: 27
+  - title: "Thực hành tổng hợp"
+    slug: integration-exercises
+    index: 28

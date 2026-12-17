@@ -1,0 +1,3 @@
+menuLevel1: Tích hợp Java và Spring
+menuLevel2: Ánh xạ lỗi HTTP và gRPC, giới hạn retry và dùng khóa idempotency để tránh lặp tác động nghiệp vụ
+status: WRITTEN

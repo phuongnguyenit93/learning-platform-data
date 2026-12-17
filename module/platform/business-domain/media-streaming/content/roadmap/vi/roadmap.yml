@@ -1,0 +1,57 @@
+roadmap:
+  - id: chuoi-gia-tri-noi-dung
+    title: "Chuỗi giá trị nội dung số"
+    purpose: "Nhận diện các bên và dòng giá trị từ tác phẩm đến doanh thu."
+    objectives:
+      - "Phân biệt mô hình thuê bao, thuê lẻ, mua quyền truy cập và có quảng cáo."
+      - "Theo dõi quan hệ giữa chủ quyền, nền tảng, đối tác phân phối và người xem."
+      - "Xác định các đối tượng nghiệp vụ cần nối xuyên suốt vòng đời nội dung."
+  - id: tiep-nhan-tac-pham
+    title: "Tiếp nhận tác phẩm"
+    purpose: "Đưa tác phẩm, phiên bản và tư liệu đi kèm vào danh mục có thể kiểm soát."
+    objectives:
+      - "Phân biệt tác phẩm, mùa, tập, bản dựng và tệp bàn giao."
+      - "Xác định điều kiện nhận nội dung, siêu dữ liệu, phụ đề và âm thanh."
+      - "Xử lý thiếu tư liệu, trùng định danh và thay thế phiên bản."
+  - id: quyen-khai-thac
+    title: "Quyền khai thác"
+    purpose: "Biểu diễn giới hạn khai thác để quyết định tác phẩm được cung cấp ở đâu và khi nào."
+    objectives:
+      - "Đối chiếu quyền theo lãnh thổ, thời hạn, kênh phát và hình thức kinh doanh."
+      - "Phân tích độc quyền, hạn chế phát, quyền tải xuống và quyền phát lại."
+      - "Kiểm soát gia hạn, thu hồi và xung đột giữa các bộ điều khoản."
+  - id: lich-phat-hanh
+    title: "Danh mục và lịch phát hành"
+    purpose: "Chỉ công bố nội dung khi quyền khai thác và điều kiện sẵn sàng cùng được đáp ứng."
+    objectives:
+      - "Thiết lập lịch ra mắt, phát từng tập, phát trực tiếp và xem lại."
+      - "Phân biệt hiển thị danh mục, cho đăng ký và cho bắt đầu xem."
+      - "Xử lý đổi lịch, thiếu tập, cấm phát theo vùng và gỡ nội dung khẩn cấp."
+  - id: vong-doi-thue-bao
+    title: "Gói dịch vụ và thuê bao"
+    purpose: "Gắn giao dịch thương mại với quyền lợi thuê bao có thời điểm hiệu lực rõ ràng."
+    objectives:
+      - "Mô tả quyền lợi theo gói, nội dung mua thêm và kênh bán."
+      - "Phân tích dùng thử, gia hạn, đổi gói, hủy và khôi phục thuê bao."
+      - "Đối chiếu trạng thái thanh toán với thời gian được tiếp tục sử dụng dịch vụ."
+  - id: quyet-dinh-quyen-xem
+    title: "Quyết định quyền xem"
+    purpose: "Kết hợp quyền của nền tảng với quyền của người xem cho từng yêu cầu sử dụng."
+    objectives:
+      - "Kiểm tra đồng thời tác phẩm, lãnh thổ, thời điểm, gói và thiết bị."
+      - "Xác định cách xử lý hết hạn bản quyền giữa phiên và đổi gói khi đang xem."
+      - "Nghiệm thu giới hạn xem đồng thời, quyền ngoại tuyến và thu hồi quyền truy cập."
+  - id: phan-phoi-va-chat-luong
+    title: "Phân phối và chất lượng"
+    purpose: "Chuyển cam kết trải nghiệm thành điều kiện vận hành và nghiệm thu có thể đo."
+    objectives:
+      - "Liên hệ thời gian bắt đầu phát, gián đoạn và độ trễ với cam kết dịch vụ."
+      - "Phân tích tác động của thiết bị, bảo vệ nội dung và lỗi phân phối đến quyền xem."
+      - "Xử lý sự cố phát trực tiếp, thông báo người xem và bồi hoàn theo chính sách."
+  - id: luot-xem-va-doi-soat
+    title: "Lượt xem và đối soát"
+    purpose: "Tạo số liệu sử dụng đáng tin cậy để vận hành và thanh toán cho đối tác."
+    objectives:
+      - "Phân biệt lần bắt đầu phát, lượt xem hợp lệ, thời lượng và lượt hiển thị quảng cáo."
+      - "Xử lý sự kiện trùng, gửi muộn, ngoại tuyến và phiên xem bị gián đoạn."
+      - "Đối soát quyền khai thác, doanh thu và phần chia bằng tình huống có dữ liệu cụ thể."

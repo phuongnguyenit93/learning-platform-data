@@ -1,0 +1,112 @@
+menu:
+  - title: "Hành vi của CLI"
+    slug: cli-behavior
+    index: 0
+  - title: "Cờ và lệnh con"
+    slug: flags-and-subcommands
+    index: 1
+  - title: "Cấu hình chương trình"
+    slug: program-configuration
+    index: 2
+  - title: "Kiểm thử lệnh"
+    slug: cli-testing
+    index: 3
+  - title: "Hợp đồng I/O"
+    slug: io-contracts
+    index: 4
+  - title: "Nối luồng dữ liệu"
+    slug: stream-composition
+    index: 5
+  - title: "Đọc dữ liệu có đệm"
+    slug: buffered-reading
+    index: 6
+  - title: "Ghi và quản lý đệm"
+    slug: writing-and-buffer-management
+    index: 7
+  - title: "Tệp và thư mục"
+    slug: files-and-directories
+    index: 8
+  - title: "Đường dẫn và liên kết"
+    slug: paths-and-symlinks
+    index: 9
+  - title: "Ghi thay thế và phục hồi"
+    slug: file-replacement-and-recovery
+    index: 10
+  - title: "fs.FS và tệp nhúng"
+    slug: filesystems-and-embedded-files
+    index: 11
+  - title: "Ngày giờ và múi giờ"
+    slug: dates-and-time-zones
+    index: 12
+  - title: "Thời lượng và đồng hồ"
+    slug: durations-and-clocks
+    index: 13
+  - title: "Khởi chạy tiến trình"
+    slug: process-execution
+    index: 14
+  - title: "Pipe và tín hiệu"
+    slug: pipes-and-signals
+    index: 15
+  - title: "Ánh xạ JSON"
+    slug: json-mapping
+    index: 16
+  - title: "Giải mã JSON chặt chẽ"
+    slug: strict-json-decoding
+    index: 17
+  - title: "JSON theo luồng"
+    slug: streaming-json
+    index: 18
+  - title: "Bảng CSV"
+    slug: csv-tables
+    index: 19
+  - title: "Dữ liệu nhị phân"
+    slug: binary-data
+    index: 20
+  - title: "Nén và toàn vẹn dữ liệu"
+    slug: compression-and-data-integrity
+    index: 21
+  - title: "Mẫu văn bản và HTML"
+    slug: text-and-html-templates
+    index: 22
+  - title: "Sổ chi tiêu dòng lệnh"
+    slug: expense-tracker-cli
+    index: 23
+  - title: "Lưu trữ sổ chi tiêu"
+    slug: expense-storage
+    index: 24
+  - title: "Xử lý tệp theo lô"
+    slug: batch-file-processing
+    index: 25
+  - title: "Đọc log theo luồng"
+    slug: streaming-log-parsing
+    index: 26
+  - title: "Tổng hợp log có giới hạn"
+    slug: bounded-log-aggregation
+    index: 27
+  - title: "Sinh mã bằng Go"
+    slug: code-generation
+    index: 28
+  - title: "Phân tích mã nguồn"
+    slug: source-code-analysis
+    index: 29
+  - title: "Bộ kiểm tra tĩnh"
+    slug: static-analyzers
+    index: 30
+  - title: "Kiểu động qua reflection"
+    slug: dynamic-types-with-reflection
+    index: 31
+  - title: "Ranh giới unsafe"
+    slug: unsafe-boundaries
+    index: 32
+  - title: "Kết nối thư viện C"
+    slug: c-library-integration
+    index: 33
+  - title: "Bộ nhớ qua cgo"
+    slug: cgo-memory-management
+    index: 34
+  - title: "Đích chạy WebAssembly"
+    slug: webassembly-targets
+    index: 35
+  - title: "Go trong JavaScript"
+    slug: go-in-javascript
+    index: 36

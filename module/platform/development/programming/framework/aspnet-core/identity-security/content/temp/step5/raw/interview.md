@@ -1,0 +1,95 @@
+Một ứng dụng ASP.NET Core có sẵn bảng người dùng riêng và chuẩn bị sử dụng Identity, bạn phân tích cách tích hợp user store, UserManager và SignInManager mà không làm mất dữ liệu tài khoản hiện có như thế nào?
+Khi hệ thống vừa phục vụ đăng nhập bằng mật khẩu vừa có người dùng đăng nhập qua nhà cung cấp bên ngoài, bạn xác định trách nhiệm của ASP.NET Core Identity, authentication handler và cơ sở dữ liệu người dùng ra sao?
+Một ứng dụng cấu hình Identity nhưng luồng đăng nhập thành công không tạo được phiên xác thực, bạn kiểm tra việc đăng ký dịch vụ, authentication scheme và thứ tự middleware theo cách nào?
+Nhóm phát triển cần tạo tài khoản nhân viên và tài khoản khách với các thuộc tính khác nhau, bạn thiết kế kiểu người dùng mở rộng Identity cùng quy tắc bảo toàn dữ liệu khi nâng cấp schema như thế nào?
+Sau khi thêm thuộc tính bắt buộc vào bảng người dùng Identity, bản phát hành mới lỗi trên những tài khoản đã tồn tại, bạn tổ chức migration và kiểm chứng dữ liệu cũ ra sao?
+Khi hệ thống có nhiều loại thông tin định danh như email, tên đăng nhập và mã nhân viên, bạn chọn khóa người dùng ổn định và quy tắc chuẩn hóa để tránh tạo tài khoản trùng như thế nào?
+Hai yêu cầu đăng ký dùng cùng email được gửi gần như đồng thời và đều vượt qua kiểm tra tồn tại ban đầu, bạn thiết kế ràng buộc dữ liệu và xử lý cạnh tranh để bảo đảm tính nhất quán như thế nào?
+Một ứng dụng muốn cho phép đổi email nhưng email mới chưa được xác nhận, bạn quản lý thông tin đăng nhập, thông báo xác minh và trạng thái email trong giai đoạn chuyển đổi ra sao?
+Người dùng bị khóa tài khoản trong khi phiên đăng nhập cũ vẫn hoạt động, bạn phân biệt khóa đăng nhập mới với thu hồi phiên đang tồn tại và lựa chọn cơ chế kiểm tra hiệu lực nào?
+Nhóm hỗ trợ cần đặt lại thông tin xác thực cho một người dùng nhưng không được biết mật khẩu hiện tại, bạn thiết kế quyền thao tác của nhân viên hỗ trợ và nhật ký thay đổi tài khoản như thế nào?
+Một quy trình đăng ký chỉ xác thực địa chỉ email sau khi cấp quyền truy cập dữ liệu nhạy cảm, bạn đánh giá điểm cần chặn và cách chuyển trạng thái chưa xác minh thành đã xác minh ra sao?
+Khi người dùng đăng ký bằng email có chữ hoa, dấu chấm hoặc khoảng trắng ngoài ý muốn, bạn xây chính sách chuẩn hóa, kiểm tra định dạng và tránh đồng nhất nhầm danh tính như thế nào?
+Ứng dụng có nhiều quy tắc kiểm tra mật khẩu ở giao diện nhưng server vẫn chấp nhận mật khẩu yếu qua API đăng ký, bạn thiết kế lớp kiểm tra thống nhất và thông báo lỗi không rò thông tin ra sao?
+Nhóm phát triển dự định tự mã hóa mật khẩu bằng thuật toán đối xứng rồi lưu vào cơ sở dữ liệu, bạn đánh giá yêu cầu lưu mật khẩu một chiều và cơ chế nâng cấp định dạng hash của Identity như thế nào?
+Sau khi nâng cấp cấu hình password hasher, một số người dùng có hash tạo từ phiên bản cũ vẫn cần đăng nhập, bạn xác định chiến lược xác minh và cập nhật hash an toàn như thế nào?
+Một API đăng nhập trả thông báo khác nhau giữa tài khoản không tồn tại và mật khẩu sai, khiến kẻ tấn công có thể suy ra email đã đăng ký, bạn thiết kế phản hồi và phép kiểm thử chống dò tài khoản ra sao?
+Trong giờ cao điểm, một địa chỉ IP gửi hàng nghìn yêu cầu đăng nhập vào nhiều tài khoản khác nhau, bạn phối hợp cơ chế lockout, giới hạn tần suất và giám sát mà không khóa nhầm người dùng hợp lệ như thế nào?
+Một kẻ tấn công liên tục thử mật khẩu của một tài khoản hợp lệ làm chủ tài khoản bị khóa nhiều lần, bạn đánh giá tác dụng phụ của chính sách lockout và biện pháp giảm lạm dụng khóa tài khoản ra sao?
+Một hệ thống yêu cầu xác thực hai yếu tố cho tài khoản quản trị, nhưng sau khi người dùng nhập mật khẩu đúng thì quyền quản trị đã được cấp trước khi xác minh yếu tố thứ hai, bạn thiết kế trạng thái xác thực theo từng bước như thế nào?
+Khi người dùng đổi điện thoại chứa ứng dụng tạo mã TOTP, bạn thiết kế luồng khôi phục xác thực hai yếu tố, xác minh chủ tài khoản và quản lý mã khôi phục an toàn ra sao?
+Ứng dụng cho phép đánh dấu thiết bị đáng tin để giảm tần suất nhập mã hai yếu tố, bạn xác định phạm vi tin cậy, thời hạn và cách thu hồi thiết bị đã ghi nhớ như thế nào?
+Sau khi quản trị viên thay đổi quyền của người dùng, cookie xác thực hiện tại vẫn chứa claims cũ, bạn giải thích thời điểm dữ liệu quyền được làm mới và cách tránh đặc quyền còn tồn tại quá lâu ra sao?
+Người dùng quên mật khẩu yêu cầu nhiều email khôi phục liên tiếp, trong khi liên kết đặt lại có thể bị gửi lại hoặc truy cập sau khi đổi mật khẩu, bạn đánh giá thời hạn, bảo vệ token và hiệu lực của phiên cũ ra sao?
+Một đường dẫn đặt lại mật khẩu xuất hiện trong log reverse proxy cùng thông tin nhạy cảm của URL, bạn đề xuất cách giảm nguy cơ lộ token qua log, trình duyệt và liên kết bên ngoài như thế nào?
+Người dùng bấm liên kết xác nhận email trên hai thiết bị gần cùng thời điểm, bạn thiết kế xử lý kết quả lặp lại và trạng thái đã xác nhận mà không tạo ra lỗi không cần thiết ra sao?
+Ứng dụng có nút đăng xuất chỉ xóa trạng thái người dùng trên giao diện nhưng cookie đăng nhập vẫn được trình duyệt gửi ở yêu cầu sau, bạn xác định quy trình sign-out và kiểm thử đầy đủ như thế nào?
+Một người dùng chọn Ghi nhớ đăng nhập trên máy dùng chung, sau khi đóng trình duyệt vẫn vào được trang dữ liệu cá nhân, bạn định nghĩa chính sách cookie persistent và thông báo rủi ro cho người dùng ra sao?
+Ứng dụng dùng cookie có thời gian sống cố định nhưng yêu cầu tiếp tục sử dụng trong phiên hoạt động dài, bạn so sánh absolute expiration, sliding expiration và các giới hạn thời gian cần áp dụng như thế nào?
+Nhóm triển khai bật thuộc tính Secure cho cookie nhưng môi trường production có reverse proxy kết thúc TLS ở phía trước, bạn kiểm tra chuyển tiếp giao thức và cấu hình HTTPS để cookie không bị truyền sai như thế nào?
+Một trang quản trị nhận thấy cookie xác thực được gửi trong một số yêu cầu liên nguồn ngoài dự kiến, bạn đánh giá SameSite, HttpOnly, Secure và luồng đăng nhập bên ngoài trước khi thay đổi cấu hình ra sao?
+Ứng dụng MVC sử dụng cookie authentication và có biểu mẫu đổi email, nhưng yêu cầu POST giả mạo từ một trang khác vẫn được xử lý, bạn thiết kế bảo vệ chống CSRF bằng antiforgery token như thế nào?
+Một API JSON dùng cookie tự động gửi bởi trình duyệt và nhóm phát triển cho rằng vì không có biểu mẫu HTML nên không cần chống CSRF, bạn đánh giá mô hình đe dọa và cơ chế bảo vệ endpoint ghi dữ liệu ra sao?
+Một ứng dụng dùng bearer token thay cho cookie ở một số API, bạn xác định khác biệt về việc trình duyệt tự gửi thông tin xác thực và ảnh hưởng tới CSRF, XSS và nơi lưu token như thế nào?
+Khi người dùng đăng nhập qua nhà cung cấp OpenID Connect bên ngoài rồi quay lại ứng dụng, bạn xác định vai trò của state, correlation cookie và kiểm tra callback để chống nhầm phiên ra sao?
+Ứng dụng hỗ trợ chuyển người dùng về trang ban đầu sau đăng nhập nhưng nhận returnUrl trực tiếp từ query string, bạn xác định cách chặn open redirect và kiểm thử các URL không tin cậy như thế nào?
+Một người dùng đăng xuất khỏi ứng dụng nhưng vẫn còn phiên ở nhà cung cấp danh tính bên ngoài, bạn phân biệt đăng xuất cục bộ và single sign-out rồi giải thích phạm vi mỗi thao tác ra sao?
+Trong môi trường nhiều instance ASP.NET Core, cookie tạo ở máy chủ A đôi khi không giải mã được ở máy chủ B sau khi cân bằng tải, bạn kiểm tra Data Protection key ring và application discriminator như thế nào?
+Khi triển khai phiên bản mới vào cụm máy chủ, khóa Data Protection cũ bị xóa khiến hàng nghìn người dùng mất phiên đăng nhập, bạn xây chiến lược lưu trữ, bảo vệ và xoay vòng khóa như thế nào?
+Ứng dụng lưu khóa Data Protection ở ổ đĩa chia sẻ nhưng chưa bảo vệ quyền truy cập của tiến trình khác, bạn đánh giá nguy cơ đối với cookie và token Identity cùng quy tắc quản lý khóa ra sao?
+Một tài khoản đổi mật khẩu và bật xác thực hai yếu tố nhưng cookie trên thiết bị đã mất vẫn chưa bị vô hiệu hóa, bạn thiết kế chiến lược cập nhật security stamp và kiểm tra phiên để thu hồi quyền ra sao?
+Mỗi request trong ứng dụng đều xác minh lại dữ liệu tài khoản từ cơ sở dữ liệu để kiểm tra cookie, làm tăng tải đáng kể, bạn cân bằng chu kỳ revalidation với yêu cầu thu hồi phiên kịp thời như thế nào?
+Một hệ thống dùng cả cookie xác thực cho MVC và bearer token cho API, nhưng một endpoint nhận nhầm danh tính từ scheme không mong muốn, bạn xác định authentication scheme mặc định và lựa chọn scheme theo endpoint như thế nào?
+API trả 302 đến trang đăng nhập cho client máy móc trong khi client mong mã lỗi 401, bạn kiểm tra cách xử lý challenge giữa cookie handler và endpoint API ra sao?
+Một người dùng đã đăng nhập nhưng không có quyền sửa hóa đơn, API vẫn trả 401 thay vì 403, bạn phân biệt thất bại xác thực và thất bại phân quyền trong phản hồi endpoint như thế nào?
+Một bộ điều khiển MVC được đánh dấu yêu cầu xác thực, nhưng một action con được phép truy cập công khai, bạn kiểm tra sự kết hợp giữa Authorize, AllowAnonymous và chính sách mặc định ra sao?
+Nhóm phát triển đặt Authorize trên giao diện hiển thị nhưng quên bảo vệ action POST tương ứng, bạn thiết kế ma trận kiểm thử quyền truy cập ở cấp endpoint thay vì chỉ kiểm tra nút bấm như thế nào?
+Một endpoint API đọc dữ liệu khách hàng cho phép mọi người có role Employee, dù nhân viên chỉ được xem khách thuộc chi nhánh của mình, bạn chuyển từ kiểm tra role sang phân quyền theo tài nguyên như thế nào?
+Một tài khoản có cả role Manager và claim giới hạn khu vực, nhưng policy hiện chỉ kiểm tra role nên truy cập được ngoài khu vực, bạn thiết kế các requirement phối hợp để tuân thủ cả vai trò lẫn phạm vi ra sao?
+Ứng dụng có nhiều policy riêng cho đọc, sửa và duyệt báo cáo, nhưng cách đặt tên rời rạc khiến endpoint sử dụng nhầm policy, bạn tổ chức danh mục policy và quy tắc gắn với quyền nghiệp vụ như thế nào?
+Trong một authorization policy có nhiều requirement, nhóm phát triển muốn người dùng thỏa một trong hai phương thức xác thực, bạn phân biệt logic AND giữa requirement và logic OR giữa các handler như thế nào?
+Một policy yêu cầu claim Department nhưng claim đó đến từ token do nhà cung cấp bên ngoài phát hành, bạn xác định điểm ánh xạ, xác minh nguồn tin cậy và chuẩn hóa giá trị claim như thế nào?
+Người dùng có role quản trị trong cơ sở dữ liệu nhưng principal của phiên cũ không mang role tương ứng, bạn kiểm tra quá trình tạo claims principal và thời điểm cập nhật quyền như thế nào?
+Một API cho phép tải hồ sơ bằng ID bất kỳ khi người dùng đã đăng nhập, và người dùng có thể đổi ID để xem dữ liệu người khác, bạn thiết kế kiểm tra quyền theo đối tượng được yêu cầu để ngăn truy cập ngang quyền như thế nào?
+Trước khi trả về tài liệu nội bộ, ứng dụng phải xem cả người sở hữu, trạng thái chia sẻ và đơn vị tổ chức của tài liệu, bạn sử dụng resource-based authorization và handler nào để kết hợp dữ liệu đó?
+Một API kiểm tra quyền bằng cách đọc bản ghi tài nguyên rồi trả lỗi khác nhau cho tài nguyên không tồn tại và tài nguyên có thật nhưng bị cấm, bạn đánh giá cách xử lý không làm rò sự tồn tại của tài liệu ra sao?
+Một người dùng có thể đọc tài liệu thuộc dự án nhưng chỉ chủ sở hữu mới được xóa, bạn thiết kế operation-based resource authorization để tái sử dụng một handler cho các thao tác khác nhau như thế nào?
+Khi một authorization handler thực hiện truy vấn dữ liệu phức tạp ở mỗi yêu cầu, thời gian đáp ứng tăng mạnh, bạn xác định ranh giới nạp tài nguyên, lưu trữ thông tin quyền và kiểm thử tính đúng đắn ra sao?
+Một API có nhiều requirement nhưng một handler tự động Succeed tất cả khi thấy role Admin, bỏ qua trạng thái tài khoản đã bị cấm, bạn đánh giá thứ tự và quy tắc xử lý thất bại phân quyền như thế nào?
+Người dùng được cấp quyền truy cập một hồ sơ trong thời gian giới hạn, nhưng policy chỉ xem claim cố định lúc đăng nhập, bạn thiết kế kiểm tra hiệu lực quyền theo thời gian và thu hồi kịp thời ra sao?
+Trong ứng dụng đa tenant, một quản trị viên tenant A có role Admin nhưng API lại cho phép sửa dữ liệu tenant B, bạn thiết kế ánh xạ tenant tin cậy và resource authorization để tránh vượt ranh giới như thế nào?
+Một người dùng có quyền tải file nhưng không có quyền xem metadata nhạy cảm của file, bạn xác định phạm vi quyền cho các endpoint và cách tránh lộ thông tin qua response hoặc tên file ra sao?
+Một API cung cấp danh sách hồ sơ đã lọc theo quyền nhưng endpoint đếm tổng số hồ sơ lại trả số lượng toàn hệ thống, bạn kiểm tra tính nhất quán của kiểm soát truy cập trên dữ liệu tổng hợp ra sao?
+Nhóm phát triển áp dụng global fallback authorization policy yêu cầu đăng nhập cho toàn bộ ứng dụng, nhưng endpoint đăng nhập và health check cần ngoại lệ, bạn tổ chức endpoint public có chủ đích và phép kiểm tra nào?
+Một MVC controller có action trả về file nhạy cảm qua đường dẫn được truyền từ URL, bạn kết hợp kiểm tra quyền tài nguyên và xác thực đường dẫn để tránh truy cập file trái phép như thế nào?
+Razor Pages sử dụng quy ước phân quyền theo thư mục nhưng một trang chi tiết cần quyền chặt hơn trang danh sách, bạn quyết định nơi khai báo policy và kiểm tra quyền tài nguyên như thế nào?
+Một form Razor Pages hiển thị nút xóa chỉ khi có role phù hợp, nhưng handler xử lý POST vẫn xóa khi có request gửi trực tiếp, bạn bảo vệ PageModel handler và kiểm thử truy cập như thế nào?
+Một ứng dụng MVC có partial view dùng chung giữa người dùng thường và quản trị viên, bạn xác định ranh giới giữa ẩn thành phần giao diện và kiểm tra quyền thực sự ở action hoặc service ra sao?
+Một ứng dụng Blazor ẩn nút Sửa bằng AuthorizeView nhưng phương thức backend vẫn cho phép mọi người gọi, bạn giải thích phạm vi của kiểm soát hiển thị và thiết kế bảo vệ server ở đâu?
+Trong Blazor WebAssembly, nhóm phát triển đưa logic phân quyền chỉ dựa trên claims đọc ở trình duyệt và coi đây là lớp bảo vệ API, bạn thiết kế lại điểm thực thi quyền và cách xác minh danh tính trên server như thế nào?
+Một Blazor Server circuit tồn tại lâu trong khi tài khoản đang mở bị thu hồi quyền, bạn đánh giá cơ chế tái xác minh trạng thái xác thực và cách hạn chế sử dụng quyền cũ ra sao?
+Trong Blazor, component cha dùng CascadingAuthenticationState nhưng một component con lấy trạng thái đăng nhập một lần và không phản ứng khi đổi tài khoản, bạn thiết kế cập nhật trạng thái xác thực và kiểm thử luồng UI như thế nào?
+Một ứng dụng vừa dùng API cho thiết bị di động vừa dùng MVC/Razor Pages cho trình duyệt, bạn phân chia cookie và bearer authentication cùng policy authorization để không cho phép scheme của kênh này dùng sai ở kênh kia như thế nào?
+Một ứng dụng có nhiều nhóm quyền và cần kiểm thử ủy quyền ở API, MVC, Razor Pages và Blazor, bạn thiết kế bộ ca kiểm tra tập trung để bảo đảm cùng một quy tắc tài nguyên cho các cách truy cập khác nhau như thế nào?
+Người dùng đã bị vô hiệu hóa tài khoản nhưng API vẫn chấp nhận bearer token chưa hết hạn, bạn xác định giới hạn của token tự chứa và các biện pháp bổ sung để thu hồi quyền theo yêu cầu ra sao?
+Trong ứng dụng quản lý khách hàng, một người dùng được cấp quyền xem hồ sơ ở thời điểm T nhưng quyền bị thu hồi trước khi tác vụ tải file hoàn tất, bạn xác định mốc kiểm tra và cách hạn chế race condition trong thao tác nhạy cảm ra sao?
+Một chức năng thay đổi email và số điện thoại của tài khoản được truy cập từ phiên đăng nhập cũ trên máy lạ, bạn cân nhắc yêu cầu xác thực lại, xác minh kênh mới và chống chiếm đoạt tài khoản như thế nào?
+Khi người dùng tải về dữ liệu cá nhân, hệ thống tạo file tạm trên server nhưng file vẫn truy cập được qua URL công khai sau khi người dùng đăng xuất, bạn tổ chức quyền tải, thời hạn và dọn dẹp dữ liệu như thế nào?
+Một ứng dụng ghi toàn bộ claims principal, cookie và token khôi phục vào log để tiện chẩn đoán lỗi, bạn xác định dữ liệu cần che, quy tắc lưu log và cách điều tra sự cố không lộ bí mật ra sao?
+Một nhân viên hỗ trợ cần xem lịch sử tài khoản nhưng không được xem các thuộc tính cá nhân nhạy cảm, bạn thiết kế phân quyền theo thao tác và mức chi tiết dữ liệu thay vì cấp một role xem tất cả như thế nào?
+Người dùng yêu cầu xóa tài khoản nhưng một số dữ liệu cần giữ vì nghĩa vụ pháp lý, bạn thiết kế quy trình xác minh yêu cầu, giới hạn truy cập và phân biệt xóa với ẩn danh hóa như thế nào?
+Một hệ thống cho phép nhiều thiết bị đăng nhập và cần hiển thị danh sách phiên hoạt động, bạn xác định loại thông tin phiên nào thực sự có thể kiểm soát và cách thu hồi từng phiên như thế nào?
+Sau khi người dùng đổi tên hoặc role, các giá trị trong cookie và claims principal có thể không đồng nhất với cơ sở dữ liệu, bạn xác định dữ liệu nào nên là nguồn chân lý cho quyết định quyền nhạy cảm như thế nào?
+Một service nội bộ chạy công việc nền cần gọi API quản trị nhưng không đại diện cho người dùng đang đăng nhập, bạn lựa chọn danh tính dịch vụ và kiểm soát quyền tối thiểu để không tái sử dụng cookie người dùng như thế nào?
+Hệ thống đăng nhập của một ứng dụng có cơ chế xác thực bên ngoài, MFA và phục hồi mật khẩu, bạn thiết kế phép kiểm thử end-to-end để xác nhận không có đường tắt bỏ qua bước xác minh nào?
+Trong integration test dùng WebApplicationFactory, một endpoint protected vẫn trả thành công vì scheme giả luôn tạo principal quản trị, bạn xây bộ dữ liệu quyền và cấu hình kiểm thử để phát hiện lỗi chính sách ra sao?
+Một bộ kiểm thử chỉ xác nhận người có quyền được truy cập, còn các trường hợp chưa đăng nhập, sai tenant và thiếu claim chưa được thử, bạn thiết kế ma trận ca dương tính và âm tính cho resource authorization như thế nào?
+Một bài test MVC gửi POST thay đổi mật khẩu nhưng không có antiforgery token và liên tục thất bại, bạn phân biệt lỗi kiểm thử luồng bảo vệ thật với việc tắt cơ chế chống CSRF để test chạy xanh như thế nào?
+Một bài test đánh giá khóa tài khoản chỉ thực hiện yêu cầu tuần tự, trong khi lỗi thực tế xảy ra do nhiều lần đăng nhập sai đồng thời, bạn thiết kế tình huống cạnh tranh và đối chiếu trạng thái lockout ra sao?
+Khi thay thế RoleManager hoặc UserManager bằng mock trong unit test, nhóm phát triển bỏ qua các ràng buộc dữ liệu do store thực thi, bạn phân chia unit test và integration test để kiểm tra đầy đủ điều gì?
+Ứng dụng có custom authorization handler dùng dữ liệu từ cơ sở dữ liệu và cache, nhưng test chỉ kiểm tra kết quả khi cache đã nóng, bạn xây phép thử khi cache lỗi, dữ liệu đổi và quyền bị thu hồi như thế nào?
+Một bản nâng cấp Identity làm cookie cũ không được giải mã sau rollout đa instance, bạn thiết kế thử nghiệm triển khai theo đợt và kiểm tra tính tương thích của Data Protection key ring như thế nào?
+Khi kiểm thử phiên, trình duyệt có thể giữ cookie qua nhiều bài test khiến danh tính ở bài sau bị sai, bạn tổ chức cô lập trạng thái trình duyệt, tài khoản và cookie như thế nào?
+Một hệ thống muốn thống kê số lần đăng nhập thất bại và từ chối quyền mà không lưu mật khẩu hoặc dữ liệu nhạy cảm, bạn thiết kế sự kiện bảo mật, định danh tương quan và ngưỡng cảnh báo ra sao?
+Một sự cố cho thấy người dùng bị từ chối hợp lệ nhiều lần sau khi policy thay đổi, bạn thiết kế log lý do từ chối có kiểm soát để hỗ trợ điều tra mà không tiết lộ cấu trúc quyền cho phía client như thế nào?
+Trong quy trình rà soát bảo mật trước phát hành, bạn xác định các trường hợp thử xâm nhập trái phép vào tài nguyên người khác, chiếm quyền qua claim và thao tác CSRF nào để kiểm tra cả API lẫn giao diện như thế nào?

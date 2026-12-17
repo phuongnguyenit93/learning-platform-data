@@ -1,0 +1,82 @@
+menu:
+  - title: "Nền tảng bảo mật"
+    slug: security-fundamentals
+    index: 0
+  - title: "Lược đồ xác thực"
+    slug: authentication-schemes
+    index: 1
+  - title: "Dữ liệu Identity"
+    slug: identity-data
+    index: 2
+  - title: "Đăng ký và xác minh"
+    slug: registration-and-verification
+    index: 3
+  - title: "Đăng nhập và mật khẩu"
+    slug: sign-in-and-passwords
+    index: 4
+  - title: "MFA và passkey"
+    slug: mfa-and-passkeys
+    index: 5
+  - title: "Cookie xác thực"
+    slug: cookie-authentication
+    index: 6
+  - title: "Quản lý phiên"
+    slug: session-management
+    index: 7
+  - title: "Đăng nhập qua nhà cung cấp ngoài"
+    slug: external-provider-sign-in
+    index: 8
+  - title: "OpenID Connect"
+    slug: openid-connect
+    index: 9
+  - title: "Xác thực JWT"
+    slug: jwt-authentication
+    index: 10
+  - title: "Vòng đời token"
+    slug: token-lifecycle
+    index: 11
+  - title: "Claims và policy"
+    slug: claims-and-policies
+    index: 12
+  - title: "Vai trò và quyền hạn"
+    slug: roles-and-permissions
+    index: 13
+  - title: "Phân quyền tài nguyên"
+    slug: resource-based-authorization
+    index: 14
+  - title: "Cách ly tổ chức"
+    slug: tenant-isolation
+    index: 15
+  - title: "Bảo vệ Web API"
+    slug: web-api-security
+    index: 16
+  - title: "MVC và Razor Pages"
+    slug: mvc-and-razor-pages
+    index: 17
+  - title: "Bảo vệ Blazor"
+    slug: blazor-security
+    index: 18
+  - title: "Bảo vệ trình duyệt"
+    slug: browser-security
+    index: 19
+  - title: "Data Protection"
+    slug: data-protection
+    index: 20
+  - title: "Dữ liệu người dùng"
+    slug: user-data-protection
+    index: 21
+  - title: "Tích hợp danh tính"
+    slug: identity-integration
+    index: 22
+  - title: "Vận hành bảo mật"
+    slug: security-operations
+    index: 23
+  - title: "Kiểm thử xác thực"
+    slug: authentication-testing
+    index: 24
+  - title: "Kiểm thử phân quyền"
+    slug: authorization-testing
+    index: 25
+  - title: "Dự án quản lý đơn hàng"
+    slug: order-management-project
+    index: 26

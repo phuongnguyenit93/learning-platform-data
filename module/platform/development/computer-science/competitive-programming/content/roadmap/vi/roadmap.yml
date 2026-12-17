@@ -1,0 +1,58 @@
+roadmap:
+  - id: doc-de-va-rang-buoc
+    title: "Đọc đề và ràng buộc"
+    purpose: "Xác định chính xác bài toán và giới hạn mà lời giải phải đáp ứng."
+    objectives:
+      - "Diễn giải đầu vào, đầu ra, điều kiện hợp lệ và trường hợp đặc biệt."
+      - "Ước lượng độ phức tạp thời gian và bộ nhớ từ kích thước dữ liệu."
+      - "Tự giải ví dụ nhỏ và nhận diện điểm chưa rõ trong mô hình bài toán."
+  - id: cau-truc-du-lieu
+    title: "Cấu trúc dữ liệu"
+    purpose: "Chọn cách lưu trữ và truy vấn phù hợp với các thao tác cần thực hiện."
+    objectives:
+      - "Vận dụng mảng, bảng băm, ngăn xếp, hàng đợi, heap và tập hợp có thứ tự."
+      - "Dùng DSU, cây Fenwick hoặc cây đoạn khi bài toán cần truy vấn đặc thù."
+      - "Tính chi phí thao tác và dung lượng dữ liệu trong lời giải."
+  - id: thiet-ke-loi-giai
+    title: "Thiết kế lời giải"
+    purpose: "Phát triển thuật toán đúng và đủ nhanh từ cách giải đơn giản."
+    objectives:
+      - "Xây dựng lời giải vét cạn hoặc quay lui làm mốc ban đầu."
+      - "Khai thác sắp xếp, tìm kiếm nhị phân, hai con trỏ và tổng tiền tố."
+      - "Xác định trạng thái, chuyển trạng thái và trường hợp cơ sở của quy hoạch động."
+      - "Chứng minh lựa chọn tham lam và các bất biến của thuật toán."
+  - id: do-thi-chuoi-so-hoc
+    title: "Đồ thị, chuỗi và số học"
+    purpose: "Nhận diện cấu trúc bài toán để áp dụng nhóm thuật toán thích hợp."
+    objectives:
+      - "Mô hình hóa đồ thị và chọn duyệt, đường đi ngắn nhất hoặc thuật toán cây phù hợp."
+      - "Áp dụng kỹ thuật xử lý chuỗi và đối sánh mẫu."
+      - "Vận dụng chia hết, số nguyên tố, số học modulo và tổ hợp cơ bản."
+  - id: cai-dat-chinh-xac
+    title: "Cài đặt chính xác"
+    purpose: "Chuyển ý tưởng thành chương trình tuân thủ đặc tả của hệ thống chấm."
+    objectives:
+      - "Tổ chức mã, đọc ghi dữ liệu và xử lý nhiều bộ kiểm thử đúng yêu cầu."
+      - "Kiểm soát chỉ số, kiểu số, tràn số và độ sâu đệ quy."
+      - "Biên dịch hoặc chạy với phiên bản ngôn ngữ và thư viện được hỗ trợ."
+  - id: tu-tao-ca-kiem-thu
+    title: "Tự tạo ca kiểm thử"
+    purpose: "Tìm phản ví dụ trước khi phụ thuộc vào kết quả chấm ẩn."
+    objectives:
+      - "Tạo ca nhỏ, ca biên, dữ liệu suy biến và dữ liệu sát giới hạn."
+      - "Sinh dữ liệu ngẫu nhiên và đối chiếu với lời giải vét cạn độc lập."
+      - "Thu nhỏ ca sai, tái hiện lỗi và giữ lại để kiểm tra sau khi sửa."
+  - id: doc-ket-qua-va-toi-uu
+    title: "Đọc kết quả và tối ưu"
+    purpose: "Dùng phản hồi của hệ thống chấm để khoanh vùng lỗi và cải thiện lời giải."
+    objectives:
+      - "Phân biệt lỗi biên dịch, lỗi thực thi, sai đáp án và vượt giới hạn tài nguyên."
+      - "Tái hiện lỗi tại máy cục bộ và kiểm tra lại giả định thuật toán."
+      - "Đo thời gian, bộ nhớ và ưu tiên cải thiện độ phức tạp trước tối ưu chi tiết."
+  - id: luyen-de-co-thoi-gian
+    title: "Luyện đề có thời gian"
+    purpose: "Rèn quy trình giải đề và tích lũy bài học qua mỗi lần luyện tập."
+    objectives:
+      - "Đọc toàn bộ đề, chọn thứ tự làm bài và phân bổ thời gian."
+      - "Đặt thời điểm chuyển bài khi bế tắc và dành thời gian kiểm thử trước khi nộp."
+      - "Đọc phân tích sau buổi luyện, tự cài lại và ghi nguyên nhân sai để ôn tập."

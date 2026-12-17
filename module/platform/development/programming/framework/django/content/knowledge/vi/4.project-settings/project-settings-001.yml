@@ -1,0 +1,3 @@
+menuLevel1: Cấu hình Django
+menuLevel2: Tách settings theo môi trường và chọn cấu hình bằng DJANGO_SETTINGS_MODULE
+status: ""

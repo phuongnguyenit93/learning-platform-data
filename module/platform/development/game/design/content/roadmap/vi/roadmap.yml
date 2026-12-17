@@ -1,0 +1,57 @@
+roadmap:
+  - id: tu-duy-thiet-ke
+    title: "Tư duy Game Designer"
+    purpose: "Xác định trải nghiệm cần tạo ra và cách đánh giá một ý tưởng game."
+    objectives:
+      - "Xác định người chơi mục tiêu, bối cảnh chơi và trải nghiệm mong muốn."
+      - "Phân tích game qua cơ chế, hành vi hệ thống và cảm xúc người chơi."
+      - "Chọn trụ cột thiết kế và giới hạn phạm vi cho một ý tưởng."
+  - id: vong-lap-va-luat-choi
+    title: "Vòng lặp và luật chơi"
+    purpose: "Biến ý tưởng thành hệ thống hành động, quyết định và phản hồi rõ ràng."
+    objectives:
+      - "Mô tả vòng lặp chơi cốt lõi bằng hành động, quyết định và phản hồi."
+      - "Viết luật, mục tiêu, điều kiện thắng thua và trạng thái trò chơi."
+      - "Thiết kế lựa chọn đánh đổi giữa kỹ năng, may rủi và tài nguyên."
+  - id: nguyen-mau-va-tai-lieu
+    title: "Nguyên mẫu và tài liệu"
+    purpose: "Kiểm tra giả thuyết thiết kế sớm bằng nguyên mẫu nhỏ và tài liệu dễ dùng."
+    objectives:
+      - "Xây nguyên mẫu giấy hoặc tương tác tối giản để kiểm tra giả thuyết."
+      - "Viết tài liệu thiết kế gọn với luật chơi, sơ đồ trạng thái và tiêu chí đánh giá."
+      - "Chạy thử sớm và cập nhật nguyên mẫu theo quan sát."
+  - id: man-choi-va-cau-do
+    title: "Màn chơi và câu đố"
+    purpose: "Tổ chức không gian và thử thách để người chơi học, khám phá và vận dụng cơ chế."
+    objectives:
+      - "Phác bố cục, đường đi và cách hướng sự chú ý của người chơi."
+      - "Xây câu đố từ quy tắc rõ ràng, gợi ý và chuỗi suy luận có thể kiểm chứng."
+      - "Sắp thử thách theo nhịp giới thiệu, luyện tập và biến tấu cơ chế."
+  - id: ke-chuyen-tuong-tac
+    title: "Kể chuyện tương tác"
+    purpose: "Kết nối câu chuyện với hành động và hệ quả mà người chơi có thể cảm nhận."
+    objectives:
+      - "Liên kết mục tiêu, hành động và bối cảnh với trải nghiệm kể chuyện."
+      - "Thiết kế lựa chọn và hệ quả nhất quán với trạng thái thế giới."
+      - "Phân phối thông tin và nhịp kể phù hợp với nhịp chơi."
+  - id: tien-trinh-va-kinh-te
+    title: "Tiến trình và kinh tế"
+    purpose: "Xây hệ thống phát triển và tài nguyên hỗ trợ trải nghiệm chơi dự kiến."
+    objectives:
+      - "Thiết kế mở khóa, đường cong thử thách và phần thưởng theo mục tiêu trải nghiệm."
+      - "Lập bảng nguồn sinh, nơi tiêu hao và luồng chuyển đổi tài nguyên."
+      - "Ước lượng chi phí, tốc độ tiến triển và vòng phản hồi bằng bảng tính."
+  - id: choi-thu-va-can-bang
+    title: "Chơi thử và cân bằng"
+    purpose: "Dùng bằng chứng từ người chơi để tìm vấn đề và điều chỉnh hệ thống."
+    objectives:
+      - "Lập kế hoạch chơi thử với câu hỏi, đối tượng và tiêu chí quan sát."
+      - "Kết hợp ghi chép hành vi, phản hồi và số liệu để tìm vấn đề thiết kế."
+      - "Điều chỉnh độ khó, phần thưởng và kinh tế rồi kiểm tra lại tác động."
+  - id: du-an-thiet-ke
+    title: "Dự án thiết kế"
+    purpose: "Hoàn thiện một thiết kế nhỏ có nguyên mẫu chơi được và bằng chứng cải tiến."
+    objectives:
+      - "Hoàn thành nguyên mẫu chơi được với phạm vi phù hợp nguồn lực."
+      - "Bàn giao tài liệu thiết kế, quy tắc và hướng dẫn chơi thử rõ ràng."
+      - "Giải thích quyết định thiết kế bằng bằng chứng từ các vòng chơi thử."

@@ -1,0 +1,345 @@
+menu:
+- level1: Tư duy tác vụ nền
+  level2:
+  - Nhận diện công việc nên tách khỏi vòng đời HTTP
+  - Phân biệt producer, broker, worker và result backend
+  - Theo dõi một thông điệp từ lúc gửi đến khi hoàn thành
+  - So sánh Celery với RQ và Dramatiq theo nhu cầu dự án
+  - Chọn Celery hay BackgroundTasks trong tiến trình web
+  - Phân loại tác vụ CPU, I/O và công việc định kỳ
+  - Xác định độ trễ, thông lượng và mức chấp nhận mất việc
+  - Phân biệt task ID với định danh giao dịch nghiệp vụ
+- level1: Môi trường thực hành
+  level2:
+  - Chuẩn bị Python, môi trường ảo và phiên bản phụ thuộc
+  - Cài Celery với bộ phụ thuộc RabbitMQ hoặc Redis
+  - Dựng broker và backend bằng Docker Compose
+  - Tổ chức mã nguồn cho producer và worker độc lập
+  - Quản lý cấu hình phát triển qua biến môi trường
+- level1: Thực hành đầu tiên
+  level2:
+  - Tạo cấu trúc dự án và tự viết Celery app tối thiểu
+  - Tự khai báo task cộng hai số bằng app.task
+  - Cấu hình broker_url và result_backend cho ví dụ cộng số
+  - Chọn module hoặc đối tượng app bằng tham số -A
+  - Khởi động worker trên Linux hoặc môi trường WSL
+  - Kiểm tra task cộng số đã đăng ký bằng inspect registered
+  - Gửi task cộng số từ producer bằng delay
+  - Đọc task ID, kiểm tra log worker nhận việc và xem kết quả bằng AsyncResult
+  - Chẩn đoán lỗi kết nối, import và task chưa đăng ký
+- level1: Ứng dụng Celery
+  level2:
+  - Tổ chức một Celery app dùng chung cho nhiều module
+  - Nạp cấu hình bằng config_from_object và namespace
+  - Tách cấu hình dùng chung và cấu hình theo môi trường
+  - Chọn app.task hoặc shared_task cho module dùng lại
+  - Tổ chức imports và autodiscover_tasks có kiểm soát
+  - Hiểu current_app, app mặc định và thời điểm finalize
+  - Xử lý vòng lặp import và phụ thuộc giữa các module task
+  - Kiểm tra cấu hình hiệu lực và thứ tự ghi đè bằng celery report
+  - Chọn một trong ba nhánh tích hợp Django, Flask hoặc FastAPI
+- level1: Gửi tác vụ
+  level2:
+  - Phân biệt gọi hàm trực tiếp, delay và apply_async
+  - Truyền args, kwargs và tùy chọn thực thi
+  - Viết producer CLI độc lập với tiến trình web
+  - Gửi task theo tên bằng send_task và celery call
+  - Sử dụng countdown, ETA và expires đúng mục đích
+  - Đặt task ID và correlation ID khi tiếp nhận công việc
+  - Xử lý lỗi publish và cấu hình retry phía producer
+  - Quản lý kết nối producer và tránh chặn luồng phục vụ HTTP
+  - Thừa nhận kết quả publish không rõ ràng khi mất kết nối
+- level1: Hợp đồng thông điệp
+  level2:
+  - Đặt tên task ổn định và namespace theo miền nghiệp vụ
+  - Thiết kế payload JSON nhỏ với kiểu dữ liệu rõ ràng
+  - Truyền định danh bản ghi thay cho ORM object
+  - Xử lý dữ liệu đã thay đổi giữa lúc gửi và lúc chạy
+  - Kiểm tra đầu vào và phân loại payload không hợp lệ
+  - Thêm schema_version và hỗ trợ nhiều phiên bản task
+  - Triển khai producer mới khi worker cũ còn hoạt động
+  - Kiểm tra tương thích hợp đồng bằng mẫu thông điệp
+  - Giữ tương thích với thông điệp tồn đọng khi đổi tên task
+- level1: Thiết kế task
+  level2:
+  - Chia công việc thành task có ranh giới nghiệp vụ rõ ràng
+  - Tách hàm nghiệp vụ khỏi lớp giao tiếp Celery
+  - Đọc task request trong bound task
+  - Tạo Task base dùng chung và hook vòng đời
+  - Đóng kết nối, phiên làm việc và tệp trong mọi nhánh
+  - Phân biệt lỗi nghiệp vụ với lỗi hạ tầng tạm thời
+  - Chọn kích thước công việc để giới hạn thời gian chạy
+  - Tránh lưu trạng thái riêng của một lần chạy trên Task instance
+- level1: Kết quả và trạng thái
+  level2:
+  - Đọc AsyncResult mà không chặn request chờ hoàn tất
+  - Hiểu PENDING, STARTED, RETRY, SUCCESS và FAILURE
+  - Phân biệt PENDING với bằng chứng task còn trong hàng đợi
+  - Thiết kế trạng thái nghiệp vụ độc lập với result backend
+  - Cập nhật tiến độ bằng update_state và metadata
+  - Chọn ignore_result và result_expires theo nhu cầu
+  - Dọn kết quả bằng forget và quản lý chi phí lưu trữ
+  - Chọn backend phù hợp với truy vấn kết quả và Canvas
+  - Xử lý backend gián đoạn sau khi tác dụng phụ đã hoàn thành
+- level1: RabbitMQ làm broker
+  level2:
+  - Hiểu exchange, queue, binding và routing key trong AMQP
+  - Tạo vhost, tài khoản và cấp quyền tối thiểu cho từng ứng dụng
+  - Phân biệt queue durable với thông điệp persistent
+  - Đánh giá quorum queue theo yêu cầu chịu lỗi
+  - Hiểu publisher confirms và cửa sổ publish chưa xác nhận
+  - Cấu hình heartbeat và phát hiện kết nối bị đứt
+  - Thiết lập dead-letter exchange và hàng đợi cách ly
+  - Phân biệt task FAILURE với thông điệp bị dead-letter
+  - Theo dõi message TTL, delivery limit và vòng lặp requeue
+- level1: Redis làm broker
+  level2:
+  - Cấu hình Redis transport và tách dữ liệu broker với backend
+  - Hiểu visibility timeout và thông điệp chưa được xác nhận
+  - Phân tích phát lại khi ETA hoặc thời gian chạy vượt visibility timeout
+  - Cân nhắc persistence, replication và cửa sổ mất dữ liệu
+  - Cấu hình maxmemory và chính sách eviction cho hàng đợi
+  - Đánh giá giới hạn priority và routing của Redis transport
+  - Kết nối qua Sentinel và kiểm chứng hành vi khi failover
+  - Theo dõi bộ nhớ, độ trễ lệnh và kích thước payload
+- level1: Lựa chọn broker thực tế
+  level2:
+  - Chọn tác vụ tổng hợp báo cáo giả lập và bộ tải cục bộ cố định để so sánh
+  - Chạy cùng producer, worker, payload và tài nguyên với RabbitMQ và Redis
+  - Tách lựa chọn broker khỏi result backend và giữ backend cố định khi đo
+  - Đo độ trễ publish, thời gian chờ p50/p95/p99 và thông lượng hoàn tất
+  - So sánh chi phí CPU, RAM, lưu trữ và công vận hành ở cùng mức tải
+  - Đối chiếu độ bền thông điệp và cửa sổ mất việc theo cấu hình persistence
+  - Ngắt broker hoặc worker cục bộ để đo mất việc, xử lý trùng và redelivery
+  - Khởi động lại rồi đối soát job ID, số lần chạy và thời gian phục hồi
+  - Lập bảng bằng chứng và chọn RabbitMQ hoặc Redis theo tiêu chí workload
+- level1: Bảo đảm phân phối
+  level2:
+  - Phân biệt at-most-once, at-least-once và hiệu ứng đúng một lần
+  - Lập các cửa sổ mất việc và xử lý trùng trong vòng đời task
+  - So sánh acknowledgement sớm với acks_late
+  - Hiểu acknowledgement khi task lỗi, timeout hoặc tiến trình con chết
+  - Đánh giá task_reject_on_worker_lost và nguy cơ phát lại vô hạn
+  - Phân biệt retry chủ động với broker redelivery
+  - Tính prefetch theo concurrency và worker_prefetch_multiplier
+  - Điều chỉnh prefetch cho hỗn hợp task nhanh và task dài
+  - Kiểm chứng thứ tự xử lý khi có nhiều consumer và retry
+- level1: Hàng đợi và định tuyến
+  level2:
+  - Khai báo task_queues và hàng đợi mặc định rõ ràng
+  - Định tuyến bằng task_routes theo tên task
+  - Ghi đè queue, exchange và routing_key khi gửi
+  - Chạy worker với -Q để phục vụ nhóm hàng đợi
+  - Tách hàng đợi tác vụ CPU, I/O và công việc kéo dài
+  - Phân luồng ưu tiên và tránh làm đói công việc thường
+  - Thiết kế giới hạn theo tenant và tránh tạo quá nhiều queue
+  - Phát hiện queue không có consumer hoặc thông điệp đi sai đích
+- level1: Retry và timeout
+  level2:
+  - Dùng self.retry và autoretry_for với danh sách lỗi cụ thể
+  - Cấu hình exponential backoff, jitter và số lần thử tối đa
+  - Đặt ngân sách retry theo thời hạn hoàn tất nghiệp vụ
+  - Áp dụng connect timeout và read timeout cho dịch vụ ngoài
+  - Phân biệt timeout I/O, soft time limit và hard time limit
+  - Xử lý retry cạn ngân sách bằng trạng thái thất bại rõ ràng
+  - Tôn trọng Retry-After và giới hạn tải lên dịch vụ phụ thuộc
+  - Ngăn bão retry khi broker hoặc dịch vụ ngoài phục hồi
+  - Phân biệt rate limit theo worker với giới hạn dùng chung toàn hệ thống
+- level1: Chống xử lý trùng
+  level2:
+  - Chọn idempotency key theo thao tác nghiệp vụ
+  - Ghi nhận kết quả xử lý bằng unique constraint trong cơ sở dữ liệu
+  - Đặt thay đổi nghiệp vụ và dấu đã xử lý trong cùng giao dịch
+  - Gọi API thanh toán với idempotency key ổn định qua các lần retry
+  - Phân tích lỗi khi kiểm tra tồn tại rồi mới ghi kết quả
+  - Dùng khóa Redis có thời hạn, token sở hữu và cơ chế giải phóng an toàn
+  - Phân biệt khóa chống chạy chồng với bằng chứng đã hoàn thành
+  - Ngăn worker cũ ghi đè bằng version hoặc fencing token
+  - Chọn thời hạn giữ dấu chống trùng theo phạm vi phát lại
+- level1: Worker và concurrency
+  level2:
+  - Hiểu tiến trình chính, tiến trình con và vòng đời worker
+  - Chọn prefork cho tác vụ CPU và giới hạn tài nguyên
+  - Đánh giá threads, gevent và eventlet cho tác vụ I/O
+  - Dùng solo khi gỡ lỗi và hiểu giới hạn song song
+  - Kiểm tra tính năng timeout và recycling theo từng pool
+  - Cấu hình concurrency theo CPU, RAM và giới hạn dịch vụ ngoài
+  - Dùng autoscale và phân biệt tăng pool với tăng số worker
+  - Quản lý kết nối cơ sở dữ liệu sau fork
+  - Đọc active, reserved và scheduled bằng inspect
+- level1: Tối ưu tài nguyên
+  level2:
+  - Đo thời gian chờ hàng đợi riêng với thời gian chạy task
+  - Tính công suất worker từ tốc độ đến và thời gian xử lý
+  - Tách task ngắn khỏi task dài để giảm thời gian chờ
+  - Chia lô dữ liệu và cân bằng chi phí gửi thông điệp
+  - Giới hạn payload và chuyển tệp lớn qua object storage
+  - Dùng max_tasks_per_child và max_memory_per_child khi phù hợp
+  - Giới hạn fan-out theo năng lực cơ sở dữ liệu và API ngoài
+  - Đo tải trước khi thay đổi concurrency, prefetch hoặc pool
+- level1: Canvas tuần tự
+  level2:
+  - Tạo signature bằng s, si và signature theo tên
+  - Gắn execution options bằng set và clone signature
+  - Hiểu partial và thứ tự chèn đối số từ kết quả trước
+  - Ghép chain và sử dụng immutable signature đúng lúc
+  - Đọc quan hệ parent và kết quả các bước trong chain
+  - Xử lý callback và errback theo cơ chế thực thi của Canvas
+  - Truyền định danh thay cho kết quả lớn giữa các bước
+  - Tránh gọi get để chờ task con bên trong worker
+- level1: Canvas song song
+  level2:
+  - Chạy group và thu thập kết quả nhiều tác vụ độc lập
+  - Dùng chord để tổng hợp sau khi các nhánh hoàn tất
+  - Kiểm tra yêu cầu result backend và ignore_result của chord
+  - Phân tích nhánh thất bại, ChordError và errback
+  - Chống tác dụng phụ trùng ở bước tổng hợp
+  - Phân biệt map, starmap, chunks và group
+  - Giới hạn số nhánh và tổng kích thước kết quả
+  - Thiết kế kiểm thử cho group rỗng, nhánh chậm và retry
+  - Quan sát task tổng hợp bị chờ vì kết quả nhánh thiếu
+- level1: Quy trình bền vững
+  level2:
+  - Xác định giới hạn của Canvas với quy trình dài ngày
+  - Lưu máy trạng thái nghiệp vụ bên ngoài result backend
+  - Thiết kế checkpoint để tiếp tục từ bước đã hoàn thành
+  - Tách điều phối tiến trình khỏi tác dụng phụ từng bước
+  - Thực hiện bù trừ khi một phần quy trình đã thành công
+  - Chờ phê duyệt hoặc webhook bằng trạng thái bền vững
+  - Đối soát trạng thái mắc kẹt và kích hoạt bước tiếp theo
+  - Đánh giá khi nào cần một durable workflow engine
+  - Thiết kế hủy quy trình hợp tác qua các bước có kiểm tra trạng thái
+- level1: Lập lịch với Beat
+  level2:
+  - Cấu hình beat_schedule với interval và crontab
+  - Tách Beat khỏi worker và duy trì một scheduler cho mỗi lịch
+  - Chọn timezone, UTC và kiểm tra thời điểm chuyển giờ mùa hè
+  - Phân biệt lịch theo khoảng thời gian với lịch theo giờ địa phương
+  - Chống tác vụ định kỳ chạy chồng bằng khóa và dấu kỳ xử lý
+  - Xử lý lịch bị bỏ lỡ khi Beat hoặc broker dừng
+  - Quản lý lịch động bằng django-celery-beat
+  - Đặt expires và giới hạn backlog cho công việc định kỳ
+  - Lập lịch một task điều phối Canvas thay cho lưu cả workflow vào lịch
+- level1: Giao dịch và outbox
+  level2:
+  - Tái hiện worker đọc dữ liệu trước khi giao dịch commit
+  - Gửi task sau commit và loại bỏ callback khi rollback
+  - Phân tích cửa sổ mất việc giữa commit và publish
+  - Ghi bản ghi outbox cùng thay đổi nghiệp vụ trong một giao dịch
+  - Xây dispatcher đọc outbox theo lô với cơ chế nhận việc an toàn
+  - Xử lý dispatcher chết sau publish nhưng trước khi đánh dấu đã gửi
+  - Kết hợp outbox với consumer idempotent và bảng inbox khi cần
+  - Bảo toàn thứ tự theo thực thể bằng version và điều kiện cập nhật
+  - Đối soát outbox tồn đọng, lưu lỗi và dọn dữ liệu đã gửi
+- level1: Tích hợp Django
+  level2:
+  - Khởi tạo celery.py và nạp settings với namespace CELERY
+  - Tự tìm tasks.py trong các Django app bằng autodiscover_tasks
+  - Viết shared_task nhận khóa chính của model
+  - Gửi task sau commit bằng transaction.on_commit
+  - Dùng delay_on_commit từ Celery 5.4 với lớp DjangoTask
+  - Thiết kế API nhận việc khi delay_on_commit không trả task ID
+  - Quản lý giao dịch ORM và kết nối trong worker Django
+  - Chọn django-celery-results và nhu cầu lưu kết quả lâu dài
+  - Quản trị lịch qua Django Admin và kiểm soát quyền sửa lịch
+- level1: Tích hợp Flask
+  level2:
+  - Khởi tạo Celery từ Flask application factory
+  - Đưa app_context vào Task base dùng chung
+  - Nạp cấu hình CELERY và lấy app qua Flask extensions
+  - Dùng shared_task với ứng dụng Flask được khởi tạo đúng lúc
+  - Truyền dữ liệu request cần thiết trước khi thoát request context
+  - Tạo và đóng phiên SQLAlchemy cho từng lần thực thi
+  - Thiết kế route nhận việc và route xem tiến độ
+  - Chạy CLI worker từ module khởi tạo riêng của Flask
+- level1: Tích hợp FastAPI
+  level2:
+  - Tách Celery worker khỏi vòng đời tiến trình ASGI
+  - Tạo Celery app dùng chung cấu hình với FastAPI
+  - Chuyển dữ liệu Pydantic thành payload JSON có phiên bản
+  - Quản lý lời gọi publish đồng bộ trong endpoint async
+  - Không truyền request dependency hoặc AsyncSession sang worker
+  - Khởi tạo tài nguyên riêng khi task cần gọi thư viện async
+  - Trả HTTP 202 với job ID và API tra cứu có kiểm tra quyền
+  - Trigger công việc sau commit với lớp dịch vụ và outbox
+  - Kiểm thử endpoint gửi việc độc lập với kiểm thử worker
+- level1: Kiểm thử tác vụ
+  level2:
+  - Kiểm thử đơn vị hàm nghiệp vụ không cần broker
+  - Mock dependency ngoài và kiểm tra yêu cầu retry
+  - Hiểu task_always_eager và khác biệt với worker thật
+  - Kiểm tra exception và lưu kết quả khi chạy eager
+  - Dùng pytest fixture khởi tạo worker cho kiểm thử tích hợp
+  - Chạy bộ kiểm thử với broker và backend thật được cô lập
+  - Kiểm tra serialization, task registration và routing thực tế
+  - Xác minh chain, chord và Beat bằng tiêu chí hoàn tất có thời hạn
+  - Kiểm thử callback on_commit và dữ liệu chưa commit trong Django
+  - Tạo dữ liệu xác định và dọn queue, kết quả sau mỗi ca kiểm thử
+- level1: Kiểm thử sự cố
+  level2:
+  - Tắt broker trước publish và kiểm tra phản hồi producer
+  - Ngắt kết nối sau publish để tái hiện kết quả gửi không rõ ràng
+  - Dừng worker trước và sau khi tạo tác dụng phụ
+  - Giết tiến trình con khi bật acks_late và đối chiếu cấu hình worker-lost
+  - Gửi trùng thông điệp và kiểm tra sổ giao dịch nghiệp vụ
+  - Làm chậm API ngoài để kiểm tra timeout và backoff
+  - Mô phỏng Redis failover hoặc mất quorum RabbitMQ trong môi trường thử
+  - Làm backend gián đoạn khi chord đang chờ tổng hợp
+  - Khởi động hai Beat và phát hiện tác vụ định kỳ bị gửi trùng
+  - Đo thời gian phục hồi và chứng minh không bỏ sót nghiệp vụ
+- level1: Quan sát hệ thống
+  level2:
+  - Ghi log có cấu trúc với task ID, job ID và correlation ID
+  - Truyền trace context qua producer, broker và worker
+  - Bật Celery events và hiểu chi phí thu thập sự kiện
+  - Chạy Flower với xác thực và giới hạn quyền truy cập
+  - Dùng Flower xem active, reserved, scheduled và lịch sử task
+  - Thu thập metric RabbitMQ hoặc Redis bên cạnh metric worker
+  - Theo dõi tuổi việc cũ nhất, thời gian chạy, retry và lỗi
+  - Thiết lập cảnh báo theo SLO thay vì chỉ kiểm tra worker sống
+  - Phân biệt lịch sử sự kiện quan sát với sổ trạng thái nghiệp vụ
+- level1: Bảo mật tác vụ
+  level2:
+  - Chỉ chấp nhận serializer cần dùng và kiểm soát accept_content
+  - Tránh pickle với nguồn thông điệp không đáng tin cậy
+  - Bật TLS cho kết nối broker và backend
+  - Xác minh hai ứng dụng chỉ truy cập vhost và hàng đợi được cấp quyền
+  - Giữ secret ngoài payload, mã nguồn và log
+  - Kiểm tra tenant và quyền thao tác khi task thực thi
+  - Giới hạn truy cập API kết quả và giao diện Flower
+  - Phòng lạm dụng hàng đợi bằng quota và giới hạn kích thước
+  - Đánh giá dữ liệu nhạy cảm trong argsrepr, events và result backend
+- level1: Triển khai và nâng cấp
+  level2:
+  - Đóng gói image worker có phụ thuộc và task registry xác định
+  - Chạy web, worker và Beat thành các tiến trình riêng
+  - Thiết kế liveness và readiness phù hợp vai trò từng tiến trình
+  - Phân biệt warm, soft và cold shutdown theo cấu hình Celery
+  - Drain worker khi rollout và chờ các task đang chạy
+  - Đặt thời hạn dừng container theo thời gian task và chính sách phát lại
+  - Nâng cấp hợp đồng theo thứ tự tương thích producer và worker
+  - Đổi queue hoặc tên task mà vẫn xử lý được backlog cũ
+  - Rollback ứng dụng khi hàng đợi còn thông điệp phiên bản mới
+- level1: Phục hồi vận hành
+  level2:
+  - Khoanh vùng backlog do producer, broker, worker hay dịch vụ phụ thuộc
+  - Điều tra task treo bằng log, inspect và thời gian xử lý
+  - Tạm dừng consumer để giảm áp lực khi hạ tầng suy yếu
+  - Phân biệt revoke, terminate và hủy nghiệp vụ hợp tác
+  - Cách ly poison message và ngăn vòng lặp phát lại
+  - Lập quy trình kiểm tra và phát lại hàng đợi dead-letter
+  - Khôi phục broker hoặc backend rồi đối soát công việc chưa rõ kết quả
+  - Cân nhắc purge theo phạm vi mất việc và phương án tái tạo
+  - Viết runbook sự cố cùng tiêu chí xác nhận hệ thống hồi phục
+- level1: Dự án xử lý đơn
+  level2:
+  - Xác định trạng thái đơn hàng và các bất biến cần bảo vệ
+  - Xây API tạo đơn cùng bản ghi outbox trong một giao dịch
+  - Thiết kế task giữ hàng và thanh toán có idempotency
+  - Điều phối xuất hóa đơn, gửi thông báo và bước bù trừ
+  - Tách hàng đợi theo độ trễ và giới hạn của từng dịch vụ
+  - Lập lịch đối soát đơn mắc kẹt bằng Beat
+  - Thử lỗi tại từng cửa sổ commit, publish và acknowledgement
+  - Đối chiếu đơn, thanh toán và outbox để tìm thiếu hoặc trùng
+  - Triển khai dashboard, graceful drain và diễn tập phát lại
+  - Bàn giao hợp đồng task, kết quả kiểm thử và runbook phục hồi

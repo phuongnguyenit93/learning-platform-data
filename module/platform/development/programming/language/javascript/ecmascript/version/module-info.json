@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Module ECMAScript Fundamentals (javascript/ecmascript/fundamentals) đã phụ trách kiến thức cơ bản, quy trình tiêu chuẩn hóa và cách đọc đặc tả. ECMAScript Version chỉ tập trung vào các phiên bản và tính năng tương ứng. Ghi rõ tên phiên bản, năm phát hành, điểm mới hoặc thay đổi, ví dụ trước và sau, khả năng tương thích và lưu ý khi chuyển đổi. Có thể chia ES6 (ES2015) thành nhiều chương theo nhóm tính năng. Phân biệt đề xuất ESNext với tính năng đã được chuẩn hóa. Không lặp lại phần nền tảng."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "JAVASCRIPT_ECMASCRIPT_VERSION"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Theo dõi sự phát triển của ECMAScript từ các phiên bản đầu đến ES2026. Nhận diện tính năng mới, đối chiếu hành vi trước và sau từng thay đổi, kiểm tra mức hỗ trợ và thực hành chuyển đổi mã giữ nguyên hành vi mong muốn."
+  }
+}

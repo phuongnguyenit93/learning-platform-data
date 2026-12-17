@@ -1,0 +1,30 @@
+{
+  "CURRENT_STEP": {
+    "DESCRIPTION": "Last successfully completed module generation step (0, numeric STEP, FINAL)",
+    "TYPE": "string",
+    "VALUE": "3"
+  },
+  "SPECIAL_NOTE": {
+    "DESCRIPTION": "Special Note use when generate content",
+    "TYPE": "string",
+    "VALUE": "Kiến thức BA cơ bản đã có trong module BUSINESS_ANALYSIS. Chỉ tập trung vào phân tích nghiệp vụ điện, nước và dịch vụ tiện ích. Phân biệt khách hàng, hợp đồng, điểm đo, công tơ điện hoặc đồng hồ nước và kỳ hóa đơn. Đối chiếu chỉ số đầu kỳ, cuối kỳ và dữ liệu ước tính khi thiếu số đo, thay đồng hồ, đổi biểu giá giữa kỳ hoặc nhận chỉ số thực sau khi phát hành hóa đơn. Dùng biểu giá giả lập có ngày hiệu lực để kiểm chứng tiền chênh lệch."
+  },
+  "MODULE_LANGUAGE": {
+    "DESCRIPTION": "Languages supported by this module for generated documentation and metadata",
+    "TYPE": "list",
+    "VALUE": [
+      "vi",
+      "en"
+    ]
+  },
+  "SERVICE_NAME": {
+    "DESCRIPTION": "Define name for this module. Use this name for task and many automation gradle",
+    "TYPE": "string",
+    "VALUE": "BUSINESS_DOMAIN_ENERGY_UTILITIES"
+  },
+  "SERVICE_NAME_DESCRIBE": {
+    "DESCRIPTION": "Describe this module function",
+    "TYPE": "string",
+    "VALUE": "Phân tích dịch vụ điện, nước từ đăng ký cấp dịch vụ, quản lý điểm sử dụng và thiết bị đo đến ghi chỉ số, tính sản lượng, áp biểu giá, lập hóa đơn và xử lý điều chỉnh."
+  }
+}
